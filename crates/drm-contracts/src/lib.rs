@@ -8,8 +8,8 @@ pub const CONTRACT_VERSION: &str = "0.2";
 
 macro_rules! contract_enum {
     ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub enum $name { $($variant),+ }
+        #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+        pub enum $name { $(#[serde(rename = $wire)] $variant),+ }
         impl $name {
             pub const WIRE_VALUES: &'static [&'static str] = &[$($wire),+];
 
@@ -247,4 +247,20 @@ pub fn typescript_enums() -> String {
     union(&mut out, "CapabilityStatus", CapabilityStatus::WIRE_VALUES);
     union(&mut out, "EvidenceStatus", EvidenceStatus::WIRE_VALUES);
     out
+}
+
+
+pub mod dto;
+
+impl serde::Serialize for Sequence {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Sequence {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = <String as serde::Deserialize>::deserialize(deserializer)?;
+        value.parse().map_err(serde::de::Error::custom)
+    }
 }

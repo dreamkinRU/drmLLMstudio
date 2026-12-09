@@ -18,3 +18,7 @@ Next within CORE-02: actual build/fmt and tests, validated generator/serializati
 
 ## Rollback
 Remove the scoped crate/package docs and workspace membership together; no persisted data or system state changes.
+
+
+## DTO follow-up
+Added serde + ts-rs compatibility candidate and initial discriminated command DTO, errors, status, snapshot/delta, capability and metrics. Sequence serializes to canonical decimal string. Five new Rust tests. Provisional versions serde 1.0.219, serde_json 1.0.140, ts-rs 10.1.0, selected for compatibility experiment, not final supply acceptance. No real exporter or build executed locally. Full endpoint inventory, nested validation, canonical request fingerprint, fixture integration and wire agreement remain OPEN.

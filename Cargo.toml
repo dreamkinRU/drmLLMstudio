@@ -1,3 +1,3 @@
 [workspace]
-members = ["crates/drm-runtime", "crates/drm-contracts"]
+members = ["crates/drm-runtime", "crates/drm-contracts", "crates/drm-storage"]
 resolver = "2"
