@@ -36,7 +36,7 @@ export async function handle(request,env,fetcher=fetch){
  if(!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json'))return json({error:'JSON required'},415);
  const x=validateChat(await boundedJSON(request),env),up=upstream(x,env);
  const r=await fetcher(up.url,{...up.init,signal:request.signal});
- if(!r.ok){try{await r.body?.cancel();}catch{}return json({error:'Provider rejected request',providerStatus:r.status},r.status>=400&&r.status<=599?r.status:502);}
+ if(!r.ok){try{await r.body?.cancel();}catch{}return json({error:'Provider rejected request',providerStatus:r.status},r.status===429?429:502);}
  if(!r.body||!r.headers.get('Content-Type')?.includes('text/event-stream')){try{await r.body?.cancel();}catch{}return json({error:'Provider did not return SSE'},502);}
  return new Response(r.body,{status:200,headers:{...cors,'Content-Type':'text/event-stream'}});
  }catch(e){return json({error:e.status?e.message:'Gateway request failed'},e.status||502);}
