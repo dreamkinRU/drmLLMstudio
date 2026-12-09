@@ -11,7 +11,7 @@ export function validateChat(x,env){
 }
 export function upstream(x,env){
  const headers={'Content-Type':'application/json','Accept':'text/event-stream'};let url,body;
- if(x.provider==='openai'){url='https://api.openai.com/v1/responses';headers.Authorization='Bearer '+env.OPENAI_API_KEY;body={model:x.model,input:x.messages,...(x.system?{instructions:x.system}:{}),max_output_tokens:x.maxTokens,stream:true,store:false};}
+ if(x.provider==='openai'){url='https://api.openai.com/v1/responses';headers.Authorization='Bearer '+env.OPENAI_API_KEY;body={model:x.model,input:x.messages,...(x.system?{instructions:x.system}:{}),max_output_tokens:x.maxTokens,stream:true,store:false,...(x.model==='gpt-6-luna'?{reasoning:{effort:'none'}}:{})};}
  else if(x.provider==='anthropic'){url='https://api.anthropic.com/v1/messages';headers['x-api-key']=env.ANTHROPIC_API_KEY;headers['anthropic-version']='2023-06-01';body={model:x.model,messages:x.messages,...(x.system?{system:x.system}:{}),max_tokens:x.maxTokens,stream:true};}
  else{url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(x.model)+':streamGenerateContent?alt=sse';headers['x-goog-api-key']=env.GEMINI_API_KEY;body={contents:x.messages.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]})),...(x.system?{systemInstruction:{parts:[{text:x.system}]}}:{}),generationConfig:{maxOutputTokens:x.maxTokens,candidateCount:1}};}
  return {url,init:{method:'POST',headers,body:JSON.stringify(body),redirect:'error'}};

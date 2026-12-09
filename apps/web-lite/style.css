@@ -7,3 +7,7 @@ body[data-custom-skin=true] header #state{color:var(--text)}body[data-custom-ski
 #buildStamp{font-size:.68em;overflow-wrap:anywhere}#studioShortcut{order:-1}#studioShortcut .primary{border-width:2px}
 
 #cloudRoot input,#cloudRoot textarea,#cloudRoot select{display:block;width:100%;margin:4px 0 8px;min-height:44px;background:var(--panel);color:var(--text);border:1px solid var(--muted);padding:10px;border-radius:8px;font:inherit}#cloudRoot input[type=checkbox]{display:inline;width:auto;min-height:0}#cloudRoot .cloud-message{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--border);padding:10px;margin:8px 0;border-radius:10px}#cloudRoot button{margin-top:6px}#cloudRoot .cloud-transcript{max-height:60dvh;overflow:auto}
+
+#cloudRoot .setup-step{padding:10px 0;border-top:1px solid var(--border)}#cloudRoot .setup-step h3{margin:0;font-size:1em}#cloudRoot .setup-link{display:flex;align-items:center;min-height:44px;padding:8px 12px;margin:6px 0;border:1px solid var(--muted);border-radius:8px;color:var(--text);text-decoration:none;overflow-wrap:anywhere}#cloudRoot .setup-link:focus-visible{outline:2px solid var(--accent)}#cloudRoot .cloud-test-result{white-space:pre-wrap;overflow-wrap:anywhere}
+
+main a{color:var(--text);text-decoration:underline;text-underline-offset:3px}main a:focus-visible{outline:2px solid var(--accent)}

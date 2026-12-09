@@ -1,12 +1,42 @@
-# Private API gateway (optional)
-Pages cannot hold provider keys. This separate owner-operated Cloudflare Worker forwards only to official OpenAI Responses, Anthropic Messages and Google Gemini GenerateContent SSE endpoints. No arbitrary upstream URLs or anonymous requests. Cloud Chat history is separate from local chat; opening the module alone makes no API request.
-## Deploy (owner, not automatically deployed)
-1. Use your Cloudflare account. Use Wrangler >= 4.36.0. In this directory run `npx wrangler login`. Set model IDs actually enabled in your provider account in wrangler.toml, comma separated. Empty lists disable providers. Set ALLOWED_ORIGINS to exact frontend origins (no wildcard). The GitHub Pages origin includes every project under that origin; a separate dedicated origin is preferable for isolation. Token is still mandatory.
-2. Run `npx wrangler secret put GATEWAY_TOKEN` and enter a unique random token of at least 32 characters (recommend 32 random bytes, e.g. `openssl rand -hex 32`). Run `npx wrangler secret put OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` only for enabled providers. Never commit secrets, paste them in chat, or use a provider key as gateway token.
-3. Deploy with `npx wrangler deploy`. The rate-limit binding must be available; adapt namespace ID to your account as needed. Set provider budget/usage alerts and account-level rate limits. Worker limiter is per location, not a global spending cap. Input and output tokens are bounded, but reasoning/provider charges can differ. This is a single-owner gateway, not multi-tenant authentication.
-4. Open Mobile Studio → Cloud Chat → enter your Worker HTTPS origin and gateway token. Catalog lists configured allowed IDs, not proof of account entitlement. Choose model, consent, send. Leaving the screen clears token/history and cancels in-progress browser request; upstream cancellation/billing not guaranteed. Keys remain in Worker secrets. Rotate token if exposed. Provider-side retention policies apply; OpenAI store:false is requested, not a zero-retention guarantee.
-5. Test each configured model with a short prompt; verify 401 without auth, disallowed origin 403, unlisted model 403, rate limit 429, and actual text streaming. No real API call has been performed by development agent. No images/audio/tools, no live model discovery, no public multi-user gateway. If a provider rejects a model's parameters, choose a supported text model.
-Official references: https://developers.openai.com/api/docs/guides/streaming-responses ; https://platform.claude.com/docs/en/build-with-claude/streaming ; https://ai.google.dev/api/generate-content .
+# Личный API-шлюз drmLLMstudio
 
-## Repeatable tests
-With Node.js 22+ run `node --test gateway.test.mjs` in this directory. These mock upstream calls and use standard Fetch, URL, Web Crypto and stream APIs; no secrets or billing required. Actual Cloudflare deploy and live API smoke tests are separate.
+GitHub Pages публикует только интерфейс. Для официальных API нужен отдельный сервер. Этот Cloudflare Worker передаёт запросы только в OpenAI Responses, Anthropic Messages и Gemini GenerateContent. Ключи находятся в секретах сервера. Локальный и облачный чаты разделены.
+
+## Быстрый старт: OpenAI (ChatGPT API)
+
+1. Войдите в [OpenAI Platform](https://platform.openai.com/api-keys), создайте проект drmLLMstudio и отдельный API-ключ. Проверьте доступ к Responses API. Не отправляйте ключ в переписку и не добавляйте его в GitHub.
+2. Проверьте [оплату и баланс](https://platform.openai.com/settings/organization/billing/overview), [расход](https://platform.openai.com/usage) и [тарифы](https://openai.com/api/pricing/). Подписка ChatGPT не включает обычную тарификацию API. Бюджеты проектов — уведомления, а не гарантированный предел расходов.
+3. Установите Node.js 22+ и откройте терминал в каталоге apps/web-lite/gateway. Войдите в личный аккаунт Cloudflare командой `npx wrangler login`. Требуется Wrangler версии 4.36.0 или новее.
+4. В wrangler.toml предварительно указана модель `gpt-6-luna` для недорогого короткого теста. Проверьте доступ вашего проекта в [каталоге моделей](https://developers.openai.com/api/docs/models), при необходимости замените ID. Claude и Gemini по умолчанию отключены. Для нескольких разрешённых моделей используйте список через запятую. Укажите точный origin сайта в ALLOWED_ORIGINS без звёздочек. Для GitHub Pages origin общий для всех проектов на этом поддомене; отдельный домен предпочтительнее.
+5. Выполните `npx wrangler secret put OPENAI_API_KEY` и введите ключ только в защищённый запрос Wrangler. Создайте отдельный случайный токен доступа длиной не менее 32 символов, например из 32 случайных байтов (`openssl rand -hex 32`), затем `npx wrangler secret put GATEWAY_TOKEN`. Это разные секреты. При необходимости Wrangler предложит создать Worker. Для других провайдеров аналогично используются ANTHROPIC_API_KEY и GEMINI_API_KEY.
+6. Выполните `npx wrangler deploy`. Для лимитера RATE_LIMITER нужен уникальный namespace_id в аккаунте Cloudflare. Он ограничивает запросы в каждой точке присутствия отдельно, не является глобальным бюджетом. Настройте предупреждения и лимиты провайдера. Шлюз рассчитан на одного владельца, не публичный сервис.
+7. Откройте мобильную студию → «Облачные модели · API». Введите HTTPS origin Worker без пути, токен GATEWAY_TOKEN и нажмите «Подключить / получить список моделей». Это не вызывает платную генерацию. Список отражает конфигурацию сервера, а не фактические права доступа.
+8. Поставьте отметку согласия на облачный запрос. Нажмите «Тест OpenAI · до 256 токенов» и подтвердите отправку. Запрос «Ответь только словом OK.» не включает вашу историю или системную инструкцию. Приложение покажет ответ, время и доступные данные о токенах. Стоимость зависит от модели и тарифов. Если тест успешен, выберите модель и используйте Cloud Chat.
+
+## Диагностика
+
+| Код | Что проверить |
+|---|---|
+| 401 шлюза | GATEWAY_TOKEN |
+| 403 шлюза | origin сайта и список разрешённых моделей |
+| 503 шлюза | обязательные серверные настройки |
+| 401 провайдера | API-ключ провайдера |
+| 403/404 провайдера | права проекта и ID модели |
+| 429 | баланс, лимиты запросов и токенов |
+
+Остановка отменяет запрос браузера, но не гарантирует прекращения начислений у провайдера. При закрытии экрана токен и история удаляются из памяти приложения. Ключи провайдеров не передаются в браузер. Не используйте ключ OpenAI как токен шлюза. При утечке замените секрет. У провайдеров действуют собственные правила хранения данных; `store:false` OpenAI не гарантирует нулевое хранение.
+
+## Проверки
+
+Node.js 22+: `node --test gateway.test.mjs` в этом каталоге. Проверки имитируют ответы провайдеров, не требуют ключей и не расходуют API-баланс. После развёртывания отдельно проверьте реальную авторизацию, CORS, лимиты и потоковый ответ каждого выбранного провайдера. Развёртывание шлюза и платные запросы пока не выполнялись.
+
+Ограничения: только текст, без изображений, аудио и инструментов; нет автоматического обнаружения всех доступных моделей, публичной многопользовательской авторизации и гарантированного глобального лимита расходов.
+
+## Официальные источники
+
+- [OpenAI Responses API](https://developers.openai.com/api/docs/guides/streaming-responses)
+- [Безопасность ключей OpenAI](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety)
+- [Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/streaming)
+- [Gemini API](https://ai.google.dev/api/generate-content)
+- [Cloudflare: секреты](https://developers.cloudflare.com/workers/configuration/secrets/)
+- [Cloudflare: ограничение запросов](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)

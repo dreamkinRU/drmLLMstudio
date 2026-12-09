@@ -3,7 +3,7 @@ main = "worker.mjs"
 compatibility_date = "2026-01-01"
 [vars]
 ALLOWED_ORIGINS = "https://dreamkinru.github.io"
-OPENAI_MODELS = ""
+OPENAI_MODELS = "gpt-6-luna"
 ANTHROPIC_MODELS = ""
 GEMINI_MODELS = ""
 [[ratelimits]]

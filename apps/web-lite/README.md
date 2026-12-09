@@ -12,17 +12,17 @@ SmolLM2-135M-Instruct, Apache-2.0, [репозиторий весов](https://h
 - Не реализованы: отдельный WebLLM backend, независимый raw ONNX диагностический движок, автоматическое сравнение нескольких runtime, полноценный Skin Studio/.drmskin, PWA/offline shell, APK, публикация Pages. Эти области требуют отдельной реализации/согласования.
 - Статус: кандидат. Реальные тесты браузера/Android, загрузка весов и производительность не подтверждены.
 
-## HTTPS preview
+## Публикация по HTTPS
 Отдельная ветка `pages/web-lite-preview` содержит только статические файлы сайта. В Settings → Pages выбрать Deploy from a branch, `pages/web-lite-preview`, `/(root)` и Save, если Pages не настроен для другой цели. Не переключать существующий сайт без проверки. Адрес после успешного deployment: https://dreamkinru.github.io/drmLLMstudio/ . Настройка Pages через текущий GitHub connector недоступна.
 
-## Mobile Studio — расширение
+## Расширенная мобильная студия
 Реализованы декларативная schema 1, .drmskin import/export, валидация цветов/контраста и границ, preview/apply/rollback, undo/redo черновика, до 20 именованных профилей, порядок/видимость/объединение блоков, глобальная плотность и индивидуальные переопределения, настройки контекста и sampling, фильтр журнала, менеджер одной модели, поиск команд, экспорт/копирование чата, повтор запроса, оценка контекста в символах. Studio загружается динамически. Встроенные инструменты хранения, геометрии и сравнения отключаемы; внешнего JS из конфигураций не исполняется. Сравнение — описательная статистика фактических ответов по профилям; не одинаковый workload. Диалог и замеры в памяти; конфигурация и профили localStorage. Экспорт может содержать личные данные, выполняется явно. Ограничения: нет DnD, внешнего SDK плагинов, raw ONNX/WebLLM, многомодельного каталога, Rule Editor/Validator, Watchdog, полного UI-auditor, токен/сек, PWA. Desktop .drmskin schema ещё не согласована; мобильная schema 1 не заявляет совместимости. Не выдавать эту стадию за завершённую мобильную студию.
 
-## QA hardening
+## Исправления по результатам проверки
 Акцентные цвета обязаны иметь контраст >= 3:1 на фоне и панели; текст >= 4.5:1. Удаление модельного кэша блокирует повторную загрузку до завершения, устаревшие проверки кэша игнорируются. Пустая генерация не входит в статистику. Если итоговый результат отсутствует, worker использует фактически переданные текстовые фрагменты. Это исправления логики, а не подтверждение UI-приёмки.
 
-## Publication identity
-Build studio-20261209-02 uses a visible build stamp and versioned URLs for all first-party CSS/JS/module/worker loads. Opening `?v=studio-20261209-02` also changes the document URL. This does not clear local model caches. Subsequent releases must bump the common asset version. The home screen has a direct Studio shortcut. GitHub Pages deployment success is not a browser-render verification.
+## Идентификатор публикации
+Сборка studio-20261209-04 использует видимый идентификатор и версии URL собственных CSS, JS, модулей и worker. Параметр `?v=studio-20261209-04` меняет URL документа, не удаляя модельный кэш. Для следующих публикаций обновляйте идентификатор. Успешная публикация Pages не подтверждает отображение на устройстве.
 
-## Cloud Chat — official provider APIs
-Cloud Chat opens lazily from the main page and does not transmit local chat. OpenAI Responses, Anthropic Messages, Gemini streamGenerateContent via an optional owner-controlled gateway. See [gateway deployment](gateway/README.md). Static Pages does not deploy the gateway; catalog lists configured IDs. Provider keys are server-side secrets; no secrets are exported or stored persistently in browser. Real paid API requests require owner configuration. Build studio-20261209-03.
+## Облачные модели — официальные API
+Облачный чат загружается по требованию и не отправляет историю локального чата. OpenAI Responses, Anthropic Messages и Gemini GenerateContent работают через личный шлюз. На GitHub Pages сервер не развёртывается. Мастер OpenAI содержит ссылки на ключи, оплату, проекты, каталог моделей и диагностику; тестовая генерация выполняется только по отдельному подтверждению. См. [русскую инструкцию](gateway/README.md) и [инструкцию для сайта](setup-ru.html). Ключи провайдеров хранятся на сервере. Реальные API-запросы пока не проверены.
