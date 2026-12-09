@@ -11,3 +11,6 @@ cargo +1.100.1 build --release --locked
 .\target\release\drmLLMstudio.exe
 ```
 No app version selected; internal 0.0.0 is a build placeholder. Desktop dependency versions and separate workspace are compatibility candidates, preserving the existing Rust 1.85 Core lock. Final Visual component integration and actual AppContainer/model execution remain open. No modification to packages/visual. 
+
+## CI optimization
+Windows-only testing by owner direction; previous Linux evidence remains valid for its revision, no new Linux checks. Pull requests and main pushes only, not duplicate feature branch pushes. Cached Rust toolchains, registry sources/downloads, npm cache and separate build targets by toolchain, runner image and lock inputs; caches are disposable, no secrets or persistent self-hosted runner. First cache fill and new dependency versions still require transfers. Candidate desktop lock regenerated after observed incompatible Tauri runtime/Wry dependency resolution; exact release family based on upstream tauri-v2.8.5 manifests. Full final lock and native build verification still required.

@@ -7,7 +7,7 @@ on:
       - 'tools/sandbox-compat/**'
       - '.github/workflows/sandbox-compat.yml'
   push:
-    branches: [core/architecture-sprints-01-10]
+    branches: [main]
     paths:
       - 'tools/sandbox-compat/**'
       - '.github/workflows/sandbox-compat.yml'
@@ -33,9 +33,32 @@ jobs:
           test "$(git -C tools/sandbox-compat/upstream rev-parse HEAD)" = 81e14e5567fab1b88236e0b89c6741e8aa5f8f58
       - name: Apply exact source corrections
         run: python tools/sandbox-compat/prepare_upstream.py
-      - name: Install separate compatibility toolchain
+      - name: Restore Rust 1.90.0 toolchain
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.rustup/toolchains/1.90.0-x86_64-pc-windows-msvc
+          key: windows-x64-rust-1.90.0-minimal-v1
+      - name: Ensure Rust 1.90.0 toolchain
         shell: bash
         run: rustup toolchain install 1.90.0 --profile minimal
+      - name: Cache Rust registry
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+            ~/.cargo/git/db
+          key: windows-x64-cargo-registry-v1-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            windows-x64-cargo-registry-v1-
+      - name: Restore compiled sandbox dependencies
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: tools/sandbox-compat/target
+          key: windows-x64-sandbox-target-1.90.0-v1-${{ env.ImageOS }}-${{ env.ImageVersion }}-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            windows-x64-sandbox-target-1.90.0-v1-${{ env.ImageOS }}-${{ env.ImageVersion }}-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml') }}-
       - name: Resolve and record compatibility lock
         shell: bash
         run: |

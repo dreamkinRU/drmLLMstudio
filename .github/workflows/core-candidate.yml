@@ -4,7 +4,8 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [core/architecture-sprints-01-10]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,25 +16,53 @@ concurrency:
 
 jobs:
   core:
-    name: Core / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    name: Core / Windows
+    runs-on: windows-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Install candidate minimum toolchain
+      - name: Restore Rust 1.85.0 toolchain
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.rustup/toolchains/1.85.0-x86_64-pc-windows-msvc
+          key: windows-x64-rust-1.85.0-fmt-clippy-v1
+      - name: Ensure Rust 1.85.0 toolchain
+        shell: bash
+        run: rustup toolchain install 1.85.0 --profile minimal --component rustfmt --component clippy
+      - name: Select Core toolchain
         shell: bash
         run: |
-          rustup toolchain install 1.85.0 --profile minimal --component rustfmt --component clippy
           rustup override set 1.85.0
           rustc -Vv
           cargo -V
+      - name: Cache Rust registry
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+            ~/.cargo/git/db
+          key: windows-x64-cargo-registry-v1-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            windows-x64-cargo-registry-v1-
+      - name: Restore compiled core dependencies
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: target
+          key: windows-x64-core-target-1.85.0-v1-${{ env.ImageOS }}-${{ env.ImageVersion }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            windows-x64-core-target-1.85.0-v1-${{ env.ImageOS }}-${{ env.ImageVersion }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}-
+      - name: Cache npm downloads
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~\AppData\Local\npm-cache
+          key: windows-x64-npm-v1-${{ hashFiles('apps/desktop/package-lock.json') }}
+          restore-keys: |
+            windows-x64-npm-v1-
       - name: Resolve actual dependencies
         shell: bash
         run: |
