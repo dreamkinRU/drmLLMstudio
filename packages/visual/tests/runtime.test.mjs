@@ -20,4 +20,4 @@ test("candidate requires seven wins threshold",()=>assert.equal((()=>evaluateCan
 test("regression rejected",()=>assert.equal((()=>!evaluateCandidate([10,10,10,10,10,10,10],[11,11,11,11,11,11,11]).accepted)(),true));
 test("invalid metric rejected",()=>assert.equal((()=>!evaluateCandidate([0,10,10,10,10,10,10],[1,1,1,1,1,1,1]).accepted)(),true));
 
-test("large regressions cannot be removed from median",()=>assert.equal(evaluateCandidate([10,10,10,10,10,10,10],[9,9,9,9,9,9,100]).wins,6));
+test("large regressions cannot be accepted despite six wins",()=>{const r=evaluateCandidate([10,10,10,10,10,10,10],[9,9,9,9,9,9,100]);assert.equal(r.wins,6);assert.equal(r.accepted,false)});
