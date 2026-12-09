@@ -41,12 +41,14 @@ For the wall-clock baseline (not a parallel experiment):
     python tools/engineering/measure.py --output ../engineering-results --phase cold --runs 1 -- python tools/engineering/smoke_orchestrator.py
     python tools/engineering/measure.py --output ../engineering-results --phase warm --runs 20 -- python tools/engineering/smoke_orchestrator.py
 
-Repeat cold command after each documented reset. Warm observations must use
+Use a fresh external output root per observation, e.g. ../results/windows-cold-serial-001; never reuse an observation root. Replace the example --output paths with unique roots containing OS, cache state, mode and observation ID. For the warm 20-run baseline, retain the unique series root and each indexed log; for individually paired observations use --runs 1 and a fresh root each time. Repeat cold command after each documented reset. Warm observations must use
 the same documented cache state; the phase flag alone is not proof.
 
 For serial/parallel comparisons save this example as ../benchmark-plan.json:
 
     {"schema":1,"tasks":[{"id":"a","depends_on":[],"request":{"schema":1,"task":"web-gateway-tests","runs":1,"timeout_seconds":180}},{"id":"b","depends_on":[],"request":{"schema":1,"task":"web-gateway-tests","runs":1,"timeout_seconds":180}}]}
+
+The example matches task_dag.layers and executor.validate: exact schema/tasks keys, unique ASCII IDs, empty dependency lists, approved web-gateway-tests task, integer runs=1 and timeout_seconds=180 within bounds. The executor labels its internal measurement warm; external reset evidence, not that label, determines the matrix cell.
 
 Use a reviewed external resource policy JSON with memory_bytes, cpu_percent,
 max_processes and timeout_seconds, identical for both modes. Linux requires
@@ -57,7 +59,7 @@ Do not run an unbounded substitute and call it a bounded comparison.
     python tools/engineering/orchestrator.py ../benchmark-plan.json --output ../parallel-results --workers 2 --resource-policy ../policy.json
 
 On Linux append --cgroup-parent with the actual authorized delegated path to
-both commands. The orchestrator divides the plan-wide policy by worker count;
+both commands. Replace ../serial-results and ../parallel-results with fresh per-observation roots as above. The orchestrator divides the plan-wide policy by worker count;
 record effective per-worker limits. Repeat each command in its assigned
 matrix cell. Confirm independent writable worktrees/build outputs and no
 cross-task cache writes. The example is a gateway workload, not full product
