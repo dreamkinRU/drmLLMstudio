@@ -80,3 +80,7 @@ Structural fixture/card follow-up: {"fixtureCount":32,"unique":true,"invalid":[]
 
 ## CORE-01 candidate follow-up
 Owner directed proceeding to the practical CORE-01 bootstrap. Added a minimal dependency-free Rust workspace candidate in prepatch #1 for review, not a closed G0 or accepted production slice. [CORE-01 evidence](../core/CORE_01.md): Rust compiler/Cargo unavailable, official distribution DNS failed; runtime tests NOT RUN. No subsequent task authorization or merge inferred.
+
+
+## CORE-02 foundation candidate
+[CORE-02](../core/CORE_02.md) adds a pure contract crate candidate and enum-export spike; partial only, full DTO and runtime checks remain open. CORE-01 prerequisite not accepted; parallel candidate preparation does not waive G0 or acceptance. No runtime tests executed.
