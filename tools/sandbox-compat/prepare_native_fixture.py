@@ -52,5 +52,5 @@ module.write_text(source + "\n#[cfg(all(windows, feature = \"drm-native-fixture\
     (HERE / "native_fixture.rs").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
 lib = ROOT / "src/lib.rs"
 source = lib.read_text(encoding="utf-8")
-lib.write_text(source + '\n#[cfg(all(windows, feature = "drm-native-fixture"))]\npub fn drm_native_fixture() -> Result<(), String> {\n    backend::appcontainer::drm_fixture::run()\n}\n', encoding="utf-8", newline="\n")
+lib.write_text(source + '\n#[cfg(all(windows, feature = "drm-native-fixture"))]\npub fn drm_native_fixture() -> Result<(), String> {\n    backend::appcontainer::drm_fixture::run()\n}\n#[cfg(all(windows, feature = "drm-native-fixture"))]\npub fn drm_reference_fixture() -> Result<(), String> {\n    backend::appcontainer::drm_fixture::run_reference()\n}\n', encoding="utf-8", newline="\n")
 subprocess.run(["git", "-C", str(ROOT), "diff", "--check"], check=True)

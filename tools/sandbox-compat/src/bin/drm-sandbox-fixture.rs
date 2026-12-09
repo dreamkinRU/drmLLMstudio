@@ -28,11 +28,14 @@ fn main() {
     if args.len() == 1 && args[0] == "--fixture-child" {
         std::process::exit(child());
     }
-    if !args.is_empty() || std::env::var_os("DRM_HOST_ONLY_CANARY").is_none() {
+    let reference = args.len() == 1 && args[0] == "--reference";
+    if (!args.is_empty() && !reference) || std::env::var_os("DRM_HOST_ONLY_CANARY").is_none() {
         eprintln!("invalid fixture invocation");
         std::process::exit(2);
     }
-    match sandboxrs_windows::drm_native_fixture() {
+    let result = if reference { sandboxrs_windows::drm_reference_fixture() }
+        else { sandboxrs_windows::drm_native_fixture() };
+    match result {
         Ok(()) => println!("fixture.result=pass"),
         Err(e) => { eprintln!("fixture.result=fail: {e}"); std::process::exit(1); }
     }
