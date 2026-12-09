@@ -1,6 +1,6 @@
 # Core — реестр технологических решений
 
-Источник: утверждения владельца в проектных обсуждениях 8–9 декабря 2026. 99 APPROVED из 100 пунктов; S06-10 формально OPEN. Это не свидетельство реализации. S10-10 разрешает развитие архитектуры без полной заморозки. Существенные изменения требуют согласования; не считать S06-10 отдельно утверждённым. S06-03 уточняет S01-01: все способы интеграции равноправны, порядок эталонных движков сохраняется. S08-03 именно B, не рекомендованный C. S04-01/02 именно C. История сохраняется.
+Источник: утверждения владельца в проектных обсуждениях 8–9 декабря 2026. 109 APPROVED из 110 пунктов; S06-10 формально OPEN. Это не свидетельство реализации. S10-10 и S11-10 разрешают развитие архитектуры без полной заморозки. Существенные изменения требуют согласования; не считать S06-10 отдельно утверждённым. S06-03 уточняет S01-01: все способы интеграции равноправны, порядок эталонных движков сохраняется. S08-03 именно B, не рекомендованный C. S04-01/02 именно C. История сохраняется.
 
 ## Спринт 1 — Базовые технологии
 
@@ -154,10 +154,27 @@
 
 ## Ранее согласованные основы
 
-- Новый самостоятельный продукт, без наследования кода, CI и зависимостей drmAIcu. Rust First, React/TypeScript/Tauri 2; v1.0 — целевой номер по обсуждению Core, не выпущенный релиз. Согласовать общепродуктовую запись с PM/Visual при интеграции.
+- Новый самостоятельный продукт, без наследования кода, CI и зависимостей drmAIcu. Rust First, React/TypeScript/Tauri 2; S11-09: последовательные публичные релизы 0.x до v1.0; номер первого выпуска не назначен.
 - 12 логических фундаментальных ролей: Runtime, Contracts, Registry, Lifecycle, Policy, Scheduler, Events, State, Storage, Resources, Diagnostics, Recovery Interface. Модульный монолит, выборочная изоляция workers, независимый Visual.
 - Adaptive Engine Platform, Resource Simulator на собственных измерениях, Manual Optimization; без скрытых изменений качества, автоматических платных fallback или обязательной LLM при запуске.
 - Universal Plugin Platform / DPS (.drmplugin), независимый drmRecovery с локальными копиями и GitHub Lite read-only; минимальная согласованность данных остаётся в Core. sandboxrs-windows по умолчанию, Microsoft MXC выбираемый backend. Недоверенные процессы только при подтверждённой OS-изоляции.
 - Deep System Discovery по запросу, offline first; ручная регистрация, use-in-place допустимо; никаких автоматических копирований/удалений или Smart Deduplication. Hybrid VRAM + RAM, SSD-offload только исследование.
 - .drmskin, независимый Visual Runtime, без обязательных AI/LLM в редакторе и 3D/WebGL. Визуальные решения и эталоны ведёт Visual; не подменять их этим реестром.
 - Не возвращать интерактивный симулятор аварий; Recovery/Security Lab — реальные инженерные испытания. Plugin SDK, LPAC, расширенные security profiles, глубокая форензика весов и drmAgentVisial — backlog.
+
+## Спринт 11 — заключительные инженерные решения
+
+| ID | Решение | Статус |
+|---|---|---|
+| S11-01 | B — Dedicated Product Manager | APPROVED |
+| S11-02 | C — GitHub Projects + Issues + Engineering Registry | APPROVED |
+| S11-03 | B — Hardware-Compatible Windows Platform | APPROVED |
+| S11-04 | B — Owner Hardware + Hybrid Test Infrastructure | APPROVED |
+| S11-05 | B — Versioned Reference Model Suite | APPROVED |
+| S11-06 | B — Master Technical Specification + Domain Specifications | APPROVED |
+| S11-07 | B — Shared Contract First + Joint Review | APPROVED |
+| S11-08 | B — Protected Main + Delegated Review | APPROVED |
+| S11-09 | C — Incremental Public Releases | APPROVED |
+| S11-10 | B — Final Specification + Progressive Implementation Discovery | APPROVED |
+
+S06-10 остаётся исторически OPEN, resolved-by S10-10/S11-10; отдельный ответ не выдумывать. S11-09 заменяет прежнюю неопределённость номера первого релиза. MTS: [SPECIFICATION](../SPECIFICATION.md).

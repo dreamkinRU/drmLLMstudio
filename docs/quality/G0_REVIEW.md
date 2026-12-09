@@ -1,0 +1,59 @@
+# MTS 0.2 — review dispositions and G0 closure
+
+Prepatch #1. Corrective documentation following MTS 0.1 deep review (22 findings: 3 Critical, 11 High, 8 Medium). All findings addressed in draft text or explicitly tracked with residual prerequisite; not independently closed. No code/security/hardware tests. [MTS](../SPECIFICATION.md) · [Tasks](../product/TASKS.md) · [Acceptance](ACCEPTANCE.md).
+
+| MTS ID | Priority | Issue | Draft correction | Residual evidence / closure |
+|---|---|---|---|---|
+| MTS-R01 | Critical | Trust and applicable isolation before actual execution | TASKS TRUST-01/SEC-01/REF-BASE/LLM-02/ENG-01/02; CONTRACTS worker boundary | Native security/build proof required |
+| MTS-R02 | Critical | Confirmation challenge and operation states | CONTRACTS confirmation/state; T-OP | Independent Contracts/Core/Visual/Security approval and tests |
+| MTS-R03 | Critical | Separate G2 smoke from G3 user chat | SPECIFICATION scope; CHAT-06; T-CHAT | Actual negative/user path tests |
+| MTS-R04 | High | Early reference and measured baseline | REF-BASE, LLM-05 → QA-01 | Actual reference run |
+| MTS-R05 | High | Aggregate G4 closure | G4-CLOSE, ACCEPTANCE G4 | All applicable G4 evidence |
+| MTS-R06 | High | Release manifest 0.x | SPECIFICATION scope, ACCEPTANCE T-REL | Actual release manifest/tests |
+| MTS-R07 | High | Reconnect/replay/terminal | CONTRACTS stream; T-STREAM | Joint contract approval/test |
+| MTS-R08 | High | Idempotency/cancel/reconcile | CONTRACTS state machine; T-OP/T-DB | Durable implementation/tests |
+| MTS-R09 | High | Actual file identity and mutation | CONTRACTS artifact; T-MODEL | Backend-specific TOCTOU proof |
+| MTS-R10 | High | Aggregate buffers/failed storage | CONTRACTS stream/storage; CHAT-05/06 | Slow storage/crash tests |
+| MTS-R11 | High | Visual roadmap epics | INTEGRATION VIS-01…08; VIS-FULL; REQ-046 | Visual sign-off and separate accepted cards |
+| MTS-R12 | High | Provider/router/prompt/usage | SPECIFICATION LLM domain; DOM-01/02; REQ-044/045 | Domain implementation |
+| MTS-R13 | High | Core/SEC/ISO/DPS/REC rules crosswalk | REQUIREMENTS crosswalk | Exact individual rule IDs and owner acceptance still OPEN before applicable work |
+| MTS-R14 | High | Telemetry/render budget/settings | CONTRACTS; INTEGRATION; REQ-048 | Joint semantic sign-off/tests |
+| MTS-R15 | Medium | Decision index and supersession | core/DECISIONS S01–11; SPECIFICATION sources | Cross-domain Visual confirmation |
+| MTS-R16 | Medium | Status sources and accountable owner | PM authority matrix; TASKS owner role | Real identities and permissions |
+| MTS-R17 | Medium | Appointment/draft/review/accept order | PREP-04→01→02→03→05 | Actual appointments/sign-offs |
+| MTS-R18 | Medium | Statistical benchmark method | ACCEPTANCE measurement manifest | Pre-agreed workload/tolerances and real tests |
+| MTS-R19 | Medium | Stage-specific test mapping | REQUIREMENTS T-CHAT/T-WIRE/T-WORKER/T-CROSS; ACCEPTANCE | Exact case IDs per task |
+| MTS-R20 | Medium | Trusted local runner boundary | ACCEPTANCE local runner | Real owner consent/security review before automation |
+| MTS-R21 | Medium | Renderer unverified | INTEGRATION renderer; VIS-REND | Original source/logs and independent reproduction NOT RUN |
+| MTS-R22 | Medium | G0 closure record | G0_REVIEW template, PREP-05 | Actual signatures/rights/owner acceptance |
+
+## G0 closure record (template, OPEN)
+- Accepted MTS revision/commit/hash: pending; approved decision index 109/110, S06-10 historically OPEN.
+- Owner MTS acceptance: pending. PM actual identity/delegation: pending. Contracts/Core/Visual/Platform/Security/QA names and independent review links: pending.
+- Accepted semantic contract version: pending; fixtures and compatibility plan pending; no final wire/DDL required for all future modules at G0.
+- Critical dispositions R01–03: corrective text drafted, independent acceptance pending; required runtime evidence deferred to G2/G3 before actual operations.
+- Applicable individual Core/security/isolation rule IDs and verification cases: pending cross-domain reconciliation (R13). No claim exact registry completeness.
+- Task graph/requirements/tests structural validation: recorded in PR when executed; semantic acceptance pending.
+- GitHub Projects/Issues configuration, actual required checks/rulesets/permissions, merge authority: pending; no setup inferred.
+- Renderer source/revision/logs: unavailable in reviewed pack; NOT RUN, no measured benefit claims. Hardware passport, concrete reference models, runner safety and native tests: pending before applicable work, not fake G0 runtime requirement.
+- Owner permission to merge and permission to begin implementation separate. G0 only closed by evidence and acceptance, not by opening/merging documentation PR. 
+No new architecture vote needed for these documentation corrections. Remaining precise tech details selected per task (wire, SQLite DDL, dependency pins, limits, OS compatibility). No numeric score increase claimed without new independent review.
+## Structural validation in prepatch preparation
+{
+  "files": 16,
+  "approved": 109,
+  "requirements": 48,
+  "tasks": 54,
+  "testFamilies": 19,
+  "findings": 22,
+  "uniqueReq": true,
+  "uniqueTasks": true,
+  "dag": true,
+  "depMissing": [],
+  "missingS": [],
+  "missingT": [],
+  "missingTests": [],
+  "unlinked": []
+}
+
+Structural checks only, not independent review or runtime acceptance.

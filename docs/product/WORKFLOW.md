@@ -19,3 +19,7 @@
 Scope-Based Quality Gates (предложение): новые проверки появляются с соответствующей функциональностью. Для документации не запускать нерелевантные тесты ядра. Для Visual: scope, типы, сборка, Playwright, регрессии, доступность, правила, измерения по применимости. Для Core/Platform — свои Rust/Tauri/IPC и security-тесты; перед релизом — комплексные интеграционные проверки. Не импортировать старые workflow или отключать новые обязательные гейты ради merge.
 
 Отчёты: прямые ссылки на PR, Files changed, коммиты, файлы и проверки; явно указывать незапущенное, отклонения и самостоятельные решения. [Открытые вопросы](../DECISIONS.md).
+
+
+## S11 process refinement
+S11-01 dedicated PM; S11-02 Projects+Issues+Engineering Registry; S11-07 shared contract and joint review; S11-08 protected main/delegated review. S09-09 scope-based gates approved. [PM charter](PRODUCT_MANAGER.md) and [task graph](TASKS.md) propose single accountable owners and authoritative status fields. Actual appointments, grants, Projects setup and independent reviewers pending; no permissions from this document. G0 acceptance distinct from permission to write or merge.

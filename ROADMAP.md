@@ -18,3 +18,7 @@ Playwright и соответствующие тесты добавлять од�
 Дальний backlog: drmAgentVisial — возможный помощник по визуальным улучшениям; AI/LLM в редакторе и отдельный AI-аудитор исключены из текущей реализации.
 
 [Архитектура](docs/visual/ARCHITECTURE.md) · [Решения](docs/DECISIONS.md).
+
+
+## Общепродуктовый план (MTS 0.2, PROPOSED)
+Визуальные VIS-01…08 выше сохраняются без изменения scope. [Core + product task graph](docs/product/TASKS.md) и [acceptance](docs/quality/ACCEPTANCE.md): G0 specification/contract acceptance; G1 Core; G2 protected native smoke; G3 First Console; G4 Reference Platform; G5 measured optimization; G6 Production. Strata research parallel, no G3 dependency. Публичные 0.x только по согласованному release scope. Все implementation stages OPEN. [MTS](docs/SPECIFICATION.md).
