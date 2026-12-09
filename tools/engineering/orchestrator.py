@@ -5,11 +5,17 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+from resource_policy import Policy
+from resource_controller import run as bounded_run
 from scheduler import execute
 from cas import BlobStore
 from task_dag import layers
 
-def run(plan, repo, output, workers=2):
+def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=None):
+    if policy is not None and not isinstance(policy,Policy):
+        raise TypeError('invalid resource policy')
+    cancel=threading.Event() if cancel is None else cancel
     layers(plan)
     if type(workers) is not int or not 1<=workers<=8:
         raise ValueError("invalid worker limit")
@@ -28,6 +34,11 @@ def run(plan, repo, output, workers=2):
         taskdir.mkdir()
         request_path=taskdir/"request.json"
         request_path.write_text(json.dumps(request),encoding="utf-8")
+        if policy is not None:
+            command=[sys.executable,str(script),str(request_path),"--output",str(taskdir/"results"),"--revision",commit]
+            outcome=bounded_run(command,root,policy,cancel,cgroup_parent)
+            (taskdir/"resource-outcome.json").write_text(json.dumps(outcome),encoding="utf-8")
+            return 0 if outcome["status"]=="passed" else 1
         with (taskdir/"executor.log").open("wb") as log:
             return subprocess.run([sys.executable,str(script),str(request_path),
                                    "--output",str(taskdir/"results"),"--revision",commit],
