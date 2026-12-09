@@ -2,11 +2,12 @@
 #![forbid(unsafe_code)]
 
 use drm_composition::{Core, CoreReply, CoreResult};
-use drm_contracts::{dto::{Command, OperationRequest}, CONTRACT_VERSION};
+use drm_contracts::{dto::{Command, OperationRequest, ReadHistoryParams}, CONTRACT_VERSION};
 use drm_policy::{Action, Grant, Scope};
 use drm_resources::Budget;
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, State};
 
@@ -29,6 +30,14 @@ struct Gpu {
     name: String,
     dedicated_bytes: Option<String>,
     software: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HistoryItem {
+    generation_id: String,
+    state: String,
+    persisted_seq: String,
 }
 
 #[derive(Serialize)]
@@ -60,6 +69,7 @@ impl Host {
         let operation_id = match command {
             Command::GetStatus => "desktop-status",
             Command::HardwareSnapshot => "desktop-hardware",
+            Command::ReadHistory(_) => "desktop-history",
             _ => return Err("unsupported diagnostic command".into()),
         };
         let request = OperationRequest {
@@ -104,6 +114,51 @@ impl Host {
         }
     }
 
+    /// Local durable history read. Storage activates lazily on first use under
+    /// the OS app-data directory; the diagnostic window never starts inference.
+    fn history(&self, session_id: String, limit: u32) -> Result<Vec<HistoryItem>, String> {
+        if session_id.is_empty()
+            || session_id.len() > 128
+            || session_id.chars().any(char::is_control)
+            || !(1..=1024).contains(&limit)
+        {
+            return Err("invalid history request".into());
+        }
+        let mut core = self.0.lock().map_err(|_| "core unavailable")?;
+        if !core.storage_active() {
+            let base = std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir);
+            let dir = base.join("drmLLMstudio");
+            std::fs::create_dir_all(&dir).map_err(|_| "storage directory unavailable")?;
+            core.activate_storage(dir.join("history.sqlite3"))
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        core.configure_grant(
+            CALLER,
+            Action::ReadHistory,
+            Scope::Resource(session_id.clone()),
+            Some(Grant::Allow),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let request = OperationRequest {
+            contract_version: CONTRACT_VERSION.into(),
+            operation_id: "desktop-history".into(),
+            request: Command::ReadHistory(ReadHistoryParams { session_id, limit }),
+        };
+        match core.submit(CALLER, request).map_err(|e| format!("{e:?}"))? {
+            CoreReply::Completed(CoreResult::History(entries)) => Ok(entries
+                .iter()
+                .map(|entry| HistoryItem {
+                    generation_id: entry.generation_id.clone(),
+                    state: format!("{:?}", entry.state).to_ascii_lowercase(),
+                    persisted_seq: entry.persisted_seq.to_string(),
+                })
+                .collect()),
+            _ => Err("unexpected core response".into()),
+        }
+    }
+
     fn stop(&self) -> Result<(), String> {
         self.0.lock().map_err(|_| "core unavailable")?
             .shutdown().map_err(|e| format!("{e:?}"))
@@ -124,6 +179,17 @@ async fn read_hardware(state: State<'_, Host>) -> Result<Hardware, String> {
         .await.map_err(|_| "diagnostic task failed".to_owned())?
 }
 
+#[tauri::command]
+async fn read_history(
+    state: State<'_, Host>,
+    session_id: String,
+    limit: u32,
+) -> Result<Vec<HistoryItem>, String> {
+    let host = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || host.history(session_id, limit))
+        .await.map_err(|_| "diagnostic task failed".to_owned())?
+}
+
 fn self_check() -> Result<(), String> {
     let host = Host::new()?;
     let status = host.status()?;
@@ -131,6 +197,10 @@ fn self_check() -> Result<(), String> {
         return Err("unexpected bootstrap state".into());
     }
     host.hardware()?;
+    let history = host.history("self-check".into(), 10)?;
+    if !history.is_empty() {
+        return Err("unexpected self-check history".into());
+    }
     host.stop()?;
     Ok(())
 }
@@ -142,7 +212,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware])
+        .invoke_handler(tauri::generate_handler![read_status, read_hardware, read_history])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {
