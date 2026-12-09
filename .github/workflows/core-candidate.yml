@@ -3,10 +3,10 @@ name: Core candidate checks
 on:
   pull_request:
     branches: [main]
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packages/contracts/**', 'scripts/check_core_architecture.py', '.github/workflows/core-candidate.yml']
+    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packages/contracts/**', 'scripts/check_core_architecture.py', '.github/workflows/core-candidate.yml', '.github/ci/**']
   push:
     branches: [main]
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packages/contracts/**', 'scripts/check_core_architecture.py', '.github/workflows/core-candidate.yml']
+    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packages/contracts/**', 'scripts/check_core_architecture.py', '.github/workflows/core-candidate.yml', '.github/ci/**']
   workflow_dispatch:
 
 permissions:
@@ -19,13 +19,28 @@ concurrency:
 jobs:
   core:
     name: Core / Windows
-    runs-on: windows-latest
+    runs-on: windows-2025-vs2026
     timeout-minutes: 20
     steps:
       - name: Checkout candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Select pinned Node from environment manifest
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .github/ci/node-version
+      - name: Record environment identity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $m = Get-Content .github/ci/environment.json -Raw | ConvertFrom-Json
+          if ($env:RUNNER_ARCH -ne 'X64') { throw 'Unexpected runner architecture' }
+          Write-Host "Runner image: $env:ImageOS / $env:ImageVersion"
+          python --version
+          cmake --version
+          if (Get-Command clang -ErrorAction SilentlyContinue) { clang --version }
+          Write-Host "Windows SDK environment: $env:WindowsSDKVersion"
       - name: Restore Rust 1.85.0 toolchain
         id: rust_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
@@ -50,14 +65,14 @@ jobs:
       - name: Set npm cache directory
         shell: pwsh
         run: '"npm_config_cache=$env:RUNNER_TEMP/drm-npm-cache" >> $env:GITHUB_ENV'
-      - name: Restore npm downloads
+      - name: Restore shared npm download archives
         id: npm_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ env.npm_config_cache }}
-          key: windows-x64-core-npm-v2-${{ hashFiles('apps/desktop/package-lock.json') }}
+          key: drm-shared-v1-windows-x64-npm-${{ hashFiles('.github/ci/environment.json', 'apps/desktop/package-lock.json') }}
           restore-keys: |
-            windows-x64-core-npm-v2-
+            drm-shared-v1-windows-x64-npm-
       - name: Resolve actual dependencies
         shell: bash
         run: |
@@ -68,29 +83,19 @@ jobs:
           echo '--- BEGIN CANDIDATE CARGO.LOCK ---'
           cat Cargo.lock
           echo '--- END CANDIDATE CARGO.LOCK ---'
-      - name: Restore core Cargo downloads
+      - name: Restore shared Cargo download archives
         id: cargo_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: windows-x64-core-cargo-registry-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          key: drm-shared-v1-windows-x64-cargo-${{ hashFiles('.github/ci/environment.json', 'Cargo.lock', 'apps/desktop/src-tauri/Cargo.lock', 'tools/llama-native/Cargo.lock', 'tools/sandbox-compat/Cargo.lock') }}
           restore-keys: |
-            windows-x64-core-cargo-registry-v2-
+            drm-shared-v1-windows-x64-cargo-
       - name: Fetch locked Windows dependencies
         working-directory: .
         run: cargo +1.85.0 fetch --locked --target x86_64-pc-windows-msvc
-      - name: Save core Cargo downloads before compiling
-        if: steps.cargo_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: windows-x64-core-cargo-registry-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
       - name: Identify runner image
         id: runner_image
         shell: pwsh
@@ -100,15 +105,12 @@ jobs:
           } else {
             Write-Warning "Hosted image identity unavailable; skip compiled cache"
           }
-      - name: Cache compiled core dependencies
+      - name: Cache compiled core outputs for this revision only
         if: steps.runner_image.outputs.image != ''
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: target
-          key: windows-x64-core-target-1.85.0-v3-${{ steps.runner_image.outputs.image }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            windows-x64-core-target-1.85.0-v3-${{ steps.runner_image.outputs.image }}-
-            windows-x64-core-target-1.85.0-v2-${{ steps.runner_image.outputs.image }}-
+          key: drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
       - name: Core architecture fitness
         run: python scripts/check_core_architecture.py
       - name: Workspace build
@@ -125,14 +127,8 @@ jobs:
           echo '--- BEGIN GENERATED TS ---'
           cat packages/contracts/enums.generated.ts
           echo '--- END GENERATED TS ---'
-          npx --yes --package typescript@5.8.3 tsc --strict --noEmit packages/contracts/compatibility.fixture.ts
+          npx --yes --prefer-offline --package typescript@5.8.3 tsc --strict --noEmit packages/contracts/compatibility.fixture.ts
           git diff --exit-code -- packages/contracts/enums.generated.ts
-      - name: Save npm downloads
-        if: steps.npm_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ env.npm_config_cache }}
-          key: windows-x64-core-npm-v2-${{ hashFiles('apps/desktop/package-lock.json') }}
       - name: Clippy
         if: always()
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

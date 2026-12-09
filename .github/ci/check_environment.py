@@ -1,0 +1,27 @@
+"""Check shared cache/runner contract; no dependencies beyond Python."""
+import json
+from pathlib import Path
+import re
+
+root = Path(__file__).resolve().parents[2]
+manifest = json.loads((root / ".github/ci/environment.json").read_text())
+assert manifest["schema"] == 1
+assert (root / ".github/ci/node-version").read_text().strip() == manifest["node"]
+for lock in manifest["cache"]["cargo_locks"]:
+    contents = (root / lock).read_text(encoding="utf-8")
+    assert contents.strip(), lock
+    assert 'source = "git+' not in contents, "Git source requires separate reviewed cache policy"
+assert (root / manifest["cache"]["npm_lock"]).stat().st_size > 0
+warm = (root / ".github/workflows/cache-warm.yml").read_text()
+assert "pull_request_target:" not in warm and "workflow_run:" not in warm
+assert "contents: read" in warm
+for workflow in ("core-candidate.yml", "desktop-candidate.yml", "llama-native.yml"):
+    text = (root / ".github/workflows" / workflow).read_text()
+    assert "runs-on: " + manifest["runner_family"] in text, workflow
+    assert "Restore shared Cargo download archives" in text, workflow
+    assert "drm-private-v1-" in text and "${{ github.ref }}-${{ github.sha }}" in text, workflow
+    assert "pull_request_target:" not in text, workflow
+    for key in re.findall(r"^\s*key: (drm-shared-.*)$", text, re.M):
+        assert key in warm, (workflow, key)
+    assert not re.search(r"^\s+uses: actions/cache/save@[^\n]+\n\s+with:\n\s+path: \|\n\s+~/.cargo/registry/index", text), workflow
+print("Shared environment contract: PASS; Windows runtime and cross-PR cache access require CI evidence")
