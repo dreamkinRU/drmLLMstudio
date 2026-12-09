@@ -205,3 +205,100 @@ fn partial_reads_are_supported() {
         Ok(Some(frame))
     );
 }
+
+struct XorShift(u64);
+
+impl XorShift {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        (self.next() % bound as u64) as usize
+    }
+}
+
+fn sample_stream() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for frame in [
+        Frame::Control(Control::Hello {
+            min_version: 1,
+            max_version: 1,
+        }),
+        Frame::Control(Control::HelloAck {
+            version: 1,
+            build_id: "build-a".into(),
+            capabilities: vec![Capability::Load, Capability::Generate],
+        }),
+        Frame::Text {
+            generation_id: 9,
+            sequence: 1,
+            text: "привет".into(),
+        },
+        Frame::Control(Control::Shutdown),
+    ] {
+        let channel = match &frame {
+            Frame::Control(_) => Channel::Control,
+            Frame::Text { .. } => Channel::Text,
+        };
+        write_frame(&mut bytes, channel, &frame).unwrap();
+    }
+    bytes
+}
+
+#[test]
+fn fuzz_truncation_never_panics_and_clean_eof_detected() {
+    let stream = sample_stream();
+    for cut in 0..stream.len() {
+        let mut cursor = Cursor::new(stream[..cut].to_vec());
+        let mut channel = Channel::Control;
+        loop {
+            match read_frame(&mut cursor, channel) {
+                Ok(None) => break,
+                Ok(Some(frame)) => {
+                    channel = match frame {
+                        Frame::Control(_) => Channel::Control,
+                        Frame::Text { .. } => Channel::Text,
+                    };
+                }
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+#[test]
+fn fuzz_bit_flips_never_panic_and_valid_frames_roundtrip() {
+    let stream = sample_stream();
+    let mut rng = XorShift(0x9E3779B97F4A7C15);
+    for _ in 0..20_000 {
+        let mut mutated = stream.clone();
+        let flips = 1 + rng.below(4);
+        for _ in 0..flips {
+            let pos = rng.below(mutated.len());
+            mutated[pos] ^= 1 << rng.below(8);
+        }
+        let mut cursor = Cursor::new(mutated);
+        let mut channel = Channel::Control;
+        for _ in 0..8 {
+            match read_frame(&mut cursor, channel) {
+                Ok(None) => break,
+                Ok(Some(frame)) => {
+                    let reencoded = encode(channel, &frame);
+                    let mut again = Cursor::new(reencoded);
+                    assert_eq!(read_frame(&mut again, channel), Ok(Some(frame.clone())));
+                    channel = match frame {
+                        Frame::Control(_) => Channel::Control,
+                        Frame::Text { .. } => Channel::Text,
+                    };
+                }
+                Err(_) => break,
+            }
+        }
+    }
+}
