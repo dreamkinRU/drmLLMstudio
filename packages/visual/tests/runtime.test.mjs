@@ -19,3 +19,5 @@ test("coalescing exact result",()=>assert.equal((()=>{const q=createLatestQueue(
 test("candidate requires seven wins threshold",()=>assert.equal((()=>evaluateCandidate([10,10,10,10,10,10,10],[9,9,9,9,9,9,10]).accepted)(),true));
 test("regression rejected",()=>assert.equal((()=>!evaluateCandidate([10,10,10,10,10,10,10],[11,11,11,11,11,11,11]).accepted)(),true));
 test("invalid metric rejected",()=>assert.equal((()=>!evaluateCandidate([0,10,10,10,10,10,10],[1,1,1,1,1,1,1]).accepted)(),true));
+
+test("large regressions cannot be removed from median",()=>assert.equal(evaluateCandidate([10,10,10,10,10,10,10],[9,9,9,9,9,9,100]).wins,6));

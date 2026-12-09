@@ -1,55 +1,87 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
+import { fresh, auditConfig, validateConfig, geometryAudit, filterEvents, createLatestQueue, percentile, evaluateCandidate } from "../../../packages/visual/runtime.mjs";
+import type { Config, Finding, Level, PanelId } from "../../../packages/visual/runtime.mjs";
+import { Settings } from "./visual/Settings";
 import "./style.css";
 
 type Status = { state: string; modelRequired: boolean; inferenceAvailable: boolean };
 type Gpu = { name: string; dedicatedBytes: string | null; software: boolean };
-type Hardware = { cpu: string | null; logicalCpus: number | null; ramTotalBytes: string | null;
-  ramAvailableBytes: string | null; gpus: Gpu[] | null; os: string | null; architecture: string };
-function gib(value: string | null | undefined) {
-  return value == null ? "Неизвестно" : (Number(value) / 1073741824).toFixed(2) + " GiB";
+type Hardware = { cpu: string | null; logicalCpus: number | null; ramTotalBytes: string | null; ramAvailableBytes: string | null; gpus: Gpu[] | null; os: string | null; architecture: string };
+type Event = { id: number; time: string; level: Level; source: string; message: string };
+type Page = "overview" | "settings";
+const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
+const gib = (value:string|null|undefined) => value == null || !Number.isFinite(Number(value)) || Number(value)<0 ? "Неизвестно" : (Number(value)/1073741824).toFixed(2)+" GiB";
+function usage(h:Hardware|null) {
+  if (!h || h.ramTotalBytes === null || h.ramAvailableBytes === null) return null;
+  const total=Number(h.ramTotalBytes), free=Number(h.ramAvailableBytes);
+  return Number.isFinite(total)&&Number.isFinite(free)&&total>0&&free>=0&&free<=total ? (total-free)/total*100 : null;
 }
-function App() {
-  const [status, setStatus] = useState<Status | null>(null);
-  const [hardware, setHardware] = useState<Hardware | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    invoke<Status>("read_status").then(value => { if (active) setStatus(value); },
-      () => { if (active) setError("Не удалось получить состояние ядра."); });
-    return () => { active = false; };
-  }, []);
-  async function refresh() {
-    setBusy(true); setError(null);
-    try { setHardware(await invoke<Hardware>("read_hardware")); }
-    catch { setError("Аппаратный паспорт недоступен. Повтори запрос."); }
-    finally { setBusy(false); }
-  }
-  return <div className="shell">
-    <header><div className="brand"><span className="logo" aria-hidden="true">drm</span><div><h1>drmLLMstudio</h1><p>Первое рабочее окно · диагностика</p></div></div>
-      <span className="state" role="status">{status?.state === "ready" ? "Ядро готово" : status?.state ?? "Подключение…"}</span></header>
-    <div className="workspace">
-      <aside aria-label="Состояние компонентов"><h2>Система</h2><dl><dt>Runtime</dt><dd>{status?.state ?? "Неизвестно"}</dd>
-        <dt>LLM Engine</dt><dd>Не подключён</dd><dt>Изоляция</dt><dd>Не проверена</dd>
-        <dt>Модель</dt><dd>Не загружена</dd></dl><p className="note">Локальная диагностика. Без сетевых запросов, фонового опроса или загрузки модели.</p></aside>
-      <main><section className="panel console"><div className="section-title"><h2>Консоль</h2><span>Генерация недоступна</span></div>
-        <div className="empty"><h3>Ядро подключено к интерфейсу</h3><p>Это диагностическая сборка, не чат. Подключение llama.cpp и проверка изоляции остаются открытыми.</p></div>
-        <div className="composer"><textarea disabled placeholder="Ввод станет доступен после подключения движка" aria-label="Сообщение (недоступно)" /><button disabled>Отправить</button></div>
-      </section>
-      <section className="panel hardware"><div className="section-title"><h2>Аппаратный паспорт</h2><button onClick={refresh} disabled={busy || status?.state !== "ready"}>{busy ? "Чтение…" : hardware ? "Обновить" : "Получить данные"}</button></div>
-        {error && <p className="error" role="alert">{error}</p>}
-        {hardware ? <><div className="metrics"><article><h3>CPU</h3><strong>{hardware.cpu ?? "Неизвестно"}</strong><p>Логических ядер: {hardware.logicalCpus ?? "Неизвестно"}</p></article>
-          <article><h3>RAM</h3><strong>{gib(hardware.ramTotalBytes)}</strong><p>Доступно: {gib(hardware.ramAvailableBytes)}</p></article>
-          <article><h3>ОС</h3><strong>{hardware.os ?? "Неизвестно"}</strong><p>{hardware.architecture}</p></article></div>
-          <h3>GPU</h3>{hardware.gpus === null ? <p>Данные недоступны</p> : hardware.gpus.length === 0 ? <p>Адаптеры не обнаружены</p> :
-          <ul>{hardware.gpus.map((gpu, i) => <li key={i}>{gpu.name} · выделенная память {gib(gpu.dedicatedBytes)}{gpu.software ? " · программный адаптер" : ""}</li>)}</ul>}</> :
-          <p>Данные будут получены по запросу из настоящего Rust Core.</p>}
-      </section></main>
-    </div><footer>Диагностический shell · не финальный Visual-дизайн · модель не запускается</footer>
-  </div>;
+function Panel({title,action,children,id}:{title:string;action?:ReactNode;children:ReactNode;id:string}) {
+  return <section className="panel" data-audit={id}><div className="section-title"><h2>{title}</h2>{action}</div><div className="panel-body">{children}</div></section>;
 }
-const root = document.getElementById("root");
-if (!root) throw new Error("Missing root");
-createRoot(root).render(<App />);
+function Metric({name,value,detail,progress}:{name:string;value:ReactNode;detail:string;progress?:number|null}) {
+  return <article className="metric" data-audit={name}><span className="metric-label">{name}</span><strong>{value}</strong><small>{detail}</small>{progress!=null&&<progress value={progress} max={100} aria-label={name}/>}</article>;
+}
+function HardwareDetails({hardware}:{hardware:Hardware|null}) {
+  if(!hardware)return <p className="muted">Аппаратный паспорт ещё не запрошен. Используйте кнопку «Обновить».</p>;
+  return <div className="hardware-detail"><dl><dt>CPU</dt><dd>{hardware.cpu??"Неизвестно"} · логических ядер: {hardware.logicalCpus??"—"}</dd><dt>RAM</dt><dd>{gib(hardware.ramAvailableBytes)} доступно / {gib(hardware.ramTotalBytes)}</dd><dt>ОС / архитектура</dt><dd>{hardware.os??"Неизвестно"} / {hardware.architecture}</dd></dl><h3>Графические адаптеры</h3>{hardware.gpus===null?<p className="muted">Данные недоступны</p>:hardware.gpus.length===0?<p>Адаптеры не обнаружены</p>:<ul>{hardware.gpus.map((g,i)=><li key={i}>{g.name} · {gib(g.dedicatedBytes)} выделено{g.software?" · программный адаптер":""}</li>)}</ul>}<p className="muted">Паспорт оборудования, не текущая загрузка GPU/VRAM.</p></div>;
+}
+function App(){
+ const [page,setPage]=useState<Page>("overview"),[tab,setTab]=useState("appearance"),[active,setActive]=useState<Config>(fresh),[draft,setDraft]=useState<Config>(fresh),[previous,setPrevious]=useState<Config|null>(null);
+ const [preview,setPreview]=useState(false),[applying,setApplying]=useState(false),[findings,setFindings]=useState<Finding[]>([]),[message,setMessage]=useState("Настройки действуют в текущем сеансе.");
+ const [status,setStatus]=useState<Status|null>(null),[hardware,setHardware]=useState<Hardware|null>(null),[busy,setBusy]=useState(false),[events,setEvents]=useState<Event[]>([]);
+ const [drawer,setDrawer]=useState(false),[consoleOpen,setConsoleOpen]=useState(false),[paletteOpen,setPaletteOpen]=useState(false),[query,setQuery]=useState("");
+ const [measuring,setMeasuring]=useState(false),[benchmark,setBenchmark]=useState<{direct:number|null;batched:number|null;gain:number;wins:number;accepted:boolean}|null>(null);
+ const shell=useRef<HTMLDivElement>(null),seq=useRef(0),inflight=useRef(false),mounted=useRef(true),paletteDialog=useRef<HTMLDialogElement>(null);
+ const effective=preview?draft:active;
+ const notify=useCallback((level:Level,source:string,message:string)=>{if(!mounted.current)return;const item={id:++seq.current,time:new Date().toLocaleTimeString("ru-RU"),level,source,message};setEvents(old=>[item,...old].slice(0,200))},[]);
+ const refreshStatus=useCallback(async()=>{try{const result=await invoke<Status>("read_status");if(mounted.current){setStatus(result);notify("info","Core","Состояние ядра: "+result.state)}}catch{notify("error","Core","Не удалось получить состояние ядра")}},[notify]);
+ useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false}},[refreshStatus]);
+ const refresh=useCallback(async()=>{if(inflight.current)return;inflight.current=true;setBusy(true);try{const result=await invoke<Hardware>("read_hardware");if(mounted.current){setHardware(result);notify("info","Core","Аппаратный паспорт получен")}}catch{notify("error","Core","Аппаратный паспорт недоступен")}finally{inflight.current=false;if(mounted.current)setBusy(false)}},[notify]);
+ useEffect(()=>{if(!active.behavior.autoRefresh||status?.state!=="ready")return;const timer=window.setInterval(()=>{if(!document.hidden)void refresh()},active.behavior.interval*1000);return()=>window.clearInterval(timer)},[active.behavior,refresh,status?.state]);
+ useEffect(()=>{const key=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setPaletteOpen(v=>!v)}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[]);
+ useEffect(()=>{const d=paletteDialog.current;if(!d)return;if(paletteOpen&&!d.open)d.showModal();if(!paletteOpen&&d.open)d.close()},[paletteOpen]);
+ function openSettings(t="appearance"){setPage("settings");setTab(t)}
+ function inspect(c:Config,includeGeometry:boolean){try{const issues=auditConfig(c);if(includeGeometry&&shell.current)issues.push(...geometryAudit(Array.from(shell.current.querySelectorAll<HTMLElement>("[data-audit]")).map(e=>({id:e.dataset.audit??"panel",width:e.clientWidth,scrollWidth:e.scrollWidth}))));setFindings(issues);return issues}catch(e){const issues:Finding[]=[{id:"CORE-SCHEMA",severity:"CRITICAL",message:e instanceof Error?e.message:"Недопустимая конфигурация"}];setFindings(issues);return issues}}
+ function apply(){const issues=inspect(draft,false);if(issues.some(i=>i.severity==="CRITICAL")){setMessage("Применение заблокировано: исправьте ошибки аудита.");return}setApplying(true);setPreview(true)}
+ useLayoutEffect(()=>{if(!applying)return;const issues=inspect(draft,true);setApplying(false);setPreview(false);if(issues.some(i=>i.severity==="CRITICAL"||i.severity==="ERROR")){setMessage("Аудит заблокировал применение. Черновик сохранён.");notify("warning","Visual","Конфигурация отклонена аудитом");return}setPrevious(active);setActive(validateConfig(draft));setMessage("Настройки применены к текущему сеансу.");notify("info","Visual","Конфигурация проверена и применена")},[applying,draft,active,notify]);
+ function restore(){if(!previous)return;setDraft(previous);setPrevious(active);setActive(previous);setPreview(false);setFindings([]);setMessage("Предыдущая проверенная конфигурация восстановлена.");notify("info","Visual","Выполнен откат конфигурации")}
+ function reset(){setDraft(fresh());setPreview(false);setMessage("Заводская конфигурация подготовлена в черновике.")}
+ async function measure(){
+  if(measuring||document.hidden)return;setMeasuring(true);setBenchmark(null);
+  try{
+   const direct:number[]=[],batched:number[]=[];
+   const run=(batch:boolean)=>{const container=document.createElement("div");const nodes=Array.from({length:100},()=>{const el=document.createElement("span");container.append(el);return el});const q=createLatestQueue<string>();const start=performance.now();for(let j=0;j<20;j++)for(let i=0;i<100;i++){const value=String(j*100+i);if(batch)q.push(String(i),value);else nodes[i].textContent=value}if(batch)q.flush((id,value)=>{nodes[Number(id)].textContent=value});const elapsed=performance.now()-start;if(nodes.some((n,i)=>n.textContent!==String(1900+i)))throw Error("Несовпадение конечного состояния");return elapsed};
+   run(false);run(true);
+   for(let i=0;i<7;i++){await new Promise<void>(r=>window.setTimeout(r,0));if(document.hidden||!mounted.current)throw Error("Испытание прервано");if(i%2===0){direct.push(run(false));batched.push(run(true))}else{batched.push(run(true));direct.push(run(false))}}
+   const result=evaluateCandidate(direct,batched);setBenchmark({direct:percentile(direct,.5),batched:percentile(batched,.5),...result});notify("info","Visual","Лабораторный тест завершён; конфигурация не изменена");
+  }catch(e){notify("warning","Visual",e instanceof Error?e.message:"Испытание не выполнено")}finally{if(mounted.current)setMeasuring(false)}
+ }
+ const commands=[{name:"Обзор",run:()=>setPage("overview")},{name:"Настройки",run:()=>openSettings()},{name:"Обновить состояние",run:()=>void refreshStatus()},{name:"Аппаратный паспорт",run:()=>void refresh(),disabled:busy||status?.state!=="ready"},{name:"Уведомления",run:()=>setDrawer(v=>!v)},{name:"Консоль событий",run:()=>setConsoleOpen(v=>!v)},{name:"Аудит оформления",run:()=>{openSettings("accessibility");inspect(effective,true)}},{name:"Производительность",run:()=>openSettings("performance")}];
+ const visibleEvents=filterEvents(events,active.notifications);
+ const ram=usage(hardware);
+ const skin=effective.skin; const p=skin.palette;
+ const style={"--bg":p.bg,"--panel":p.panel,"--text":p.text,"--muted":p.muted,"--accent":p.accent,"--ok":p.ok,"--warn":p.warn,"--error":p.error,"--font-size":skin.fontSize+"px","--font":skin.font==="mono"?"Consolas, monospace":skin.font==="sans"?"Arial, sans-serif":"Segoe UI, system-ui, sans-serif","--padding":effective.component.cardPadding+"px","--radius":effective.component.cardRadius+"px"} as CSSProperties;
+ const refreshAction=<button onClick={()=>void refresh()} disabled={busy||status?.state!=="ready"}>{busy?"Чтение…":"Обновить"}</button>;
+ const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Доступен по данным Core; команды не подключены":"Не подключён к интерфейсу"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
+ const panels:Record<PanelId,ReactNode>={
+ console:<Panel id="console" title={names.console} action={<span className="chip">Диагностика</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели.</p></div><div className="composer"><textarea disabled placeholder="Ввод станет доступен после подключения движка" aria-label="Ввод сообщения недоступен"/><button disabled>Отправить</button></div></Panel>,
+ hardware:<Panel id="hardware" title={effective.workspace.mergeResources?"Ресурсы и система":names.hardware} action={refreshAction}><HardwareDetails hardware={hardware}/>{effective.workspace.mergeResources&&<><hr/>{systemDetails}</>}</Panel>,
+ status:<Panel id="system" title={names.status}>{systemDetails}</Panel>,
+ plugins:<Panel id="plugins" title={names.plugins}><div className="plugin-row"><div><strong>drmRender</strong><small>Профиль Visual: {active.render.profile}</small></div><span className="chip">Мост</span></div><div className="plugin-row"><div><strong>drmEvolutionEngine</strong><small>Изолированное сравнение конфигураций</small></div><span className="chip">Лаборатория</span></div><button onClick={()=>openSettings("performance")}>Performance Inspector</button><p className="muted">Полные alpha-пакеты не подключены к этому host.</p></Panel>};
+ return <div ref={shell} className={"visual-shell density-"+skin.density+(skin.motion?" motion":"")+(effective.render.profile==="economy"?" economy":"")} style={style}>
+  <header className="topbar"><div className="brand"><div className="logo" aria-hidden="true">drm</div><div><h1>drmLLMstudio</h1><p>Local AI platform</p></div></div><span className="branch-label">DESIGN / candidate</span><button className="search" onClick={()=>{setQuery("");setPaletteOpen(true)}}>⌕ Поиск команд <kbd>Ctrl+K</kbd></button><button onClick={()=>setDrawer(v=>!v)} aria-expanded={drawer}>Уведомления <span className="count">{visibleEvents.filter(e=>e.level!=="info").length}</span></button><button onClick={()=>openSettings()}>Настройки</button></header>
+  <div className="workspace"><aside className="sidebar" aria-label="Навигация"><span className="eyebrow">Рабочее пространство</span><nav><button aria-current={page==="overview"?"page":undefined} onClick={()=>setPage("overview")}>◈ Обзор</button><button onClick={()=>{setPage("overview");void refresh()}} disabled={status?.state!=="ready"||busy}>▤ Ресурсы</button><button onClick={()=>openSettings("performance")}>◫ Производительность</button><button onClick={()=>openSettings("layout")}>⊞ Компоновка</button><button onClick={()=>openSettings("accessibility")}>✓ Аудит</button><button aria-current={page==="settings"?"page":undefined} onClick={()=>openSettings()}>⚙ Настройки</button></nav><div className="side-bottom"><span className="status-dot" data-ready={status?.state==="ready"}/> {status?.state==="ready"?"Core ready":"Core status unknown"}<small>Только диагностика</small></div></aside>
+  <main className="content"><div className="page-title"><div><span className="eyebrow">Visual control system</span><h2>{page==="overview"?"Центр управления":"Настройки интерфейса"}</h2><p>{page==="overview"?"Состояние, ресурсы и рабочие инструменты":"Оформление, компоненты и политика работы"}</p></div><div className="page-actions">{page==="overview"?<><span className="chip">{status?.state==="ready"?"Ядро готово":status?.state??"Нет данных"}</span><button onClick={()=>void refreshStatus()}>Статус</button></>:<><button onClick={()=>setPreview(v=>!v)} aria-pressed={preview}>{preview?"Закрыть preview":"Предпросмотр"}</button><button onClick={apply} className="primary" disabled={applying}>Применить</button></>}</div></div>
+  {page==="overview"?<><div className="metrics"><Metric name="Runtime" value={status?.state??"—"} detail="Состояние Core"/><Metric name="CPU" value={hardware?.logicalCpus??"—"} detail={hardware?"Логических ядер":"Паспорт не запрошен"}/><Metric name="RAM" value={gib(hardware?.ramTotalBytes)} detail={ram===null?"Нет снимка":"Занято "+ram.toFixed(1)+"%"} progress={ram}/><Metric name="GPU" value={hardware?.gpus?.length??"—"} detail="Число адаптеров"/><Metric name="LLM" value={status?.inferenceAvailable?"Доступен":"—"} detail="Генерация не подключена"/></div>
+  <div className="panel-grid">{effective.workspace.order.filter(id=>!effective.workspace.hidden.includes(id)&&!(effective.workspace.mergeResources&&id==="status")).map(id=><React.Fragment key={id}>{panels[id]}</React.Fragment>)}</div></>:<Settings tab={tab} setTab={setTab} draft={draft} setDraft={setDraft} active={active} findings={findings} audit={()=>inspect(draft,preview)} message={message} setMessage={setMessage} restore={restore} canRestore={previous!==null} reset={reset} measuring={measuring} benchmark={benchmark} measure={()=>void measure()}/>}
+  </main>{drawer&&<aside className="notification-drawer" aria-label="Уведомления"><div className="section-title"><h2>Требует внимания</h2><button onClick={()=>setDrawer(false)} aria-label="Закрыть уведомления">×</button></div><div aria-live="polite">{visibleEvents.length===0?<p className="muted">Нет событий по выбранной политике.</p>:visibleEvents.map(e=><article className={"event "+e.level} key={e.id}><small>{e.time} · {e.source} · {e.level}</small><p>{e.message}</p></article>)}</div></aside>}</div>
+  <section className="watchdog"><button className="console-toggle" aria-expanded={consoleOpen} onClick={()=>setConsoleOpen(v=>!v)}>{consoleOpen?"▾":"▸"} Консоль / События <span className="muted">{events.length}</span></button>{consoleOpen&&<div className="event-log" role="log" aria-live="polite">{events.length===0?<p>Нет событий.</p>:events.map(e=><div key={e.id} className={e.level}><time>{e.time}</time> <b>{e.level.toUpperCase()}</b> [{e.source}] {e.message}</div>)}</div>}</section>
+  <footer><span>drmLLMstudio · Visual candidate</span><span>{preview?"Предпросмотр":skin.name} · {effective.workspace.profile}</span><span>Core: {status?.state??"unavailable"}</span></footer>
+  <dialog ref={paletteDialog} onClose={()=>setPaletteOpen(false)} onCancel={()=>setPaletteOpen(false)}><div className="section-title"><h2>Палитра команд</h2><button onClick={()=>setPaletteOpen(false)} aria-label="Закрыть палитру">×</button></div><input autoFocus aria-label="Поиск команды" placeholder="Поиск локальной команды" value={query} onChange={e=>setQuery(e.target.value)}/><div className="command-list">{commands.filter(c=>c.name.toLowerCase().includes(query.toLowerCase())).map(c=><button key={c.name} disabled={c.disabled} onClick={()=>{setPaletteOpen(false);c.run()}}>{c.name}</button>)}</div><p className="muted">Только действия интерфейса и разрешённые read-only запросы.</p></dialog>
+ </div>;
+}
+const root=document.getElementById("root");if(!root)throw Error("Missing root");createRoot(root).render(<App/>);
