@@ -3,3 +3,4 @@
 .panel-slot{min-width:0}.panel-slot>.panel{height:100%}.layout-row[draggable=true]{cursor:grab}.layout-row[draggable=true]:active{cursor:grabbing}.setting-block details summary{cursor:pointer;color:var(--accent)}@media(max-width:720px){.panel-grid>.panel-slot{grid-column:span 2}}
 
 .render-monitor{display:grid;gap:8px;min-width:0;border-top:1px solid var(--line);padding-top:10px}.render-chart{height:80px;color:var(--accent);border:1px solid var(--line);border-radius:4px;background:var(--bg)}.render-chart[hidden]{display:none}.render-value{font-size:1.1em;font-weight:650;color:var(--text)}.render-monitor dl{font-size:.85em}.render-monitor button{justify-self:start}
+.history-controls{display:flex;gap:8px;align-items:center}.history-controls input{width:100%;min-width:0}.history-list ul{max-height:160px;overflow:auto;font-size:.85em}

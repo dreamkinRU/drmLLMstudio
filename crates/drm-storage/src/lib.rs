@@ -8,6 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 const SCHEMA: &str = include_str!("schema.sql");
+const HISTORY_INDEX: &str = "CREATE INDEX generations_by_session ON generations(session_id)";
 const MAX_FIELD: usize = 1024 * 1024;
 const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
 const MAX_CHECKPOINTS: u64 = 65536;
@@ -120,6 +121,7 @@ enum Envelope {
     ReadHistory {
         session_id: String,
         limit: u32,
+        after: Option<String>,
         reply: SyncSender<StorageResult<Vec<HistoryEntry>>>,
     },
 }
@@ -170,19 +172,10 @@ fn open(path: PathBuf) -> StorageResult<Connection> {
     db.busy_timeout(Duration::from_secs(2))?;
     db.pragma_update(None, "foreign_keys", "ON")?;
     db.pragma_update(None, "synchronous", "FULL")?;
-    let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    let app: i64 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let app: i64 = tx.pragma_query_value(None, "application_id", |r| r.get(0))?;
     if version == 0 && app == 0 {
-        let count: i64 = db.query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
-            [],
-            |r| r.get(0),
-        )?;
-        if count != 0 {
-            return Err(StorageError::Incompatible);
-        }
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // Recheck identity after acquiring write lock.
         let count: i64 = tx.query_row(
             "SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
             [],
@@ -194,10 +187,8 @@ fn open(path: PathBuf) -> StorageResult<Connection> {
         tx.execute_batch(SCHEMA)?;
         tx.execute("INSERT INTO schema_migrations VALUES(1,?1)", [SCHEMA])?;
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-        tx.pragma_update(None, "user_version", 1)?;
-        tx.commit()?;
-    } else if version == 1 && app == APPLICATION_ID {
-        let definition: String = db.query_row(
+    } else if (1..=2).contains(&version) && app == APPLICATION_ID {
+        let definition: String = tx.query_row(
             "SELECT definition FROM schema_migrations WHERE version=1",
             [],
             |r| r.get(0),
@@ -205,13 +196,31 @@ fn open(path: PathBuf) -> StorageResult<Connection> {
         if definition != SCHEMA {
             return Err(StorageError::Incompatible);
         }
-        let check: String = db.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+        let check: String = tx.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
         if check != "ok" {
             return Err(StorageError::Incompatible);
         }
     } else {
         return Err(StorageError::Incompatible);
     }
+    if version < 2 {
+        tx.execute_batch(HISTORY_INDEX)?;
+        tx.execute(
+            "INSERT INTO schema_migrations VALUES(2,?1)",
+            [HISTORY_INDEX],
+        )?;
+        tx.pragma_update(None, "user_version", 2)?;
+    } else {
+        let definition: String = tx.query_row(
+            "SELECT definition FROM schema_migrations WHERE version=2",
+            [],
+            |r| r.get(0),
+        )?;
+        if definition != HISTORY_INDEX {
+            return Err(StorageError::Incompatible);
+        }
+    }
+    tx.commit()?;
     Ok(db)
 }
 
@@ -411,6 +420,7 @@ fn read_history(
     db: &mut Connection,
     session_id: String,
     limit: u32,
+    after: Option<&str>,
 ) -> StorageResult<Vec<HistoryEntry>> {
     if !valid_id(&session_id) || !(1..=MAX_HISTORY).contains(&limit) {
         return Err(StorageError::InvalidInput);
@@ -424,13 +434,24 @@ fn read_history(
     if exists == 0 {
         return Err(StorageError::Missing);
     }
+    let after_row: i64 = match after {
+        Some(id) => tx
+            .query_row(
+                "SELECT rowid FROM generations WHERE id=?1 AND session_id=?2",
+                params![id, session_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(StorageError::Missing)?,
+        None => 0,
+    };
     let mut entries = Vec::new();
     {
         let mut statement = tx.prepare(
             "SELECT id,state,persisted_seq,bytes_written FROM generations
-             WHERE session_id=?1 ORDER BY rowid LIMIT ?2",
+             WHERE session_id=?1 AND rowid>?3 ORDER BY rowid LIMIT ?2",
         )?;
-        let mut rows = statement.query(params![session_id, limit as i64])?;
+        let mut rows = statement.query(params![session_id, limit as i64, after_row])?;
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let state: GenerationState = row
@@ -484,9 +505,15 @@ impl StorageWorker {
                             Envelope::ReadHistory {
                                 session_id,
                                 limit,
+                                after,
                                 reply,
                             } => {
-                                let _ = reply.send(read_history(&mut db, session_id, limit));
+                                let _ = reply.send(read_history(
+                                    &mut db,
+                                    session_id,
+                                    limit,
+                                    after.as_deref(),
+                                ));
                             }
                         }
                     }
@@ -552,6 +579,18 @@ impl StorageWorker {
         session_id: String,
         limit: u32,
     ) -> StorageResult<Receiver<StorageResult<Vec<HistoryEntry>>>> {
+        self.query_history_after(session_id, limit, None)
+    }
+
+    pub fn query_history_after(
+        &self,
+        session_id: String,
+        limit: u32,
+        after: Option<String>,
+    ) -> StorageResult<Receiver<StorageResult<Vec<HistoryEntry>>>> {
+        if after.as_ref().is_some_and(|id| !valid_id(id)) {
+            return Err(StorageError::InvalidInput);
+        }
         if !valid_id(&session_id) || !(1..=MAX_HISTORY).contains(&limit) {
             return Err(StorageError::InvalidInput);
         }
@@ -562,6 +601,7 @@ impl StorageWorker {
             .try_send(Envelope::ReadHistory {
                 session_id,
                 limit,
+                after,
                 reply,
             })
             .map_err(|e| match e {
@@ -776,6 +816,48 @@ mod tests {
         assert_eq!(invalid.validate(), Err(StorageError::InvalidInput));
     }
     #[test]
+    fn migrates_existing_history_and_reads_next_page_by_index() {
+        let path =
+            std::env::temp_dir().join(format!("drm-history-v1-{}.sqlite3", std::process::id()));
+        let mut old = Connection::open(&path).unwrap();
+        old.execute_batch(SCHEMA).unwrap();
+        old.execute("INSERT INTO schema_migrations VALUES(1,?1)", [SCHEMA])
+            .unwrap();
+        old.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        old.pragma_update(None, "user_version", 1).unwrap();
+        let tx = old.transaction().unwrap();
+        tx.execute_batch("INSERT INTO sessions VALUES('a'),('b')")
+            .unwrap();
+        for n in 0..101 {
+            for session in ["a", "b"] {
+                tx.execute("INSERT INTO generations(id,session_id,prompt,snapshot,state) VALUES(?1,?2,'p','s','created')", params![format!("{session}-{n}"),session]).unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        drop(old);
+        let mut migrated = open(path.clone()).unwrap();
+        let page = read_history(&mut migrated, "a".into(), 100, None).unwrap();
+        assert_eq!(page.len(), 100);
+        assert_eq!(page[99].generation_id, "a-99");
+        let next = read_history(&mut migrated, "a".into(), 100, Some("a-99")).unwrap();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].generation_id, "a-100");
+        assert_eq!(
+            read_history(&mut migrated, "a".into(), 100, Some("b-99")),
+            Err(StorageError::Missing)
+        );
+        let plan:String = migrated.query_row("EXPLAIN QUERY PLAN SELECT id,state,persisted_seq,bytes_written FROM generations WHERE session_id=?1 AND rowid>?3 ORDER BY rowid LIMIT ?2",params!["a",100,0],|r|r.get(3)).unwrap();
+        assert!(
+            plan.contains("SEARCH") && plan.contains("generations_by_session"),
+            "{plan}"
+        );
+        drop(migrated);
+        drop(open(path.clone()).unwrap());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn history_lists_generations_in_order_with_bounds() {
         let mut db = db();
         start(&mut db);
@@ -806,7 +888,7 @@ mod tests {
             },
         )
         .unwrap();
-        let entries = read_history(&mut db, "s".into(), 10).unwrap();
+        let entries = read_history(&mut db, "s".into(), 10, None).unwrap();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].generation_id, "g");
         assert_eq!(entries[0].state, GenerationState::Streaming);
@@ -815,17 +897,17 @@ mod tests {
         assert_eq!(entries[1].generation_id, "g2");
         assert_eq!(entries[1].state, GenerationState::Completed);
         assert_eq!(entries[1].persisted_seq, Sequence::ZERO);
-        assert_eq!(read_history(&mut db, "s".into(), 1).unwrap().len(), 1);
+        assert_eq!(read_history(&mut db, "s".into(), 1, None).unwrap().len(), 1);
         assert_eq!(
-            read_history(&mut db, "missing".into(), 10),
+            read_history(&mut db, "missing".into(), 10, None),
             Err(StorageError::Missing)
         );
         assert_eq!(
-            read_history(&mut db, "s".into(), 0),
+            read_history(&mut db, "s".into(), 0, None),
             Err(StorageError::InvalidInput)
         );
         assert_eq!(
-            read_history(&mut db, "s".into(), MAX_HISTORY + 1),
+            read_history(&mut db, "s".into(), MAX_HISTORY + 1, None),
             Err(StorageError::InvalidInput)
         );
     }

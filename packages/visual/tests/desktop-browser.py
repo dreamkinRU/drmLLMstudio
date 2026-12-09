@@ -23,9 +23,13 @@ try:
         page = browser.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.add_init_script("""window.__TAURI_INTERNALS__ = { invoke: async (cmd) => {
+        page.add_init_script("""window.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => {
           if (cmd === 'read_status') return {state:'ready',modelRequired:false,inferenceAvailable:false};
           if (cmd === 'read_hardware') return {cpu:'Fixture CPU',logicalCpus:8,ramTotalBytes:'17179869184',ramAvailableBytes:'8589934592',gpus:[{name:'Fixture GPU',dedicatedBytes:'4294967296',software:false}],os:'Fixture OS',architecture:'x86_64'};
+          if (cmd === 'read_history') {
+            (window.historyArgs ||= []).push(args);
+            return new Promise(resolve => (window.historyReads ||= []).push(resolve));
+          }
           throw Error('Unsupported fixture command: '+cmd);
         }};""")
         page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
@@ -35,6 +39,31 @@ try:
         expect(page.get_by_text("Fixture CPU",exact=False).first).to_be_visible()
         expect(page.get_by_role("button",name="Отправить",exact=True)).to_be_disabled()
         page.screenshot(path=str(OUT/"control-center-fixture.png"),full_page=True,animations="disabled")
+        session = page.get_by_label("ID сессии")
+        history = page.get_by_role("button", name="История", exact=True)
+        session.fill("A")
+        history.click()
+        page.wait_for_function("window.historyReads?.length === 1")
+        session.fill("B")
+        history.click()
+        page.wait_for_function("window.historyReads?.length === 2")
+        page.evaluate("window.historyReads[1]([{generationId:'answer-B',state:'completed',persistedSeq:'2'}])")
+        expect(page.get_by_text("answer-B",exact=False)).to_be_visible()
+        page.evaluate("window.historyReads[0]([{generationId:'late-A',state:'completed',persistedSeq:'1'}])")
+        expect(page.get_by_text("late-A",exact=False)).to_have_count(0)
+        expect(page.get_by_text("answer-B",exact=False)).to_be_visible()
+        session.fill("C")
+        expect(page.get_by_text("answer-B",exact=False)).to_have_count(0)
+        history.click()
+        page.wait_for_function("window.historyReads.length === 3")
+        page.evaluate("window.historyReads[2](Array.from({length:101},(_,i)=>({generationId:'page-'+i,state:'completed',persistedSeq:'1'})))")
+        expect(page.get_by_text("page-100 ·",exact=False)).to_have_count(0)
+        page.get_by_role("button",name="Следующая страница").click()
+        page.wait_for_function("window.historyReads.length === 4")
+        assert page.evaluate("window.historyArgs[3].after") == "page-99"
+        page.evaluate("window.historyReads[3]([{generationId:'page-100',state:'completed',persistedSeq:'1'}])")
+        expect(page.get_by_text("page-100 ·",exact=False)).to_be_visible()
+        expect(page.get_by_role("button",name="Следующая страница")).to_have_count(0)
         page.keyboard.press("Control+k")
         expect(page.get_by_role("dialog")).to_be_visible()
         page.keyboard.press("Escape")

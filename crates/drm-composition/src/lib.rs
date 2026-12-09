@@ -224,7 +224,7 @@ impl Core {
                     .storage
                     .as_ref()
                     .ok_or(CoreError::Storage)?
-                    .query_history(p.session_id, p.limit)
+                    .query_history_after(p.session_id, p.limit, p.after)
                     .map_err(CoreError::StorageFailure)?
                     .recv()
                     .map_err(|_| CoreError::Storage)?
@@ -383,6 +383,7 @@ mod tests {
             request(Command::ReadHistory(ReadHistoryParams {
                 session_id: "s".into(),
                 limit: 100,
+                after: None,
             }))
         };
         assert!(matches!(
@@ -397,6 +398,7 @@ mod tests {
             request(Command::ReadHistory(ReadHistoryParams {
                 session_id: "other".into(),
                 limit: 100,
+                after: None,
             }))
         };
         assert!(matches!(

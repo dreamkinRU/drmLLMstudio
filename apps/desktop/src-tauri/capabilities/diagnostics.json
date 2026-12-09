@@ -6,6 +6,7 @@
   ],
   "permissions": [
     "allow-read-status",
-    "allow-read-hardware"
+    "allow-read-hardware",
+    "allow-read-history"
   ]
 }

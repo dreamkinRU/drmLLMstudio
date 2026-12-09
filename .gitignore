@@ -12,3 +12,5 @@
 /tools/llama-native/target/
 
 /tools/llama-native/target-vulkan/
+
+/packages/visual/plugins/*/dist/
