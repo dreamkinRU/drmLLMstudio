@@ -22,6 +22,8 @@ pub enum Action {
     LoadModel,
     Generate,
     PatchSettings,
+    CreateSession,
+    ReadGeneration,
 }
 
 fn action(command: &Command) -> Action {
@@ -32,6 +34,8 @@ fn action(command: &Command) -> Action {
         Command::Load(_) => Action::LoadModel,
         Command::Generate(_) => Action::Generate,
         Command::PatchSettings(_) => Action::PatchSettings,
+        Command::CreateSession(_) => Action::CreateSession,
+        Command::ReadGeneration(_) => Action::ReadGeneration,
     }
 }
 
@@ -48,6 +52,8 @@ fn scope(command: &Command) -> Scope {
         Command::Load(p) => Scope::Resource(p.artifact_id.clone()),
         Command::Generate(p) => Scope::Resource(p.session_id.clone()),
         Command::PatchSettings(p) => Scope::Resource(p.scope.clone()),
+        Command::CreateSession(p) => Scope::Resource(p.session_id.clone()),
+        Command::ReadGeneration(p) => Scope::Resource(p.generation_id.clone()),
     }
 }
 
@@ -62,6 +68,8 @@ fn valid(request: &OperationRequest) -> bool {
     match &request.request {
         Command::GetStatus | Command::HardwareSnapshot => true,
         Command::RegisterModel(p) => id(&p.broker_selection),
+        Command::CreateSession(p) => id(&p.session_id),
+        Command::ReadGeneration(p) => id(&p.generation_id),
         Command::Load(p) => {
             id(&p.artifact_id)
                 && id(&p.engine_build_id)
@@ -113,6 +121,13 @@ struct Binding {
 /// Linear, opaque capability: cannot be cloned or constructed outside this module.
 /// Internal scheduler must also reserve durable OperationId before side effects.
 pub struct Authorization(Box<Binding>);
+
+impl Authorization {
+    /// Read the exact bound request; this does not authorize or consume it.
+    pub fn request(&self) -> &OperationRequest {
+        &self.0.request
+    }
+}
 
 pub enum Decision {
     Allowed(Authorization),

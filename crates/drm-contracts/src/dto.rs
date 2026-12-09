@@ -47,6 +47,18 @@ pub struct SettingsPatch {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateSessionParams {
+    pub session_id: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReadGenerationParams {
+    pub generation_id: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "command", content = "params")]
 #[serde(deny_unknown_fields)]
 pub enum Command {
@@ -60,6 +72,10 @@ pub enum Command {
     Load(LoadParams),
     #[serde(rename = "inference.generate")]
     Generate(GenerateParams),
+    #[serde(rename = "sessions.create")]
+    CreateSession(CreateSessionParams),
+    #[serde(rename = "sessions.get_generation")]
+    ReadGeneration(ReadGenerationParams),
     #[serde(rename = "settings.patch")]
     PatchSettings(SettingsPatch),
 }
@@ -156,6 +172,8 @@ pub fn typescript_dtos() -> String {
         LoadParams,
         RegisterParams,
         SettingsPatch,
+        CreateSessionParams,
+        ReadGenerationParams,
         Command,
         OperationRequest,
         StructuredError,

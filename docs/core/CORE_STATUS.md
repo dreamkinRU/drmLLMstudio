@@ -29,3 +29,6 @@ Added exact scoped grants, policy-instance-bound boxed one-use authorization (al
 
 ## Third hosted run
 [Ubuntu job 147969061443](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48205736917/job/147969061443) for `1552a71c3a855f38cacbf9a1659467a34d24b0ad`: architecture check, build, 56 passed / 0 failed / 1 ignored fixture, smoke and generated TS compatibility, Clippy PASS; formatting reported 23 hunks. Applied all verified runner rustfmt hunks (no source semantic edits in formatting follow-up). Final revision must be rechecked; no independent approval inferred.
+
+
+Composition follow-up connects actual Policy + Storage for trusted local session creation with confirmation and durable replay, historical generation reads, read-only status/hardware. Added session DTOs, two tests and explicit rejection of premature inference. Direct local path dependency on drm-contracts reflected in Cargo.lock workspace package entry only (registry hashes unchanged); verify locked build. Generated TS needs regeneration from CI; no manual TS claim.
