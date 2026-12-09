@@ -16,7 +16,8 @@ permissions:
   contents: read
 concurrency:
   group: llama-native-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer commit must not discard an expensive in-flight native build.
+  cancel-in-progress: false
 jobs:
   native:
     runs-on: windows-latest
@@ -82,13 +83,34 @@ jobs:
           if (-not (Test-Path "$env:LIBCLANG_PATH/libclang.dll")) { throw "libclang unavailable" }
           if ($env:ImageOS -and $env:ImageVersion) { "id=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT }
           if ($env:VULKAN_SDK) { Write-Host "Vulkan SDK installed: $env:VULKAN_SDK" } else { Write-Host "Vulkan SDK not present" }
-      - name: Cache compiled CPU engine
+      # Keep the existing successful cache key so the first completed build
+      # is directly reusable. Cargo checks fingerprints after a restore.
+      - name: Restore compiled CPU engine
+        id: cpu_cache
         if: steps.image.outputs.id != ''
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: tools/llama-native/target
           key: windows-x64-llama-cpu-v1-${{ steps.image.outputs.id }}-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml') }}
-      - name: Build and test real CPU backend (no model)
+          restore-keys: |
+            windows-x64-llama-cpu-v1-${{ steps.image.outputs.id }}-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml') }}-partial-
+            windows-x64-llama-cpu-v1-${{ steps.image.outputs.id }}-
+      - name: Compile CPU backend and test executable (no model)
+        id: cpu_compile
+        run: cargo +1.100.1 test --release --locked --no-run
+      - name: Save compiled CPU engine before testing
+        if: steps.image.outputs.id != '' && steps.cpu_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: tools/llama-native/target
+          key: windows-x64-llama-cpu-v1-${{ steps.image.outputs.id }}-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml') }}
+      - name: Preserve partial CPU build after compiler error
+        if: always() && !cancelled() && steps.cpu_compile.outcome == 'failure' && steps.image.outputs.id != '' && steps.cpu_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: tools/llama-native/target
+          key: windows-x64-llama-cpu-v1-${{ steps.image.outputs.id }}-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml') }}-partial-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Test real CPU backend (no model)
         run: cargo +1.100.1 test --release --locked -- --test-threads=1
       - name: Optional Vulkan compile
         if: github.event_name == 'workflow_dispatch' && inputs.vulkan

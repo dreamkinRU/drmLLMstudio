@@ -105,7 +105,10 @@ jobs:
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: target
-          key: windows-x64-core-target-1.85.0-v2-${{ steps.runner_image.outputs.image }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          key: windows-x64-core-target-1.85.0-v3-${{ steps.runner_image.outputs.image }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            windows-x64-core-target-1.85.0-v3-${{ steps.runner_image.outputs.image }}-
+            windows-x64-core-target-1.85.0-v2-${{ steps.runner_image.outputs.image }}-
       - name: Core architecture fitness
         run: python scripts/check_core_architecture.py
       - name: Workspace build
