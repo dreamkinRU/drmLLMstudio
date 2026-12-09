@@ -266,7 +266,9 @@ impl<R, P: OwnedProcess> Drop for WorkerSupervisor<R, P> {
         // Explicit shutdown must reap workers before normal destruction. Last resort
         // only: request termination and wait, not bounded or proof of descendant cleanup.
         for worker in self.workers.values_mut() {
-            if matches!(worker.child.poll_exit(), Ok(None)) && worker.child.request_termination().is_ok() {
+            if matches!(worker.child.poll_exit(), Ok(None))
+                && worker.child.request_termination().is_ok()
+            {
                 let _ = worker.child.wait_for_exit();
             }
         }
