@@ -10,7 +10,7 @@ PROPOSED; no assignments, Issues or code created by this documentation change. S
 | PREP-03 | G0 | Shared semantic contract | Contracts | PREP-02 | Владельцы приняли versioned semantics, fixtures, error/operation/stream/settings |
 | PREP-05 | G0 | Final MTS и closure record | PM | PREP-01,PREP-02,PREP-03,PREP-04 | Owner acceptance, critical dispositions, DAG, review/rights/evidence; разрешение реализации отдельно |
 | CORE-01 | G1 | Cargo Workspace и Runtime | Core | PREP-05 | Native build, no model boot, fitness tests |
-| CORE-02 | G1 | Typed Operation/Error Contract | Contracts | PREP-05 | Generated TS, states/idempotency/confirmation negative tests |
+| CORE-02 | G1 | Typed Operation/Error Contract | Contracts | CORE-01 | Generated TS, states/idempotency/confirmation negative tests |
 | CORE-03 | G1 | SQLite и Storage Worker | Core | CORE-01,CORE-02 | DDL, durable transactions, migrations, disk-full/crash |
 | CORE-04 | G1 | Typed Composition Root | Core | CORE-01,CORE-02,CORE-03 | Explicit dependencies, bounded lifecycle, shutdown |
 | CORE-05 | G1 | Policy Engine baseline | Security | CORE-02 | Deny default, broker scopes, confirmation/replay |
@@ -63,3 +63,5 @@ G2* protection and exact binary trust must precede every actual execution or unt
 G0 cards: PREP-04 appointments/roles and actual rights evidence; PREP-01 draft scope, index, 109 decisions; PREP-02 integration conflicts, sign-offs and renderer artifact or explicit missing; PREP-03 semantic version and fixture/compatibility plan; PREP-05 owner acceptance and closure record. No production code, GitHub setup or merge inferred from these cards. First vertical tasks CORE-01…08/SEC-01/TRUST-01/REF-BASE/LLM-01…05/CHAT-01…06: exact paths, commands, limits, dependency versions, negative tests and rollback in task card before work. VIS-BASE/PLAT-01 in parallel by shared contract.
 
 Isolation probe must itself be a verified executable: TRUST-01 precedes SEC-01. No runtime execution implied by G0. PREP-02 uses [Issue #2](https://github.com/dreamkinRU/drmLLMstudio/issues/2) reconciliation; PREP-04/PREP-05 use [individual rules](../quality/RULES.md) and [handoff](G0_HANDOFF.md).
+
+CORE-01 creates workspace/runtime foundation and registers no empty shared crate; CORE-02 adds shared DTO crate after workspace acceptance, with Contracts owning its content. This removes concurrent ownership of root workspace registration; Platform/Visual work can still proceed in parallel where prerequisites allow. [First slice cards](FIRST_SLICE_CARDS.md) and [fixture plan](../contracts/FIXTURE_PLAN.md) provide proposed execution criteria.
