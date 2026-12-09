@@ -1,0 +1,124 @@
+name: Windows native llama candidate
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/llama-native/**', '.github/workflows/llama-native.yml']
+  push:
+    branches: [main]
+    paths: ['tools/llama-native/**', '.github/workflows/llama-native.yml']
+  workflow_dispatch:
+    inputs:
+      vulkan:
+        description: "Also compile Vulkan if an installed SDK is available"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: llama-native-${{ github.ref }}
+  # A newer commit must not discard an expensive in-flight native build.
+  cancel-in-progress: false
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      LLAMA_BUILD_SHARED_LIBS: "0"
+      GGML_NATIVE: "OFF"
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+    defaults:
+      run:
+        working-directory: tools/llama-native
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Restore Rust toolchain
+        id: rust_cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
+          key: windows-x64-rust-1.100.1-minimal-v1
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Save Rust toolchain
+        if: steps.rust_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
+          key: windows-x64-rust-1.100.1-minimal-v1
+      - name: Resolve candidate lock
+        shell: bash
+        run: |
+          cargo +1.100.1 metadata --locked --format-version 1 --no-deps > /dev/null
+      - name: Restore engine Cargo downloads
+        id: cargo_cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: windows-x64-llama-cargo-v1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml') }}
+          restore-keys: |
+            windows-x64-llama-cargo-v1-
+      - name: Prefer local locked dependency archives
+        shell: bash
+        run: |
+          cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
+            cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+      - name: Save downloads before compiling C++
+        if: steps.cargo_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: windows-x64-llama-cargo-v1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml') }}
+      - name: Native build tools
+        id: image
+        shell: pwsh
+        run: |
+          cmake --version
+          if (-not (Test-Path "$env:LIBCLANG_PATH/libclang.dll")) { throw "libclang unavailable" }
+          if ($env:ImageOS -and $env:ImageVersion) { "id=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT }
+          if ($env:VULKAN_SDK) { Write-Host "Vulkan SDK installed: $env:VULKAN_SDK" } else { Write-Host "Vulkan SDK not present" }
+      # Keep the existing successful cache key so the first completed build
+      # is directly reusable. Cargo checks fingerprints after a restore.
+      - name: Restore compiled CPU engine
+        id: cpu_cache
+        if: steps.image.outputs.id != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: tools/llama-native/target
+          key: windows-x64-llama-cpu-v1-${{ steps.image.outputs.id }}-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml') }}
+          restore-keys: |
+            windows-x64-llama-cpu-v1-${{ steps.image.outputs.id }}-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml') }}-partial-
+            windows-x64-llama-cpu-v1-${{ steps.image.outputs.id }}-
+      - name: Compile CPU backend and test executable (no model)
+        id: cpu_compile
+        run: cargo +1.100.1 test --release --locked --offline --no-run
+      - name: Save compiled CPU engine before testing
+        if: steps.image.outputs.id != '' && steps.cpu_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: tools/llama-native/target
+          key: windows-x64-llama-cpu-v1-${{ steps.image.outputs.id }}-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml') }}
+      - name: Preserve partial CPU build after compiler error
+        if: always() && !cancelled() && steps.cpu_compile.outcome == 'failure' && steps.image.outputs.id != '' && steps.cpu_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: tools/llama-native/target
+          key: windows-x64-llama-cpu-v1-${{ steps.image.outputs.id }}-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml') }}-partial-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Test real CPU backend (no model)
+        run: cargo +1.100.1 test --release --locked --offline -- --test-threads=1
+      - name: Optional Vulkan compile
+        if: github.event_name == 'workflow_dispatch' && inputs.vulkan
+        shell: pwsh
+        env:
+          CARGO_TARGET_DIR: target-vulkan
+        run: |
+          if (-not $env:VULKAN_SDK -or -not (Test-Path "$env:VULKAN_SDK/Lib/vulkan-1.lib")) { throw "Vulkan SDK missing; no CPU fallback for Vulkan build" }
+          cargo +1.100.1 check --release --locked --offline --features vulkan
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
