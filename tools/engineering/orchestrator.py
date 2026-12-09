@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 from scheduler import execute
+from cas import BlobStore
 from task_dag import layers
 
 def run(plan, repo, output, workers=2):
@@ -33,7 +34,10 @@ def run(plan, repo, output, workers=2):
                                   cwd=root,stdout=log,stderr=subprocess.STDOUT).returncode
     result=execute(plan,worker,workers)
     result["commit"]=commit
-    (dest/"summary.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
+    data=json.dumps(result,indent=2).encode("utf-8")
+    (dest/"summary.json").write_bytes(data)
+    digest=BlobStore(output/"cas").put(data)
+    (dest/"artifact-index.json").write_text(json.dumps({"schema":1,"summary_sha256":digest}),encoding="utf-8")
     return result,dest
 
 def main():
