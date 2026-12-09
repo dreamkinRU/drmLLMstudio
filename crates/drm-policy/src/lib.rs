@@ -1,0 +1,194 @@
+//! In-process deny-default policy baseline. Transport must authenticate callers;
+//! this crate is not an OS sandbox, broker, secret vault, or durable replay ledger.
+#![forbid(unsafe_code)]
+use drm_contracts::{dto::{Command, OperationRequest}, validate_version};
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+const MAX_GRANTS: usize = 256;
+const MAX_PENDING: usize = 32;
+const MAX_INPUT: usize = 1024 * 1024;
+const TTL: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Action { ReadStatus, ReadHardware, RegisterModel, LoadModel, Generate, PatchSettings }
+
+fn action(command: &Command) -> Action {
+    match command {
+        Command::GetStatus => Action::ReadStatus,
+        Command::HardwareSnapshot => Action::ReadHardware,
+        Command::RegisterModel(_) => Action::RegisterModel,
+        Command::Load(_) => Action::LoadModel,
+        Command::Generate(_) => Action::Generate,
+        Command::PatchSettings(_) => Action::PatchSettings,
+    }
+}
+
+fn id(value: &str) -> bool { !value.is_empty() && value.len() <= 128 }
+
+fn valid(request: &OperationRequest) -> bool {
+    if validate_version(&request.contract_version).is_err() || !id(&request.operation_id) { return false; }
+    match &request.request {
+        Command::GetStatus | Command::HardwareSnapshot => true,
+        Command::RegisterModel(p) => id(&p.broker_selection),
+        Command::Load(p) => id(&p.artifact_id) && id(&p.engine_build_id) && id(&p.profile_id) && id(&p.plan_revision),
+        Command::Generate(p) => id(&p.session_id) && id(&p.instance_id) && id(&p.expected_revision)
+            && id(&p.profile_id) && !p.input.is_empty() && p.input.len() <= MAX_INPUT,
+        Command::PatchSettings(p) => id(&p.scope) && id(&p.base_revision)
+            && p.max_telemetry_hz.is_some_and(|hz| (1..=60).contains(&hz)),
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Grant { Allow, Confirm }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PolicyError { Denied, InvalidRequest, Capacity, Stale, Expired, Conflict }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct ChallengeId(u64);
+
+struct Binding {
+    caller: String,
+    request: OperationRequest,
+    policy_revision: u64,
+    state_revision: String,
+    expires: Instant,
+}
+/// Linear, opaque capability: cannot be cloned or constructed outside this module.
+/// Internal scheduler must also reserve durable OperationId before side effects.
+pub struct Authorization(Binding);
+
+pub enum Decision { Allowed(Authorization), ConfirmationRequired(ChallengeId) }
+
+pub struct PolicyEngine {
+    revision: u64,
+    next: u64,
+    grants: BTreeMap<(String, Action), Grant>,
+    pending: BTreeMap<ChallengeId, Binding>,
+}
+
+impl Default for PolicyEngine { fn default() -> Self { Self::new() } }
+
+impl PolicyEngine {
+    pub fn new() -> Self {
+        Self { revision: 0, next: 0, grants: BTreeMap::new(), pending: BTreeMap::new() }
+    }
+
+    /// Trusted composition/admin control only; never expose this as a user IPC command.
+    pub fn set_grant(&mut self, caller: &str, action: Action, grant: Option<Grant>) -> Result<(), PolicyError> {
+        if !id(caller) { return Err(PolicyError::InvalidRequest); }
+        let key = (caller.to_owned(), action);
+        if grant.is_some() && self.grants.len() >= MAX_GRANTS && !self.grants.contains_key(&key) {
+            return Err(PolicyError::Capacity);
+        }
+        let revision = self.revision.checked_add(1).ok_or(PolicyError::Capacity)?;
+        if let Some(grant) = grant { self.grants.insert(key, grant); }
+        else { self.grants.remove(&key); }
+        self.revision = revision;
+        self.pending.clear();
+        Ok(())
+    }
+
+    pub fn prepare(&mut self, caller: &str, request: OperationRequest, state_revision: &str, now: Instant)
+        -> Result<Decision, PolicyError>
+    {
+        if !id(caller) || !id(state_revision) || !valid(&request) { return Err(PolicyError::InvalidRequest); }
+        // Validate domain revision declared by the request where applicable.
+        match &request.request {
+            Command::Generate(p) if p.expected_revision != state_revision => return Err(PolicyError::Stale),
+            Command::PatchSettings(p) if p.base_revision != state_revision => return Err(PolicyError::Stale),
+            Command::Load(p) if p.plan_revision != state_revision => return Err(PolicyError::Stale),
+            _ => {}
+        }
+        let grant = self.grants.get(&(caller.to_owned(), action(&request.request))).copied().ok_or(PolicyError::Denied)?;
+        self.pending.retain(|_, binding| binding.expires > now);
+        if self.pending.values().any(|binding| binding.caller == caller && binding.request.operation_id == request.operation_id) {
+            return Err(PolicyError::Conflict);
+        }
+        let binding = Binding {
+            caller: caller.to_owned(), request, policy_revision: self.revision,
+            state_revision: state_revision.to_owned(), expires: now.checked_add(TTL).ok_or(PolicyError::Capacity)?,
+        };
+        match grant {
+            Grant::Allow => Ok(Decision::Allowed(Authorization(binding))),
+            Grant::Confirm => {
+                if self.pending.len() >= MAX_PENDING { return Err(PolicyError::Capacity); }
+                self.next = self.next.checked_add(1).ok_or(PolicyError::Capacity)?;
+                let challenge = ChallengeId(self.next);
+                self.pending.insert(challenge, binding);
+                Ok(Decision::ConfirmationRequired(challenge))
+            }
+        }
+    }
+
+    /// Only a trusted confirmation UI path can supply the authenticated caller and decision.
+    pub fn confirm(&mut self, caller: &str, challenge: ChallengeId, approve: bool,
+        state_revision: &str, now: Instant) -> Result<Option<Authorization>, PolicyError>
+    {
+        let binding = self.pending.get(&challenge).ok_or(PolicyError::Denied)?;
+        if binding.caller != caller { return Err(PolicyError::Denied); }
+        let binding = self.pending.remove(&challenge).ok_or(PolicyError::Denied)?;
+        if now >= binding.expires { return Err(PolicyError::Expired); }
+        if binding.policy_revision != self.revision || binding.state_revision != state_revision { return Err(PolicyError::Stale); }
+        if !approve { return Ok(None); }
+        Ok(Some(Authorization(binding)))
+    }
+
+    /// Consumes authorization before an effect. Durable replay prevention must be
+    /// provided by the owning operation/storage domain, not this in-memory token.
+    pub fn consume(&self, auth: Authorization, caller: &str, request: &OperationRequest,
+        state_revision: &str, now: Instant) -> Result<(), PolicyError>
+    {
+        let b = auth.0;
+        if b.caller != caller || &b.request != request { return Err(PolicyError::Denied); }
+        if now >= b.expires { return Err(PolicyError::Expired); }
+        if b.policy_revision != self.revision || b.state_revision != state_revision { return Err(PolicyError::Stale); }
+        self.grants.get(&(caller.to_owned(), action(&request.request))).ok_or(PolicyError::Denied)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn request() -> OperationRequest { OperationRequest { contract_version:"0.2".into(), operation_id:"op".into(), request:Command::GetStatus } }
+    fn challenge(p:&mut PolicyEngine,now:Instant) -> ChallengeId {
+        p.set_grant("a",Action::ReadStatus,Some(Grant::Confirm)).unwrap();
+        match p.prepare("a",request(),"r",now).unwrap() {
+            Decision::ConfirmationRequired(id) => id, _ => panic!("expected confirmation"),
+        }
+    }
+    #[test] fn deny_default() {
+        assert!(matches!(PolicyEngine::new().prepare("a",request(),"r",Instant::now()),Err(PolicyError::Denied)));
+    }
+    #[test] fn confirmation_bound_to_caller_and_consumed() {
+        let now=Instant::now(); let mut p=PolicyEngine::new(); let c=challenge(&mut p,now);
+        assert!(matches!(p.confirm("b",c,true,"r",now),Err(PolicyError::Denied)));
+        let auth=p.confirm("a",c,true,"r",now).unwrap().unwrap();
+        assert_eq!(p.consume(auth,"a",&request(),"r",now),Ok(()));
+        assert!(matches!(p.confirm("a",c,true,"r",now),Err(PolicyError::Denied)));
+    }
+    #[test] fn changed_request_denied() {
+        let now=Instant::now(); let mut p=PolicyEngine::new(); let c=challenge(&mut p,now);
+        let auth=p.confirm("a",c,true,"r",now).unwrap().unwrap();
+        let mut r=request(); r.operation_id="other".into();
+        assert_eq!(p.consume(auth,"a",&r,"r",now),Err(PolicyError::Denied));
+    }
+    #[test] fn revocation_invalidates_authorization() {
+        let now=Instant::now(); let mut p=PolicyEngine::new(); let c=challenge(&mut p,now);
+        let auth=p.confirm("a",c,true,"r",now).unwrap().unwrap();
+        p.set_grant("a",Action::ReadStatus,None).unwrap();
+        assert_eq!(p.consume(auth,"a",&request(),"r",now),Err(PolicyError::Stale));
+    }
+    #[test] fn expiry_and_stale_state() {
+        let now=Instant::now(); let mut p=PolicyEngine::new(); let c=challenge(&mut p,now);
+        assert!(matches!(p.confirm("a",c,true,"r",now+TTL),Err(PolicyError::Expired)));
+        let c=challenge(&mut p,now);
+        assert!(matches!(p.confirm("a",c,true,"new",now),Err(PolicyError::Stale)));
+    }
+    #[test] fn denial_cannot_be_replayed() {
+        let now=Instant::now(); let mut p=PolicyEngine::new(); let c=challenge(&mut p,now);
+        assert!(p.confirm("a",c,false,"r",now).unwrap().is_none());
+        assert!(matches!(p.confirm("a",c,true,"r",now),Err(PolicyError::Denied)));
+    }
+}
