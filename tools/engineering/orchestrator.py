@@ -56,12 +56,26 @@ def main():
     p.add_argument("plan",type=Path)
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--workers",type=int,default=2)
+    p.add_argument("--resource-policy",type=Path)
+    p.add_argument("--cgroup-parent",type=Path)
     a=p.parse_args()
+    policy=None
+    if a.resource_policy:
+        with a.resource_policy.open("rb") as stream:
+            raw_policy=stream.read(4097)
+        if len(raw_policy)>4096:
+            p.error("resource policy too large")
+        try:
+            policy=Policy(**json.loads(raw_policy))
+        except (ValueError,TypeError) as exc:
+            p.error(str(exc))
+    elif a.cgroup_parent:
+        p.error("--cgroup-parent requires --resource-policy")
     with a.plan.open("rb") as stream:
         raw=stream.read(262145)
     if len(raw)>262144:
         p.error("plan too large")
-    result,dest=run(json.loads(raw),Path.cwd(),a.output,a.workers)
+    result,dest=run(json.loads(raw),Path.cwd(),a.output,a.workers,policy=policy,cgroup_parent=a.cgroup_parent)
     print(json.dumps({"valid":result["valid"],"output":str(dest)}))
     return 0 if result["valid"] else 1
 
