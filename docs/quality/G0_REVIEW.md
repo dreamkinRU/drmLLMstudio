@@ -67,3 +67,7 @@ Structural checks only, not independent review or runtime acceptance.
 - [G0 handoff](../product/G0_HANDOFF.md) specifies proposed reviewer assignments, evidence, and decision packet. Actual PM/role appointments, GitHub Projects, sign-offs and G0 closure remain OPEN.
 
 Structural follow-up: {"rules":48,"unique":true,"taskCount":54,"dag":true,"invalidReferences":[],"trustBeforeIsolation":true,"visualRecovered":18}; no runtime or independent acceptance inferred.
+
+
+## Additional alpha review evidence
+Read both published [Visual alpha](https://github.com/dreamkinRU/drmLLMstudio/issues/2#issuecomment-7535771290) and [Evolution alpha](https://github.com/dreamkinRU/drmLLMstudio/issues/2#issuecomment-7536058319) reports. Optimized baseline beats drmRender; previously missing comparator now recorded in INTEGRATION. drmEvolutionEngine automatic adoption vs Manual Optimization is an explicit PREP-02 review item; proposed safe scope boundary is not approved by implication. Alpha artifact/source/logs not independently inspected. G0 OPEN. PM kickoff packet prepared, actual appointments and review still pending.
