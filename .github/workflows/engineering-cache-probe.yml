@@ -1,13 +1,19 @@
 name: Engineering persistent cache probe
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/engineering-cache-probe.yml'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/engineering-cache-probe.yml'
 permissions:
   contents: read
 jobs:
   probe:
-    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -24,6 +30,16 @@ jobs:
           if (-not $env:ImageVersion) { throw "Missing runner image identity" }
           $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($identity)))
           "hash=$hash" >> $env:GITHUB_OUTPUT
+      - name: Baseline without target cache
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/engineering-baseline-target"
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          cargo test --workspace --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $timer.Stop()
+          "BASELINE_SECONDS=$($timer.Elapsed.TotalSeconds.ToString([Globalization.CultureInfo]::InvariantCulture))" >> $env:GITHUB_ENV
+          "Baseline target-cache-disabled seconds: $($timer.Elapsed.TotalSeconds)" >> $env:GITHUB_STEP_SUMMARY
       - name: Restore exact target
         id: cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
@@ -38,9 +54,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $timer.Stop()
           "Cache hit: ${{ steps.cache.outputs.cache-hit }}" >> $env:GITHUB_STEP_SUMMARY
-          "Cargo test wall seconds: $($timer.Elapsed.TotalSeconds)" >> $env:GITHUB_STEP_SUMMARY
+          $seconds = $timer.Elapsed.TotalSeconds
+          "Cargo test wall seconds: $seconds" >> $env:GITHUB_STEP_SUMMARY
+          $baseline = [double]::Parse($env:BASELINE_SECONDS, [Globalization.CultureInfo]::InvariantCulture)
+          if ($seconds -gt 0) { "Baseline / probe speed ratio: $($baseline / $seconds)" >> $env:GITHUB_STEP_SUMMARY }
+          "Note: baseline runs first; dependency caches and runner load may bias comparison." >> $env:GITHUB_STEP_SUMMARY
       - name: Save successful exact target
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ env.CARGO_TARGET_DIR }}
