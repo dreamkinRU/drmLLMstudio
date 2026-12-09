@@ -9,5 +9,14 @@ rust-version = "1.90"
 publish = false
 license = "Apache-2.0"
 
+[features]
+default = []
+native-fixture = ["sandboxrs-windows/drm-native-fixture"]
+
+[[bin]]
+name = "drm-sandbox-fixture"
+path = "src/bin/drm-sandbox-fixture.rs"
+required-features = ["native-fixture"]
+
 [target.'cfg(windows)'.dependencies]
 sandboxrs-windows = { path = "upstream" }
