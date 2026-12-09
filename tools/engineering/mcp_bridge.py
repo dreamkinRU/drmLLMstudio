@@ -5,19 +5,40 @@ from task_dag import layers
 
 TOOL={"name":"validate_plan","description":"Validate a local engineering plan and return dependency layers without executing it.","inputSchema":{"type":"object","properties":{"plan":{"type":"object"}},"required":["plan"],"additionalProperties":False}}
 
-def dispatch(message):
+class Session:
+    def __init__(self):
+        self.state="new"
+
+    def dispatch(self,message):
+        return dispatch(message,self)
+
+def dispatch(message,session):
     if not isinstance(message,dict) or message.get("jsonrpc")!="2.0":
         return {"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid request"}}
+    if not isinstance(message.get("method"),str):
+        return {"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid request"}}
     if "id" not in message:
+        if (message["method"]=="notifications/initialized" and session.state=="initializing"
+                and isinstance(message.get("params",{}),dict)):
+            session.state="ready"
         return None
+    if type(message["id"]) not in (str,int):
+        return {"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid request ID"}}
     response={"jsonrpc":"2.0","id":message["id"]}
     method=message.get("method")
     params=message.get("params",{})
     try:
+        if not isinstance(params,dict):
+            return dict(response,error={"code":-32602,"message":"Invalid params"})
         if method=="initialize":
+            if session.state!="new" or not isinstance(params.get("protocolVersion"),str) or not isinstance(params.get("capabilities"),dict) or not isinstance(params.get("clientInfo"),dict):
+                return dict(response,error={"code":-32602,"message":"Invalid initialization"})
+            session.state="initializing"
             result={"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"drm-engineering","version":"0.1.0"}}
         elif method=="ping":
             result={}
+        elif session.state!="ready":
+            return dict(response,error={"code":-32002,"message":"Session not initialized"})
         elif method=="tools/list":
             result={"tools":[TOOL]}
         elif method=="tools/call" and params.get("name")=="validate_plan":
@@ -32,6 +53,7 @@ def dispatch(message):
         return dict(response,error={"code":-32602,"message":"Invalid params"})
 
 def main():
+    session=Session()
     while True:
         line=sys.stdin.buffer.readline(262145)
         if not line:
@@ -39,7 +61,7 @@ def main():
         if len(line)>262144:
             return 2
         try:
-            result=dispatch(json.loads(line))
+            result=session.dispatch(json.loads(line))
         except (ValueError,RecursionError):
             result={"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"Parse error"}}
         if result is not None:

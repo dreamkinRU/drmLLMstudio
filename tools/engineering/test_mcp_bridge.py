@@ -1,10 +1,33 @@
+import json
+import subprocess
+import sys
 import unittest
-from mcp_bridge import dispatch
+from pathlib import Path
+from mcp_bridge import Session
 
 class BridgeTests(unittest.TestCase):
     def test_tools(self):
+        session=Session()
         def call(method,params=None):
-            return dispatch({"jsonrpc":"2.0","id":1,"method":method,"params":params or {}})
+            return session.dispatch({"jsonrpc":"2.0","id":1,"method":method,"params":params or {}})
+        self.assertEqual(call("tools/list")["error"]["code"],-32002)
+        self.assertIn("result",call("initialize",{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1"}}))
+        self.assertEqual(call("tools/list")["error"]["code"],-32002)
+        self.assertIsNone(session.dispatch({"jsonrpc":"2.0","method":"notifications/initialized"}))
         self.assertEqual(call("tools/list")["result"]["tools"][0]["name"],"validate_plan")
         self.assertTrue(call("tools/call",{"name":"validate_plan","arguments":{"plan":{}}})["result"]["isError"])
         self.assertEqual(call("execute")["error"]["code"],-32601)
+        self.assertEqual(session.dispatch({"jsonrpc":"2.0","id":True,"method":"ping"})["error"]["code"],-32600)
+        self.assertEqual(session.dispatch({"jsonrpc":"2.0","id":1,"method":"ping","params":[]})["error"]["code"],-32602)
+
+    def test_stdio(self):
+        path=Path(__file__).with_name("mcp_bridge.py")
+        messages=[{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1"}}},
+                  {"jsonrpc":"2.0","method":"notifications/initialized"},
+                  {"jsonrpc":"2.0","id":2,"method":"tools/list"}]
+        result=subprocess.run([sys.executable,str(path)],input="".join(json.dumps(m)+"\n" for m in messages),text=True,capture_output=True,timeout=10,check=True)
+        replies=[json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual([r["id"] for r in replies],[1,2])
+        self.assertEqual(replies[1]["result"]["tools"][0]["name"],"validate_plan")
+        oversized=subprocess.run([sys.executable,str(path)],input=b"x"*262145,capture_output=True,timeout=10)
+        self.assertEqual(oversized.returncode,2)
