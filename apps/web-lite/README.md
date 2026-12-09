@@ -20,3 +20,6 @@ SmolLM2-135M-Instruct, Apache-2.0, [репозиторий весов](https://h
 
 ## QA hardening
 Акцентные цвета обязаны иметь контраст >= 3:1 на фоне и панели; текст >= 4.5:1. Удаление модельного кэша блокирует повторную загрузку до завершения, устаревшие проверки кэша игнорируются. Пустая генерация не входит в статистику. Если итоговый результат отсутствует, worker использует фактически переданные текстовые фрагменты. Это исправления логики, а не подтверждение UI-приёмки.
+
+## Publication identity
+Build studio-20261209-02 uses a visible build stamp and versioned URLs for all first-party CSS/JS/module/worker loads. Opening `?v=studio-20261209-02` also changes the document URL. This does not clear local model caches. Subsequent releases must bump the common asset version. The home screen has a direct Studio shortcut. GitHub Pages deployment success is not a browser-render verification.
