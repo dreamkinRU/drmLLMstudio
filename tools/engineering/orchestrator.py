@@ -23,7 +23,7 @@ def run(plan, repo, output, workers=2):
     script=Path(__file__).with_name("isolated_executor.py").resolve()
     def worker(key,request):
         # Prefix avoids Windows reserved device names in user-provided IDs.
-        taskdir=dest/("task-"+key)
+        taskdir=dest/("task-"+key.encode("ascii").hex())
         taskdir.mkdir()
         request_path=taskdir/"request.json"
         request_path.write_text(json.dumps(request),encoding="utf-8")
