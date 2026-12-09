@@ -1,6 +1,6 @@
 const $=id=>document.getElementById(id);
 const MODEL='HuggingFaceTB/SmolLM2-135M-Instruct';
-const REV='1aa2c784701448c41116d0470738b551c29a99d2';
+const REV='a91318be21aeaf0879874faa161dcb40c68847e9';
 let worker=null, phase='idle', messages=[], active=null, samples=[], logs=[];
 let settings={backend:'wasm',maxTokens:'64',theme:'industrial',largeText:false};
 try{const saved=JSON.parse(localStorage.getItem('drm-web-lite-settings')||'{}');if(['wasm','webgpu'].includes(saved.backend))settings.backend=saved.backend;if(['32','64','128'].includes(saved.maxTokens))settings.maxTokens=saved.maxTokens;if(['industrial','minimal'].includes(saved.theme))settings.theme=saved.theme;settings.largeText=saved.largeText===true;}catch{}
@@ -12,12 +12,12 @@ function state(next){phase=next;const label={idle:'Не загружено',load
 function metric(key,value,unit=' с'){for(const el of document.querySelectorAll('[data-metric="'+key+'"]'))el.textContent=Number.isFinite(value)?value.toFixed(2)+unit:'—';}
 function message(role,text){$('messages').querySelector('.empty')?.remove();const el=document.createElement('div');el.className='message '+role;const label=document.createElement('small');label.textContent=role==='user'?'Вы':'SmolLM2';const body=document.createElement('div');body.textContent=text;el.append(label,body);$('messages').append(el);return body;}
 function resetWorker(next='idle'){worker?.terminate();worker=null;active=null;$('progress').hidden=true;$('progressText').textContent='';state(next);}
-function fail(msg){if(active)active.textContent+=(active.textContent?'\n':'')+'[Ошибка: '+msg+']';log('Ошибка: '+msg);$('description').textContent=msg;resetWorker('error');}
+function fail(msg){if(active){active.textContent+=(active.textContent?'\n':'')+'[Ошибка: '+msg+']';if(messages.at(-1)?.role==='user')messages.pop();}log('Ошибка: '+msg);$('description').textContent=msg;resetWorker('error');}
 async function load(){if(worker)return;const w=new Worker('./worker.js',{type:'module'});worker=w;state('loading');$('description').textContent='Подготовка локальной модели…';log('Загрузка '+settings.backend+'; требуется интернет при отсутствии кэша.');w.onerror=e=>{if(worker===w)fail(e.message||'Ошибка worker')};w.onmessage=({data:d})=>{if(worker!==w)return;
  if(d.type==='progress'){$('progress').hidden=false;if(d.progress===null)$('progress').removeAttribute('value');else $('progress').value=Math.min(100,Math.max(0,d.progress));$('progressText').textContent=[d.file,d.status,d.progress===null?'':d.progress.toFixed(1)+'%'].filter(Boolean).join(' · ');}
  if(d.type==='ready'){$('progress').hidden=true;$('progressText').textContent='';$('description').textContent='Модель готова. Генерация выполняется локально.';metric('init',d.init);state('ready');log('Модель загружена за '+d.init.toFixed(2)+' с');checkCache();}
  if(d.type==='chunk'&&active){active.textContent+=d.chunk;metric('first',d.first);}
- if(d.type==='done'&&active){const answer=d.text||active.textContent;active.textContent=answer||'[Пустой ответ]';messages.push({role:'assistant',content:answer});active=null;metric('first',d.first);metric('total',d.total);metric('speed',d.speed,'');samples.push(d.total);samples=samples.slice(-10);drawChart();log('Генерация завершена: '+d.total.toFixed(2)+' с');state('ready');}
+ if(d.type==='done'&&active){const answer=d.text||active.textContent;active.textContent=answer||'[Пустой ответ]';if(answer.trim()){messages.push({role:'assistant',content:answer});messages=messages.slice(-4);}else if(messages.at(-1)?.role==='user')messages.pop();active=null;metric('first',d.first);metric('total',d.total);metric('speed',d.speed,'');samples.push(d.total);samples=samples.slice(-10);drawChart();log('Генерация завершена: '+d.total.toFixed(2)+' с');state('ready');}
  if(d.type==='error')fail(d.message);
  };w.postMessage({type:'load',backend:settings.backend});}
 function generate(text){if(phase!=='ready'||!text.trim())return;page('chat');message('user',text);messages.push({role:'user',content:text});active=message('assistant','');for(const m of ['first','total','speed'])metric(m,null);state('generating');worker.postMessage({type:'generate',messages:messages.slice(-5),maxTokens:Number(settings.maxTokens)});log('Запущена генерация');}

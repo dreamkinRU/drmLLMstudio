@@ -1,5 +1,5 @@
 const MODEL='HuggingFaceTB/SmolLM2-135M-Instruct';
-const REV='1aa2c784701448c41116d0470738b551c29a99d2';
+const REV='a91318be21aeaf0879874faa161dcb40c68847e9';
 let generator, lib, busy=false;
 const send=(type,data={})=>postMessage({type,...data});
 self.onmessage=async({data})=>{
