@@ -1,5 +1,6 @@
 """Windows Job Object policy. Assignment must occur before workload starts."""
 import os
+import time
 from contextlib import contextmanager
 
 @contextmanager
@@ -25,6 +26,12 @@ def job(memory_bytes, cpu_percent, max_processes):
     k.SetInformationJobObject.restype=w.BOOL
     k.AssignProcessToJobObject.argtypes=[w.HANDLE,w.HANDLE]
     k.AssignProcessToJobObject.restype=w.BOOL
+    class Accounting(c.Structure):
+        _fields_=[("total_user",c.c_longlong),("total_kernel",c.c_longlong),("period_user",c.c_longlong),("period_kernel",c.c_longlong),("faults",w.DWORD),("total",w.DWORD),("active",w.DWORD),("terminated",w.DWORD)]
+    k.TerminateJobObject.argtypes=[w.HANDLE,w.UINT]
+    k.TerminateJobObject.restype=w.BOOL
+    k.QueryInformationJobObject.argtypes=[w.HANDLE,c.c_int,c.c_void_p,w.DWORD,c.c_void_p]
+    k.QueryInformationJobObject.restype=w.BOOL
     k.CloseHandle.argtypes=[w.HANDLE]
     k.CloseHandle.restype=w.BOOL
     handle=k.CreateJobObjectW(None,None)
@@ -43,6 +50,18 @@ def job(memory_bytes, cpu_percent, max_processes):
         check(k.SetInformationJobObject(handle,15,c.byref(cpu),c.sizeof(cpu)))
         def assign(process_handle):
             check(k.AssignProcessToJobObject(handle,process_handle))
-        yield assign
+        try:
+            yield assign
+        finally:
+            check(k.TerminateJobObject(handle,1))
+            deadline=time.monotonic()+10
+            while True:
+                accounting=Accounting()
+                check(k.QueryInformationJobObject(handle,1,c.byref(accounting),c.sizeof(accounting),None))
+                if accounting.active==0:
+                    break
+                if time.monotonic()>=deadline:
+                    raise RuntimeError("job cleanup deadline exceeded")
+                time.sleep(.05)
     finally:
         check(k.CloseHandle(handle))
