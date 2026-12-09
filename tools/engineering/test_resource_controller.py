@@ -75,4 +75,8 @@ class ControllerTests(unittest.TestCase):
             self.assertGreaterEqual(data["wall_seconds"],3)
             self.assertGreater(data["cpu_seconds"],0)
             print("CPU observation:",json.dumps(data))
-            # Single-thread utilization cannot prove an aggregate multicore cap.
+            # Only assert a meaningful single-thread cap when quota is below one core.
+            cores=len(os.sched_getaffinity(0)) if sys.platform=="linux" else os.cpu_count()
+            if cores and cores*.1<.8:
+                self.assertLessEqual(data["cpu_seconds"]/data["wall_seconds"],cores*.1+.2)
+            # Aggregate multicore accounting remains a separate requirement.
