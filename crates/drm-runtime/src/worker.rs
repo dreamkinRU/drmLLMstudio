@@ -224,7 +224,13 @@ impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
                 Ok(None) => {}
                 Err(_) => {
                     events.push(WorkerEvent::PollFailed(id));
-                    continue;
+                    // Continue enforcing an existing startup, progress, or stop deadline.
+                    // An idle scope has no deadline, so begin cooperative shutdown.
+                    if w.state == WorkerState::Ready {
+                        w.state = WorkerState::Stopping;
+                        w.deadline = Some(now.checked_add(self.grace).unwrap_or(now));
+                        events.push(WorkerEvent::SendCancel(id));
+                    }
                 }
             }
             if w.deadline.is_none_or(|deadline| now < deadline) {
