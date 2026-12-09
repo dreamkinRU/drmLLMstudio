@@ -27,3 +27,11 @@ sha2 0.10.9 direct pin is a candidate; actual lock resolution in hosted CI and s
 
 ## SEC-01 source and compatibility follow-up
 [SEC_01](SEC_01.md) records specific upstream ACL, termination, Job memory, probe and cleanup issues. Added isolated Rust 1.90 compile-only experiment with pinned source and four candidate corrections, not native isolation or production fork. CORE-08 generic owned process boundary prepared; no root-exit-as-tree-exit claim. Prior G2 hosted CI for `f37a2ca` fully green Linux/Windows ([run](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48207580126)). Real model launch still blocked pending trust and SEC-01.
+
+
+## Local verification note (2026-12-09, commit 8e978ae)
+`tools/llama-native` release build NOT RUN locally: bindgen requires libclang, absent in this sandbox (UNAVAILABLE, environment limitation, not a code failure). Hosted Windows CI (llama-native.yml) on main at 8e978ae is green, including real CPU backend compile and tests with no model. `tools/sandbox-compat` is `cfg(windows)`-gated compile-only and its pinned upstream is not present locally; hosted sandbox compatibility CI on main is green. Still NOT RUN and not claimed: verified/signed engine binary, real GGUF reference model native smoke (load/generate/cancel/unload), AppContainer token/Job native proof — these require owner hardware and a verified model artifact.
+
+
+## G2 residual progress (2026-12-09, local, Rust 1.100.0)
+LLM-03 extended: bounded GGUF v2/v3 metadata key/value inspection added to `drm-llm::gguf::inspect_metadata` (all scalar types, flat arrays, limits on key/string/array sizes, nested arrays rejected); 6 synthetic-fixture tests, malformed inputs rejected. T-WIRE extended: deterministic xorshift fuzz (fixed seed, 20k bit-flip mutations + exhaustive truncation) — no panics, every accepted frame re-encodes/round-trips. TRUST-01 partial: `scripts/dependency_manifest.py` generates `docs/core/DEPENDENCY_MANIFEST.md` (78 locked packages with source+checksum) — inventory only, not signature/provenance approval. Workspace: 85 passed / 0 failed, clippy -D warnings PASS, rustfmt PASS, architecture check PASS. Still NOT RUN: real model smoke, signed binary, native AppContainer proof.

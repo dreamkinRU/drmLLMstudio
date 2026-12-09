@@ -24,6 +24,7 @@ pub enum Action {
     PatchSettings,
     CreateSession,
     ReadGeneration,
+    ReadHistory,
 }
 
 fn action(command: &Command) -> Action {
@@ -36,6 +37,7 @@ fn action(command: &Command) -> Action {
         Command::PatchSettings(_) => Action::PatchSettings,
         Command::CreateSession(_) => Action::CreateSession,
         Command::ReadGeneration(_) => Action::ReadGeneration,
+        Command::ReadHistory(_) => Action::ReadHistory,
     }
 }
 
@@ -54,6 +56,7 @@ fn scope(command: &Command) -> Scope {
         Command::PatchSettings(p) => Scope::Resource(p.scope.clone()),
         Command::CreateSession(p) => Scope::Resource(p.session_id.clone()),
         Command::ReadGeneration(p) => Scope::Resource(p.generation_id.clone()),
+        Command::ReadHistory(p) => Scope::Resource(p.session_id.clone()),
     }
 }
 
@@ -70,6 +73,7 @@ fn valid(request: &OperationRequest) -> bool {
         Command::RegisterModel(p) => id(&p.broker_selection),
         Command::CreateSession(p) => id(&p.session_id),
         Command::ReadGeneration(p) => id(&p.generation_id),
+        Command::ReadHistory(p) => id(&p.session_id) && (1..=1024).contains(&p.limit),
         Command::Load(p) => {
             id(&p.artifact_id)
                 && id(&p.engine_build_id)
