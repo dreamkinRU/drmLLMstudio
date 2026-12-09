@@ -2,10 +2,10 @@ name: Windows native llama candidate
 on:
   pull_request:
     branches: [main]
-    paths: ['tools/llama-native/**', '.github/workflows/llama-native.yml', '.github/ci/**']
+    paths: ['tools/llama-native/**', 'tools/sandbox-compat/**', '.github/workflows/llama-native.yml', '.github/ci/**']
   push:
     branches: [main]
-    paths: ['tools/llama-native/**', '.github/workflows/llama-native.yml', '.github/ci/**']
+    paths: ['tools/llama-native/**', 'tools/sandbox-compat/**', '.github/workflows/llama-native.yml', '.github/ci/**']
   workflow_dispatch:
     inputs:
       vulkan:
@@ -96,6 +96,8 @@ jobs:
       - name: Compile CPU backend and test executable (no model)
         id: cpu_compile
         run: cargo +1.100.1 test --release --locked --offline --no-run
+      - name: Build fixed reference worker
+        run: cargo +1.100.1 build --release --locked --offline --features reference-fixture --bin drm-llama-reference
       - name: Save compiled CPU engine for this revision only
         if: steps.image.outputs.id != '' && steps.cpu_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
@@ -104,6 +106,42 @@ jobs:
           key: drm-private-v1-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ github.sha }}
       - name: Test real CPU backend (no model)
         run: cargo +1.100.1 test --release --locked --offline -- --test-threads=1
+      - name: Prepare pinned AppContainer source for reference fixture
+        working-directory: .
+        shell: bash
+        run: |
+          git init tools/sandbox-compat/upstream
+          git -C tools/sandbox-compat/upstream remote add origin https://github.com/TarunKurella/sandboxrs-windows.git
+          git -C tools/sandbox-compat/upstream fetch --depth 1 origin 81e14e5567fab1b88236e0b89c6741e8aa5f8f58
+          git -C tools/sandbox-compat/upstream checkout --detach FETCH_HEAD
+          python tools/sandbox-compat/prepare_upstream.py
+          python tools/sandbox-compat/prepare_native_fixture.py
+      - name: Build fixed isolation host
+        working-directory: tools/sandbox-compat
+        shell: bash
+        run: |
+          cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
+            cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+          cargo +1.100.1 build --release --locked --offline --features native-fixture --bin drm-sandbox-fixture
+      - name: Verify and stage pinned reference bytes
+        run: python prepare_reference.py
+      - name: Real isolated CPU reference inference
+        working-directory: .
+        shell: pwsh
+        env:
+          DRM_HOST_ONLY_CANARY: "synthetic-host-only-marker"
+        run: |
+          $exe = Join-Path $env:DRM_REFERENCE_STAGE "drm-sandbox-fixture.exe"
+          try {
+            $p = Start-Process -FilePath $exe -ArgumentList "--reference" -PassThru -NoNewWindow
+            if (-not $p.WaitForExit(60000)) {
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+              throw "Reference fixture exceeded outer deadline"
+            }
+            if ($p.ExitCode -ne 0) { throw "Reference fixture failed: $($p.ExitCode)" }
+          } finally {
+            Remove-Item -LiteralPath $env:DRM_REFERENCE_STAGE -Recurse -Force -ErrorAction Stop
+          }
       - name: Optional Vulkan compile
         if: github.event_name == 'workflow_dispatch' && inputs.vulkan
         shell: pwsh

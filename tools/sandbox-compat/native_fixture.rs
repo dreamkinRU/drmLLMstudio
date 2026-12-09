@@ -35,7 +35,11 @@ fn wait_scope(child: &mut crate::SandboxChild, duration: Duration)
 
 // This is not a launch API for production. It is compiled only in a dedicated
 // CI executable and only copies that same fixed executable.
-pub(crate) fn run() -> Result<(), String> {
+pub(crate) fn run() -> Result<(), String> { run_mode(false) }
+
+pub(crate) fn run_reference() -> Result<(), String> { run_mode(true) }
+
+fn run_mode(reference: bool) -> Result<(), String> {
     if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
         return Err("native fixture restricted to hosted engineering CI".into());
     }
@@ -50,7 +54,7 @@ pub(crate) fn run() -> Result<(), String> {
     let identity = format!("drm-ci-{}-{nonce:032x}", std::process::id());
     let root = temp.join(&identity);
     fs::create_dir(&root).map_err(err)?; // exclusively created, never reuse existing tree
-    let result = run_owned(&root, &exe, &identity);
+    let result = run_owned(&root, &exe, &identity, reference);
     let cleanup = fs::remove_dir_all(&root).map_err(err);
     match (result, cleanup) {
         (Ok(()), Ok(())) => { println!("fixture.cleanup=pass"); Ok(()) }
@@ -60,7 +64,7 @@ pub(crate) fn run() -> Result<(), String> {
     }
 }
 
-fn run_owned(root: &Path, exe: &Path, identity: &str) -> Result<(), String> {
+fn run_owned(root: &Path, exe: &Path, identity: &str, reference: bool) -> Result<(), String> {
     let workspace = root.join("rw");
     let readonly = root.join("ro");
     let outside = root.join("outside");
@@ -83,13 +87,33 @@ fn run_owned(root: &Path, exe: &Path, identity: &str) -> Result<(), String> {
         }
         fs::OpenOptions::new().write(true).open(path).map_err(err)?;
     }
-    let plan = FilesystemPlan::compile(&workspace, &[readonly], &[]).map_err(err)?;
+    if reference {
+        let staged = exe.parent().ok_or("missing stage directory")?;
+        for (name, limit, exact) in [
+            ("drm-llama-reference.exe", 128 * 1024 * 1024u64, false),
+            ("reference.gguf", 1_185_376u64, true),
+        ] {
+            let from = staged.join(name);
+            no_reparse(&from)?;
+            let info = fs::symlink_metadata(&from).map_err(err)?;
+            if !info.is_file() || info.len() == 0 || info.len() > limit ||
+                (exact && info.len() != limit) {
+                return Err("invalid staged reference file".into());
+            }
+            let to = readonly.join(name);
+            fs::copy(&from, &to).map_err(err)?;
+            if fs::read(&from).map_err(err)? != fs::read(&to).map_err(err)? {
+                return Err("reference staging mismatch".into());
+            }
+        }
+    }
+    let plan = FilesystemPlan::compile(&workspace, &[readonly.clone()], &[]).map_err(err)?;
     // Only the two exclusive sibling roots are granted; the outside root and
     // all system directories remain untouched.
     let state = build_state(identity, &plan).map_err(err)?;
     let profile = state.profile.clone();
     let sandbox = Sandbox::new(workspace.clone(), plan, BackendKind::AppContainer,
-        identity.into(), ResourceLimits { max_processes: Some(1), max_memory: Some(128 * 1024 * 1024) },
+        identity.into(), ResourceLimits { max_processes: Some(1), max_memory: Some(if reference { 512 * 1024 * 1024 } else { 128 * 1024 * 1024 }) },
         Some(Duration::from_secs(10)), Some(state));
 
     let result = (|| {
@@ -127,6 +151,12 @@ fn run_owned(root: &Path, exe: &Path, identity: &str) -> Result<(), String> {
         println!("fixture.read_only=pass");
         println!("fixture.outside_denied=pass");
         println!("fixture.environment_canary_absent=pass");
+        if reference {
+            // Complete the ordinary native access checks first, then use the
+            // exact same profile to run the fixed same-job reference worker.
+            drop(child);
+            reference_inference(&sandbox, &workspace, &readonly)?;
+        }
         Ok(())
     })();
     // Child is gone on normal/failed test return. Explicit deletion is checked;
@@ -139,4 +169,63 @@ fn run_owned(root: &Path, exe: &Path, identity: &str) -> Result<(), String> {
         (Ok(()), Err(e)) => Err(format!("profile deletion failed: {e}")),
         (Err(e), Err(d)) => Err(format!("{e}; profile deletion failed: {d}")),
     }
+}
+
+fn reference_inference(sandbox: &Sandbox, workspace: &Path, readonly: &Path) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let model = readonly.join("reference.gguf");
+    let before = fs::read(&model).map_err(err)?;
+    let worker = readonly.join("drm-llama-reference.exe");
+    let mut child = spawn::spawn(sandbox, worker.into(), Vec::new(), true,
+        Default::default(), Vec::new(), Some(workspace.to_path_buf()),
+        Stdio::Piped, Stdio::Null, Stdio::Null).map_err(|e| format!("reference spawn: {e}"))?;
+    println!("reference.pre_resume=pass");
+    // A small fixed control message fits the pipe; dropping it closes the endpoint.
+    let sent = child.stdin.take().ok_or("missing inherited control pipe")
+        .and_then(|mut pipe| pipe.write_all(b"DRMREF1\n").map_err(|_| "reference request write failed"));
+    let outcome = if sent.is_ok() { wait_scope(&mut child, Duration::from_secs(30)) }
+        else { Err("reference request failed".into()) };
+    let status = match outcome {
+        Ok(Some(status)) => status,
+        other => {
+            let kill = child.kill();
+            if !matches!(wait_scope(&mut child, Duration::from_secs(5)), Ok(Some(_))) {
+                eprintln!("reference scope cleanup unresolved: {kill:?}");
+                std::process::abort();
+            }
+            return Err(format!("reference scope failed: {other:?}"));
+        }
+    };
+    println!("reference.scope_exit=pass");
+    if !status.success() {
+        return Err(format!("reference worker failed: {:?}", status.code()));
+    }
+    drop(child);
+    if fs::read(&model).map_err(err)? != before {
+        return Err("reference model changed".into());
+    }
+    let file = fs::File::open(workspace.join("reference-result.txt")).map_err(err)?;
+    let mut bytes = Vec::new();
+    file.take(8193).read_to_end(&mut bytes).map_err(err)?;
+    if bytes.len() > 8192 { return Err("oversized reference result".into()); }
+    let result = String::from_utf8(bytes).map_err(err)?;
+    let parts: Vec<_> = result.splitn(8, '\n').collect();
+    if parts.len() != 8 || parts[0] != "DRMREF1" || parts[7].trim().is_empty() {
+        return Err("invalid reference result".into());
+    }
+    let values: Vec<u128> = parts[1..7].iter()
+        .map(|s| s.parse::<u128>()).collect::<Result<_, _>>().map_err(err)?;
+    if values[0] == 0 || !(1..=24).contains(&values[1]) ||
+        values[3] > values[4] || values[4] > values[5] {
+        return Err("invalid reference metrics".into());
+    }
+    println!("reference.prompt_tokens={}", values[0]);
+    println!("reference.generated_tokens={}", values[1]);
+    println!("reference.load_us={}", values[2]);
+    println!("reference.prefill_us={}", values[3]);
+    println!("reference.ttft_us={}", values[4]);
+    println!("reference.elapsed_us={}", values[5]);
+    println!("reference.text={:?}", parts[7]);
+    println!("reference.result=pass");
+    Ok(())
 }

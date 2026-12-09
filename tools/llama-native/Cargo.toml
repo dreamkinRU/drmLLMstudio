@@ -10,8 +10,14 @@ license = "Apache-2.0"
 
 [features]
 default = []
+reference-fixture = []
 vulkan = ["llama-cpp-2/vulkan", "llama-cpp-sys-2/vulkan"]
 
 [dependencies]
 llama-cpp-2 = { version = "=0.1.161", default-features = false }
 llama-cpp-sys-2 = { version = "=0.1.161", default-features = false }
+
+[[bin]]
+name = "drm-llama-reference"
+path = "src/bin/drm-llama-reference.rs"
+required-features = ["reference-fixture"]

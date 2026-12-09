@@ -241,3 +241,7 @@ mod tests {
             .any(|d| matches!(d.device_type, LlamaBackendDeviceType::Cpu)));
     }
 }
+
+// Fixed test-only entrypoint; no general-purpose model loading API.
+#[cfg(feature = "reference-fixture")]
+pub mod reference;
