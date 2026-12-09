@@ -23,3 +23,6 @@ SmolLM2-135M-Instruct, Apache-2.0, [репозиторий весов](https://h
 
 ## Publication identity
 Build studio-20261209-02 uses a visible build stamp and versioned URLs for all first-party CSS/JS/module/worker loads. Opening `?v=studio-20261209-02` also changes the document URL. This does not clear local model caches. Subsequent releases must bump the common asset version. The home screen has a direct Studio shortcut. GitHub Pages deployment success is not a browser-render verification.
+
+## Cloud Chat — official provider APIs
+Cloud Chat opens lazily from the main page and does not transmit local chat. OpenAI Responses, Anthropic Messages, Gemini streamGenerateContent via an optional owner-controlled gateway. See [gateway deployment](gateway/README.md). Static Pages does not deploy the gateway; catalog lists configured IDs. Provider keys are server-side secrets; no secrets are exported or stored persistently in browser. Real paid API requests require owner configuration. Build studio-20261209-03.
