@@ -2,10 +2,17 @@
 import argparse
 from datetime import datetime
 import json
+import math
 from pathlib import Path
 
 def stamp(value):
-    return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo is not None else None
+    except ValueError:
+        return None
 
 def duration(start, end):
     a, b = stamp(start), stamp(end)
@@ -42,7 +49,7 @@ def compare(baseline, optimized):
     if baseline["conclusion"] != "success" or optimized["conclusion"] != "success":
         raise ValueError("successful runs required")
     a, b = baseline["wall_seconds"], optimized["wall_seconds"]
-    if a is None or b is None or min(a,b)<=0:
+    if not all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in (a,b)):
         raise ValueError("missing positive durations")
     return {"schema": 1, "baseline": baseline, "optimized": optimized,
             "saved_seconds": a-b, "speedup": a/b, "saving_percent": 100*(1-b/a)}
