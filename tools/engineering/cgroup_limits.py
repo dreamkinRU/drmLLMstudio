@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 import sys
+import time
 import uuid
 
 @contextmanager
@@ -25,8 +26,15 @@ def scope(parent, memory_bytes, cpu_percent, max_processes):
     finally:
         if (group/"cgroup.kill").is_file():
             (group/"cgroup.kill").write_text("1")
-        # Removal fails visibly if the scope is not empty.
-        group.rmdir()
+        deadline=time.monotonic()+10
+        while True:
+            try:
+                group.rmdir()
+                break
+            except OSError:
+                if time.monotonic()>=deadline:
+                    raise
+                time.sleep(.05)
 
 def wrapped_command(group, command):
     # Join before executing the workload, avoiding the parent-side spawn race.
