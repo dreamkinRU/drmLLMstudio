@@ -38,9 +38,6 @@ jobs:
           node --version
           npm ci --prefer-offline
           npm run build
-          echo '--- BEGIN DESKTOP NPM LOCK ---'
-          cat package-lock.json
-          echo '--- END DESKTOP NPM LOCK ---'
           python scripts/make_icon.py
       - name: Save npm downloads
         if: steps.npm_cache.outputs.cache-hit != 'true'
@@ -67,10 +64,7 @@ jobs:
         working-directory: apps/desktop/src-tauri
         shell: bash
         run: |
-          if [ ! -f Cargo.lock ]; then cargo +1.100.1 generate-lockfile; fi
-          echo '--- BEGIN DESKTOP CARGO LOCK ---'
-          cat Cargo.lock
-          echo '--- END DESKTOP CARGO LOCK ---'
+          cargo +1.100.1 metadata --locked --format-version 1 --no-deps > /dev/null
       - name: Restore desktop Cargo downloads
         id: cargo_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
