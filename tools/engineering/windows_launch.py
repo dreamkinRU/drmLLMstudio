@@ -4,7 +4,7 @@ import subprocess
 import time
 from windows_job import job
 
-def run(command,cwd,timeout,cancel,memory_bytes,cpu_percent,max_processes):
+def run(command,cwd,timeout,cancel,memory_bytes,cpu_percent,max_processes,stream=None):
     if os.name!="nt":
         raise NotImplementedError("Windows only")
     import ctypes as c
@@ -18,6 +18,13 @@ def run(command,cwd,timeout,cancel,memory_bytes,cpu_percent,max_processes):
     k=c.WinDLL("kernel32",use_last_error=True)
     k.ResumeThread.argtypes=[w.HANDLE]
     k.ResumeThread.restype=w.DWORD
+    if stream is not None:
+        # Use a trusted Python bootstrap to redirect inside the suspended job,
+        # avoiding inheritable handles in the multithreaded parent.
+        import sys
+        logpath=os.fspath(stream.name)
+        bootstrap="import os,sys,subprocess; f=open(sys.argv[1],'ab',buffering=0); sys.exit(subprocess.call(sys.argv[2:],stdout=f,stderr=subprocess.STDOUT))"
+        command=[sys.executable,"-c",bootstrap,logpath,*command]
     with job(memory_bytes,cpu_percent,max_processes) as assign:
         hp,ht,pid,tid=_winapi.CreateProcess(None,subprocess.list2cmdline(command),None,None,False,4,None,os.fspath(cwd) if cwd is not None else None,subprocess.STARTUPINFO())
         try:
