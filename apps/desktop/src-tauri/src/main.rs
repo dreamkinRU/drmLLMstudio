@@ -159,6 +159,38 @@ impl Host {
         }
     }
 
+    /// Idempotent local session creation for the diagnostic self-check.
+    fn touch_session(&self, session_id: &str) -> Result<(), String> {
+        let mut core = self.0.lock().map_err(|_| "core unavailable")?;
+        if !core.storage_active() {
+            let base = std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir);
+            let dir = base.join("drmLLMstudio");
+            std::fs::create_dir_all(&dir).map_err(|_| "storage directory unavailable")?;
+            core.activate_storage(dir.join("history.sqlite3"))
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        core.configure_grant(
+            CALLER,
+            Action::CreateSession,
+            Scope::Resource(session_id.to_owned()),
+            Some(Grant::Allow),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let request = OperationRequest {
+            contract_version: CONTRACT_VERSION.into(),
+            operation_id: "desktop-self-check-session".into(),
+            request: Command::CreateSession(drm_contracts::dto::CreateSessionParams {
+                session_id: session_id.to_owned(),
+            }),
+        };
+        match core.submit(CALLER, request).map_err(|e| format!("{e:?}"))? {
+            CoreReply::Completed(CoreResult::SessionCreated { .. }) => Ok(()),
+            _ => Err("unexpected core response".into()),
+        }
+    }
+
     fn stop(&self) -> Result<(), String> {
         self.0.lock().map_err(|_| "core unavailable")?
             .shutdown().map_err(|e| format!("{e:?}"))
@@ -197,6 +229,7 @@ fn self_check() -> Result<(), String> {
         return Err("unexpected bootstrap state".into());
     }
     host.hardware()?;
+    host.touch_session("self-check")?;
     let history = host.history("self-check".into(), 10)?;
     if !history.is_empty() {
         return Err("unexpected self-check history".into());
