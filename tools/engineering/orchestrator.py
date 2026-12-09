@@ -36,7 +36,8 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
         request_path.write_text(json.dumps(request),encoding="utf-8")
         if policy is not None:
             command=[sys.executable,str(script),str(request_path),"--output",str(taskdir/"results"),"--revision",commit]
-            outcome=bounded_run(command,root,policy,cancel,cgroup_parent)
+            with (taskdir/"executor.log").open("wb") as log:
+                outcome=bounded_run(command,root,policy,cancel,cgroup_parent,stream=log)
             (taskdir/"resource-outcome.json").write_text(json.dumps(outcome),encoding="utf-8")
             return 0 if outcome["status"]=="passed" else 1
         with (taskdir/"executor.log").open("wb") as log:
