@@ -18,7 +18,7 @@ def scope(parent, memory_bytes, cpu_percent, max_processes):
     group=parent/("drm-"+uuid.uuid4().hex)
     group.mkdir()
     try:
-        for name,value in (("memory.max",str(memory_bytes)),("cpu.max",f"{cpu_percent*1000} 100000"),("pids.max",str(max_processes))):
+        for name,value in (("memory.max",str(memory_bytes)),("memory.swap.max","0"),("cpu.max",f"{cpu_percent*1000} 100000"),("pids.max",str(max_processes))):
             (group/name).write_text(value)
         if not (group/"cgroup.kill").is_file():
             raise RuntimeError("cgroup.kill required")
