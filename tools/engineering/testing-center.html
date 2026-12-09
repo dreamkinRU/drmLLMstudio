@@ -10,12 +10,17 @@ body{font:15px system-ui;max-width:900px;margin:40px auto;padding:0 20px;color:#
 <section id="panel" hidden><h2>Execution comparison</h2><p id="base"></p><progress id="bp"></progress><p id="opt"></p><progress id="op"></progress><h2 id="gain"></h2><p>Sequential cold/warm experiment; mandatory CI is independent.</p></section>
 <script>
 const el=id=>document.getElementById(id);
+let benchmarkGeneration=0;
 el('file').addEventListener('change',async e=>{
+ const generation=++benchmarkGeneration;
  el('panel').hidden=true;
+ el('status').textContent='No measurement loaded.';
  try{
  const f=e.target.files[0]; if(!f)return;
  if(f.size>1000000)throw Error('File too large');
  const r=JSON.parse(await f.text());
+ if(generation!==benchmarkGeneration)return;
+ if(!r||!Number.isSafeInteger(r.run_id)||r.run_id<=0||!Number.isSafeInteger(r.attempt)||r.attempt<=0||typeof r.commit!=='string'||!/^[0-9a-f]{40}$/i.test(r.commit))throw Error('Invalid benchmark provenance');
  const a=r.baseline_seconds,b=r.optimized_seconds;
  if(r.schema!==1||r.kind!=='sequential-cold-warm'||![a,b].every(v=>Number.isFinite(v)&&v>0))throw Error('Invalid benchmark summary');
  el('status').textContent='GitHub run '+String(r.run_id)+' · attempt '+String(r.attempt)+' · commit '+String(r.commit);
@@ -24,7 +29,7 @@ el('file').addEventListener('change',async e=>{
  for(const [id,v] of [['bp',a],['op',b]]){el(id).max=Math.max(a,b);el(id).value=v;}
  el('gain').textContent=(a/b).toFixed(2)+'× · saved '+(a-b).toFixed(1)+' s';
  el('panel').hidden=false;
- }catch(err){el('status').textContent=String(err.message);}
+ }catch(err){if(generation===benchmarkGeneration)el('status').textContent=String(err.message);}
 });
 </script>
 <section><h2>Local orchestration</h2><label>Import summary.json <input id="local" type="file" accept=".json,application/json"></label><p id="localstatus" role="status"></p><table><thead><tr><th>Task</th><th>Status</th></tr></thead><tbody id="localrows"></tbody></table></section>
