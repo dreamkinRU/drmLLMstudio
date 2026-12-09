@@ -62,7 +62,14 @@ jobs:
           key: windows-x64-rust-1.100.1-minimal-v1
       - name: Ensure Rust 1.100.1 toolchain
         shell: bash
-        run: rustup toolchain install 1.100.1 --profile minimal
+        env:
+          TOOLCHAIN_CACHE_HIT: ${{ steps.rust_cache.outputs.cache-hit }}
+        run: |
+          if [[ "$TOOLCHAIN_CACHE_HIT" == "true" ]] && rustc +1.100.1 --version && cargo +1.100.1 --version; then
+            echo "Восстановлен проверенный набор инструментов Rust"
+          else
+            rustup toolchain install 1.100.1 --profile minimal
+          fi
       - name: Save Rust toolchain
         if: steps.rust_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
