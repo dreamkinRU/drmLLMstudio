@@ -1,0 +1,50 @@
+name: Sandbox compatibility (compile only)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tools/sandbox-compat/**'
+      - '.github/workflows/sandbox-compat.yml'
+  push:
+    branches: [core/architecture-sprints-01-10]
+    paths:
+      - 'tools/sandbox-compat/**'
+      - '.github/workflows/sandbox-compat.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch pinned upstream
+        shell: bash
+        run: |
+          git init tools/sandbox-compat/upstream
+          git -C tools/sandbox-compat/upstream remote add origin https://github.com/TarunKurella/sandboxrs-windows.git
+          git -C tools/sandbox-compat/upstream fetch --depth 1 origin 81e14e5567fab1b88236e0b89c6741e8aa5f8f58
+          git -C tools/sandbox-compat/upstream checkout --detach FETCH_HEAD
+          test "$(git -C tools/sandbox-compat/upstream rev-parse HEAD)" = 81e14e5567fab1b88236e0b89c6741e8aa5f8f58
+      - name: Apply exact source corrections
+        run: python tools/sandbox-compat/prepare_upstream.py
+      - name: Install separate compatibility toolchain
+        shell: bash
+        run: rustup toolchain install 1.90.0 --profile minimal
+      - name: Resolve and record compatibility lock
+        shell: bash
+        run: |
+          cd tools/sandbox-compat
+          if [ ! -f Cargo.lock ]; then
+            cargo +1.90.0 generate-lockfile
+          fi
+          echo '--- BEGIN SANDBOX COMPAT LOCK ---'
+          cat Cargo.lock
+          echo '--- END SANDBOX COMPAT LOCK ---'
+      - name: Compile only, no sandbox initialization or model execution
+        run: cargo +1.90.0 check --manifest-path tools/sandbox-compat/Cargo.toml --locked --lib

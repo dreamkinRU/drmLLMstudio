@@ -1,0 +1,13 @@
+[workspace]
+members = [
+    "crates/drm-runtime",
+    "crates/drm-contracts",
+    "crates/drm-storage",
+    "crates/drm-policy",
+    "crates/drm-resources",
+    "crates/drm-platform",
+    "crates/drm-composition",
+    "crates/drm-llm",
+]
+exclude = ["tools/sandbox-compat", "tools/sandbox-compat/upstream"]
+resolver = "2"

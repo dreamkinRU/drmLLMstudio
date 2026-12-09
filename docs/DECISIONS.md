@@ -34,3 +34,7 @@ APPROVED — согласовано владельцем; PROPOSED — треб�
 7. Закрытие прежнего PR #414 — отдельное действие после подтверждения переноса; не входит в этот PR.
 
 Никакое открытое решение не считается утверждённым из-за присутствия в документе.
+
+
+## Актуализация после S11 (2026-12-09)
+Исторические открытые вопросы выше не переписываются задним числом. [Core S01–S11](core/DECISIONS.md) — 109 утверждённых ответов; S06-10 исторически OPEN, resolved-by S10-10/S11-10. S11-02 GitHub Projects + Issues + Engineering Registry; S11-08 Protected Main + Delegated Review; S11-09 Incremental Public Releases 0.x, номер первого выпуска ещё не назначен; S11-06 MTS + Domain Specifications. Scope-Based Quality Gates APPROVED S09-09. Design решения по .drmskin, прототипам docs/visual/prototypes и обязательным сравнением эталонов зафиксированы в обсуждении; подтверждение актуальной Visual ревизии требуется. PM role approved, actual identity/permissions pending. [MTS](SPECIFICATION.md) — проект общего ТЗ, не разрешение реализации. Старый PR #414 вне scope данного PR.

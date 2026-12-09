@@ -1,0 +1,19 @@
+# Dedicated Product Manager — proposed operating charter
+Approved S11-01/02/08; actual person/agent and delegated GitHub grants not yet confirmed. [MTS](../SPECIFICATION.md) · [Tasks](TASKS.md). PM is development coordination role, not internal application agent or automatic control of other chats. Owner decides product/security/architecture/release and delegates exact rights; PM prepares/assigns scope, dependency graph, priorities, evidence and escalations. No authority inferred from AGENTS.md; no merge or production work without applicable permission.
+## Ownership
+One accountable owner per Issue; collaborators and independent reviewers separate. Core: Rust and domain logic; Visual: presentation and domain docs; Platform: shell/OS/build; Contracts: shared semantics; Security: policy review/isolation; QA: evidence; CI: technical checks; Recovery: drmRecovery. PM cannot self-certify critical work; resolve disagreements with Owner. If a role is not staffed, block affected task, do not claim independent review.
+## Canonical sources
+| Data | Authority |
+|---|---|
+| Decisions/requirements/contracts/rules | reviewed versioned Engineering Registry in repository |
+| Task scope, assignee, completion evidence | GitHub Issue, accountable owner edits under PM coordination |
+| Workflow status, priority, milestone, dependency view | GitHub Projects fields owned by PM; mirror issue state from source, no conflicting second manual status |
+| Change and review/check evidence | PR/commit/CI logs, links in Issue |
+| Release acceptance | versioned scope manifest + Owner decision |
+Projects is presentation/coordination of Issues, not a replacement for specs; sync closed/reopened Issues with status, reconcile conflicts and do not mark done from board alone. Proposed fields ID, Gate, State (Draft/Ready/In Progress/Review/Blocked/Accepted), accountable owner, priority, dependencies, scope, evidence. Accepted only after criteria and applicable reviews; independent QA results. Actual GitHub Projects, identities and permissions to be configured separately.
+## Procedure
+PREP-04 provisional PM/reviewer appointments first; PREP-01 draft baseline; PREP-02 joint domain review; PREP-03 contract acceptance; PREP-05 final MTS/G0 closure evidence. G0 open until proof. Task card: ID, goal, one owner, paths/scope/exclusions, decision/REQ/rule links, prerequisites, typed interface, test cases/commands, evidence, risks, rollback, permissions, status. Do not assign dependent work until prerequisites; static Strata research may run early with separate authorization, no execution until trust/isolation. Independent branches/worktrees per task, protected main, applicable required checks, profile review, no scope expansion. Worktree not sandbox, CODEOWNERS not access control. Existing PR #3 titled prepatch #1 is documentation only; no merge now. Ordinary delegated review later within actual permissions, architecture/security/release decisions Owner. 
+Controlled experiments: hypothesis, pinned baseline, resource budget, scope, measured criteria, record failures; do not merge experimental code by default. Local tests only verified pinned packages/manual restricted account initially; automated runner after separate trust/security review. 
+Report direct PR/commit/files/check URLs, actual commands/environment, PASS/FAIL/NOT RUN/UNAVAILABLE, limits and independent sign-off. No made-up evidence, no change to gates/baseline for self-approval.
+
+See [G0 handoff](G0_HANDOFF.md) for role appointment and review requests. GitHub read-only check 2026-12-09: main reported unprotected, required checks off, repository rulesets list empty. This is a blocker for protected integration, not permission to change settings. Admin must confirm actual branch protection and required checks; independent review and merge separately authorized.
