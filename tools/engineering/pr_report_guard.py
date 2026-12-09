@@ -1,7 +1,26 @@
 """Fail-closed provenance check for trusted report publisher."""
 import re
 
-def validate(report,pr,run,repository):
+def validate(report,pr,run,repository,*,trusted_workflow_id):
+    for value in (report.get("run_id"),report.get("attempt"),run.get("id"),
+                  run.get("run_attempt"),trusted_workflow_id,run.get("workflow_id")):
+        if type(value) is not int or value<1:
+            raise ValueError("invalid provenance identifier")
+    if run["workflow_id"]!=trusted_workflow_id:
+        raise ValueError("untrusted workflow")
+    number=pr.get("number")
+    if type(number) is not int or number<1:
+        raise ValueError("invalid pull request number")
+    if type(report.get("pr_number")) is not int or report["pr_number"]!=number:
+        raise ValueError("report pull request mismatch")
+    links=run.get("pull_requests")
+    if not isinstance(links,list) or not any(
+        isinstance(link,dict) and type(link.get("number")) is int
+        and link["number"]==number
+        and link.get("head",{}).get("sha")==pr.get("head",{}).get("sha")
+        for link in links
+    ):
+        raise ValueError("run pull request mismatch")
     sha=report.get("commit")
     if not isinstance(sha,str) or not re.fullmatch(r"[0-9a-f]{40}",sha):
         raise ValueError("invalid commit")
