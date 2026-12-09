@@ -29,3 +29,26 @@ class ControllerTests(unittest.TestCase):
             self.assertIn(b"bounded-marker",path.read_bytes())
             result=run([sys.executable,"-c","import time; time.sleep(60)"],d,Policy(512*1024*1024,50,16,1),threading.Event(),parent)
             self.assertEqual(result["status"],"timeout")
+
+    @unittest.skipUnless(sys.platform=="win32" or (sys.platform=="linux" and os.environ.get("DRM_TEST_CGROUP_PARENT")),"bounded backend required")
+    def test_running_cancellation(self):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+        parent=os.environ.get("DRM_TEST_CGROUP_PARENT")
+        event=threading.Event()
+        with tempfile.TemporaryDirectory() as d:
+            markers=[Path(d)/str(i) for i in range(2)]
+            def worker(marker):
+                code="import pathlib,sys,time; pathlib.Path(sys.argv[1]).touch(); time.sleep(60)"
+                return run([sys.executable,"-c",code,str(marker)],d,Policy(512*1024*1024,50,16,30),event,parent)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures=[pool.submit(worker,m) for m in markers]
+                try:
+                    deadline=time.monotonic()+15
+                    while not all(m.exists() for m in markers) and time.monotonic()<deadline:
+                        time.sleep(.05)
+                    self.assertTrue(all(m.exists() for m in markers))
+                finally:
+                    event.set()
+                for future in futures:
+                    self.assertEqual(future.result(timeout=15)["status"],"cancelled")
