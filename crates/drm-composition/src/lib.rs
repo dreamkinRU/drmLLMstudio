@@ -1,7 +1,9 @@
 //! Typed composition candidate. Explicit activation only; no external IPC gateway.
 #![forbid(unsafe_code)]
 use drm_contracts::dto::{Command, OperationRequest};
-use drm_policy::{Action, Authorization, ChallengeId, Decision, Grant, PolicyEngine, PolicyError, Scope};
+use drm_policy::{
+    Action, Authorization, ChallengeId, Decision, Grant, PolicyEngine, PolicyError, Scope,
+};
 use drm_resources::{Budget, Reservation, ResourceGovernor, Snapshot};
 use drm_runtime::{worker::WorkerSupervisor, Runtime, RuntimeState, RuntimeStatus};
 use drm_storage::{GenerationRecord, Receipt, StorageError, StorageWorker, Write};
@@ -118,18 +120,29 @@ impl Core {
     /// Internal host entry point. The future IPC adapter MUST authenticate caller,
     /// bound the deserialized payload and run this synchronous path off UI thread.
     /// No inference, model registration, loading or settings mutation is enabled.
-    pub fn submit(&mut self, caller: &str, request: OperationRequest) -> Result<CoreReply, CoreError> {
+    pub fn submit(
+        &mut self,
+        caller: &str,
+        request: OperationRequest,
+    ) -> Result<CoreReply, CoreError> {
         if self.status().state != RuntimeState::Ready {
             return Err(CoreError::Lifecycle);
         }
         if !matches!(
             request.request,
-            Command::GetStatus | Command::HardwareSnapshot | Command::CreateSession(_) | Command::ReadGeneration(_)
+            Command::GetStatus
+                | Command::HardwareSnapshot
+                | Command::CreateSession(_)
+                | Command::ReadGeneration(_)
         ) {
             return Err(CoreError::Unsupported);
         }
         let revision = self.revision.to_string();
-        match self.policy.prepare(caller, request, &revision, Instant::now()).map_err(CoreError::Policy)? {
+        match self
+            .policy
+            .prepare(caller, request, &revision, Instant::now())
+            .map_err(CoreError::Policy)?
+        {
             Decision::Allowed(auth) => self.execute(caller, auth),
             Decision::ConfirmationRequired(id) => Ok(CoreReply::ConfirmationRequired(id)),
         }
@@ -146,7 +159,11 @@ impl Core {
             return Err(CoreError::Lifecycle);
         }
         let revision = self.revision.to_string();
-        match self.policy.confirm(caller, challenge, approve, &revision, Instant::now()).map_err(CoreError::Policy)? {
+        match self
+            .policy
+            .confirm(caller, challenge, approve, &revision, Instant::now())
+            .map_err(CoreError::Policy)?
+        {
             Some(auth) => self.execute(caller, auth),
             None => Ok(CoreReply::Rejected),
         }
@@ -154,30 +171,50 @@ impl Core {
 
     fn execute(&mut self, caller: &str, auth: Authorization) -> Result<CoreReply, CoreError> {
         let request = auth.request().clone();
-        self.policy.consume(auth, caller, &request, &self.revision.to_string(), Instant::now())
+        self.policy
+            .consume(
+                auth,
+                caller,
+                &request,
+                &self.revision.to_string(),
+                Instant::now(),
+            )
             .map_err(CoreError::Policy)?;
         let result = match request.request {
             Command::GetStatus => CoreResult::Status(self.status()),
             Command::HardwareSnapshot => CoreResult::Hardware(Box::new(self.hardware_snapshot()?)),
             Command::CreateSession(p) => {
                 let storage = self.storage.as_ref().ok_or(CoreError::Storage)?;
-                let receipt = storage.submit(Write::CreateSessionOnce {
-                    caller_id: caller.to_owned(),
-                    operation_id: request.operation_id,
-                    id: p.session_id.clone(),
-                }).map_err(CoreError::StorageFailure)?
-                    .recv().map_err(|_| CoreError::Storage)?.map_err(CoreError::StorageFailure)?;
+                let receipt = storage
+                    .submit(Write::CreateSessionOnce {
+                        caller_id: caller.to_owned(),
+                        operation_id: request.operation_id,
+                        id: p.session_id.clone(),
+                    })
+                    .map_err(CoreError::StorageFailure)?
+                    .recv()
+                    .map_err(|_| CoreError::Storage)?
+                    .map_err(CoreError::StorageFailure)?;
                 let replay = match receipt {
                     Receipt::Committed => false,
                     Receipt::ExistingOperation { state } if state == "succeeded" => true,
                     _ => return Err(CoreError::Storage),
                 };
-                CoreResult::SessionCreated { session_id: p.session_id, replay }
+                CoreResult::SessionCreated {
+                    session_id: p.session_id,
+                    replay,
+                }
             }
             Command::ReadGeneration(p) => {
-                let record = self.storage.as_ref().ok_or(CoreError::Storage)?
-                    .query_generation(p.generation_id).map_err(CoreError::StorageFailure)?
-                    .recv().map_err(|_| CoreError::Storage)?.map_err(CoreError::StorageFailure)?;
+                let record = self
+                    .storage
+                    .as_ref()
+                    .ok_or(CoreError::Storage)?
+                    .query_generation(p.generation_id)
+                    .map_err(CoreError::StorageFailure)?
+                    .recv()
+                    .map_err(|_| CoreError::Storage)?
+                    .map_err(CoreError::StorageFailure)?;
                 CoreResult::HistoricalGeneration(Box::new(record))
             }
             _ => return Err(CoreError::Unsupported),
@@ -216,7 +253,11 @@ mod tests {
     }
 
     fn request(command: Command) -> OperationRequest {
-        OperationRequest { contract_version: "0.2".into(), operation_id: "op".into(), request: command }
+        OperationRequest {
+            contract_version: "0.2".into(),
+            operation_id: "op".into(),
+            request: command,
+        }
     }
 
     #[test]
@@ -253,14 +294,46 @@ mod tests {
         let mut c = core();
         c.start().unwrap();
         c.activate_storage(PathBuf::from(":memory:")).unwrap();
-        let create = || request(Command::CreateSession(CreateSessionParams { session_id: "s".into() }));
-        assert!(matches!(c.submit("a", create()), Err(CoreError::Policy(PolicyError::Denied))));
-        c.configure_grant("a", Action::CreateSession, Scope::Resource("s".into()), Some(Grant::Confirm)).unwrap();
-        let CoreReply::ConfirmationRequired(challenge) = c.submit("a", create()).unwrap() else { panic!("expected confirmation") };
-        assert!(matches!(c.confirm("b", challenge, true), Err(CoreError::Policy(PolicyError::Denied))));
-        assert!(matches!(c.confirm("a", challenge, true), Ok(CoreReply::Completed(CoreResult::SessionCreated { replay: false, .. }))));
-        let CoreReply::ConfirmationRequired(challenge) = c.submit("a", create()).unwrap() else { panic!("expected confirmation") };
-        assert!(matches!(c.confirm("a", challenge, true), Ok(CoreReply::Completed(CoreResult::SessionCreated { replay: true, .. }))));
+        let create = || {
+            request(Command::CreateSession(CreateSessionParams {
+                session_id: "s".into(),
+            }))
+        };
+        assert!(matches!(
+            c.submit("a", create()),
+            Err(CoreError::Policy(PolicyError::Denied))
+        ));
+        c.configure_grant(
+            "a",
+            Action::CreateSession,
+            Scope::Resource("s".into()),
+            Some(Grant::Confirm),
+        )
+        .unwrap();
+        let CoreReply::ConfirmationRequired(challenge) = c.submit("a", create()).unwrap() else {
+            panic!("expected confirmation")
+        };
+        assert!(matches!(
+            c.confirm("b", challenge, true),
+            Err(CoreError::Policy(PolicyError::Denied))
+        ));
+        assert!(matches!(
+            c.confirm("a", challenge, true),
+            Ok(CoreReply::Completed(CoreResult::SessionCreated {
+                replay: false,
+                ..
+            }))
+        ));
+        let CoreReply::ConfirmationRequired(challenge) = c.submit("a", create()).unwrap() else {
+            panic!("expected confirmation")
+        };
+        assert!(matches!(
+            c.confirm("a", challenge, true),
+            Ok(CoreReply::Completed(CoreResult::SessionCreated {
+                replay: true,
+                ..
+            }))
+        ));
         c.shutdown().unwrap();
     }
 
@@ -269,9 +342,15 @@ mod tests {
         let mut c = core();
         c.start().unwrap();
         let generation = request(Command::Generate(GenerateParams {
-            session_id: "s".into(), instance_id: "i".into(), input: "test".into(),
-            expected_revision: "r".into(), profile_id: "p".into(),
+            session_id: "s".into(),
+            instance_id: "i".into(),
+            input: "test".into(),
+            expected_revision: "r".into(),
+            profile_id: "p".into(),
         }));
-        assert!(matches!(c.submit("a", generation), Err(CoreError::Unsupported)));
+        assert!(matches!(
+            c.submit("a", generation),
+            Err(CoreError::Unsupported)
+        ));
     }
 }

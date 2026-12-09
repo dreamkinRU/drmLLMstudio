@@ -36,3 +36,9 @@ export const snapshot: Snapshot = {
 export const invalidCommand: OperationRequest = { contractVersion: "0.2", operationId: "bad", request: { command: "system.exec" } };
 // @ts-expect-error - sequences are exact decimal strings, never JS numbers
 export const invalidDelta: Delta = { ...delta, seq: 9007199254740992 };
+
+export const createSession: OperationRequest = {
+    contractVersion: "0.2",
+    operationId: "create-1",
+    request: { command: "sessions.create", params: { sessionId: "s1" } },
+};

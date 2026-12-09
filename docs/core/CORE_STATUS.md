@@ -32,3 +32,7 @@ Added exact scoped grants, policy-instance-bound boxed one-use authorization (al
 
 
 Composition follow-up connects actual Policy + Storage for trusted local session creation with confirmation and durable replay, historical generation reads, read-only status/hardware. Added session DTOs, two tests and explicit rejection of premature inference. Direct local path dependency on drm-contracts reflected in Cargo.lock workspace package entry only (registry hashes unchanged); verify locked build. Generated TS needs regeneration from CI; no manual TS claim.
+
+
+## Hosted verification and integrated slice
+[Run 48205927916](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48205927916) for `89e546161c723786703280b8f87554f47ac61c2f`: Linux and Windows all steps PASS, incl architecture fitness, check, tests, smoke, generated TS parity, Clippy, rustfmt. [Ubuntu job 147971152245](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48206364104/job/147971152245) for integrated follow-up `fe1937c`: build, 58 passed / 0 failed / 1 ignored fixture, smoke, Clippy PASS. TS generation/typecheck completed but tracked binding diff caused export step FAIL; rustfmt reported 11 hunks. Applied all verified runner hunks and exact emitted TS; actual printed Cargo.lock matches committed lock byte-for-byte. Added TS session creation fixture. Final recheck needed. No independent acceptance or actual owner GPU/LLM/isolation proof.
