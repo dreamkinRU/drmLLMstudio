@@ -257,6 +257,7 @@ pub fn typescript_enums() -> String {
 }
 
 pub mod dto;
+pub mod stream;
 
 impl serde::Serialize for Sequence {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
