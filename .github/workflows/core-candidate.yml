@@ -1,0 +1,64 @@
+name: Core candidate checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [core/architecture-sprints-01-10]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-candidate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install candidate minimum toolchain
+        shell: bash
+        run: |
+          rustup toolchain install 1.85.0 --profile minimal --component rustfmt --component clippy
+          rustup override set 1.85.0
+          rustc -Vv
+          cargo -V
+      - name: Resolve actual dependencies
+        shell: bash
+        run: |
+          if [ ! -f Cargo.lock ]; then
+            cargo generate-lockfile
+          fi
+          cargo metadata --locked --format-version 1 --no-deps
+          echo '--- BEGIN CANDIDATE CARGO.LOCK ---'
+          cat Cargo.lock
+          echo '--- END CANDIDATE CARGO.LOCK ---'
+      - name: Workspace build
+        run: cargo check --workspace --all-targets --locked
+      - name: Workspace tests
+        run: cargo test --workspace --locked
+      - name: Runtime smoke
+        run: cargo run --locked -p drm-runtime --bin drm-core-smoke -- self-check
+      - name: Export shared DTOs
+        shell: bash
+        run: |
+          cargo run --quiet --locked -p drm-contracts --bin export-ts > packages/contracts/enums.generated.ts
+          node --version
+          npx --yes --package typescript@5.8.3 tsc --strict --noEmit packages/contracts/enums.generated.ts
+      - name: Clippy
+        if: always()
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Formatting
+        if: always()
+        run: cargo fmt --all -- --check

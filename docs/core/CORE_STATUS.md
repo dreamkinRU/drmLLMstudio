@@ -1,0 +1,19 @@
+# CORE-01–08 — execution report and residual gates
+[prepatch #1 / PR #3](https://github.com/dreamkinRU/drmLLMstudio/pull/3). Owner requested all CORE steps and allowed needed PRs without waiting for review. Continued in the existing PR rather than fragmenting the workspace. All eight areas have implementation candidates; **not accepted**. No G0 closure or merge authorization inferred. No untrusted model execution.
+
+| Task | Source / evidence | Candidate scope | Residual |
+|---|---|---|---|
+| CORE-01 | [report](CORE_01.md) | std-only bootstrap/runtime | Rust build and native acceptance |
+| CORE-02 | [report](CORE_02.md) | DTO subset, serde, enum/state/sequence, ts-rs export | complete operation inventory, typed results, canonical fingerprint, actual generated TS |
+| CORE-03 | [report](CORE_03.md) | SQLite worker, schema, durable prompt/checkpoint, operation reservation | full domain schema/read/restore, durable effect integration, migration/backup/fault tests |
+| CORE-04 | [report](CORE_04.md) | typed composition root, explicit activation | end-to-end scheduler/policy integration, architecture fitness |
+| CORE-05 | [report](CORE_05.md) | deny default, grants/challenge/revocation | authenticated IPC, durable dedup, OS vault, brokers, policy/native tests |
+| CORE-06 | [report](CORE_06.md) | CPU/RAM/disks/OS, Windows DXGI | NVML, exact GPU/driver/PCIe, native hardware evidence |
+| CORE-07 | [report](CORE_07.md) | atomic logical RAM/GPU reservations | measured admission and reconciliation, actual OOM/pressure |
+| CORE-08 | [report](CORE_08.md) | owned child supervision, timeouts/cancel directive/kill/reap | verified launch, IPC, Job/AppContainer, descendants and native proof |
+
+## Build evidence
+Local environment: Rust/Cargo absent (checked command paths and filesystem), therefore local Rust compile/test/fmt/clippy NOT RUN. Added separate candidate workflow in this PR, read-only permissions, hosted Linux/Windows, no secrets, exact checkout SHA, candidate Rust 1.85.0, lock generation if absent, actual build/test/CLI/export and TypeScript check, clippy/fmt. No workflow result claimed until observed. Cargo.lock removed because old lock was invalid after adding external dependencies; workflow logs real generated lock for review, then commit exact resolved lock separately. Not a required branch check until separately configured; no main protection change. GitHub-hosted Windows is not proof of owner GPU/AppContainer/MXC compatibility. Proposed direct pins: serde 1.0.219, serde_json 1.0.140, ts-rs 10.1.0, rusqlite 0.37.0 bundled, sysinfo 0.33.1, windows 0.58.0; TypeScript 5.8.3 for compatibility test only. These are compatibility candidates, not approved supply chain or vulnerability audit.
+
+## Scope of current candidate
+Separate crates only for actual responsibilities: drm-runtime, drm-contracts, drm-storage, drm-policy, drm-resources, drm-platform, drm-composition. Existing Visual/Design files unchanged. No engine workers/inference, no production deployment. Startup/progress/confirmation/queue/resource limits are provisional. Core readiness is blocked until actual build, missing functional work and applicable independent acceptance; no fabricated PASS or gate bypass.

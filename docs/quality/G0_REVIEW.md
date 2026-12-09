@@ -84,3 +84,7 @@ Owner directed proceeding to the practical CORE-01 bootstrap. Added a minimal de
 
 ## CORE-02 foundation candidate
 [CORE-02](../core/CORE_02.md) adds a pure contract crate candidate and enum-export spike; partial only, full DTO and runtime checks remain open. CORE-01 prerequisite not accepted; parallel candidate preparation does not waive G0 or acceptance. No runtime tests executed.
+
+
+## CORE-01–08 implementation candidates
+[CORE_STATUS](../core/CORE_STATUS.md) tracks all eight source areas and unresolved acceptance. User authorized continuation without waiting for review; no merge/production release inferred. Candidate hosted CI verification added, no result yet; local Rust NOT RUN. No G0/G1 PASS claimed.
