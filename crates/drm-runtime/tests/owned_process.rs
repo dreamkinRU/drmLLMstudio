@@ -150,6 +150,16 @@ fn failed_poll_keeps_scope_and_reservation() {
         )
         .unwrap();
     assert_eq!(supervisor.poll(now), vec![WorkerEvent::PollFailed(id)]);
+    let overdue = now + Duration::from_secs(2);
+    assert_eq!(
+        supervisor.poll(overdue),
+        vec![WorkerEvent::PollFailed(id), WorkerEvent::SendCancel(id)]
+    );
+    assert_eq!(
+        supervisor.poll(overdue + Duration::from_millis(11)),
+        vec![WorkerEvent::PollFailed(id), WorkerEvent::KillRequested(id)]
+    );
+    assert_eq!(supervisor.state(id), Some(WorkerState::Terminating));
     assert!(!supervisor.is_empty());
     assert!(!released.load(Ordering::SeqCst));
     // The failed-poll fixture has no real process. Production destruction with
