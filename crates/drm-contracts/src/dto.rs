@@ -59,6 +59,22 @@ pub struct ReadGenerationParams {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReadHistoryParams {
+    pub session_id: String,
+    pub limit: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryEntry {
+    pub generation_id: String,
+    pub state: GenerationState,
+    #[ts(type = "string")]
+    pub persisted_seq: Sequence,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "command", content = "params")]
 #[serde(deny_unknown_fields)]
 pub enum Command {
@@ -76,6 +92,8 @@ pub enum Command {
     CreateSession(CreateSessionParams),
     #[serde(rename = "sessions.get_generation")]
     ReadGeneration(ReadGenerationParams),
+    #[serde(rename = "sessions.read_history")]
+    ReadHistory(ReadHistoryParams),
     #[serde(rename = "settings.patch")]
     PatchSettings(SettingsPatch),
 }
@@ -174,6 +192,8 @@ pub fn typescript_dtos() -> String {
         SettingsPatch,
         CreateSessionParams,
         ReadGenerationParams,
+        ReadHistoryParams,
+        HistoryEntry,
         Command,
         OperationRequest,
         StructuredError,
