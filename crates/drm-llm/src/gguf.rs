@@ -25,7 +25,9 @@ pub enum HeaderError {
 /// Accepts only little-endian v2/v3 headers. A match does NOT prove file validity.
 pub fn inspect_header(reader: &mut impl Read) -> Result<Header, HeaderError> {
     let mut bytes = [0u8; HEADER_BYTES];
-    reader.read_exact(&mut bytes).map_err(|_| HeaderError::Truncated)?;
+    reader
+        .read_exact(&mut bytes)
+        .map_err(|_| HeaderError::Truncated)?;
     if &bytes[..4] != b"GGUF" {
         return Err(HeaderError::InvalidMagic);
     }
@@ -33,10 +35,22 @@ pub fn inspect_header(reader: &mut impl Read) -> Result<Header, HeaderError> {
     if !matches!(version, 2 | 3) {
         return Err(HeaderError::UnsupportedVersion);
     }
-    let tensor_count = u64::from_le_bytes(bytes[8..16].try_into().map_err(|_| HeaderError::Truncated)?);
-    let metadata_count = u64::from_le_bytes(bytes[16..24].try_into().map_err(|_| HeaderError::Truncated)?);
+    let tensor_count = u64::from_le_bytes(
+        bytes[8..16]
+            .try_into()
+            .map_err(|_| HeaderError::Truncated)?,
+    );
+    let metadata_count = u64::from_le_bytes(
+        bytes[16..24]
+            .try_into()
+            .map_err(|_| HeaderError::Truncated)?,
+    );
     if tensor_count > MAX_TENSORS || metadata_count > MAX_METADATA {
         return Err(HeaderError::ExcessiveCount);
     }
-    Ok(Header { version, tensor_count, metadata_count })
+    Ok(Header {
+        version,
+        tensor_count,
+        metadata_count,
+    })
 }

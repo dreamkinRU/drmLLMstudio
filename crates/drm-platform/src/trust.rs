@@ -30,7 +30,10 @@ pub struct ContentMatch {
     pub sha256: [u8; 32],
 }
 
-fn verify_reader(reader: &mut impl Read, expected: ExpectedContent) -> Result<ContentMatch, VerifyError> {
+fn verify_reader(
+    reader: &mut impl Read,
+    expected: ExpectedContent,
+) -> Result<ContentMatch, VerifyError> {
     if expected.bytes == 0 || expected.bytes > MAX_EXECUTABLE_BYTES {
         return Err(VerifyError::InvalidExpectation);
     }
@@ -39,7 +42,9 @@ fn verify_reader(reader: &mut impl Read, expected: ExpectedContent) -> Result<Co
     let mut buffer = [0u8; 64 * 1024];
     while remaining > 0 {
         let count = remaining.min(buffer.len() as u64) as usize;
-        let n = reader.read(&mut buffer[..count]).map_err(|_| VerifyError::Io)?;
+        let n = reader
+            .read(&mut buffer[..count])
+            .map_err(|_| VerifyError::Io)?;
         if n == 0 {
             return Err(VerifyError::SizeMismatch);
         }
@@ -53,13 +58,19 @@ fn verify_reader(reader: &mut impl Read, expected: ExpectedContent) -> Result<Co
     if actual != expected.sha256 {
         return Err(VerifyError::DigestMismatch);
     }
-    Ok(ContentMatch { bytes: expected.bytes, sha256: actual })
+    Ok(ContentMatch {
+        bytes: expected.bytes,
+        sha256: actual,
+    })
 }
 
 /// Caller must provide a regular file opened through a trusted file boundary.
 /// Reading a matching hash does not prevent concurrent writes or path replacement;
 /// the launch adapter must establish actual executable identity and dependencies.
-pub fn verify_open_file(file: &mut File, expected: ExpectedContent) -> Result<ContentMatch, VerifyError> {
+pub fn verify_open_file(
+    file: &mut File,
+    expected: ExpectedContent,
+) -> Result<ContentMatch, VerifyError> {
     if expected.bytes == 0 || expected.bytes > MAX_EXECUTABLE_BYTES {
         return Err(VerifyError::InvalidExpectation);
     }
@@ -88,35 +99,52 @@ mod tests {
     const ABC: ExpectedContent = ExpectedContent {
         bytes: 3,
         sha256: [
-            0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
-            0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
-            0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c,
-            0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad,
+            0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae,
+            0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61,
+            0xf2, 0x00, 0x15, 0xad,
         ],
     };
 
     #[test]
     fn known_sha256_vector() {
-        assert_eq!(verify_reader(&mut Cursor::new(b"abc"), ABC), Ok(ContentMatch { bytes: 3, sha256: ABC.sha256 }));
+        assert_eq!(
+            verify_reader(&mut Cursor::new(b"abc"), ABC),
+            Ok(ContentMatch {
+                bytes: 3,
+                sha256: ABC.sha256
+            })
+        );
     }
 
     #[test]
     fn same_length_tamper_fails() {
-        assert_eq!(verify_reader(&mut Cursor::new(b"abd"), ABC), Err(VerifyError::DigestMismatch));
+        assert_eq!(
+            verify_reader(&mut Cursor::new(b"abd"), ABC),
+            Err(VerifyError::DigestMismatch)
+        );
     }
 
     #[test]
     fn short_and_long_input_fail() {
         for input in [&b"ab"[..], &b"abcd"[..]] {
-            assert_eq!(verify_reader(&mut Cursor::new(input), ABC), Err(VerifyError::SizeMismatch));
+            assert_eq!(
+                verify_reader(&mut Cursor::new(input), ABC),
+                Err(VerifyError::SizeMismatch)
+            );
         }
     }
 
     #[test]
     fn invalid_size_is_rejected_before_read() {
         let mut reader = Cursor::new(b"abc");
-        let bad = ExpectedContent { bytes: MAX_EXECUTABLE_BYTES + 1, ..ABC };
-        assert_eq!(verify_reader(&mut reader, bad), Err(VerifyError::InvalidExpectation));
+        let bad = ExpectedContent {
+            bytes: MAX_EXECUTABLE_BYTES + 1,
+            ..ABC
+        };
+        assert_eq!(
+            verify_reader(&mut reader, bad),
+            Err(VerifyError::InvalidExpectation)
+        );
         assert_eq!(reader.position(), 0);
     }
 }

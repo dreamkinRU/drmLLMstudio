@@ -27,15 +27,42 @@ pub enum Capability {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Control {
-    Hello { min_version: u16, max_version: u16 },
-    HelloAck { version: u16, build_id: String, capabilities: Vec<Capability> },
-    Load { request_id: u64, artifact_id: String },
-    Unload { request_id: u64 },
-    Generate { generation_id: u64, prompt: String, max_new_tokens: u32 },
-    Cancel { generation_id: u64 },
-    Ack { request_id: u64 },
-    Terminal { generation_id: u64, state: TerminalState },
-    Error { request_id: u64, code: String, message: String },
+    Hello {
+        min_version: u16,
+        max_version: u16,
+    },
+    HelloAck {
+        version: u16,
+        build_id: String,
+        capabilities: Vec<Capability>,
+    },
+    Load {
+        request_id: u64,
+        artifact_id: String,
+    },
+    Unload {
+        request_id: u64,
+    },
+    Generate {
+        generation_id: u64,
+        prompt: String,
+        max_new_tokens: u32,
+    },
+    Cancel {
+        generation_id: u64,
+    },
+    Ack {
+        request_id: u64,
+    },
+    Terminal {
+        generation_id: u64,
+        state: TerminalState,
+    },
+    Error {
+        request_id: u64,
+        code: String,
+        message: String,
+    },
     Shutdown,
 }
 
@@ -50,7 +77,11 @@ pub enum TerminalState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Frame {
     Control(Control),
-    Text { generation_id: u64, sequence: u64, text: String },
+    Text {
+        generation_id: u64,
+        sequence: u64,
+        text: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,37 +112,89 @@ fn id(value: &str) -> bool {
 
 fn valid_control(control: &Control) -> bool {
     match control {
-        Control::Hello { min_version, max_version } => *min_version > 0 && min_version <= max_version,
-        Control::HelloAck { version, build_id, capabilities } => {
-            *version > 0 && id(build_id) && capabilities.len() <= 4
-                && capabilities.iter().enumerate().all(|(i, value)| !capabilities[..i].contains(value))
+        Control::Hello {
+            min_version,
+            max_version,
+        } => *min_version > 0 && min_version <= max_version,
+        Control::HelloAck {
+            version,
+            build_id,
+            capabilities,
+        } => {
+            *version > 0
+                && id(build_id)
+                && capabilities.len() <= 4
+                && capabilities
+                    .iter()
+                    .enumerate()
+                    .all(|(i, value)| !capabilities[..i].contains(value))
         }
-        Control::Load { request_id, artifact_id } => *request_id != 0 && id(artifact_id),
+        Control::Load {
+            request_id,
+            artifact_id,
+        } => *request_id != 0 && id(artifact_id),
         Control::Unload { request_id } | Control::Ack { request_id } => *request_id != 0,
-        Control::Generate { generation_id, prompt, max_new_tokens } => {
-            *generation_id != 0 && !prompt.is_empty() && prompt.len() <= 128 * 1024
+        Control::Generate {
+            generation_id,
+            prompt,
+            max_new_tokens,
+        } => {
+            *generation_id != 0
+                && !prompt.is_empty()
+                && prompt.len() <= 128 * 1024
                 && (1..=32768).contains(max_new_tokens)
         }
-        Control::Cancel { generation_id } | Control::Terminal { generation_id, .. } => *generation_id != 0,
-        Control::Error { request_id, code, message } => *request_id != 0 && id(code) && message.len() <= 4096,
+        Control::Cancel { generation_id } | Control::Terminal { generation_id, .. } => {
+            *generation_id != 0
+        }
+        Control::Error {
+            request_id,
+            code,
+            message,
+        } => *request_id != 0 && id(code) && message.len() <= 4096,
         Control::Shutdown => true,
     }
 }
 
 /// Check declared build/version against trusted launch expectations. This is
 /// protocol compatibility only; a worker's self-report is not binary trust.
-pub fn negotiate(hello: &Control, ack: &Control, expected_build: &str) -> Result<Vec<Capability>, ProtocolError> {
+pub fn negotiate(
+    hello: &Control,
+    ack: &Control,
+    expected_build: &str,
+) -> Result<Vec<Capability>, ProtocolError> {
     match (hello, ack) {
-        (Control::Hello { min_version, max_version },
-         Control::HelloAck { version, build_id, capabilities })
-            if valid_control(hello) && valid_control(ack) && id(expected_build)
-                && *version == VERSION && min_version <= version && version <= max_version
-                && build_id == expected_build => Ok(capabilities.clone()),
+        (
+            Control::Hello {
+                min_version,
+                max_version,
+            },
+            Control::HelloAck {
+                version,
+                build_id,
+                capabilities,
+            },
+        ) if valid_control(hello)
+            && valid_control(ack)
+            && id(expected_build)
+            && *version == VERSION
+            && min_version <= version
+            && version <= max_version
+            && build_id == expected_build =>
+        {
+            Ok(capabilities.clone())
+        }
         _ => Err(ProtocolError::Negotiation),
     }
 }
 
-fn validate_header(channel: Channel, kind: u8, generation: u64, sequence: u64, length: usize) -> Result<(), ProtocolError> {
+fn validate_header(
+    channel: Channel,
+    kind: u8,
+    generation: u64,
+    sequence: u64,
+    length: usize,
+) -> Result<(), ProtocolError> {
     let (expected, max) = match kind {
         1 => (Channel::Control, MAX_CONTROL_BYTES),
         2 => (Channel::Text, MAX_TEXT_BYTES),
@@ -123,8 +206,9 @@ fn validate_header(channel: Channel, kind: u8, generation: u64, sequence: u64, l
     if length == 0 || length > max {
         return Err(ProtocolError::InvalidLength);
     }
-    if (kind == 1 && (generation != 0 || sequence != 0)) ||
-        (kind == 2 && (generation == 0 || sequence == 0)) {
+    if (kind == 1 && (generation != 0 || sequence != 0))
+        || (kind == 2 && (generation == 0 || sequence == 0))
+    {
         return Err(ProtocolError::InvalidIdentity);
     }
     Ok(())
@@ -132,7 +216,10 @@ fn validate_header(channel: Channel, kind: u8, generation: u64, sequence: u64, l
 
 /// Clean EOF before a header is distinct from a truncated frame.
 /// No allocation of payload occurs before validation of kind, channel and length.
-pub fn read_frame(reader: &mut impl Read, channel: Channel) -> Result<Option<Frame>, ProtocolError> {
+pub fn read_frame(
+    reader: &mut impl Read,
+    channel: Channel,
+) -> Result<Option<Frame>, ProtocolError> {
     let mut header = [0u8; HEADER_BYTES];
     match reader.read_exact(&mut header[..1]) {
         Ok(()) => {}
@@ -147,14 +234,27 @@ pub fn read_frame(reader: &mut impl Read, channel: Channel) -> Result<Option<Fra
         return Err(ProtocolError::UnsupportedVersion);
     }
     let kind = header[6];
-    let generation = u64::from_le_bytes(header[8..16].try_into().map_err(|_| ProtocolError::InvalidHeader)?);
-    let sequence = u64::from_le_bytes(header[16..24].try_into().map_err(|_| ProtocolError::InvalidHeader)?);
-    let length = u32::from_le_bytes(header[24..28].try_into().map_err(|_| ProtocolError::InvalidHeader)?) as usize;
+    let generation = u64::from_le_bytes(
+        header[8..16]
+            .try_into()
+            .map_err(|_| ProtocolError::InvalidHeader)?,
+    );
+    let sequence = u64::from_le_bytes(
+        header[16..24]
+            .try_into()
+            .map_err(|_| ProtocolError::InvalidHeader)?,
+    );
+    let length = u32::from_le_bytes(
+        header[24..28]
+            .try_into()
+            .map_err(|_| ProtocolError::InvalidHeader)?,
+    ) as usize;
     validate_header(channel, kind, generation, sequence, length)?;
     let mut payload = vec![0u8; length];
     reader.read_exact(&mut payload).map_err(io_error)?;
     let frame = if kind == 1 {
-        let control: Control = serde_json::from_slice(&payload).map_err(|_| ProtocolError::InvalidControl)?;
+        let control: Control =
+            serde_json::from_slice(&payload).map_err(|_| ProtocolError::InvalidControl)?;
         if !valid_control(&control) {
             return Err(ProtocolError::InvalidControl);
         }
@@ -171,7 +271,11 @@ pub fn read_frame(reader: &mut impl Read, channel: Channel) -> Result<Option<Fra
 
 /// Each channel has one writer. This codec does not schedule, authenticate or
 /// authorize messages; transport must enforce independent bounded control queues.
-pub fn write_frame(writer: &mut impl Write, channel: Channel, frame: &Frame) -> Result<(), ProtocolError> {
+pub fn write_frame(
+    writer: &mut impl Write,
+    channel: Channel,
+    frame: &Frame,
+) -> Result<(), ProtocolError> {
     let serialized;
     let (kind, generation, sequence, payload) = match frame {
         Frame::Control(control) => {
@@ -181,7 +285,11 @@ pub fn write_frame(writer: &mut impl Write, channel: Channel, frame: &Frame) -> 
             serialized = serde_json::to_vec(control).map_err(|_| ProtocolError::InvalidControl)?;
             (1, 0, 0, serialized.as_slice())
         }
-        Frame::Text { generation_id, sequence, text } => (2, *generation_id, *sequence, text.as_bytes()),
+        Frame::Text {
+            generation_id,
+            sequence,
+            text,
+        } => (2, *generation_id, *sequence, text.as_bytes()),
     };
     validate_header(channel, kind, generation, sequence, payload.len())?;
     let mut header = [0u8; HEADER_BYTES];

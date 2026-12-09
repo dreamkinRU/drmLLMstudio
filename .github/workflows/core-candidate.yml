@@ -40,8 +40,6 @@ jobs:
           if [ ! -f Cargo.lock ]; then
             cargo generate-lockfile
           fi
-          # One candidate dependency addition; preserve existing resolution where possible.
-          cargo update --workspace
           cargo metadata --locked --format-version 1 --no-deps
           echo '--- BEGIN CANDIDATE CARGO.LOCK ---'
           cat Cargo.lock
