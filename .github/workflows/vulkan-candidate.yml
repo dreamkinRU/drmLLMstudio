@@ -1,0 +1,87 @@
+name: Windows Vulkan link candidate
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/vulkan-candidate.yml'
+      - 'tools/llama-native/prepare_vulkan_sdk.ps1'
+      - 'tools/llama-native/examples/vulkan_probe.rs'
+      - 'tools/llama-native/Cargo.lock'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vulkan-candidate.yml'
+      - 'tools/llama-native/prepare_vulkan_sdk.ps1'
+      - 'tools/llama-native/examples/vulkan_probe.rs'
+      - 'tools/llama-native/Cargo.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vulkan-candidate-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  link:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: target-vulkan
+      LLAMA_BUILD_SHARED_LIBS: "0"
+      GGML_NATIVE: "OFF"
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Restore pinned official SDK archive
+        id: sdk
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/drm-sdk-download
+          key: drm-vulkan-sdk-windows-x64-1.4.363.1-c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+      - name: Verify and extract official SDK
+        shell: pwsh
+        run: ./tools/llama-native/prepare_vulkan_sdk.ps1
+      - name: Save verified SDK archive from main only
+        if: github.ref == 'refs/heads/main' && steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/drm-sdk-download
+          key: drm-vulkan-sdk-windows-x64-1.4.363.1-c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+      - name: Restore Rust toolchain
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
+          key: windows-x64-rust-1.100.1-minimal-v1
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Restore shared Cargo download archives
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: drm-shared-v1-windows-x64-cargo-${{ hashFiles('.github/ci/environment.json', 'Cargo.lock', 'apps/desktop/src-tauri/Cargo.lock', 'tools/llama-native/Cargo.lock', 'tools/sandbox-compat/Cargo.lock') }}
+          restore-keys: |
+            drm-shared-v1-windows-x64-cargo-
+      - name: Fetch locked archives
+        working-directory: tools/llama-native
+        shell: bash
+        run: |
+          cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
+            cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+      - name: Record actual native tools
+        shell: pwsh
+        run: |
+          Write-Host "Runner: $env:ImageOS / $env:ImageVersion"
+          cmake --version
+          if (-not (Test-Path "$env:LIBCLANG_PATH/libclang.dll")) { throw "libclang unavailable" }
+      - name: Link real Vulkan probe (no execution)
+        working-directory: tools/llama-native
+        run: cargo +1.100.1 build --release --locked --offline --features vulkan --example vulkan_probe
+      - name: Record linked executable digest
+        shell: pwsh
+        run: |
+          $exe = Get-Item tools/llama-native/target-vulkan/release/examples/vulkan_probe.exe
+          Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256
+          Write-Host 'Vulkan linkage complete; physical GPU and isolated inference NOT RUN'
