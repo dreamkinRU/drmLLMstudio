@@ -7,6 +7,8 @@ import sys
 import tempfile
 import threading
 from resource_policy import Policy
+from worktrees import isolated_checkout
+from snapshot_manifest import capture
 from resource_controller import run as bounded_run
 from scheduler import execute
 from cas import BlobStore
@@ -35,9 +37,17 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
         request_path=taskdir/"request.json"
         request_path.write_text(json.dumps(request),encoding="utf-8")
         if policy is not None:
-            command=[sys.executable,str(script),str(request_path),"--output",str(taskdir/"results"),"--revision",commit]
-            with (taskdir/"executor.log").open("wb") as log:
-                outcome=bounded_run(command,root,policy,cancel,cgroup_parent,stream=log)
+            # The supervisor owns checkout lifetime, outside the killed job.
+            with isolated_checkout(root,commit) as (checkout,actual):
+                provenance=capture(checkout)
+                if actual!=commit or provenance["manifest"]["commit"]!=commit:
+                    raise RuntimeError("checkout commit mismatch")
+                results=taskdir/"results"
+                results.mkdir()
+                (results/"snapshot.json").write_text(json.dumps(provenance),encoding="utf-8")
+                command=[sys.executable,str(script.with_name("executor.py")),str(request_path),"--output",str(results)]
+                with (taskdir/"executor.log").open("wb") as log:
+                    outcome=bounded_run(command,checkout,policy,cancel,cgroup_parent,stream=log)
             (taskdir/"resource-outcome.json").write_text(json.dumps(outcome),encoding="utf-8")
             return 0 if outcome["status"]=="passed" else 1
         with (taskdir/"executor.log").open("wb") as log:
@@ -45,6 +55,11 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
                                    "--output",str(taskdir/"results"),"--revision",commit],
                                   cwd=root,stdout=log,stderr=subprocess.STDOUT).returncode
     result=execute(plan,worker,workers)
+    if policy is not None:
+        for key,row in result["tasks"].items():
+            outcome_path=dest/("task-"+key.encode("ascii").hex())/"resource-outcome.json"
+            if outcome_path.is_file():
+                row["resource_outcome"]=json.loads(outcome_path.read_text(encoding="utf-8"))
     result["commit"]=commit
     data=json.dumps(result,indent=2).encode("utf-8")
     (dest/"summary.json").write_bytes(data)
