@@ -1,0 +1,3 @@
+import {type RenderData,validData} from './contracts.js';
+// Latest-value visual snapshots only. Never route command, token-delta, or audit event streams here.
+export class DataPipeline {#latest=new Map<string,RenderData>();constructor(private max=1024){}set(id:string,data:RenderData){if(!validData(data))throw Error('Invalid render data');if(!this.#latest.has(id)&&this.#latest.size>=this.max)throw Error('Surface capacity exceeded');const copy=data.kind==='text'?{...data}:{...data,points:data.points.map(p=>({...p}))};this.#latest.set(id,copy);return copy;}get(id:string){return this.#latest.get(id);}delete(id:string){this.#latest.delete(id);}clear(){this.#latest.clear();}}
