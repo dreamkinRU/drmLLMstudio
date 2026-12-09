@@ -50,10 +50,7 @@ jobs:
       - name: Resolve candidate lock
         shell: bash
         run: |
-          if [ ! -f Cargo.lock ]; then cargo +1.100.1 generate-lockfile; fi
-          echo '--- BEGIN LLAMA LOCK ---'
-          cat Cargo.lock
-          echo '--- END LLAMA LOCK ---'
+          cargo +1.100.1 metadata --locked --format-version 1 --no-deps > /dev/null
       - name: Restore engine Cargo downloads
         id: cargo_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
@@ -65,7 +62,11 @@ jobs:
           key: windows-x64-llama-cargo-v1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml') }}
           restore-keys: |
             windows-x64-llama-cargo-v1-
-      - run: cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+      - name: Prefer local locked dependency archives
+        shell: bash
+        run: |
+          cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
+            cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
       - name: Save downloads before compiling C++
         if: steps.cargo_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
@@ -97,7 +98,7 @@ jobs:
             windows-x64-llama-cpu-v1-${{ steps.image.outputs.id }}-
       - name: Compile CPU backend and test executable (no model)
         id: cpu_compile
-        run: cargo +1.100.1 test --release --locked --no-run
+        run: cargo +1.100.1 test --release --locked --offline --no-run
       - name: Save compiled CPU engine before testing
         if: steps.image.outputs.id != '' && steps.cpu_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
@@ -111,7 +112,7 @@ jobs:
           path: tools/llama-native/target
           key: windows-x64-llama-cpu-v1-${{ steps.image.outputs.id }}-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml') }}-partial-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Test real CPU backend (no model)
-        run: cargo +1.100.1 test --release --locked -- --test-threads=1
+        run: cargo +1.100.1 test --release --locked --offline -- --test-threads=1
       - name: Optional Vulkan compile
         if: github.event_name == 'workflow_dispatch' && inputs.vulkan
         shell: pwsh
@@ -119,5 +120,5 @@ jobs:
           CARGO_TARGET_DIR: target-vulkan
         run: |
           if (-not $env:VULKAN_SDK -or -not (Test-Path "$env:VULKAN_SDK/Lib/vulkan-1.lib")) { throw "Vulkan SDK missing; no CPU fallback for Vulkan build" }
-          cargo +1.100.1 check --release --locked --features vulkan
+          cargo +1.100.1 check --release --locked --offline --features vulkan
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
