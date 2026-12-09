@@ -92,6 +92,7 @@ jobs:
           git -C tools/sandbox-compat/upstream checkout --detach FETCH_HEAD
           test "$(git -C tools/sandbox-compat/upstream rev-parse HEAD)" = 81e14e5567fab1b88236e0b89c6741e8aa5f8f58
           python tools/sandbox-compat/prepare_upstream.py
+          python tools/sandbox-compat/prepare_native_fixture.py
       - name: Restore shared Cargo download archives
         id: cargo_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
@@ -118,26 +119,6 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
           key: drm-shared-v1-windows-x64-cargo-${{ hashFiles('.github/ci/environment.json', 'Cargo.lock', 'apps/desktop/src-tauri/Cargo.lock', 'tools/llama-native/Cargo.lock', 'tools/sandbox-compat/Cargo.lock') }}
-      - name: Check legacy Sandbox cache during PR 7 transition
-        id: sandbox_legacy
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          lookup-only: true
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: windows-x64-sandbox-cargo-registry-v2-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml') }}
-      - name: Warm legacy Sandbox cache from main only
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.sandbox_legacy.outputs.cache-hit != 'true'
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: windows-x64-sandbox-cargo-registry-v2-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml') }}
       - name: Set npm cache directory
         shell: pwsh
         run: '"npm_config_cache=$env:RUNNER_TEMP/drm-npm-cache" >> $env:GITHUB_ENV'
