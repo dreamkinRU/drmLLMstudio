@@ -8,3 +8,7 @@
 /apps/desktop/src-tauri/target/
 /apps/desktop/src-tauri/gen/
 /apps/desktop/src-tauri/icons/
+
+/tools/llama-native/target/
+
+/tools/llama-native/target-vulkan/
