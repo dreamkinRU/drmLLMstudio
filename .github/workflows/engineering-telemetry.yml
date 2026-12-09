@@ -3,12 +3,12 @@ on:
   pull_request:
     paths:
       - 'tools/engineering/**'
-      - '.github/workflows/engineering-telemetry.yml'
+      - '.github/workflows/engineering-*.yml'
   push:
     branches: [main]
     paths:
       - 'tools/engineering/**'
-      - '.github/workflows/engineering-telemetry.yml'
+      - '.github/workflows/engineering-*.yml'
 permissions:
   contents: read
 jobs:
