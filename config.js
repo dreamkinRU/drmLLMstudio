@@ -14,6 +14,7 @@ export function validate(c){
  const s=c.skin,w=c.workspace,b=c.behavior;
  if(!exact(s,['name','colors','radius','font','density','reducedMotion'])||typeof s.name!=='string'||s.name.length>64||!exact(s.colors,colorKeys)||!colorKeys.every(k=>typeof s.colors[k]==='string'&&/^#[0-9a-f]{6}$/i.test(s.colors[k]))||!range(s.radius,0,24)||!range(s.font,14,22)||!range(s.density,.8,1.3)||!bool(s.reducedMotion))throw Error('Некорректный скин');
  for(const f of ['text','muted'])for(const bg of ['bg','panel'])if(contrast(s.colors[f],s.colors[bg])<4.5)throw Error('Контраст '+f+'/'+bg+' ниже 4.5:1');
+ for(const bg of ['bg','panel'])if(contrast(s.colors.accent,s.colors[bg])<3)throw Error('Контраст акцента/'+bg+' ниже 3:1');
  if(!exact(w,['order','hidden','merge'])||!unique(w.order,panels)||w.order.length!==4||!unique(w.hidden,panels)||w.hidden.includes('hero')||!bool(w.merge))throw Error('Некорректная компоновка');
  if(!exact(c.components,panels)||!panels.every(k=>range(c.components[k],.8,1.2)))throw Error('Некорректный компонент');
  if(!exact(b,['pairs','temperature','topP','system','maxChars'])||!range(b.pairs,0,8)||!Number.isInteger(b.pairs)||!range(b.temperature,0,1.5)||!range(b.topP,.1,1)||typeof b.system!=='string'||b.system.length>1000||!range(b.maxChars,200,4000)||!Number.isInteger(b.maxChars))throw Error('Некорректные параметры генерации');
