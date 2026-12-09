@@ -35,6 +35,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Record environment identity
+        working-directory: .
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
