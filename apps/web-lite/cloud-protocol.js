@@ -1,3 +1,9 @@
+export function catalogModels(models) {
+ if (!Array.isArray(models)) throw Error('Неизвестный формат каталога');
+ return models.filter(model => model && ['openai','anthropic','gemini'].includes(model.provider)
+   && typeof model.id === 'string' && model.id.length > 0 && model.id.length <= 160).slice(0,150);
+}
+
 export async function* events(body){
  if(!body)throw Error('Поток отсутствует');
  const reader=body.getReader(),decoder=new TextDecoder();let buffer='',data=[];
