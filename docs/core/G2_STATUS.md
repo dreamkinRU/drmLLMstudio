@@ -27,3 +27,7 @@ sha2 0.10.9 direct pin is a candidate; actual lock resolution in hosted CI and s
 
 ## SEC-01 source and compatibility follow-up
 [SEC_01](SEC_01.md) records specific upstream ACL, termination, Job memory, probe and cleanup issues. Added isolated Rust 1.90 compile-only experiment with pinned source and four candidate corrections, not native isolation or production fork. CORE-08 generic owned process boundary prepared; no root-exit-as-tree-exit claim. Prior G2 hosted CI for `f37a2ca` fully green Linux/Windows ([run](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48207580126)). Real model launch still blocked pending trust and SEC-01.
+
+
+## Local verification note (2026-12-09, commit 8e978ae)
+`tools/llama-native` release build NOT RUN locally: bindgen requires libclang, absent in this sandbox (UNAVAILABLE, environment limitation, not a code failure). Hosted Windows CI (llama-native.yml) on main at 8e978ae is green, including real CPU backend compile and tests with no model. `tools/sandbox-compat` is `cfg(windows)`-gated compile-only and its pinned upstream is not present locally; hosted sandbox compatibility CI on main is green. Still NOT RUN and not claimed: verified/signed engine binary, real GGUF reference model native smoke (load/generate/cancel/unload), AppContainer token/Job native proof — these require owner hardware and a verified model artifact.
