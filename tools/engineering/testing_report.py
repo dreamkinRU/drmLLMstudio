@@ -34,11 +34,14 @@ def normalize(run, jobs, environment, mode, workload):
                        "conclusion": s.get("conclusion")} for s in job.get("steps", [])]})
     ends = [stamp(j.get("completed_at")) for j in jobs]
     start = stamp(run.get("run_started_at") or (run.get("created_at") if run.get("run_attempt", 1) == 1 else None))
+    created = stamp(run.get("created_at")) if run.get("run_attempt",1)==1 else None
+    queue = (start-created).total_seconds() if created and start and start>=created else None
     wall = (max(ends)-start).total_seconds() if start and ends and all(ends) and max(ends)>=start else None
     return {"schema": 1, "source": "github", "commit": run["head_sha"],
             "run_id": run["id"], "attempt": run.get("run_attempt", 1),
             "environment": environment, "workload": workload, "mode": mode,
-            "started_at": start.isoformat() if start else None, "wall_seconds": wall, "conclusion": run.get("conclusion"), "jobs": stages}
+            "started_at": start.isoformat() if start else None, "wall_seconds": wall,
+            "queue_seconds": queue, "elapsed_seconds": wall+queue if wall is not None and queue is not None else None, "conclusion": run.get("conclusion"), "jobs": stages}
 
 def compare(baseline, optimized):
     for key in ("schema", "source", "commit", "environment", "workload"):
