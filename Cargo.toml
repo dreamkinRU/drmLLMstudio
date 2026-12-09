@@ -5,5 +5,7 @@ members = [
     "crates/drm-storage",
     "crates/drm-policy",
     "crates/drm-resources",
+    "crates/drm-platform",
+    "crates/drm-composition",
 ]
 resolver = "2"

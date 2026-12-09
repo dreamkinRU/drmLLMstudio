@@ -191,3 +191,6 @@ mod tests {
         );
     }
 }
+
+/// Owned process lifecycle candidate; does not launch or prove isolation.
+pub mod worker;
