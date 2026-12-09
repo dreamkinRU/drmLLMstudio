@@ -1,0 +1,67 @@
+name: Windows desktop candidate
+on:
+  pull_request:
+    branches: [main]
+    paths: ['apps/desktop/**', '.github/workflows/desktop-candidate.yml']
+  push:
+    branches: [platform/first-desktop-window]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build frontend
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          node --version
+          if [ ! -f package-lock.json ]; then npm install --package-lock-only --ignore-scripts; fi
+          npm ci
+          npm run build
+          echo '--- BEGIN DESKTOP NPM LOCK ---'
+          cat package-lock.json
+          echo '--- END DESKTOP NPM LOCK ---'
+          python scripts/make_icon.py
+      - name: Rust candidate toolchain
+        shell: bash
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Resolve desktop lock
+        working-directory: apps/desktop/src-tauri
+        shell: bash
+        run: |
+          if [ ! -f Cargo.lock ]; then cargo +1.100.1 generate-lockfile; fi
+          echo '--- BEGIN DESKTOP CARGO LOCK ---'
+          cat Cargo.lock
+          echo '--- END DESKTOP CARGO LOCK ---'
+      - name: Native integration tests
+        working-directory: apps/desktop/src-tauri
+        run: cargo +1.100.1 test --release --locked
+      - name: Build executable
+        working-directory: apps/desktop/src-tauri
+        run: cargo +1.100.1 build --release --locked
+      - name: Native executable smoke
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "apps/desktop/src-tauri/target/release/drmLLMstudio.exe" -ArgumentList "--self-check" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Core diagnostic smoke failed: $($p.ExitCode)" }
+      - name: Package diagnostic build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop-artifact | Out-Null
+          Copy-Item apps/desktop/src-tauri/target/release/drmLLMstudio.exe desktop-artifact/
+          Copy-Item apps/desktop/README.md desktop-artifact/README.md
+          $hash = (Get-FileHash desktop-artifact/drmLLMstudio.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  drmLLMstudio.exe" | Set-Content -Encoding ascii desktop-artifact/SHA256SUMS.txt
+          Write-Host "SHA256: $hash"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: drmLLMstudio-windows-diagnostic
+          path: desktop-artifact/
+          if-no-files-found: error
+          retention-days: 14
