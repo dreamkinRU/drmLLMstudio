@@ -1,5 +1,5 @@
 # Acceptance and evidence — MTS 0.2
-All runtime tests NOT RUN. [Tasks](../product/TASKS.md) · [Requirements](../REQUIREMENTS.md) · [G0](G0_REVIEW.md).
+Gate acceptance remains separate from individual test results. [Tasks](../product/TASKS.md) · [Requirements](../REQUIREMENTS.md) · [G0](G0_REVIEW.md).
 | Gate | Mandatory result |
 |---|---|
 | G0 | Accepted MTS/decision index, named roles, joint contracts, applicable rule crosswalk, DAG and evidence/permission plan; closure record |
@@ -41,4 +41,7 @@ Fields: proposed release ID, commit/build hash, signed/verified artifact invento
 ## Local runner
 First runs manual or verified pinned test package under limited account; verify exact source/build, test workspace/cleanup, no prod secrets, limited network, explicit consent, no arbitrary PR. Before runner automation: security review of credentials, event trust, workflow pinning, permission scopes, isolation/network and teardown. No persistent public PR runner on owner's PC by default. CI scope-based plus required global checks; cannot skip applicable dependent tests.
 ## Evidence
-PASS only actual check, FAIL, NOT RUN, UNAVAILABLE, PARTIAL, NOT APPLICABLE with reason; STALE freshness distinct. Every case links commit/artefact, test version, environment, commands, raw logs, expected threshold, result and reviewer. Critical security independently blocks. Deterministic fault injection in temporary data only, no production hooks; test slow UI/storage, disk full, IPC/cancel races, process crash, OOM, driver failure, invalid signatures/ACL, migration and restore. Actual native Windows/GPU/AppContainer/MXC/renderer/quality tests NOT RUN.
+PASS only actual check, FAIL, NOT RUN, UNAVAILABLE, PARTIAL, NOT APPLICABLE with reason; STALE freshness distinct. Every case links commit/artefact, test version, environment, commands, raw logs, expected threshold, result and reviewer. Critical security independently blocks. Deterministic fault injection in temporary data only, no production hooks; test slow UI/storage, disk full, IPC/cancel races, process crash, OOM, driver failure, invalid signatures/ACL, migration and restore. Full native Windows user-chat, GPU/AppContainer/MXC/renderer/quality acceptance remains unconfirmed.
+
+## Engineering review integration evidence (2026-12-09)
+PRs #22, #21, #23, #14, #20 and #24 are merged. Individual candidate checks: [Core #20](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48368323526), [Windows Desktop #20](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48368323422), [Web Lite #22](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48368315031). Workspace tests, runtime smoke, native integration tests and executable self-check passed on their respective candidate revisions. This is PARTIAL evidence, not G3 closure or proof of a combined final-main run. Actual Tauri user chat, native baseline, responsiveness and remaining mandatory cases require separate evidence and owner acceptance. Preserve a v1 database backup before migration when rollback to a v1 binary is required.
