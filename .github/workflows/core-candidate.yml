@@ -44,6 +44,8 @@ jobs:
           echo '--- BEGIN CANDIDATE CARGO.LOCK ---'
           cat Cargo.lock
           echo '--- END CANDIDATE CARGO.LOCK ---'
+      - name: Core architecture fitness
+        run: python scripts/check_core_architecture.py
       - name: Workspace build
         run: cargo check --workspace --all-targets --locked
       - name: Workspace tests
@@ -59,6 +61,7 @@ jobs:
           cat packages/contracts/enums.generated.ts
           echo '--- END GENERATED TS ---'
           npx --yes --package typescript@5.8.3 tsc --strict --noEmit packages/contracts/compatibility.fixture.ts
+          git diff --exit-code -- packages/contracts/enums.generated.ts
       - name: Clippy
         if: always()
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

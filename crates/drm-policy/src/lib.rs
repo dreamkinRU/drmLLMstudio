@@ -6,6 +6,7 @@ use drm_contracts::{
     validate_version,
 };
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const MAX_GRANTS: usize = 256;
@@ -31,6 +32,22 @@ fn action(command: &Command) -> Action {
         Command::Load(_) => Action::LoadModel,
         Command::Generate(_) => Action::Generate,
         Command::PatchSettings(_) => Action::PatchSettings,
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Scope {
+    Global,
+    Resource(String),
+}
+
+fn scope(command: &Command) -> Scope {
+    match command {
+        Command::GetStatus | Command::HardwareSnapshot => Scope::Global,
+        Command::RegisterModel(p) => Scope::Resource(p.broker_selection.clone()),
+        Command::Load(p) => Scope::Resource(p.artifact_id.clone()),
+        Command::Generate(p) => Scope::Resource(p.session_id.clone()),
+        Command::PatchSettings(p) => Scope::Resource(p.scope.clone()),
     }
 }
 
@@ -86,6 +103,7 @@ pub enum PolicyError {
 pub struct ChallengeId(u64);
 
 struct Binding {
+    issuer: Arc<()>,
     caller: String,
     request: OperationRequest,
     policy_revision: u64,
@@ -94,7 +112,7 @@ struct Binding {
 }
 /// Linear, opaque capability: cannot be cloned or constructed outside this module.
 /// Internal scheduler must also reserve durable OperationId before side effects.
-pub struct Authorization(Binding);
+pub struct Authorization(Box<Binding>);
 
 pub enum Decision {
     Allowed(Authorization),
@@ -102,9 +120,10 @@ pub enum Decision {
 }
 
 pub struct PolicyEngine {
+    issuer: Arc<()>,
     revision: u64,
     next: u64,
-    grants: BTreeMap<(String, Action), Grant>,
+    grants: BTreeMap<(String, Action, Scope), Grant>,
     pending: BTreeMap<ChallengeId, Binding>,
 }
 
@@ -117,6 +136,7 @@ impl Default for PolicyEngine {
 impl PolicyEngine {
     pub fn new() -> Self {
         Self {
+            issuer: Arc::new(()),
             revision: 0,
             next: 0,
             grants: BTreeMap::new(),
@@ -131,10 +151,19 @@ impl PolicyEngine {
         action: Action,
         grant: Option<Grant>,
     ) -> Result<(), PolicyError> {
-        if !id(caller) {
+        self.set_scoped_grant(caller, action, Scope::Global, grant)
+    }
+
+    /// Global grants only for read-only global queries. Mutating requests use exact resource scopes.
+    /// Additional nested resource/capability checks belong to the owning domain before effects.
+    pub fn set_scoped_grant(
+        &mut self, caller: &str, action: Action, scope: Scope, grant: Option<Grant>,
+    ) -> Result<(), PolicyError> {
+        let global = matches!(action,Action::ReadStatus|Action::ReadHardware);
+        if !id(caller) || match &scope { Scope::Global=>!global, Scope::Resource(value)=>global||!id(value) } {
             return Err(PolicyError::InvalidRequest);
         }
-        let key = (caller.to_owned(), action);
+        let key = (caller.to_owned(), action, scope);
         if grant.is_some() && self.grants.len() >= MAX_GRANTS && !self.grants.contains_key(&key) {
             return Err(PolicyError::Capacity);
         }
@@ -174,7 +203,7 @@ impl PolicyEngine {
         }
         let grant = self
             .grants
-            .get(&(caller.to_owned(), action(&request.request)))
+            .get(&(caller.to_owned(), action(&request.request), scope(&request.request)))
             .copied()
             .ok_or(PolicyError::Denied)?;
         self.pending.retain(|_, binding| binding.expires > now);
@@ -184,6 +213,7 @@ impl PolicyEngine {
             return Err(PolicyError::Conflict);
         }
         let binding = Binding {
+            issuer: Arc::clone(&self.issuer),
             caller: caller.to_owned(),
             request,
             policy_revision: self.revision,
@@ -191,7 +221,7 @@ impl PolicyEngine {
             expires: now.checked_add(TTL).ok_or(PolicyError::Capacity)?,
         };
         match grant {
-            Grant::Allow => Ok(Decision::Allowed(Authorization(binding))),
+            Grant::Allow => Ok(Decision::Allowed(Authorization(Box::new(binding)))),
             Grant::Confirm => {
                 if self.pending.len() >= MAX_PENDING {
                     return Err(PolicyError::Capacity);
@@ -227,7 +257,15 @@ impl PolicyEngine {
         if !approve {
             return Ok(None);
         }
-        Ok(Some(Authorization(binding)))
+        Ok(Some(Authorization(Box::new(binding))))
+    }
+
+    pub fn cancel_confirmation(&mut self, caller:&str, challenge:ChallengeId)->Result<(),PolicyError> {
+        if self.pending.get(&challenge).is_none_or(|binding|binding.caller!=caller) {
+            return Err(PolicyError::Denied);
+        }
+        self.pending.remove(&challenge);
+        Ok(())
     }
 
     /// Consumes authorization before an effect. Durable replay prevention must be
@@ -241,7 +279,7 @@ impl PolicyEngine {
         now: Instant,
     ) -> Result<(), PolicyError> {
         let b = auth.0;
-        if b.caller != caller || &b.request != request {
+        if !Arc::ptr_eq(&b.issuer,&self.issuer) || b.caller != caller || &b.request != request {
             return Err(PolicyError::Denied);
         }
         if now >= b.expires {
@@ -251,7 +289,7 @@ impl PolicyEngine {
             return Err(PolicyError::Stale);
         }
         self.grants
-            .get(&(caller.to_owned(), action(&request.request)))
+            .get(&(caller.to_owned(), action(&request.request), scope(&request.request)))
             .ok_or(PolicyError::Denied)?;
         Ok(())
     }
@@ -345,5 +383,38 @@ mod tests {
             p.confirm("a", c, true, "r", now),
             Err(PolicyError::Denied)
         ));
+    }
+    #[test]
+    fn mutation_grant_is_exact_scope_not_wildcard() {
+        use drm_contracts::dto::LoadParams;
+        let mut p=PolicyEngine::new();
+        let now=Instant::now();
+        assert_eq!(p.set_grant("a",Action::LoadModel,Some(Grant::Allow)),Err(PolicyError::InvalidRequest));
+        p.set_scoped_grant("a",Action::LoadModel,Scope::Resource("allowed".into()),Some(Grant::Confirm)).unwrap();
+        let load=|artifact:&str|OperationRequest {
+            contract_version:"0.2".into(),operation_id:"load".into(),
+            request:Command::Load(LoadParams{artifact_id:artifact.into(),engine_build_id:"engine".into(),profile_id:"p".into(),plan_revision:"r".into()})
+        };
+        assert!(matches!(p.prepare("a",load("other"),"r",now),Err(PolicyError::Denied)));
+        assert!(matches!(p.prepare("a",load("allowed"),"r",now),Ok(Decision::ConfirmationRequired(_))));
+    }
+    #[test]
+    fn authorization_cannot_cross_engine_instance() {
+        let now=Instant::now();
+        let mut a=PolicyEngine::new();
+        let mut b=PolicyEngine::new();
+        let c=challenge(&mut a,now);
+        challenge(&mut b,now);
+        let auth=a.confirm("a",c,true,"r",now).unwrap().unwrap();
+        assert_eq!(b.consume(auth,"a",&request(),"r",now),Err(PolicyError::Denied));
+    }
+    #[test]
+    fn cancelled_challenge_cannot_authorize() {
+        let now=Instant::now();
+        let mut p=PolicyEngine::new();
+        let c=challenge(&mut p,now);
+        assert_eq!(p.cancel_confirmation("b",c),Err(PolicyError::Denied));
+        p.cancel_confirmation("a",c).unwrap();
+        assert!(matches!(p.confirm("a",c,true,"r",now),Err(PolicyError::Denied)));
     }
 }
