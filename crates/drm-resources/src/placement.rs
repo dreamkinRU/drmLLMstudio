@@ -90,9 +90,16 @@ pub fn plan(
         if device.software || device.id.is_empty() || device.id.len() > 128 {
             return Err(PlanError::Invalid);
         }
-        let allowed = policy.vram_bytes.get(&device.id).ok_or(PlanError::UnknownGpu)?;
-        let available = device.available_bytes.ok_or(PlanError::MissingGpuEvidence)?;
-        let limit = available.saturating_sub(profile.vram_headroom).min(*allowed);
+        let allowed = policy
+            .vram_bytes
+            .get(&device.id)
+            .ok_or(PlanError::UnknownGpu)?;
+        let available = device
+            .available_bytes
+            .ok_or(PlanError::MissingGpuEvidence)?;
+        let limit = available
+            .saturating_sub(profile.vram_headroom)
+            .min(*allowed);
         let bytes = sum(&footprint.layers[cpu_layers..])?
             .checked_add(footprint.device_fixed_bytes)
             .ok_or(PlanError::Overflow)?;

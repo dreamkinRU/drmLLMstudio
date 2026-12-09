@@ -19,7 +19,8 @@ impl Fixture {
             .create_new(true)
             .open(&path)
             .unwrap();
-        file.write_all(if valid { b"GGUF" } else { b"NOPE" }).unwrap();
+        file.write_all(if valid { b"GGUF" } else { b"NOPE" })
+            .unwrap();
         file.write_all(&3u32.to_le_bytes()).unwrap();
         file.write_all(&1u64.to_le_bytes()).unwrap();
         file.write_all(&0u64.to_le_bytes()).unwrap();
@@ -48,7 +49,10 @@ fn register_and_revalidate_exact_content() {
     assert_eq!(registry.list().count(), 1);
     assert_eq!(registry.revalidate(&first.id, &cancel).unwrap(), first);
     assert!(registry.forget(&first.id));
-    assert_eq!(registry.revalidate(&first.id, &cancel), Err(RegistryError::Missing));
+    assert_eq!(
+        registry.revalidate(&first.id, &cancel),
+        Err(RegistryError::Missing)
+    );
 }
 
 #[test]
@@ -77,5 +81,8 @@ fn same_length_change_is_rejected_by_revalidation() {
     writer.seek(SeekFrom::Start(24)).unwrap();
     writer.write_all(b"X").unwrap();
     writer.sync_all().unwrap();
-    assert_eq!(registry.revalidate(&first.id, &cancel), Err(RegistryError::Changed));
+    assert_eq!(
+        registry.revalidate(&first.id, &cancel),
+        Err(RegistryError::Changed)
+    );
 }

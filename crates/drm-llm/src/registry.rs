@@ -41,9 +41,11 @@ fn inspect(file: &mut File, cancel: &AtomicBool) -> Result<ModelEvidence, Regist
     if cancel.load(Ordering::Acquire) {
         return Err(RegistryError::Cancelled);
     }
-    file.seek(SeekFrom::Start(0)).map_err(|_| RegistryError::Io)?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|_| RegistryError::Io)?;
     let header = inspect_header(file).map_err(|_| RegistryError::InvalidHeader)?;
-    file.seek(SeekFrom::Start(0)).map_err(|_| RegistryError::Io)?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|_| RegistryError::Io)?;
     let mut sha = Sha256::new();
     let mut remaining = before.len();
     let mut buffer = [0u8; 64 * 1024];
@@ -52,7 +54,9 @@ fn inspect(file: &mut File, cancel: &AtomicBool) -> Result<ModelEvidence, Regist
             return Err(RegistryError::Cancelled);
         }
         let count = remaining.min(buffer.len() as u64) as usize;
-        let n = file.read(&mut buffer[..count]).map_err(|_| RegistryError::Io)?;
+        let n = file
+            .read(&mut buffer[..count])
+            .map_err(|_| RegistryError::Io)?;
         if n == 0 {
             return Err(RegistryError::Changed);
         }
@@ -70,8 +74,14 @@ fn inspect(file: &mut File, cancel: &AtomicBool) -> Result<ModelEvidence, Regist
         return Err(RegistryError::Cancelled);
     }
     let sha256: [u8; 32] = sha.finalize().into();
-    let id = sha256.iter().map(|b| format!("{b:02x}")).collect::<String>();
-    file.seek(SeekFrom::Start(0)).map_err(|_| RegistryError::Io)?;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut id = String::with_capacity(64);
+    for byte in sha256 {
+        id.push(char::from(HEX[usize::from(byte >> 4)]));
+        id.push(char::from(HEX[usize::from(byte & 15)]));
+    }
+    file.seek(SeekFrom::Start(0))
+        .map_err(|_| RegistryError::Io)?;
     Ok(ModelEvidence {
         id,
         bytes: before.len(),

@@ -32,7 +32,14 @@ fn gpu() -> DeviceEvidence {
 
 #[test]
 fn manual_hybrid_plan_reserves_actual_last_layers_and_host_staging() {
-    let plan = plan(&footprint(), &profile(2), Some(100), Some(&gpu()), &budget()).unwrap();
+    let plan = plan(
+        &footprint(),
+        &profile(2),
+        Some(100),
+        Some(&gpu()),
+        &budget(),
+    )
+    .unwrap();
     assert_eq!(plan.cpu_layers, 1);
     assert_eq!(plan.gpu_layers, 2);
     assert_eq!(plan.request.ram_bytes, 80);
@@ -46,18 +53,36 @@ fn missing_or_insufficient_gpu_evidence_never_falls_back_to_cpu() {
     let mut device = gpu();
     device.available_bytes = None;
     assert_eq!(
-        plan(&footprint(), &profile(2), Some(100), Some(&device), &budget()),
+        plan(
+            &footprint(),
+            &profile(2),
+            Some(100),
+            Some(&device),
+            &budget()
+        ),
         Err(PlanError::MissingGpuEvidence)
     );
     device.available_bytes = Some(60);
     assert_eq!(
-        plan(&footprint(), &profile(2), Some(100), Some(&device), &budget()),
+        plan(
+            &footprint(),
+            &profile(2),
+            Some(100),
+            Some(&device),
+            &budget()
+        ),
         Err(PlanError::Insufficient)
     );
     device.available_bytes = Some(80);
     device.software = true;
     assert_eq!(
-        plan(&footprint(), &profile(2), Some(100), Some(&device), &budget()),
+        plan(
+            &footprint(),
+            &profile(2),
+            Some(100),
+            Some(&device),
+            &budget()
+        ),
         Err(PlanError::Invalid)
     );
 }
