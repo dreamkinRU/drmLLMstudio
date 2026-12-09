@@ -25,7 +25,7 @@ jobs:
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     env:
-      CARGO_TARGET_DIR: target-vulkan
+      CL: "/FS"
       LLAMA_BUILD_SHARED_LIBS: "0"
       GGML_NATIVE: "OFF"
       CMAKE_BUILD_PARALLEL_LEVEL: "4"
@@ -39,16 +39,18 @@ jobs:
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/drm-sdk-download
-          key: drm-vulkan-sdk-windows-x64-1.4.363.1-c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+          key: drm-vulkan-sdk-windows-x64-1.4.363.1-c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a-${{ github.ref }}
+          restore-keys: |
+            drm-vulkan-sdk-windows-x64-1.4.363.1-c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a-refs/heads/main
       - name: Verify and extract official SDK
         shell: pwsh
         run: ./tools/llama-native/prepare_vulkan_sdk.ps1
-      - name: Save verified SDK archive from main only
-        if: github.ref == 'refs/heads/main' && steps.sdk.outputs.cache-hit != 'true'
+      - name: Save verified SDK archive in current ref scope
+        if: steps.sdk.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/drm-sdk-download
-          key: drm-vulkan-sdk-windows-x64-1.4.363.1-c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
+          key: drm-vulkan-sdk-windows-x64-1.4.363.1-c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a-${{ github.ref }}
       - name: Restore Rust toolchain
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
@@ -70,6 +72,12 @@ jobs:
         run: |
           cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+      - name: Use short native build paths
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'dv'
+          "CARGO_TARGET_DIR=$target" >> $env:GITHUB_ENV
+          Write-Host "Short native target: $target"
       - name: Record actual native tools
         shell: pwsh
         run: |
@@ -82,6 +90,6 @@ jobs:
       - name: Record linked executable digest
         shell: pwsh
         run: |
-          $exe = Get-Item tools/llama-native/target-vulkan/release/examples/vulkan_probe.exe
+          $exe = Get-Item (Join-Path $env:CARGO_TARGET_DIR "release/examples/vulkan_probe.exe")
           Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256
           Write-Host 'Vulkan linkage complete; physical GPU and isolated inference NOT RUN'
