@@ -25,6 +25,8 @@ jobs:
           mkdir report
           python tools/engineering/github_timing.py "$GITHUB_REPOSITORY" "$RUN_ID" "$ATTEMPT" --environment windows-latest --workload rust-workspace --mode optimized > report/telemetry.json
           python tools/engineering/benchmark_summary.py report/telemetry.json > report/benchmark.json
+          python tools/engineering/timeline.py report/telemetry.json > report/timeline.json
+          test -s report/timeline.json
           python tools/engineering/benchmark_markdown.py report/telemetry.json > report/summary.md
           test -s report/telemetry.json
           test -s report/benchmark.json
