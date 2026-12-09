@@ -10,6 +10,7 @@ EXPECTED = {
     "drm-policy": {"drm-contracts"},
     "drm-resources": set(),
     "drm-platform": set(),
+    "drm-llm": set(),
     "drm-composition": {"drm-contracts", "drm-runtime", "drm-storage", "drm-policy", "drm-resources", "drm-platform"},
 }
 workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]

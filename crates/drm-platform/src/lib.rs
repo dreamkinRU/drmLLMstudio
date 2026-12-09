@@ -136,3 +136,6 @@ mod tests {
         assert!(discover_gpus().is_none());
     }
 }
+
+/// Content verification only; not a launch authorization or sandbox proof.
+pub mod trust;
