@@ -61,3 +61,18 @@ class ControllerTests(unittest.TestCase):
         result=run([sys.executable,"-c",code],None,Policy(128*1024*1024,50,16,20),threading.Event(),parent)
         self.assertEqual(result["status"],"failed")
         self.assertNotEqual(result["exit_code"],0)
+
+    @unittest.skipUnless(sys.platform=="win32" or (sys.platform=="linux" and os.environ.get("DRM_TEST_CGROUP_PARENT")),"bounded backend required")
+    def test_cpu_observation(self):
+        import json
+        parent=os.environ.get("DRM_TEST_CGROUP_PARENT")
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"cpu.json"
+            code="import time,json,pathlib,sys; start=time.monotonic(); cpu=time.process_time(); x=0;\nwhile time.monotonic()-start<3: x+=1\npathlib.Path(sys.argv[1]).write_text(json.dumps({'wall_seconds':time.monotonic()-start,'cpu_seconds':time.process_time()-cpu}))"
+            result=run([sys.executable,"-c",code,str(path)],d,Policy(512*1024*1024,10,16,30),threading.Event(),parent)
+            self.assertEqual(result["status"],"passed")
+            data=json.loads(path.read_text())
+            self.assertGreaterEqual(data["wall_seconds"],3)
+            self.assertGreater(data["cpu_seconds"],0)
+            print("CPU observation:",json.dumps(data))
+            # Single-thread utilization cannot prove an aggregate multicore cap.
