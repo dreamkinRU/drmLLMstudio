@@ -52,3 +52,12 @@ class ControllerTests(unittest.TestCase):
                     event.set()
                 for future in futures:
                     self.assertEqual(future.result(timeout=15)["status"],"cancelled")
+
+    @unittest.skipUnless(sys.platform=="win32" or (sys.platform=="linux" and os.environ.get("DRM_TEST_CGROUP_PARENT")),"bounded backend required")
+    def test_memory_pressure(self):
+        parent=os.environ.get("DRM_TEST_CGROUP_PARENT")
+        # A small, bounded allocation attempt above the configured job budget.
+        code="import sys; blocks=[];\ntry:\n for i in range(32): blocks.append(bytearray(8*1024*1024))\nexcept MemoryError: sys.exit(23)\nsys.exit(0)"
+        result=run([sys.executable,"-c",code],None,Policy(128*1024*1024,50,16,20),threading.Event(),parent)
+        self.assertEqual(result["status"],"failed")
+        self.assertNotEqual(result["exit_code"],0)
