@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+
+[package]
+name = "drm-sandbox-compat"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.90"
+publish = false
+license = "Apache-2.0"
+
+[target.'cfg(windows)'.dependencies]
+sandboxrs-windows = { path = "upstream" }

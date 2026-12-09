@@ -1,7 +1,8 @@
 //! Poll-driven supervisor of children obtained from a trusted launch adapter.
 //! No PID attachment, arbitrary command launch, process tree containment or sandbox claims.
 use std::collections::BTreeMap;
-use std::process::Child;
+use std::io;
+use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
 
 const MAX_WORKERS: usize = 32;
@@ -36,23 +37,49 @@ pub enum WorkerEvent {
     },
 }
 
-struct OwnedWorker<R> {
-    child: Child,
+/// Internal owned-process adapter. A backend must report exit only when the
+/// entire scope it owns is finished; a root process exit alone is insufficient
+/// for a process-tree backend. Implementations are part of the trusted host.
+/// This interface is not evidence that a process is sandboxed.
+pub trait OwnedProcess {
+    fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>>;
+    fn request_termination(&mut self) -> io::Result<()>;
+    fn wait_for_exit(&mut self) -> io::Result<ExitStatus>;
+}
+
+/// Direct-child scope only. Used for trusted engineering fixtures, never as
+/// fallback for a policy requiring OS containment.
+impl OwnedProcess for Child {
+    fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.try_wait()
+    }
+
+    fn request_termination(&mut self) -> io::Result<()> {
+        self.kill()
+    }
+
+    fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+        self.wait()
+    }
+}
+
+struct OwnedWorker<R, P> {
+    child: P,
     // Retained until actual exit observed. R may be an RAII resource reservation.
     _reservation: R,
     state: WorkerState,
     deadline: Option<Instant>,
 }
 
-pub struct WorkerSupervisor<R> {
-    workers: BTreeMap<WorkerId, OwnedWorker<R>>,
+pub struct WorkerSupervisor<R, P: OwnedProcess = Child> {
+    workers: BTreeMap<WorkerId, OwnedWorker<R, P>>,
     next: u64,
     startup_timeout: Duration,
     progress_timeout: Duration,
     grace: Duration,
 }
 
-impl<R> WorkerSupervisor<R> {
+impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
     pub fn new(
         startup_timeout: Duration,
         progress_timeout: Duration,
@@ -78,10 +105,10 @@ impl<R> WorkerSupervisor<R> {
     /// On failure, return ownership of child/reservation, never silently abandon a child.
     pub fn adopt_trusted_child(
         &mut self,
-        child: Child,
+        child: P,
         reservation: R,
         now: Instant,
-    ) -> Result<WorkerId, (WorkerError, Child, R)> {
+    ) -> Result<WorkerId, (WorkerError, P, R)> {
         if self.workers.len() >= MAX_WORKERS {
             return Err((WorkerError::Capacity, child, reservation));
         }
@@ -179,12 +206,12 @@ impl<R> WorkerSupervisor<R> {
         Ok(Some(WorkerEvent::SendCancel(id)))
     }
 
-    /// Caller owns periodic polling off UI thread. Only direct owned child handles are killed.
+    /// Caller owns periodic polling off UI thread. Only owned scope handles are terminated.
     pub fn poll(&mut self, now: Instant) -> Vec<WorkerEvent> {
         let mut events = Vec::new();
         let mut exited = Vec::new();
         for (&id, w) in &mut self.workers {
-            match w.child.try_wait() {
+            match w.child.poll_exit() {
                 Ok(Some(status)) => {
                     events.push(WorkerEvent::Exited {
                         id,
@@ -217,7 +244,7 @@ impl<R> WorkerSupervisor<R> {
                 }
                 WorkerState::Stopping => {
                     w.deadline = None;
-                    if w.child.kill().is_ok() {
+                    if w.child.request_termination().is_ok() {
                         w.state = WorkerState::Terminating;
                         events.push(WorkerEvent::KillRequested(id));
                     } else {
@@ -234,13 +261,13 @@ impl<R> WorkerSupervisor<R> {
         events
     }
 }
-impl<R> Drop for WorkerSupervisor<R> {
+impl<R, P: OwnedProcess> Drop for WorkerSupervisor<R, P> {
     fn drop(&mut self) {
         // Explicit shutdown must reap workers before normal destruction. Last resort
-        // only: direct child kill and wait, not bounded or proof of descendant cleanup.
+        // only: request termination and wait, not bounded or proof of descendant cleanup.
         for worker in self.workers.values_mut() {
-            if matches!(worker.child.try_wait(), Ok(None)) && worker.child.kill().is_ok() {
-                let _ = worker.child.wait();
+            if matches!(worker.child.poll_exit(), Ok(None)) && worker.child.request_termination().is_ok() {
+                let _ = worker.child.wait_for_exit();
             }
         }
     }

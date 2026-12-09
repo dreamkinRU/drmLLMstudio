@@ -23,3 +23,7 @@ sha2 0.10.9 direct pin is a candidate; actual lock resolution in hosted CI and s
 
 ## Hosted evidence and toolchain constraint
 [Ubuntu job 147974578562](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48207375053/job/147974578562), commit `00e9a0f`: actual workspace build and tests 77 passed / 0 failed / 1 ignored fixture. Applied all verified runner rustfmt hunks; exact resolved Cargo.lock captured from runner and restored locked CI (no automatic workspace update). Final revision needs rerun. [Previous CORE run](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48206618821) completed successfully on both OSes. Sandboxrs 0.1.1 at pinned revision declares Rust 1.90 in Cargo.toml, versus existing Core verified 1.85.0. Proposed next step: test an explicitly scoped sandbox build with 1.90+ before deciding a common toolchain upgrade or separately built isolation host; do not lower dependency MSRV or silently weaken isolation. SEC-01 remains NOT RUN. No actual model execution.
+
+
+## SEC-01 source and compatibility follow-up
+[SEC_01](SEC_01.md) records specific upstream ACL, termination, Job memory, probe and cleanup issues. Added isolated Rust 1.90 compile-only experiment with pinned source and four candidate corrections, not native isolation or production fork. CORE-08 generic owned process boundary prepared; no root-exit-as-tree-exit claim. Prior G2 hosted CI for `f37a2ca` fully green Linux/Windows ([run](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48207580126)). Real model launch still blocked pending trust and SEC-01.
