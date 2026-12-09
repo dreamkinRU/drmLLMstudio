@@ -17,3 +17,7 @@ Local environment: Rust/Cargo absent (checked command paths and filesystem), the
 
 ## Scope of current candidate
 Separate crates only for actual responsibilities: drm-runtime, drm-contracts, drm-storage, drm-policy, drm-resources, drm-platform, drm-composition. Existing Visual/Design files unchanged. No engine workers/inference, no production deployment. Startup/progress/confirmation/queue/resource limits are provisional. Core readiness is blocked until actual build, missing functional work and applicable independent acceptance; no fabricated PASS or gate bypass.
+
+
+## First actual hosted build
+[Ubuntu push job 147966132349](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48204879322/job/147966132349), commit `0c19f71123de0a4ae002e003ddafb225cc2de164`: dependency resolution PASS, workspace check PASS, 51 passed / 0 failed / 1 ignored child-only fixture, runtime smoke PASS, TS exporter and syntax type-check PASS. However ts-rs ignored combined tag/content/deny_unknown_fields attribute, so DTO wire parity was not yet proven. Clippy FAIL (nonminimal_bool) and formatting FAIL. Applied actual rustfmt diff only after verifying every source hunk; fixed the reported Clippy expression; split serde attributes and added typed TS compatibility fixture. Cargo.lock taken verbatim from actual runner generation, not guessed. Rerun required. Independent approval and native owner GPU checks remain OPEN.

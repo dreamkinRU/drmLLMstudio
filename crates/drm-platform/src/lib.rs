@@ -38,21 +38,37 @@ pub struct HardwarePassport {
     pub gpus: Option<Vec<GpuAdapter>>,
 }
 
-fn positive(value: u64) -> Option<u64> { (value > 0).then_some(value) }
-fn nonempty(value: &str) -> Option<String> { (!value.trim().is_empty()).then(|| value.to_owned()) }
+fn positive(value: u64) -> Option<u64> {
+    (value > 0).then_some(value)
+}
+fn nonempty(value: &str) -> Option<String> {
+    (!value.trim().is_empty()).then(|| value.to_owned())
+}
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 fn features() -> Option<Vec<&'static str>> {
     let mut found = Vec::new();
-    if std::is_x86_feature_detected!("sse2") { found.push("sse2"); }
-    if std::is_x86_feature_detected!("avx") { found.push("avx"); }
-    if std::is_x86_feature_detected!("avx2") { found.push("avx2"); }
-    if std::is_x86_feature_detected!("fma") { found.push("fma"); }
-    if std::is_x86_feature_detected!("avx512f") { found.push("avx512f"); }
+    if std::is_x86_feature_detected!("sse2") {
+        found.push("sse2");
+    }
+    if std::is_x86_feature_detected!("avx") {
+        found.push("avx");
+    }
+    if std::is_x86_feature_detected!("avx2") {
+        found.push("avx2");
+    }
+    if std::is_x86_feature_detected!("fma") {
+        found.push("fma");
+    }
+    if std::is_x86_feature_detected!("avx512f") {
+        found.push("avx512f");
+    }
     Some(found)
 }
 #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-fn features() -> Option<Vec<&'static str>> { None }
+fn features() -> Option<Vec<&'static str>> {
+    None
+}
 
 /// Explicit synchronous probe. Invoke off UI thread. No system names, disk paths or serial numbers.
 pub fn discover() -> HardwarePassport {
@@ -72,11 +88,15 @@ pub fn discover() -> HardwarePassport {
         cpu_features: features(),
         ram_total_bytes: total,
         ram_available_bytes: total.map(|_| system.available_memory()),
-        disks: disks.iter().take(64).map(|d| DiskCapacity {
-            kind: format!("{:?}", d.kind()),
-            total_bytes: positive(d.total_space()),
-            available_bytes: positive(d.total_space()).map(|_| d.available_space()),
-        }).collect(),
+        disks: disks
+            .iter()
+            .take(64)
+            .map(|d| DiskCapacity {
+                kind: format!("{:?}", d.kind()),
+                total_bytes: positive(d.total_space()),
+                available_bytes: positive(d.total_space()).map(|_| d.available_space()),
+            })
+            .collect(),
         disks_truncated: disk_count > 64,
         gpus: discover_gpus(),
     }
@@ -85,23 +105,34 @@ pub fn discover() -> HardwarePassport {
 #[cfg(windows)]
 mod dxgi;
 #[cfg(windows)]
-fn discover_gpus() -> Option<Vec<GpuAdapter>> { dxgi::enumerate() }
+fn discover_gpus() -> Option<Vec<GpuAdapter>> {
+    dxgi::enumerate()
+}
 #[cfg(not(windows))]
-fn discover_gpus() -> Option<Vec<GpuAdapter>> { None }
+fn discover_gpus() -> Option<Vec<GpuAdapter>> {
+    None
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test] fn missing_memory_is_not_zero_capacity() {
-        assert_eq!(positive(0),None);
-        assert_eq!(positive(32),Some(32));
+    #[test]
+    fn missing_memory_is_not_zero_capacity() {
+        assert_eq!(positive(0), None);
+        assert_eq!(positive(32), Some(32));
     }
-    #[test] fn explicit_probe_has_bounded_returned_disks() {
-        let p=discover();
-        assert_eq!(p.architecture,std::env::consts::ARCH);
-        assert!(p.disks.len()<=64);
-        if let (Some(a),Some(t))=(p.ram_available_bytes,p.ram_total_bytes) { assert!(a<=t); }
+    #[test]
+    fn explicit_probe_has_bounded_returned_disks() {
+        let p = discover();
+        assert_eq!(p.architecture, std::env::consts::ARCH);
+        assert!(p.disks.len() <= 64);
+        if let (Some(a), Some(t)) = (p.ram_available_bytes, p.ram_total_bytes) {
+            assert!(a <= t);
+        }
     }
     #[cfg(not(windows))]
-    #[test] fn non_windows_gpu_is_unavailable_not_empty() { assert!(discover_gpus().is_none()); }
+    #[test]
+    fn non_windows_gpu_is_unavailable_not_empty() {
+        assert!(discover_gpus().is_none());
+    }
 }

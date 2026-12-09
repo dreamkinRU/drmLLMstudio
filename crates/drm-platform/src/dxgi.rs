@@ -19,17 +19,26 @@ pub(super) fn enumerate() -> Option<Vec<GpuAdapter>> {
         };
         // SAFETY: live adapter interface; windows-rs initializes the result on success.
         let desc = unsafe { adapter.GetDesc1() }.ok()?;
-        let end = desc.Description.iter().position(|c| *c == 0).unwrap_or(desc.Description.len());
+        let end = desc
+            .Description
+            .iter()
+            .position(|c| *c == 0)
+            .unwrap_or(desc.Description.len());
         let local = adapter.cast::<IDXGIAdapter3>().ok().and_then(|v3| {
             let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
             // SAFETY: live IDXGIAdapter3, writable initialized output struct valid for call.
             unsafe { v3.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }
-                .ok().map(|_| (info.Budget, info.CurrentUsage))
+                .ok()
+                .map(|_| (info.Budget, info.CurrentUsage))
         });
         adapters.push(GpuAdapter {
-            id: format!("dxgi:{:08x}:{:08x}", desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart),
+            id: format!(
+                "dxgi:{:08x}:{:08x}",
+                desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart
+            ),
             name: String::from_utf16_lossy(&desc.Description[..end]),
-            vendor_id: desc.VendorId, device_id: desc.DeviceId,
+            vendor_id: desc.VendorId,
+            device_id: desc.DeviceId,
             software: desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0,
             dedicated_bytes: Some(desc.DedicatedVideoMemory as u64),
             host_local_budget_bytes: local.map(|x| x.0),

@@ -1,5 +1,7 @@
 //! Initial typed external DTO projection. Validation and authorization are separate.
-use crate::{CapabilityStatus, EvidenceStatus, GenerationState, OperationState, RetryDisposition, Sequence};
+use crate::{
+    CapabilityStatus, EvidenceStatus, GenerationState, OperationState, RetryDisposition, Sequence,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -31,7 +33,10 @@ pub struct RegisterParams {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-pub enum RegistrationMode { Reference, Import }
+pub enum RegistrationMode {
+    Reference,
+    Import,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -42,7 +47,8 @@ pub struct SettingsPatch {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "command", content = "params", deny_unknown_fields)]
+#[serde(tag = "command", content = "params")]
+#[serde(deny_unknown_fields)]
 pub enum Command {
     #[serde(rename = "system.get_status")]
     GetStatus,
@@ -144,8 +150,20 @@ pub fn typescript_dtos() -> String {
             out.push('\n');
         )+};
     }
-    decls!(RegistrationMode, GenerateParams, LoadParams, RegisterParams, SettingsPatch,
-           Command, OperationRequest, StructuredError, OperationStatus, Delta, Snapshot,
-           MetricSample, Capability);
+    decls!(
+        RegistrationMode,
+        GenerateParams,
+        LoadParams,
+        RegisterParams,
+        SettingsPatch,
+        Command,
+        OperationRequest,
+        StructuredError,
+        OperationStatus,
+        Delta,
+        Snapshot,
+        MetricSample,
+        Capability
+    );
     out
 }

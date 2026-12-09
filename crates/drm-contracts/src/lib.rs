@@ -77,7 +77,11 @@ impl OperationState {
     pub const fn is_terminal(self) -> bool {
         matches!(
             self,
-            Self::Rejected | Self::Succeeded | Self::Cancelled | Self::Failed | Self::OutcomeUnknown
+            Self::Rejected
+                | Self::Succeeded
+                | Self::Cancelled
+                | Self::Failed
+                | Self::OutcomeUnknown
         )
     }
 
@@ -207,7 +211,10 @@ pub enum DeltaDisposition {
 
 /// Pure sequence classification for a single generation and already matched epoch.
 /// Generation/epoch binding and actual replay authorization belong to CHAT-01.
-pub fn classify_delta(seen: Sequence, incoming: Sequence) -> Result<DeltaDisposition, ContractError> {
+pub fn classify_delta(
+    seen: Sequence,
+    incoming: Sequence,
+) -> Result<DeltaDisposition, ContractError> {
     if incoming == Sequence::ZERO {
         return Err(ContractError::InvalidSequence);
     }
@@ -248,7 +255,6 @@ pub fn typescript_enums() -> String {
     union(&mut out, "EvidenceStatus", EvidenceStatus::WIRE_VALUES);
     out
 }
-
 
 pub mod dto;
 

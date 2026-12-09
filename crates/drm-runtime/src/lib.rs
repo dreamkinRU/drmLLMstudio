@@ -49,7 +49,13 @@ impl fmt::Display for RuntimeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Self::InvalidTransition { from, operation } => {
-                write!(f, "{}: cannot {} from {}", self.code(), operation, from.as_str())
+                write!(
+                    f,
+                    "{}: cannot {} from {}",
+                    self.code(),
+                    operation,
+                    from.as_str()
+                )
             }
         }
     }
@@ -72,7 +78,9 @@ impl Default for Runtime {
 
 impl Runtime {
     pub const fn new() -> Self {
-        Self { state: RuntimeState::Created }
+        Self {
+            state: RuntimeState::Created,
+        }
     }
 
     pub const fn status(&self) -> RuntimeStatus {

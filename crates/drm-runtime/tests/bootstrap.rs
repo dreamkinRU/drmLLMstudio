@@ -14,8 +14,14 @@ fn smoke_starts_and_stops_without_a_model() {
     let output = run(&["self-check"]);
     assert!(output.status.success());
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap().lines().collect::<Vec<_>>(),
-        ["core.state=ready model_required=false", "core.state=stopped"]
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "core.state=ready model_required=false",
+            "core.state=stopped"
+        ]
     );
     assert!(output.stderr.is_empty());
 }
@@ -25,8 +31,14 @@ fn no_arguments_runs_same_smoke() {
     let output = run(&[]);
     assert!(output.status.success());
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap().lines().collect::<Vec<_>>(),
-        ["core.state=ready model_required=false", "core.state=stopped"]
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "core.state=ready model_required=false",
+            "core.state=stopped"
+        ]
     );
 }
 
