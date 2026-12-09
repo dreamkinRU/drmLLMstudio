@@ -50,23 +50,25 @@ function App(){
  const refreshStatus=useCallback(async()=>{try{const result=await invoke<Status>("read_status");if(mounted.current){setStatus(result);notify("info","Core","Состояние ядра: "+result.state)}}catch{notify("error","Core","Не удалось получить состояние ядра")}},[notify]);
  useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false}},[refreshStatus]);
  const historyRequest=useRef(0);
+ const [nextHistory,setNextHistory]=useState<string|null>(null);
  function selectSession(id:string){
    historyRequest.current++;
    setSessionId(id);
    setHistory(null);
+   setNextHistory(null);
    setHistoryBusy(false);
  }
- async function loadHistory(){
+ async function loadHistory(after:string|null=null){
    const id=sessionId.trim();
    if(historyBusy||!id)return;
    const request=++historyRequest.current;
    const current=()=>mounted.current&&historyRequest.current===request;
    setHistoryBusy(true);
    try{
-     const result=await invoke<HistoryItem[]>("read_history",{sessionId:id,limit:100});
-     if(current()){setHistory(result);notify("info","Core","История сессии "+id+": "+result.length+" генераций")}
+     const result=await invoke<HistoryItem[]>("read_history",{sessionId:id,limit:101,after});
+     if(current()){setHistory(result.slice(0,100));setNextHistory(result.length>100?result[99].generationId:null);notify("info","Core","История сессии "+id+": "+result.length+" генераций")}
    }catch{
-     if(current()){setHistory(null);notify("error","Core","Не удалось получить историю сессии "+id)}
+     if(current()){setHistory(null);setNextHistory(null);notify("error","Core","Не удалось получить историю сессии "+id)}
    }finally{
      if(current())setHistoryBusy(false);
    }
@@ -99,7 +101,7 @@ function App(){
  const refreshAction=<button onClick={()=>void refresh()} disabled={busy||status?.state!=="ready"}>{busy?"Чтение…":"Обновить"}</button>;
  const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Доступен по данным Core; команды не подключены":"Не подключён к интерфейсу"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
  const panels:Record<PanelId,ReactNode>={
- console:<Panel id="console" title={names.console} action={<span className="chip">Диагностика</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели.</p></div><div className="history-controls"><input value={sessionId} onChange={e=>selectSession(e.target.value)} placeholder="ID сессии" aria-label="ID сессии"/><button onClick={()=>void loadHistory()} disabled={historyBusy||sessionId.trim()===""}>{historyBusy?"Чтение…":"История"}</button></div>{history!==null&&<div className="history-list">{history.length===0?<p className="muted">В сессии пока нет генераций.</p>:<ul>{history.map(item=><li key={item.generationId}>{item.generationId} · {item.state} · seq {item.persistedSeq}</li>)}</ul>}</div>}<div className="composer"><textarea disabled placeholder="Ввод станет доступен после подключения движка" aria-label="Ввод сообщения недоступен"/><button disabled>Отправить</button></div></Panel>,
+ console:<Panel id="console" title={names.console} action={<span className="chip">Диагностика</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели.</p></div><div className="history-controls"><input value={sessionId} onChange={e=>selectSession(e.target.value)} placeholder="ID сессии" aria-label="ID сессии"/><button onClick={()=>void loadHistory()} disabled={historyBusy||sessionId.trim()===""}>{historyBusy?"Чтение…":"История"}</button></div>{history!==null&&<div className="history-list">{history.length===0?<p className="muted">В сессии пока нет генераций.</p>:<ul>{history.map(item=><li key={item.generationId}>{item.generationId} · {item.state} · seq {item.persistedSeq}</li>)}</ul>}{nextHistory&&<button disabled={historyBusy} onClick={()=>void loadHistory(nextHistory)}>Следующая страница</button>}</div>}<div className="composer"><textarea disabled placeholder="Ввод станет доступен после подключения движка" aria-label="Ввод сообщения недоступен"/><button disabled>Отправить</button></div></Panel>,
  hardware:<Panel id="hardware" title={effective.workspace.mergeResources?"Ресурсы и система":names.hardware} action={refreshAction}><HardwareDetails hardware={hardware}/>{effective.workspace.mergeResources&&!effective.workspace.hidden.includes("status")&&<><hr/>{systemDetails}</>}</Panel>,
  status:<Panel id="system" title={names.status}>{systemDetails}</Panel>,
  plugins:<Panel id="plugins" title={names.plugins}><div className="plugin-row"><div><strong>drmRender</strong><small>Профиль Visual: {active.render.profile}</small></div><span className="chip">DOM / SVG</span></div><div className="plugin-row"><div><strong>drmEvolutionEngine</strong><small>Изолированное сравнение конфигураций</small></div><span className="chip">Лаборатория</span></div><button onClick={()=>openSettings("performance")}>Performance Inspector</button><RenderMonitor ram={ram} sample={hardware} mode={active.render.profile}/><p className="muted">drmRender: реальные поверхности в этой панели. drmEvolutionEngine: только лабораторный адаптер; live host не подключён.</p></Panel>};

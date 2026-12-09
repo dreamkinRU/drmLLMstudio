@@ -63,6 +63,9 @@ pub struct ReadGenerationParams {
 pub struct ReadHistoryParams {
     pub session_id: String,
     pub limit: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub after: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

@@ -73,7 +73,9 @@ fn valid(request: &OperationRequest) -> bool {
         Command::RegisterModel(p) => id(&p.broker_selection),
         Command::CreateSession(p) => id(&p.session_id),
         Command::ReadGeneration(p) => id(&p.generation_id),
-        Command::ReadHistory(p) => id(&p.session_id) && (1..=1024).contains(&p.limit),
+        Command::ReadHistory(p) => {
+            id(&p.session_id) && (1..=1024).contains(&p.limit) && p.after.as_deref().is_none_or(id)
+        }
         Command::Load(p) => {
             id(&p.artifact_id)
                 && id(&p.engine_build_id)

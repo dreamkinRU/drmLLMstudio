@@ -116,7 +116,7 @@ impl Host {
 
     /// Local durable history read. Storage activates lazily on first use under
     /// the OS app-data directory; the diagnostic window never starts inference.
-    fn history(&self, session_id: String, limit: u32) -> Result<Vec<HistoryItem>, String> {
+    fn history(&self, session_id: String, limit: u32, after: Option<String>) -> Result<Vec<HistoryItem>, String> {
         if session_id.is_empty()
             || session_id.len() > 128
             || session_id.chars().any(char::is_control)
@@ -144,7 +144,7 @@ impl Host {
         let request = OperationRequest {
             contract_version: CONTRACT_VERSION.into(),
             operation_id: "desktop-history".into(),
-            request: Command::ReadHistory(ReadHistoryParams { session_id, limit }),
+            request: Command::ReadHistory(ReadHistoryParams { session_id, limit, after }),
         };
         match core.submit(CALLER, request).map_err(|e| format!("{e:?}"))? {
             CoreReply::Completed(CoreResult::History(entries)) => Ok(entries
@@ -207,9 +207,10 @@ async fn read_history(
     state: State<'_, Host>,
     session_id: String,
     limit: u32,
+    after: Option<String>,
 ) -> Result<Vec<HistoryItem>, String> {
     let host = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || host.history(session_id, limit))
+    tauri::async_runtime::spawn_blocking(move || host.history(session_id, limit, after))
         .await.map_err(|_| "diagnostic task failed".to_owned())?
 }
 
@@ -240,15 +241,15 @@ fn check_history_database(path: PathBuf) -> Result<(), String> {
         return Err("unexpected bootstrap state".into());
     }
     host.hardware()?;
-    if host.history("missing".into(), 10).is_ok() {
+    if host.history("missing".into(), 10, None).is_ok() {
         return Err("missing session unexpectedly exists".into());
     }
     host.touch_session("second")?;
     host.touch_session("self-check")?;
-    if !host.history("second".into(), 10)?.is_empty() {
+    if !host.history("second".into(), 10, None)?.is_empty() {
         return Err("unexpected second session history".into());
     }
-    let history = host.history("self-check".into(), 10)?;
+    let history = host.history("self-check".into(), 10, None)?;
     if !history.is_empty() {
         return Err("unexpected self-check history".into());
     }
