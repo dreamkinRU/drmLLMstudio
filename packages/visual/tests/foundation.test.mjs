@@ -1,0 +1,14 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {fresh} from '../runtime.mjs';
+import {emptyOverrides,resolveComponent,reorderPanel,safeSnapshot,createHistory,validateOverrides} from '../foundation.mjs';
+import {registry,runRules,validateRegistry} from '../rules.mjs';
+import {createRenderScheduler} from '../plugins/drmrender/index.mjs';
+import {optimize} from '../plugins/drmevolution/index.mjs';
+test('component inheritance global/group/item',()=>{const o=emptyOverrides();o.groups.diagnostics={cardPadding:20};o.items.hardware={cardRadius:2};assert.deepEqual(resolveComponent(fresh().component,o,'hardware'),{cardPadding:20,cardRadius:2});assert.equal(resolveComponent(fresh().component,o,'status').cardPadding,20);assert.equal(resolveComponent(fresh().component,o,'console').cardPadding,12)});
+test('reject unknown or executable overrides',()=>{assert.throws(()=>validateOverrides({groups:{x:{}},items:{}}));assert.throws(()=>validateOverrides({groups:{},items:{console:{css:'x'}}}))});
+test('reorder keeps permutation',()=>{const c=reorderPanel(fresh(),'console','plugins');assert.deepEqual(c.workspace.order,['hardware','status','plugins','console'])});
+test('snapshot rejects invalid contrast',()=>{const c=fresh();c.skin.palette.text=c.skin.palette.bg;assert.throws(()=>safeSnapshot({version:1,config:c,overrides:emptyOverrides()}))});
+test('history bounded and isolated',()=>{const h=createHistory({x:0},2);h.commit({x:1});h.commit({x:2});h.commit({x:3});assert.equal(h.undo().x,2);assert.equal(h.undo().x,1);assert.equal(h.undo().x,1);assert.equal(h.redo().x,2);const v=h.get();v.x=99;assert.equal(h.get().x,2)});
+test('rule registry and independent negative fixtures',()=>{assert.equal(validateRegistry(),true);assert.equal(validateRegistry(registry.slice(1)),false);assert.equal(runRules({},[])[0].id,'CORE-SCHEMA');assert.ok(runRules(fresh(),[{id:'x',width:10,scrollWidth:40}]).some(x=>x.id==='DEFAULT-OVERFLOW'))});
+test('render scheduler coalesces and cancels',()=>{let callback,applied=[];const s=createRenderScheduler({request(fn){callback=fn;return 1},cancel(){callback=null},apply:(...a)=>applied.push(a)});s.push('a',1);s.push('a',2);callback();assert.deepEqual(applied,[['a',2]]);assert.equal(s.stats().coalesced,1);s.dispose();assert.throws(()=>s.push('x',1))});
+test('evolution requires independent verification and CAS',async()=>{let n=0,commits=0;const host={ready:()=>true,snapshot:()=>1,allowed:()=>true,unchanged:()=>true,compare:async()=>({baseline:Array(7).fill(10),candidate:Array(7).fill(5),quality:++n===1,resources:true}),commit:async()=>{commits++;return true}};assert.equal((await optimize({host,candidates:[2]})).state,'rejected');assert.equal(commits,0);host.compare=async()=>({baseline:Array(7).fill(10),candidate:Array(7).fill(5),quality:true,resources:true});assert.equal((await optimize({host,candidates:[2]})).state,'applied');assert.equal(commits,1)});
