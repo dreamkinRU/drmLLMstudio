@@ -23,6 +23,11 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
         raise ValueError("invalid worker limit")
     repo=Path(repo).resolve()
     output=Path(output).resolve()
+    if policy is not None:
+        # Policy is a plan-wide workload budget, divided conservatively.
+        if policy.cpu_percent<workers or policy.memory_bytes<workers or policy.max_processes<workers:
+            raise ValueError("resource budget too small for worker count")
+        policy=Policy(policy.memory_bytes//workers,policy.cpu_percent//workers,policy.max_processes//workers,policy.timeout_seconds)
     root=Path(subprocess.check_output(["git","-C",str(repo),"rev-parse","--show-toplevel"],text=True).strip()).resolve()
     if output.is_relative_to(root):
         raise ValueError("output must be outside repository")
@@ -91,7 +96,16 @@ def main():
         raw=stream.read(262145)
     if len(raw)>262144:
         p.error("plan too large")
-    result,dest=run(json.loads(raw),Path.cwd(),a.output,a.workers,policy=policy,cgroup_parent=a.cgroup_parent)
+    import signal
+    cancel=threading.Event()
+    previous=signal.getsignal(signal.SIGINT)
+    if policy is not None:
+        signal.signal(signal.SIGINT,lambda *_: cancel.set())
+    try:
+        result,dest=run(json.loads(raw),Path.cwd(),a.output,a.workers,policy=policy,cgroup_parent=a.cgroup_parent,cancel=cancel)
+    finally:
+        if policy is not None:
+            signal.signal(signal.SIGINT,previous)
     print(json.dumps({"valid":result["valid"],"output":str(dest)}))
     return 0 if result["valid"] else 1
 
