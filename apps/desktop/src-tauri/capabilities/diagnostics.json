@@ -1,0 +1,11 @@
+{
+  "identifier": "diagnostics",
+  "description": "Only the local diagnostic window may invoke the two read-only application commands.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-read-status",
+    "allow-read-hardware"
+  ]
+}

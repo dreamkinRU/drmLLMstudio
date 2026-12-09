@@ -7,7 +7,7 @@ on:
       - 'tools/sandbox-compat/**'
       - '.github/workflows/sandbox-compat.yml'
   push:
-    branches: [core/architecture-sprints-01-10]
+    branches: [main]
     paths:
       - 'tools/sandbox-compat/**'
       - '.github/workflows/sandbox-compat.yml'
@@ -33,9 +33,21 @@ jobs:
           test "$(git -C tools/sandbox-compat/upstream rev-parse HEAD)" = 81e14e5567fab1b88236e0b89c6741e8aa5f8f58
       - name: Apply exact source corrections
         run: python tools/sandbox-compat/prepare_upstream.py
-      - name: Install separate compatibility toolchain
+      - name: Restore Rust 1.90.0 toolchain
+        id: rust_cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.rustup/toolchains/1.90.0-x86_64-pc-windows-msvc
+          key: windows-x64-rust-1.90.0-minimal-v1
+      - name: Ensure Rust 1.90.0 toolchain
         shell: bash
         run: rustup toolchain install 1.90.0 --profile minimal
+      - name: Save Rust toolchain
+        if: steps.rust_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.rustup/toolchains/1.90.0-x86_64-pc-windows-msvc
+          key: windows-x64-rust-1.90.0-minimal-v1
       - name: Resolve and record compatibility lock
         shell: bash
         run: |
@@ -46,5 +58,43 @@ jobs:
           echo '--- BEGIN SANDBOX COMPAT LOCK ---'
           cat Cargo.lock
           echo '--- END SANDBOX COMPAT LOCK ---'
+      - name: Restore sandbox Cargo downloads
+        id: cargo_cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: windows-x64-sandbox-cargo-registry-v2-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml') }}
+          restore-keys: |
+            windows-x64-sandbox-cargo-registry-v2-
+      - name: Fetch locked Windows dependencies
+        working-directory: tools/sandbox-compat
+        run: cargo +1.90.0 fetch --locked --target x86_64-pc-windows-msvc
+      - name: Save sandbox Cargo downloads before compiling
+        if: steps.cargo_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: windows-x64-sandbox-cargo-registry-v2-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml') }}
+      - name: Identify runner image
+        id: runner_image
+        shell: pwsh
+        run: |
+          if ($env:ImageOS -and $env:ImageVersion) {
+            "image=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Warning "Hosted image identity unavailable; skip compiled cache"
+          }
+      - name: Cache compiled sandbox dependencies
+        if: steps.runner_image.outputs.image != ''
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: tools/sandbox-compat/target
+          key: windows-x64-sandbox-target-1.90.0-v2-${{ steps.runner_image.outputs.image }}-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml') }}
       - name: Compile only, no sandbox initialization or model execution
         run: cargo +1.90.0 check --manifest-path tools/sandbox-compat/Cargo.toml --locked --lib

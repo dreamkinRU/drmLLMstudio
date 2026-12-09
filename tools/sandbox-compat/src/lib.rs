@@ -43,6 +43,11 @@ pub mod signatures {
         child.try_wait()
     }
 
+    /// Candidate Job-wide completion API; no root-exit substitution.
+    pub fn poll_scope(child: &mut SandboxChild) -> Result<Option<ExitStatus>, SandboxError> {
+        child.try_wait_scope()
+    }
+
     pub fn terminate(child: &mut SandboxChild) -> Result<(), SandboxError> {
         child.kill()
     }

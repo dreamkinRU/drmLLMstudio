@@ -9,5 +9,5 @@ members = [
     "crates/drm-composition",
     "crates/drm-llm",
 ]
-exclude = ["tools/sandbox-compat", "tools/sandbox-compat/upstream"]
+exclude = ["apps/desktop/src-tauri", "tools/sandbox-compat", "tools/sandbox-compat/upstream"]
 resolver = "2"

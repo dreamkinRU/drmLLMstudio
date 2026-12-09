@@ -1,0 +1,131 @@
+name: Windows desktop candidate
+on:
+  pull_request:
+    branches: [main]
+    paths: ['apps/desktop/**', 'crates/**', '.github/workflows/desktop-candidate.yml']
+  push:
+    branches: [main]
+    paths: ['apps/desktop/**', 'crates/**', '.github/workflows/desktop-candidate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set npm cache directory
+        shell: pwsh
+        run: '"npm_config_cache=$env:RUNNER_TEMP/drm-npm-cache" >> $env:GITHUB_ENV'
+      - name: Restore npm downloads
+        id: npm_cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ env.npm_config_cache }}
+          key: windows-x64-desktop-npm-v2-${{ hashFiles('apps/desktop/package-lock.json') }}
+          restore-keys: |
+            windows-x64-desktop-npm-v2-
+      - name: Build frontend
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          node --version
+          npm ci --prefer-offline
+          npm run build
+          python scripts/make_icon.py
+      - name: Save npm downloads
+        if: steps.npm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ env.npm_config_cache }}
+          key: windows-x64-desktop-npm-v2-${{ hashFiles('apps/desktop/package-lock.json') }}
+      - name: Restore Rust 1.100.1 toolchain
+        id: rust_cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
+          key: windows-x64-rust-1.100.1-minimal-v1
+      - name: Ensure Rust 1.100.1 toolchain
+        shell: bash
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Save Rust toolchain
+        if: steps.rust_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
+          key: windows-x64-rust-1.100.1-minimal-v1
+      - name: Resolve desktop lock
+        working-directory: apps/desktop/src-tauri
+        shell: bash
+        run: |
+          cargo +1.100.1 metadata --locked --format-version 1 --no-deps > /dev/null
+      - name: Restore desktop Cargo downloads
+        id: cargo_cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: windows-x64-desktop-cargo-registry-v2-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml') }}
+          restore-keys: |
+            windows-x64-desktop-cargo-registry-v2-
+      - name: Fetch locked Windows dependencies
+        working-directory: apps/desktop/src-tauri
+        run: cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+      - name: Save desktop Cargo downloads before compiling
+        if: steps.cargo_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: windows-x64-desktop-cargo-registry-v2-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml') }}
+      - name: Identify runner image
+        id: runner_image
+        shell: pwsh
+        run: |
+          if ($env:ImageOS -and $env:ImageVersion) {
+            "image=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Warning "Hosted image identity unavailable; skip compiled cache"
+          }
+      - name: Cache compiled desktop dependencies
+        if: steps.runner_image.outputs.image != ''
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: apps/desktop/src-tauri/target
+          key: windows-x64-desktop-target-1.100.1-v2-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml') }}
+      - name: Native integration tests
+        working-directory: apps/desktop/src-tauri
+        run: cargo +1.100.1 test --release --locked
+      - name: Build executable
+        working-directory: apps/desktop/src-tauri
+        run: cargo +1.100.1 build --release --locked
+      - name: Native executable smoke
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "apps/desktop/src-tauri/target/release/drmLLMstudio.exe" -ArgumentList "--self-check" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Core diagnostic smoke failed: $($p.ExitCode)" }
+      - name: Package diagnostic build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop-artifact | Out-Null
+          Copy-Item apps/desktop/src-tauri/target/release/drmLLMstudio.exe desktop-artifact/
+          Copy-Item apps/desktop/README.md desktop-artifact/README.md
+          $hash = (Get-FileHash desktop-artifact/drmLLMstudio.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  drmLLMstudio.exe" | Set-Content -Encoding ascii desktop-artifact/SHA256SUMS.txt
+          Write-Host "SHA256: $hash"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: drmLLMstudio-windows-diagnostic
+          path: desktop-artifact/
+          if-no-files-found: error
+          retention-days: 14
