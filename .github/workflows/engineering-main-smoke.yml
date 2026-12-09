@@ -35,7 +35,7 @@ jobs:
           sudo mkdir "$parent"
           echo '+cpu +memory +pids' | sudo tee /sys/fs/cgroup/cgroup.subtree_control
           echo '+cpu +memory +pids' | sudo tee "$parent/cgroup.subtree_control"
-          sudo chown "$(id -u):$(id -g)" "$parent" "$parent/cgroup.procs" "$parent/cgroup.subtree_control"
+          sudo chown "$(id -u):$(id -g)" "$parent" "$parent/cgroup.procs" "$parent/cgroup.subtree_control" /sys/fs/cgroup/cgroup.procs
           echo "DRM_TEST_CGROUP_PARENT=$parent" >> "$GITHUB_ENV"
       - run: python -m unittest discover -s tools/engineering -p "test_*.py"
       - name: Real isolated gateway workload
