@@ -230,7 +230,7 @@ impl<'a> DurableChat<'a> {
             return Err(ChatError::Unresolved);
         }
         // A revision is local to this generation/epoch; not a global Core revision.
-        let revision = format!("{}:{}", self.through, self.state);
+        let revision = format!("{}:{}", self.through, self.state.as_str());
         Ok(Snapshot {
             generation_id: self.id.clone(),
             stream_epoch: self.epoch.clone(),

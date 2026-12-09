@@ -51,7 +51,12 @@ fn terminal_before_text_waits_for_durable_watermark() {
     assert_eq!(snap.status, GenerationState::Completed);
     assert_eq!(snap.persisted_through_seq, seq(2));
     assert_eq!(snap.text, "Привет мир");
-    let stored = db.query_generation("g".into()).unwrap().recv().unwrap().unwrap();
+    let stored = db
+        .query_generation("g".into())
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
     assert_eq!(stored.text, snap.text);
     assert_eq!(stored.state, snap.status);
     assert_eq!(stored.persisted_seq, snap.through_seq);
@@ -67,10 +72,21 @@ fn wrong_epoch_gap_and_duplicate_do_not_write() {
     assert_eq!(chat.accept_delta(wrong), Err(ChatError::Identity));
     assert_eq!(chat.accept_delta(delta(2, "gap")), Err(ChatError::Sequence));
     chat.accept_delta(delta(1, "ok")).unwrap();
-    assert_eq!(chat.accept_delta(delta(1, "duplicate")), Err(ChatError::Sequence));
-    assert_eq!(chat.accept_terminal("g", "epoch", seq(0), GenerationState::Completed), Err(ChatError::Terminal));
+    assert_eq!(
+        chat.accept_delta(delta(1, "duplicate")),
+        Err(ChatError::Sequence)
+    );
+    assert_eq!(
+        chat.accept_terminal("g", "epoch", seq(0), GenerationState::Completed),
+        Err(ChatError::Terminal)
+    );
     assert_eq!(chat.snapshot().unwrap().text, "ok");
-    let stored = db.query_generation("g".into()).unwrap().recv().unwrap().unwrap();
+    let stored = db
+        .query_generation("g".into())
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
     assert_eq!(stored.text, "ok");
     assert_eq!(stored.persisted_seq, seq(1));
 }
@@ -100,7 +116,12 @@ fn interruption_keeps_durable_prefix_not_invented_completion() {
     assert_eq!(snap.status, GenerationState::Interrupted);
     assert_eq!(snap.text, "prefix");
     assert_eq!(snap.through_seq, seq(1));
-    let stored = db.query_generation("g".into()).unwrap().recv().unwrap().unwrap();
+    let stored = db
+        .query_generation("g".into())
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
     assert_eq!(stored.state, GenerationState::Interrupted);
     assert_eq!(stored.text, "prefix");
 }
@@ -112,8 +133,15 @@ fn conflicting_database_write_seals_coordinator() {
     db.submit(Write::Finish {
         generation_id: "g".into(),
         status: Terminal::Failed,
-    }).unwrap().recv().unwrap().unwrap();
-    assert!(matches!(chat.accept_delta(delta(1, "not committed")), Err(ChatError::Storage(_))));
+    })
+    .unwrap()
+    .recv()
+    .unwrap()
+    .unwrap();
+    assert!(matches!(
+        chat.accept_delta(delta(1, "not committed")),
+        Err(ChatError::Storage(_))
+    ));
     assert_eq!(chat.snapshot(), Err(ChatError::Unresolved));
     assert_eq!(chat.request_cancel(), Err(ChatError::Unresolved));
 }
