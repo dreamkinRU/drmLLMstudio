@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Engineering Timeline</title>
+<style>
+body{font:15px system-ui;background:#111827;color:#e5e7eb;max-width:1100px;margin:32px auto;padding:16px}h1{font-size:24px}details{margin:12px 0;padding:12px;background:#1f2937;border-radius:8px}summary{cursor:pointer}.track{height:14px;background:#374151;border-radius:4px;position:relative;margin:8px 0}.bar{position:absolute;height:100%;background:#60a5fa;border-radius:4px}.step{margin:12px 0 12px 20px}.muted{color:#aab7ca}input{max-width:100%}
+</style>
+<h1>Engineering Timeline</h1><p>Open timeline.json from a benchmark artifact. All bars share one actual run time axis.</p>
+<input id="file" type="file" accept=".json,application/json"><p id="status" role="status"></p><main id="view"></main>
+<script>
+const file=document.getElementById('file'),view=document.getElementById('view'),status=document.getElementById('status');
+function node(tag,text,parent){const n=document.createElement(tag);n.textContent=text;parent.append(n);return n}
+function valid(n){return typeof n==='number'&&Number.isFinite(n)&&n>=0}
+function draw(parent,row,total){
+ if(!valid(row.offset_seconds)||!valid(row.seconds)||row.offset_seconds+row.seconds>total+.001){node('p','Timing unavailable or outside run bounds',parent).className='muted';return}
+ node('div',row.offset_seconds.toFixed(1)+'s offset · '+row.seconds.toFixed(1)+'s duration',parent).className='muted';
+ const track=node('div','',parent);track.className='track';const bar=node('div','',track);bar.className='bar';bar.style.left=(100*row.offset_seconds/total)+'%';bar.style.width=(100*row.seconds/total)+'%';
+}
+let generation=0;
+file.addEventListener('change',async()=>{const current=++generation;view.replaceChildren();status.textContent='';try{
+ const f=file.files[0];if(!f)return;if(f.size>2000000)throw Error('File exceeds 2 MB');
+ const d=JSON.parse(await f.text());if(current!==generation)return;
+ if(d.schema!==1||!valid(d.wall_seconds)||d.wall_seconds===0||!Array.isArray(d.jobs)||d.jobs.length>500)throw Error('Invalid timeline');
+ if(d.jobs.some(j=>!j||typeof j.name!=='string'||!Array.isArray(j.steps)||j.steps.length>500||j.steps.some(s=>!s||typeof s.name!=='string')))throw Error('Invalid job or step');
+ status.textContent='Run '+d.run_id+' · attempt '+d.attempt+' · '+d.wall_seconds.toFixed(1)+'s · '+d.commit;
+ for(const j of d.jobs){const group=node('details','',view);group.open=true;node('summary',j.name,group);draw(group,j,d.wall_seconds);for(const s of j.steps){const row=node('section','',group);row.className='step';node('div',s.name+' · '+(s.conclusion??'unknown'),row);draw(row,s,d.wall_seconds)}}
+ }catch(e){if(current===generation){view.replaceChildren();status.textContent=e.message}}});
+</script></html>
