@@ -1,4 +1,4 @@
-import {defaults,validate,contrast,skinExport,imported,summary} from './config.js?v=studio-20261209-02';
+import {defaults,validate,contrast,skinExport,imported,summary} from './config.js?v=studio-20261209-03';
 const el=(tag,text=null,attrs={})=>{const e=document.createElement(tag);if(text!==null)e.textContent=text;for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);return e;};
 const download=(name,data)=>{const u=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=el('a',null,{href:u,download:name});a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};
 const fmt=v=>Number.isFinite(v)?v.toFixed(2):'—';

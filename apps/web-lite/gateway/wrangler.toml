@@ -1,0 +1,12 @@
+name = "drm-mobile-api-gateway"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+[vars]
+ALLOWED_ORIGINS = "https://dreamkinru.github.io"
+OPENAI_MODELS = ""
+ANTHROPIC_MODELS = ""
+GEMINI_MODELS = ""
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
