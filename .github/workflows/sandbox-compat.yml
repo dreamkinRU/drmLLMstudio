@@ -85,9 +85,13 @@ jobs:
         id: runner_image
         shell: pwsh
         run: |
-          if (-not $env:ImageOS -or -not $env:ImageVersion) { throw "Hosted image identity unavailable" }
-          "image=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT
+          if ($env:ImageOS -and $env:ImageVersion) {
+            "image=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Warning "Hosted image identity unavailable; skip compiled cache"
+          }
       - name: Cache compiled sandbox dependencies
+        if: steps.runner_image.outputs.image != ''
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: tools/sandbox-compat/target

@@ -20,8 +20,6 @@ jobs:
   core:
     name: Core / Windows
     runs-on: windows-latest
-    env:
-      npm_config_cache: ${{ runner.temp }}/drm-npm-cache
     timeout-minutes: 20
     steps:
       - name: Checkout candidate
@@ -49,6 +47,9 @@ jobs:
           rustup override set 1.85.0
           rustc -Vv
           cargo -V
+      - name: Set npm cache directory
+        shell: pwsh
+        run: '"npm_config_cache=$env:RUNNER_TEMP/drm-npm-cache" >> $env:GITHUB_ENV'
       - name: Restore npm downloads
         id: npm_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
@@ -94,9 +95,13 @@ jobs:
         id: runner_image
         shell: pwsh
         run: |
-          if (-not $env:ImageOS -or -not $env:ImageVersion) { throw "Hosted image identity unavailable" }
-          "image=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT
+          if ($env:ImageOS -and $env:ImageVersion) {
+            "image=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Warning "Hosted image identity unavailable; skip compiled cache"
+          }
       - name: Cache compiled core dependencies
+        if: steps.runner_image.outputs.image != ''
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: target
