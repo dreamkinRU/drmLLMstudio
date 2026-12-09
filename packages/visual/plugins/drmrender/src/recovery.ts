@@ -1,0 +1,2 @@
+import {type BackendId} from './contracts.js';
+export class RecoveryManager {#failures=new Map<string,Set<BackendId>>();fail(surface:string,id:BackendId){let set=this.#failures.get(surface);if(!set){set=new Set();this.#failures.set(surface,set);}set.add(id);}excluded(surface:string):ReadonlySet<BackendId>{return this.#failures.get(surface)??new Set();}reset(surface:string){this.#failures.delete(surface);}clear(){this.#failures.clear();}}
