@@ -1,3 +1,0 @@
-import type {Adapter,Config,Policy,Sample} from './contracts.js';import {clone} from './validation.js';
-export type Check=()=>Promise<void>;
-export async function compare(a:Adapter,b:Config,c:Config,p:Policy,seed:number,signal:AbortSignal,check:Check){const baseline:Sample[]=[],candidate:Sample[]=[];for(let i=-p.warmups;i<p.repeats;i++){const order=(i+p.warmups)%2?[1,0]:[0,1];for(const k of order){await check();const experiment=await a.openExperiment(clone(k?c:b),signal);try{const sample=await experiment.run(seed+i+p.warmups,signal);await check();if(i>=0)(k?candidate:baseline).push(clone(sample));}finally{await experiment.close();}}}return {baseline,candidate};}

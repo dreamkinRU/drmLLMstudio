@@ -1,1 +1,0 @@
-{"name":"@drm/evolution-engine","version":"0.1.0-alpha.1","private":true,"type":"module","exports":"./dist/index.js","types":"./dist/index.d.ts","scripts":{"build":"tsc -p tsconfig.json","test":"npm run build && node --test tests/*.test.mjs","benchmark":"node tests/benchmark.mjs"},"devDependencies":{"typescript":"5.8.3"}}
