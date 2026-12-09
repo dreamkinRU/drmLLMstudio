@@ -162,15 +162,6 @@ impl Host {
     /// Idempotent local session creation for the diagnostic self-check.
     fn touch_session(&self, session_id: &str) -> Result<(), String> {
         let mut core = self.0.lock().map_err(|_| "core unavailable")?;
-        if !core.storage_active() {
-            let base = std::env::var_os("APPDATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir);
-            let dir = base.join("drmLLMstudio");
-            std::fs::create_dir_all(&dir).map_err(|_| "storage directory unavailable")?;
-            core.activate_storage(dir.join("history.sqlite3"))
-                .map_err(|e| format!("{e:?}"))?;
-        }
         core.configure_grant(
             CALLER,
             Action::CreateSession,
@@ -180,7 +171,7 @@ impl Host {
         .map_err(|e| format!("{e:?}"))?;
         let request = OperationRequest {
             contract_version: CONTRACT_VERSION.into(),
-            operation_id: "desktop-self-check-session".into(),
+            operation_id: format!("check-{session_id}"),
             request: Command::CreateSession(drm_contracts::dto::CreateSessionParams {
                 session_id: session_id.to_owned(),
             }),
@@ -223,13 +214,40 @@ async fn read_history(
 }
 
 fn self_check() -> Result<(), String> {
+    // Atomically claim a private directory, including across simultaneous checks.
+    let mut index = 0u32;
+    let dir = loop {
+        let path = std::env::temp_dir().join(format!("drm-self-check-{}-{index}", std::process::id()));
+        match std::fs::create_dir(&path) {
+            Ok(()) => break path,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                index = index.checked_add(1).ok_or("self-check directories exhausted")?;
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    let result = check_history_database(dir.join("history.sqlite3"));
+    let cleanup = std::fs::remove_dir_all(dir).map_err(|e| e.to_string());
+    result.and(cleanup)
+}
+
+fn check_history_database(path: PathBuf) -> Result<(), String> {
     let host = Host::new()?;
+    host.0.lock().map_err(|_| "core unavailable")?.activate_storage(path)
+        .map_err(|e| format!("{e:?}"))?;
     let status = host.status()?;
     if status.state != "ready" || status.model_required || status.inference_available {
         return Err("unexpected bootstrap state".into());
     }
     host.hardware()?;
+    if host.history("missing".into(), 10).is_ok() {
+        return Err("missing session unexpectedly exists".into());
+    }
+    host.touch_session("second")?;
     host.touch_session("self-check")?;
+    if !host.history("second".into(), 10)?.is_empty() {
+        return Err("unexpected second session history".into());
+    }
     let history = host.history("self-check".into(), 10)?;
     if !history.is_empty() {
         return Err("unexpected self-check history".into());
