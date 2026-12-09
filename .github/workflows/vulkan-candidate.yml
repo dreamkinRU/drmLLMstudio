@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 45
     env:
       CL: "/FS"
+      CMAKE_GENERATOR: "Ninja"
       LLAMA_BUILD_SHARED_LIBS: "0"
       GGML_NATIVE: "OFF"
       CMAKE_BUILD_PARALLEL_LEVEL: "4"
@@ -86,7 +87,26 @@ jobs:
           if (-not (Test-Path "$env:LIBCLANG_PATH/libclang.dll")) { throw "libclang unavailable" }
       - name: Link real Vulkan probe (no execution)
         working-directory: tools/llama-native
-        run: cargo +1.100.1 build --release --locked --offline --features vulkan --example vulkan_probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'MSVC installation not found' }
+          $dev = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
+          if (-not (Test-Path $dev)) { throw 'VsDevCmd unavailable' }
+          $script = Join-Path $env:RUNNER_TEMP 'drm-vulkan-build.cmd'
+          @(
+            '@echo off',
+            ('call "' + $dev + '" -no_logo -arch=amd64 -host_arch=amd64 || exit /b 1'),
+            'where cl || exit /b 1',
+            'where ninja || exit /b 1',
+            'ninja --version || exit /b 1',
+            'cargo +1.100.1 build --release --locked --offline --features vulkan --example vulkan_probe',
+            'exit /b %errorlevel%'
+          ) | Set-Content -LiteralPath $script -Encoding ascii
+          & cmd.exe /d /c $script
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Record linked executable digest
         shell: pwsh
         run: |
