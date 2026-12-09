@@ -10,11 +10,11 @@ fn encode(channel: Channel, frame: &Frame) -> Vec<u8> {
 #[test]
 fn handshake_roundtrip_and_build_mismatch() {
     let hello = Control::Hello {
-        min_version: 1,
-        max_version: 1,
+        min_version: VERSION,
+        max_version: VERSION,
     };
     let ack = Control::HelloAck {
-        version: 1,
+        version: VERSION,
         build_id: "build-a".into(),
         capabilities: vec![Capability::Load],
     };
@@ -106,12 +106,12 @@ fn channels_cannot_be_interchanged() {
 #[test]
 fn invalid_version_and_reserved_bits() {
     let mut bytes = encode(Channel::Control, &Frame::Control(Control::Shutdown));
-    bytes[4] = 2;
+    bytes[4] = 1;
     assert_eq!(
         read_frame(&mut Cursor::new(&bytes), Channel::Control),
         Err(ProtocolError::UnsupportedVersion)
     );
-    bytes[4] = 1;
+    bytes[4] = VERSION as u8;
     bytes[7] = 1;
     assert_eq!(
         read_frame(&mut Cursor::new(bytes), Channel::Control),
@@ -196,12 +196,50 @@ fn partial_reads_are_supported() {
         }
     }
     let frame = Frame::Control(Control::Hello {
-        min_version: 1,
-        max_version: 1,
+        min_version: VERSION,
+        max_version: VERSION,
     });
     let bytes = encode(Channel::Control, &frame);
     assert_eq!(
         read_frame(&mut ByteReader(Cursor::new(bytes)), Channel::Control),
         Ok(Some(frame))
+    );
+}
+
+#[test]
+fn terminal_requires_exact_text_watermark_and_v1_cannot_negotiate() {
+    let terminal = Frame::Control(Control::Terminal {
+        generation_id: 7,
+        through_sequence: u64::MAX,
+        state: TerminalState::Completed,
+    });
+    let encoded = encode(Channel::Control, &terminal);
+    assert_eq!(
+        read_frame(&mut Cursor::new(encoded), Channel::Control),
+        Ok(Some(terminal))
+    );
+    let body = br#"{"type":"terminal","generation_id":7,"state":"completed"}"#;
+    let mut missing = encode(Channel::Control, &Frame::Control(Control::Shutdown));
+    missing.truncate(HEADER_BYTES);
+    missing[24..28].copy_from_slice(&(body.len() as u32).to_le_bytes());
+    missing.extend_from_slice(body);
+    assert_eq!(
+        read_frame(&mut Cursor::new(missing), Channel::Control),
+        Err(ProtocolError::InvalidControl)
+    );
+    assert_eq!(
+        negotiate(
+            &Control::Hello {
+                min_version: 1,
+                max_version: 1,
+            },
+            &Control::HelloAck {
+                version: VERSION,
+                build_id: "build-a".into(),
+                capabilities: vec![Capability::Generate],
+            },
+            "build-a",
+        ),
+        Err(ProtocolError::Negotiation)
     );
 }
