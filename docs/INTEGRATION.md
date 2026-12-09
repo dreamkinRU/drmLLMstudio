@@ -19,10 +19,41 @@ VIS-BASE minimum console only. Preserve original epics from [ROADMAP](../ROADMAP
 | VIS-04 | Layout Engine: architecture grouping with editor merge sections, DnD/resize/nesting/grid/docking/undo and profiles |
 | VIS-05 | Visual Auditor/Rule Editor/independent Validator, protected Core Rules, domain rule checks |
 | VIS-06 | Performance Inspector, Invisible Optimization first, real comparative frame/CPU/GPU/RAM metrics |
-| VIS-07 | Universal Settings SI-01…09: Command System; Skin Studio; Component Editor global/group/individual inheritance; Workspace Composer; Behavior Engine; Adaptive UI Performance; Notification Policy; Accessibility Layer; Configuration Manager. Basic/Advanced, profiles, export/import validation/recovery |
+| VIS-07 | Universal Settings SI-01…09: Classic Settings + Extended Editors; Skin Studio; Component Editor global/group/individual inheritance; Workspace Composer; Behavior Engine; Adaptive UI Performance; Notification Policy; Accessibility Layer; Configuration Manager. Basic/Advanced, profiles, export/import validation/recovery |
 | VIS-08 | Integration/quality native WebView/IPC, accessibility/rollback, evidence and reference comparisons |
-Notification Drawer B and future Expandable Console A; watchdog UI follows requested visual reference when available, not additional continuous service. CC-07/08 D recorded in Design discussion; precise underlying requirements must be reconciled by Visual (do not invent labels). Prototype location docs/visual/prototypes/. Development against design references with mandatory visual comparison. 
+Notification Drawer B and future Expandable Console A; watchdog UI follows requested visual reference when available, not additional continuous service. CC-07 D Configurable Telemetry Cards; CC-08 D Configurable Panel System. Universal Command System is CC-10, not SI-01. Prototype location docs/visual/prototypes/. Development against design references with mandatory visual comparison. 
 ## Rendering plugin
 Universal Adaptive Hybrid Rendering: one Visual plugin internally isolated modules, DOM/CSS/SVG baseline, optional canvas/OffscreenCanvas/worker paths only if supported and measured, no obligatory 3D/WebGL. Separate text stream/history/metrics states, virtualize history, bound Markdown processing, input priority, release editor subscriptions/resources; no heavy CPU/GPU contention with inference. Core read-only telemetry and advisory render budget per contract; Visual owns rendering decisions; only invisible optimizations automatic within approved settings, visible quality changes explicit. No second Resource Governor, no UI authority over model params.
-Renderer source artifact/revision/test logs not verified in this PR. 12 claimed tests are UNVERIFIED, not PASS; no universal superiority or measured gains asserted. Determine packaging (built-in Visual module vs external DPS plugin) with Visual/Platform/Security; an external executable requires verified trust and applicable OS isolation before execution. VIS-REND independent tests compare same workload/build/reference, active real inference, TTFT/tokens/s, UI input/frame p95, CPU/GPU/RAM, visual diffs; include negative results and overhead of inspector. 
+Design conversation reports drmRender 0.1.0-alpha.1 Browser Edition, Chromium 144, 12/12 tests, three backends, 200 components and 48,000 updates (45,600 coalesced, 2,400 necessary), 18.3 ms saving and 1.51× vs direct DOM. These are author-reported browser prototype results, not independently reproduced, not native Tauri/GPU/LLM proof; OffscreenCanvas not verified. Source archive/logs not present in the reviewed GitHub tree; no native acceleration or superiority over React asserted. Determine packaging (built-in Visual module vs external DPS plugin) with Visual/Platform/Security; an external executable requires verified trust and applicable OS isolation before execution. VIS-REND independent tests compare same workload/build/reference, active real inference, TTFT/tokens/s, UI input/frame p95, CPU/GPU/RAM, visual diffs; include negative results and overhead of inspector. 
 Joint review requires named Core, Visual, Contracts, Platform, Security reviewers, accepted contract version, evidence, conflicts and dispositions. Not complete until actual sign-offs.
+
+## Reconciliation against published Visual handoff
+Source: [Issue #2](https://github.com/dreamkinRU/drmLLMstudio/issues/2), reviewed 2026-12-09; this is Visual's documented handoff, not approval of this MTS revision. S11-09 supersedes its older unnumbered first-release statement; no first 0.x number assigned. Both product domains retain existing owners. No docs/visual or packages/visual edits in this Core change.
+
+| ID | Decision in Issue #2 | Visual epic | MTS link |
+|---|---|---|---|
+| CC-01 | D — Hybrid Workspace | VIS-01/04 | REQ-027/046 |
+| CC-02 | Universal Typography Engine (letter not recovered) | VIS-02/03 | REQ-027/046 |
+| CC-03 | Universal Semantic Color Engine (letter not recovered) | VIS-02/03 | REQ-027/046 |
+| CC-04 | A1.3 — architecture grouping + Section Composer | VIS-04 | REQ-027/046 |
+| CC-05 | B — Notification Drawer | VIS-01/07 | REQ-028 |
+| CC-06 | A — future Expandable Console; Watchdog follows owner reference | VIS-FUTURE | REQ-028 |
+| CC-07 | D — Configurable Telemetry Cards | VIS-01/06 | REQ-028/048 |
+| CC-08 | D — Configurable Panel System | VIS-04 | REQ-027/046 |
+| CC-09 | UNRECOVERED — do not assign | — | — |
+| CC-10 | D — Universal Command System | VIS-01/07 + PREP-03 | REQ-028 |
+
+| ID | Decision in Issue #2 | Epic |
+|---|---|---|
+| SI-01 | Classic Settings + Extended Editors | VIS-07 |
+| SI-02 | D — Universal Skin Studio | VIS-03/07 |
+| SI-03 | D — Universal Component Editor (global/group/individual inheritance) | VIS-02/07 |
+| SI-04 | D — Universal Workspace Composer (profiles) | VIS-04/07 |
+| SI-05 | D — Universal Behavior Engine (profiles/global/local) | VIS-07 |
+| SI-06 | D — Adaptive UI Performance Engine (automatic adaptation/manual overrides) | VIS-06/07 |
+| SI-07 | D — Universal Notification Policy | VIS-07 |
+| SI-08 | D — Universal Accessibility Layer | VIS-02/07/08 |
+| SI-09 | D — Universal Configuration Manager (selective/full export, profiles, compatibility, restore) | VIS-03/07/08 |
+| SI-10 | UNRECOVERED as separate approval; preview/Apply/Cancel/LKG already baseline requirements | — |
+
+18 recovered decisions (9 CC, 9 SI); two unverified historical IDs. No additional product decision attributed to them. VIS-FUTURE is a future Visual scope label from Issue #2, not a blocking G3 task. Typography, semantic layers, independent panel scrolling and configurable cards/panels are in Visual scope. Settings inheritance resolution and exact .drmskin schema remain task-level specifications. Core consumes typed validated settings only. Native plugin packaging, artifact/source and independent reproduction remain pending.

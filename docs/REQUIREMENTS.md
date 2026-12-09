@@ -30,8 +30,8 @@ PROPOSED wording/traceability. 109 утверждённых S-ID; REQ-001–043 
 | REQ-024 | Manual bounded multi-objective optimization; calibrated simulator | S08-10,AEP prior | OPT-04,OPT-05 | T-PERF | G5 |
 | REQ-025 | Quality/performance gates, tiered versioned suite and early reference | S01-08,S02-10,S07-10,S11-05 | REF-BASE,LLM-05,OPT-01,OPT-02 | T-PERF,T-CHAT | G2/G3/G5 |
 | REQ-026 | Performance-isolated UI and hybrid renderer, no hidden quality loss | S08-09,Design rendering | VIS-BASE,VIS-REND | T-UI,T-PERF | G3/G5 |
-| REQ-027 | Declarative .drmskin, runtime/studio, semantic colors, editors/layout/accessibility | Design CC/SI,Visual Architecture | VIS-BASE,VIS-FULL | T-UI | G3/G6 |
-| REQ-028 | Commands/notifications/watchdog/read-only telemetry/shared contracts | Design CC/SI,S11-07 | PREP-02,PREP-03,VIS-INT-01,VIS-FULL | T-OP,T-UI | G0/G3/G6 |
+| REQ-027 | Declarative .drmskin, runtime/studio, semantic colors, editors/layout/accessibility | Design Issue #2 CC-01/02/03/04/08,SI-01…09,Visual Architecture | VIS-BASE,VIS-FULL | T-UI | G3/G6 |
+| REQ-028 | Commands/notifications/watchdog/read-only telemetry/shared contracts | Design Issue #2 CC-05/06/07/10,S11-07 | PREP-02,PREP-03,VIS-INT-01,VIS-FULL | T-OP,T-UI | G0/G3/G6 |
 | REQ-029 | Rule registry, fitness, Visual Auditor/Validator, protected core rules | S06-08,Design Auditor | PREP-04,CORE-01,VIS-BASE,VIS-FULL | T-ARCH,T-UI | G1/G6 |
 | REQ-030 | Policy/confirmation/vault/brokers/least privilege/no silent cloud or LLM authority | Security prior | CORE-05,PLAT-01 | T-OP,T-ISO | G1/G2 |
 | REQ-031 | Verified sandboxrs/default and MXC alternate; fail closed, separate code/data trust | S09-06,ISO prior | SEC-01,SEC-02,TRUST-01 | T-ISO,T-SUPPLY | Before untrusted/G6 |
@@ -49,7 +49,7 @@ PROPOSED wording/traceability. 109 утверждённых S-ID; REQ-001–043 
 | REQ-043 | Incremental releases with explicit scope manifest and applicable gates | S11-09 | PREP-05,QA-01,QA-03 | T-CI,T-REL | Release |
 | REQ-044 | Provider Manager and Universal LLM Router: profiles, credentials, capability/resource/policy filtering, manual route, no silent cloud or paid fallback | LLM domain prior,S06-03 | DOM-01 | T-OP,T-DOM | G4+ |
 | REQ-045 | Prompt Manager and Usage & Quota: versioned prompts, actual usage/cost provenance, limits and unknown outcomes | LLM domain prior | DOM-02 | T-DOM,T-DB | G4+ |
-| REQ-046 | Full Visual roadmap: separate epics and acceptance for all Studio/settings/audit functions | Design CC/SI,Visual Architecture | VIS-FULL | T-UI | G6/selected release |
+| REQ-046 | Full Visual roadmap: separate epics and acceptance for all Studio/settings/audit functions | Design Issue #2 CC/SI,Visual Architecture | VIS-FULL | T-UI | G6/selected release |
 | REQ-047 | Bounded aggregate buffers, explicit unsaved status and backpressure, no user generate before durable prompt/context | S06-05,S07-07,S07-09 | CHAT-06,CHAT-05,CHAT-01 | T-STREAM,T-DB,T-CHAT | G3 |
 | REQ-048 | Render budget/telemetry subscriptions/settings patch/apply/revert revision semantics | S08-09,S11-07,Design SI | PREP-03,VIS-INT-01,VIS-REND | T-OP,T-UI | G0/G3/G5 |
 
@@ -65,3 +65,5 @@ PROPOSED wording/traceability. 109 утверждённых S-ID; REQ-001–043 
 | REC | independent launcher, durable journal, verified backup/restore, idempotent retry, preserve newer data, no blanket recovery bypass | Recovery | T-REC/T-DB |
 | Visual GEO/TXT/UI/LAY/SKN | Protected core rules, independent Rule Validator, no unsafe .drmskin, reference comparison, keyboard/contrast/DPI, no hidden quality degradation | Visual | T-UI/T-OP |
 Exact test case IDs, conditions, execution commands and evidence links required in accepted task cards; family membership is not functional coverage. All runtime evidence NOT RUN. S06-10 remains historical OPEN.
+
+[Individual rule verification checklist](quality/RULES.md) expands the grouped crosswalk into proposed individually testable clauses without fabricating historical IDs. [Joint review and handoff](product/G0_HANDOFF.md) records independent acceptance requirements.

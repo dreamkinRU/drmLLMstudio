@@ -57,3 +57,13 @@ No new architecture vote needed for these documentation corrections. Remaining p
 }
 
 Structural checks only, not independent review or runtime acceptance.
+
+
+## Follow-up Core-side reconciliation (2026-12-09)
+- Reviewed published Visual Issue #2: recovered CC-01/02/03/04/05/06/07/08/10 and SI-01…09; corrected SI-01/CC-10 assignment. CC-09 and SI-10 separate approval UNRECOVERED; not a new vote. Visual report expressly does not assert full sign-off. S11-09 supersedes older release statement.
+- R13: [RULES](RULES.md) individual proposed verification clauses created with fresh RV IDs, not historic normative ID claims. Exact historical registry and domain acceptance still open. R21: browser prototype results author-reported only; artifact/logs missing in reviewed tree, no independent or native proof.
+- Additional sequencing correction: TRUST-01 precedes SEC-01, so isolation test harness is verified before execution. No new task or technology.
+- GitHub read 2026-12-09: [main branch](https://github.com/dreamkinRU/drmLLMstudio/tree/main) returned protected=false, required checks off, accessible repository rulesets list empty. Workflow enumeration endpoint unavailable through connection; branch protection not configured by this change. PREP-04 cannot report technical protection PASS; Owner/admin to configure and verify prior to parallel implementation/merge under approved policy.
+- [G0 handoff](../product/G0_HANDOFF.md) specifies proposed reviewer assignments, evidence, and decision packet. Actual PM/role appointments, GitHub Projects, sign-offs and G0 closure remain OPEN.
+
+Structural follow-up: {"rules":48,"unique":true,"taskCount":54,"dag":true,"invalidReferences":[],"trustBeforeIsolation":true,"visualRecovered":18}; no runtime or independent acceptance inferred.
