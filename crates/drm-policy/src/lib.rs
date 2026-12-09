@@ -157,10 +157,19 @@ impl PolicyEngine {
     /// Global grants only for read-only global queries. Mutating requests use exact resource scopes.
     /// Additional nested resource/capability checks belong to the owning domain before effects.
     pub fn set_scoped_grant(
-        &mut self, caller: &str, action: Action, scope: Scope, grant: Option<Grant>,
+        &mut self,
+        caller: &str,
+        action: Action,
+        scope: Scope,
+        grant: Option<Grant>,
     ) -> Result<(), PolicyError> {
-        let global = matches!(action,Action::ReadStatus|Action::ReadHardware);
-        if !id(caller) || match &scope { Scope::Global=>!global, Scope::Resource(value)=>global||!id(value) } {
+        let global = matches!(action, Action::ReadStatus | Action::ReadHardware);
+        if !id(caller)
+            || match &scope {
+                Scope::Global => !global,
+                Scope::Resource(value) => global || !id(value),
+            }
+        {
             return Err(PolicyError::InvalidRequest);
         }
         let key = (caller.to_owned(), action, scope);
@@ -203,7 +212,11 @@ impl PolicyEngine {
         }
         let grant = self
             .grants
-            .get(&(caller.to_owned(), action(&request.request), scope(&request.request)))
+            .get(&(
+                caller.to_owned(),
+                action(&request.request),
+                scope(&request.request),
+            ))
             .copied()
             .ok_or(PolicyError::Denied)?;
         self.pending.retain(|_, binding| binding.expires > now);
@@ -260,8 +273,16 @@ impl PolicyEngine {
         Ok(Some(Authorization(Box::new(binding))))
     }
 
-    pub fn cancel_confirmation(&mut self, caller:&str, challenge:ChallengeId)->Result<(),PolicyError> {
-        if self.pending.get(&challenge).is_none_or(|binding|binding.caller!=caller) {
+    pub fn cancel_confirmation(
+        &mut self,
+        caller: &str,
+        challenge: ChallengeId,
+    ) -> Result<(), PolicyError> {
+        if self
+            .pending
+            .get(&challenge)
+            .is_none_or(|binding| binding.caller != caller)
+        {
             return Err(PolicyError::Denied);
         }
         self.pending.remove(&challenge);
@@ -279,7 +300,7 @@ impl PolicyEngine {
         now: Instant,
     ) -> Result<(), PolicyError> {
         let b = auth.0;
-        if !Arc::ptr_eq(&b.issuer,&self.issuer) || b.caller != caller || &b.request != request {
+        if !Arc::ptr_eq(&b.issuer, &self.issuer) || b.caller != caller || &b.request != request {
             return Err(PolicyError::Denied);
         }
         if now >= b.expires {
@@ -289,7 +310,11 @@ impl PolicyEngine {
             return Err(PolicyError::Stale);
         }
         self.grants
-            .get(&(caller.to_owned(), action(&request.request), scope(&request.request)))
+            .get(&(
+                caller.to_owned(),
+                action(&request.request),
+                scope(&request.request),
+            ))
             .ok_or(PolicyError::Denied)?;
         Ok(())
     }
@@ -387,34 +412,61 @@ mod tests {
     #[test]
     fn mutation_grant_is_exact_scope_not_wildcard() {
         use drm_contracts::dto::LoadParams;
-        let mut p=PolicyEngine::new();
-        let now=Instant::now();
-        assert_eq!(p.set_grant("a",Action::LoadModel,Some(Grant::Allow)),Err(PolicyError::InvalidRequest));
-        p.set_scoped_grant("a",Action::LoadModel,Scope::Resource("allowed".into()),Some(Grant::Confirm)).unwrap();
-        let load=|artifact:&str|OperationRequest {
-            contract_version:"0.2".into(),operation_id:"load".into(),
-            request:Command::Load(LoadParams{artifact_id:artifact.into(),engine_build_id:"engine".into(),profile_id:"p".into(),plan_revision:"r".into()})
+        let mut p = PolicyEngine::new();
+        let now = Instant::now();
+        assert_eq!(
+            p.set_grant("a", Action::LoadModel, Some(Grant::Allow)),
+            Err(PolicyError::InvalidRequest)
+        );
+        p.set_scoped_grant(
+            "a",
+            Action::LoadModel,
+            Scope::Resource("allowed".into()),
+            Some(Grant::Confirm),
+        )
+        .unwrap();
+        let load = |artifact: &str| OperationRequest {
+            contract_version: "0.2".into(),
+            operation_id: "load".into(),
+            request: Command::Load(LoadParams {
+                artifact_id: artifact.into(),
+                engine_build_id: "engine".into(),
+                profile_id: "p".into(),
+                plan_revision: "r".into(),
+            }),
         };
-        assert!(matches!(p.prepare("a",load("other"),"r",now),Err(PolicyError::Denied)));
-        assert!(matches!(p.prepare("a",load("allowed"),"r",now),Ok(Decision::ConfirmationRequired(_))));
+        assert!(matches!(
+            p.prepare("a", load("other"), "r", now),
+            Err(PolicyError::Denied)
+        ));
+        assert!(matches!(
+            p.prepare("a", load("allowed"), "r", now),
+            Ok(Decision::ConfirmationRequired(_))
+        ));
     }
     #[test]
     fn authorization_cannot_cross_engine_instance() {
-        let now=Instant::now();
-        let mut a=PolicyEngine::new();
-        let mut b=PolicyEngine::new();
-        let c=challenge(&mut a,now);
-        challenge(&mut b,now);
-        let auth=a.confirm("a",c,true,"r",now).unwrap().unwrap();
-        assert_eq!(b.consume(auth,"a",&request(),"r",now),Err(PolicyError::Denied));
+        let now = Instant::now();
+        let mut a = PolicyEngine::new();
+        let mut b = PolicyEngine::new();
+        let c = challenge(&mut a, now);
+        challenge(&mut b, now);
+        let auth = a.confirm("a", c, true, "r", now).unwrap().unwrap();
+        assert_eq!(
+            b.consume(auth, "a", &request(), "r", now),
+            Err(PolicyError::Denied)
+        );
     }
     #[test]
     fn cancelled_challenge_cannot_authorize() {
-        let now=Instant::now();
-        let mut p=PolicyEngine::new();
-        let c=challenge(&mut p,now);
-        assert_eq!(p.cancel_confirmation("b",c),Err(PolicyError::Denied));
-        p.cancel_confirmation("a",c).unwrap();
-        assert!(matches!(p.confirm("a",c,true,"r",now),Err(PolicyError::Denied)));
+        let now = Instant::now();
+        let mut p = PolicyEngine::new();
+        let c = challenge(&mut p, now);
+        assert_eq!(p.cancel_confirmation("b", c), Err(PolicyError::Denied));
+        p.cancel_confirmation("a", c).unwrap();
+        assert!(matches!(
+            p.confirm("a", c, true, "r", now),
+            Err(PolicyError::Denied)
+        ));
     }
 }

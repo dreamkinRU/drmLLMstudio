@@ -25,3 +25,7 @@ Separate crates only for actual responsibilities: drm-runtime, drm-contracts, dr
 
 ## Persistence and policy follow-up
 Added exact scoped grants, policy-instance-bound boxed one-use authorization (also addresses observed Clippy large enum), challenge cancellation, bounded generation reads and on-disk reopen tests; local create-session operation effect and replay record share one transaction. Committed actual generated TypeScript from second Ubuntu CI job after its compatibility fixture passed. Added dependency graph/unsafe-boundary architecture fitness check. New changes require rerun; historical CI at `6ed973d` passed build/tests/TS/fmt on Ubuntu, Clippy failed on large Decision variant. Windows at first revision passed build/tests/TS before lint/format failures. Strict serde unknown-field warning is generator limitation, Rust deserialization retains deny_unknown_fields and TS fixture checks supported wire shape. No claim OS trust or independent acceptance.
+
+
+## Third hosted run
+[Ubuntu job 147969061443](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48205736917/job/147969061443) for `1552a71c3a855f38cacbf9a1659467a34d24b0ad`: architecture check, build, 56 passed / 0 failed / 1 ignored fixture, smoke and generated TS compatibility, Clippy PASS; formatting reported 23 hunks. Applied all verified runner rustfmt hunks (no source semantic edits in formatting follow-up). Final revision must be rechecked; no independent approval inferred.

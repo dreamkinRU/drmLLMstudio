@@ -114,7 +114,11 @@ impl Write {
     fn validate(&self) -> StorageResult<()> {
         let valid = match self {
             Self::CreateSession { id } => valid_id(id),
-            Self::CreateSessionOnce { caller_id, operation_id, id } => valid_id(caller_id) && valid_id(operation_id) && valid_id(id),
+            Self::CreateSessionOnce {
+                caller_id,
+                operation_id,
+                id,
+            } => valid_id(caller_id) && valid_id(operation_id) && valid_id(id),
             Self::StartGeneration {
                 id,
                 session_id,
@@ -125,7 +129,13 @@ impl Write {
                 generation_id,
                 seq,
                 text,
-            } => valid_id(generation_id) && *seq != Sequence::ZERO && seq.get() <= MAX_CHECKPOINTS && !text.is_empty() && valid_text(text),
+            } => {
+                valid_id(generation_id)
+                    && *seq != Sequence::ZERO
+                    && seq.get() <= MAX_CHECKPOINTS
+                    && !text.is_empty()
+                    && valid_text(text)
+            }
             Self::Finish { generation_id, .. } => valid_id(generation_id),
             Self::ReserveOperation {
                 caller_id,
@@ -199,20 +209,27 @@ fn apply(db: &mut Connection, command: Write) -> StorageResult<Receipt> {
             tx.execute("INSERT INTO sessions(id) VALUES(?1)", [id])?;
             Receipt::Committed
         }
-        Write::CreateSessionOnce { caller_id, operation_id, id } => {
+        Write::CreateSessionOnce {
+            caller_id,
+            operation_id,
+            id,
+        } => {
             let fingerprint = format!("session.create:{id}");
             let existing: Option<(String, String)> = tx.query_row(
                 "SELECT fingerprint,state FROM operations WHERE caller_id=?1 AND operation_id=?2",
                 params![caller_id, operation_id], |r| Ok((r.get(0)?, r.get(1)?))
             ).optional()?;
             match existing {
-                Some((old, state)) if old == fingerprint && state == "succeeded" =>
-                    Receipt::ExistingOperation { state },
+                Some((old, state)) if old == fingerprint && state == "succeeded" => {
+                    Receipt::ExistingOperation { state }
+                }
                 Some(_) => return Err(StorageError::Conflict),
                 None => {
                     tx.execute("INSERT INTO sessions(id) VALUES(?1)", [&id])?;
-                    tx.execute("INSERT INTO operations VALUES(?1,?2,?3,'succeeded')",
-                        params![caller_id, operation_id, fingerprint])?;
+                    tx.execute(
+                        "INSERT INTO operations VALUES(?1,?2,?3,'succeeded')",
+                        params![caller_id, operation_id, fingerprint],
+                    )?;
                     Receipt::Committed
                 }
             }
@@ -300,16 +317,36 @@ fn apply(db: &mut Connection, command: Write) -> StorageResult<Receipt> {
 
 fn read_generation(db: &mut Connection, id: String) -> StorageResult<GenerationRecord> {
     let tx = db.transaction()?;
-    let (session_id, prompt, snapshot, state, last, bytes): (String, Option<String>, Option<String>, String, String, u64) =
-        tx.query_row(
+    let (session_id, prompt, snapshot, state, last, bytes): (
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        String,
+        u64,
+    ) = tx
+        .query_row(
             "SELECT session_id, CASE WHEN length(CAST(prompt AS BLOB))<=?2 THEN prompt END,
              CASE WHEN length(CAST(snapshot AS BLOB))<=?2 THEN snapshot END,
              state,persisted_seq,bytes_written FROM generations WHERE id=?1",
             params![id, MAX_FIELD as u64],
-            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))
-        ).optional()?.ok_or(StorageError::Missing)?;
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(StorageError::Missing)?;
     let persisted_seq: Sequence = last.parse().map_err(|_| StorageError::Incompatible)?;
-    if bytes > MAX_OUTPUT || persisted_seq.get() > MAX_CHECKPOINTS { return Err(StorageError::Limit); }
+    if bytes > MAX_OUTPUT || persisted_seq.get() > MAX_CHECKPOINTS {
+        return Err(StorageError::Limit);
+    }
     let prompt = prompt.ok_or(StorageError::Limit)?;
     let snapshot = snapshot.ok_or(StorageError::Limit)?;
     let state: GenerationState = state.parse().map_err(|_| StorageError::Incompatible)?;
@@ -318,26 +355,42 @@ fn read_generation(db: &mut Connection, id: String) -> StorageResult<GenerationR
     {
         let mut statement = tx.prepare(
             "SELECT seq,CASE WHEN length(CAST(text AS BLOB))<=?2 THEN text END
-             FROM checkpoints WHERE generation_id=?1 ORDER BY length(seq),seq"
+             FROM checkpoints WHERE generation_id=?1 ORDER BY length(seq),seq",
         )?;
-        let mut rows = statement.query(params![id,MAX_FIELD as u64])?;
+        let mut rows = statement.query(params![id, MAX_FIELD as u64])?;
         while let Some(row) = rows.next()? {
             let raw: String = row.get(0)?;
             let seq: Sequence = raw.parse().map_err(|_| StorageError::Incompatible)?;
-            let fragment: String = row.get::<_,Option<String>>(1)?.ok_or(StorageError::Limit)?;
+            let fragment: String = row
+                .get::<_, Option<String>>(1)?
+                .ok_or(StorageError::Limit)?;
             if seen.checked_next() != Some(seq) || seq > persisted_seq || fragment.is_empty() {
                 return Err(StorageError::Incompatible);
             }
-            if text.len().checked_add(fragment.len()).is_none_or(|n| n as u64 > MAX_OUTPUT) {
+            if text
+                .len()
+                .checked_add(fragment.len())
+                .is_none_or(|n| n as u64 > MAX_OUTPUT)
+            {
                 return Err(StorageError::Limit);
             }
             text.push_str(&fragment);
             seen = seq;
         }
     }
-    if seen != persisted_seq || text.len() as u64 != bytes { return Err(StorageError::Incompatible); }
+    if seen != persisted_seq || text.len() as u64 != bytes {
+        return Err(StorageError::Incompatible);
+    }
     tx.commit()?;
-    Ok(GenerationRecord {id,session_id,prompt,snapshot,persisted_seq,text,state})
+    Ok(GenerationRecord {
+        id,
+        session_id,
+        prompt,
+        snapshot,
+        persisted_seq,
+        text,
+        state,
+    })
 }
 
 pub struct StorageWorker {
@@ -358,8 +411,12 @@ impl StorageWorker {
                     }
                     while let Ok(command) = receiver.recv() {
                         match command {
-                            Envelope::Write(write,reply) => { let _ = reply.send(apply(&mut db,write)); }
-                            Envelope::ReadGeneration(id,reply) => { let _ = reply.send(read_generation(&mut db,id)); }
+                            Envelope::Write(write, reply) => {
+                                let _ = reply.send(apply(&mut db, write));
+                            }
+                            Envelope::ReadGeneration(id, reply) => {
+                                let _ = reply.send(read_generation(&mut db, id));
+                            }
                         }
                     }
                 }
@@ -399,13 +456,21 @@ impl StorageWorker {
     }
 
     /// Nonblocking admission of a bounded read. Caller authorization is a host prerequisite.
-    pub fn query_generation(&self, id: String) -> StorageResult<Receiver<StorageResult<GenerationRecord>>> {
-        if !valid_id(&id) { return Err(StorageError::InvalidInput); }
-        let (reply,result)=mpsc::sync_channel(1);
-        self.sender.as_ref().ok_or(StorageError::Closed)?
-            .try_send(Envelope::ReadGeneration(id,reply)).map_err(|e|match e {
-                TrySendError::Full(_)=>StorageError::Busy,
-                TrySendError::Disconnected(_)=>StorageError::Closed,
+    pub fn query_generation(
+        &self,
+        id: String,
+    ) -> StorageResult<Receiver<StorageResult<GenerationRecord>>> {
+        if !valid_id(&id) {
+            return Err(StorageError::InvalidInput);
+        }
+        let (reply, result) = mpsc::sync_channel(1);
+        self.sender
+            .as_ref()
+            .ok_or(StorageError::Closed)?
+            .try_send(Envelope::ReadGeneration(id, reply))
+            .map_err(|e| match e {
+                TrySendError::Full(_) => StorageError::Busy,
+                TrySendError::Disconnected(_) => StorageError::Closed,
             })?;
         Ok(result)
     }
@@ -527,39 +592,91 @@ mod tests {
     }
     #[test]
     fn durable_reopen_and_idempotent_local_effect() {
-        use std::time::{SystemTime,UNIX_EPOCH};
-        let unique=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let dir=std::env::temp_dir().join(format!("drm-storage-{}-{unique}",std::process::id()));
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("drm-storage-{}-{unique}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         struct Temp(std::path::PathBuf);
-        impl Drop for Temp { fn drop(&mut self) { let _=std::fs::remove_dir_all(&self.0); } }
-        let _cleanup=Temp(dir.clone());
-        let path=dir.join("test.sqlite");
-        let worker=StorageWorker::start(path.clone()).unwrap();
-        let once=|id:&str| Write::CreateSessionOnce { caller_id:"caller".into(),operation_id:"op".into(),id:id.into() };
-        assert_eq!(worker.submit(once("s")).unwrap().recv().unwrap(),Ok(Receipt::Committed));
-        worker.submit(Write::StartGeneration{id:"g".into(),session_id:"s".into(),prompt:"hello".into(),snapshot:"{} test".into()})
-            .unwrap().recv().unwrap().unwrap();
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Temp(dir.clone());
+        let path = dir.join("test.sqlite");
+        let worker = StorageWorker::start(path.clone()).unwrap();
+        let once = |id: &str| Write::CreateSessionOnce {
+            caller_id: "caller".into(),
+            operation_id: "op".into(),
+            id: id.into(),
+        };
+        assert_eq!(
+            worker.submit(once("s")).unwrap().recv().unwrap(),
+            Ok(Receipt::Committed)
+        );
+        worker
+            .submit(Write::StartGeneration {
+                id: "g".into(),
+                session_id: "s".into(),
+                prompt: "hello".into(),
+                snapshot: "{} test".into(),
+            })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
         for n in 1..=12 {
-            worker.submit(Write::Checkpoint{generation_id:"g".into(),seq:n.to_string().parse().unwrap(),text:n.to_string()})
-                .unwrap().recv().unwrap().unwrap();
+            worker
+                .submit(Write::Checkpoint {
+                    generation_id: "g".into(),
+                    seq: n.to_string().parse().unwrap(),
+                    text: n.to_string(),
+                })
+                .unwrap()
+                .recv()
+                .unwrap()
+                .unwrap();
         }
         worker.shutdown().unwrap();
-        let worker=StorageWorker::start(path).unwrap();
-        assert_eq!(worker.submit(once("s")).unwrap().recv().unwrap(),Ok(Receipt::ExistingOperation{state:"succeeded".into()}));
-        assert_eq!(worker.submit(once("other")).unwrap().recv().unwrap(),Err(StorageError::Conflict));
-        let record=worker.query_generation("g".into()).unwrap().recv().unwrap().unwrap();
-        assert_eq!(record.prompt,"hello");
-        assert_eq!(record.text,"123456789101112");
-        assert_eq!(record.persisted_seq,"12".parse().unwrap());
-        assert_eq!(record.state,GenerationState::Streaming); // historical, not live worker state
+        let worker = StorageWorker::start(path).unwrap();
+        assert_eq!(
+            worker.submit(once("s")).unwrap().recv().unwrap(),
+            Ok(Receipt::ExistingOperation {
+                state: "succeeded".into()
+            })
+        );
+        assert_eq!(
+            worker.submit(once("other")).unwrap().recv().unwrap(),
+            Err(StorageError::Conflict)
+        );
+        let record = worker
+            .query_generation("g".into())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.prompt, "hello");
+        assert_eq!(record.text, "123456789101112");
+        assert_eq!(record.persisted_seq, "12".parse().unwrap());
+        assert_eq!(record.state, GenerationState::Streaming); // historical, not live worker state
         worker.shutdown().unwrap();
     }
     #[test]
     fn empty_or_excessive_checkpoint_rejected() {
-        let invalid=Write::Checkpoint{generation_id:"g".into(),seq:"1".parse().unwrap(),text:String::new()};
-        assert_eq!(invalid.validate(),Err(StorageError::InvalidInput));
-        let invalid=Write::Checkpoint{generation_id:"g".into(),seq:"65537".parse().unwrap(),text:"x".into()};
-        assert_eq!(invalid.validate(),Err(StorageError::InvalidInput));
+        let invalid = Write::Checkpoint {
+            generation_id: "g".into(),
+            seq: "1".parse().unwrap(),
+            text: String::new(),
+        };
+        assert_eq!(invalid.validate(), Err(StorageError::InvalidInput));
+        let invalid = Write::Checkpoint {
+            generation_id: "g".into(),
+            seq: "65537".parse().unwrap(),
+            text: "x".into(),
+        };
+        assert_eq!(invalid.validate(), Err(StorageError::InvalidInput));
     }
 }
