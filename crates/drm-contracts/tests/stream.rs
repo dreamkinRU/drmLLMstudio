@@ -62,3 +62,16 @@ fn terminal_locks_the_stream() {
     );
     assert_eq!(tracker.seen(), seq(1));
 }
+
+#[test]
+fn rejected_delta_in_new_epoch_preserves_accepted_stream() {
+    let mut tracker = StreamTracker::new("e1");
+    tracker.observe("e1", seq(1)).unwrap();
+    assert_eq!(
+        tracker.observe("e2", Sequence::ZERO),
+        Err(ContractError::InvalidSequence)
+    );
+    assert_eq!(tracker.epoch(), "e1");
+    assert_eq!(tracker.seen(), seq(1));
+    assert_eq!(tracker.observe("e1", seq(2)), Ok(DeltaDisposition::Append));
+}

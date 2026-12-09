@@ -43,14 +43,22 @@ impl StreamTracker {
         if self.terminal.is_some() {
             return Err(ContractError::InvalidTransition);
         }
-        if epoch != self.epoch {
-            if epoch.is_empty() || epoch.len() > 128 || epoch.chars().any(char::is_control) {
-                return Err(ContractError::InvalidSequence);
-            }
-            self.epoch = epoch.to_owned();
-            self.seen = Sequence::ZERO;
+        let epoch_changed = epoch != self.epoch;
+        if epoch_changed
+            && (epoch.is_empty() || epoch.len() > 128 || epoch.chars().any(char::is_control))
+        {
+            return Err(ContractError::InvalidSequence);
         }
-        let disposition = classify_delta(self.seen, incoming)?;
+        let seen = if epoch_changed {
+            Sequence::ZERO
+        } else {
+            self.seen
+        };
+        let disposition = classify_delta(seen, incoming)?;
+        if epoch_changed {
+            self.epoch = epoch.to_owned();
+            self.seen = seen;
+        }
         if disposition == DeltaDisposition::Append {
             self.seen = incoming;
         }
