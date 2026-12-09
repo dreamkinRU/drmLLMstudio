@@ -76,3 +76,7 @@ Read both published [Visual alpha](https://github.com/dreamkinRU/drmLLMstudio/is
 ## First-slice readiness follow-up
 Added golden contract fixture plan and nine initial implementation cards; clarified caller authorization and canonical uint64 sequence encoding. CORE-02 now depends on CORE-01 (single workspace owner). This closes the missing fixture-plan draft, not independent contract approval. Native Rust/Windows/GPU runtime cases NOT RUN; no production implementation, permissions or merge inferred.
 Structural fixture/card follow-up: {"fixtureCount":32,"unique":true,"invalid":[],"tasks":54,"dag":true,"core02AfterCore01":true,"cards":9}. No runtime PASS claimed.
+
+
+## CORE-01 candidate follow-up
+Owner directed proceeding to the practical CORE-01 bootstrap. Added a minimal dependency-free Rust workspace candidate in prepatch #1 for review, not a closed G0 or accepted production slice. [CORE-01 evidence](../core/CORE_01.md): Rust compiler/Cargo unavailable, official distribution DNS failed; runtime tests NOT RUN. No subsequent task authorization or merge inferred.

@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/drm-runtime"]
+resolver = "2"
