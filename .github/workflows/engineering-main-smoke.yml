@@ -26,6 +26,25 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Delegate Linux cgroup for mandatory bounded tests
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          parent="/sys/fs/cgroup/drm-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          sudo mkdir "$parent"
+          echo '+cpu +memory +pids' | sudo tee /sys/fs/cgroup/cgroup.subtree_control
+          echo '+cpu +memory +pids' | sudo tee "$parent/cgroup.subtree_control"
+          sudo chown "$(id -u):$(id -g)" "$parent" "$parent/cgroup.procs" "$parent/cgroup.subtree_control" /sys/fs/cgroup/cgroup.procs
+          echo "DRM_TEST_CGROUP_PARENT=$parent" >> "$GITHUB_ENV"
       - run: python -m unittest discover -s tools/engineering -p "test_*.py"
       - name: Real isolated gateway workload
         run: python tools/engineering/smoke_orchestrator.py
+      - name: Cleanup Linux delegation
+        if: always() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          if [ -n "${DRM_TEST_CGROUP_PARENT:-}" ]; then
+            echo 1 | sudo tee "$DRM_TEST_CGROUP_PARENT/cgroup.kill"
+            sudo rmdir "$DRM_TEST_CGROUP_PARENT"
+          fi
