@@ -273,3 +273,5 @@ mod tests {
         assert_eq!(g.snapshot().unwrap().reservations, 0);
     }
 }
+
+pub mod placement;
