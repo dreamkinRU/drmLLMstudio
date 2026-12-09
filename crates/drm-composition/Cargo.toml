@@ -13,3 +13,6 @@ drm-storage = { path = "../drm-storage" }
 drm-policy = { path = "../drm-policy" }
 drm-resources = { path = "../drm-resources" }
 drm-platform = { path = "../drm-platform" }
+
+[dev-dependencies]
+rusqlite = { version = "=0.37.0", features = ["bundled"] }

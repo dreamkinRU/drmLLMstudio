@@ -78,6 +78,7 @@ dependencies = [
  "drm-resources",
  "drm-runtime",
  "drm-storage",
+ "rusqlite",
 ]
 
 [[package]]

@@ -15,7 +15,7 @@ assert (root / manifest["cache"]["npm_lock"]).stat().st_size > 0
 warm = (root / ".github/workflows/cache-warm.yml").read_text()
 assert "pull_request_target:" not in warm and "workflow_run:" not in warm
 assert "contents: read" in warm
-for workflow in ("core-candidate.yml", "desktop-candidate.yml", "llama-native.yml"):
+for workflow in ("core-candidate.yml", "desktop-candidate.yml", "llama-native.yml", "sandbox-compat.yml"):
     text = (root / ".github/workflows" / workflow).read_text()
     assert "runs-on: " + manifest["runner_family"] in text, workflow
     assert "Restore shared Cargo download archives" in text, workflow

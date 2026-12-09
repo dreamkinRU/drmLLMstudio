@@ -17,6 +17,8 @@ pub enum ChatError {
     Limit,
     Terminal,
     Storage(StorageError),
+    /// Checkpoint committed, but terminal write has not yet entered the queue.
+    TerminalWritePending,
     Unresolved,
 }
 
@@ -110,7 +112,7 @@ impl<'a> DurableChat<'a> {
 
     fn persist(&mut self, write: Write) -> Result<(), ChatError> {
         if let Err(error) = commit(self.storage, write) {
-            self.uncertain = true;
+            self.uncertain = error != ChatError::Storage(StorageError::Busy);
             return Err(error);
         }
         Ok(())
@@ -165,7 +167,7 @@ impl<'a> DurableChat<'a> {
         if self.state == GenerationState::Created {
             self.state = GenerationState::Streaming;
         }
-        self.finish_if_drained()
+        self.retry_terminal()
     }
 
     /// Independent control channel may finish before the text channel. Never
@@ -195,15 +197,21 @@ impl<'a> DurableChat<'a> {
             state,
             storage,
         });
-        self.finish_if_drained()
+        self.retry_terminal()
     }
 
-    fn finish_if_drained(&mut self) -> Result<(), ChatError> {
+    /// Retry this operation after TerminalWritePending, without replaying text.
+    pub fn retry_terminal(&mut self) -> Result<(), ChatError> {
+        self.require_open()?;
         if let Some(pending) = self.pending {
             if pending.through == self.through {
                 self.persist(Write::Finish {
                     generation_id: self.id.clone(),
                     status: pending.storage,
+                })
+                .map_err(|error| match error {
+                    ChatError::Storage(StorageError::Busy) => ChatError::TerminalWritePending,
+                    other => other,
                 })?;
                 self.state = pending.state;
                 self.sealed = true;
@@ -225,6 +233,13 @@ impl<'a> DurableChat<'a> {
         Ok(())
     }
 
+    /// Establish a fresh subscription at the authoritative durable snapshot.
+    pub fn subscribe(&self) -> Result<Subscription, ChatError> {
+        Ok(Subscription {
+            view: self.snapshot()?,
+        })
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot, ChatError> {
         if self.uncertain {
             return Err(ChatError::Unresolved);
@@ -240,5 +255,53 @@ impl<'a> DurableChat<'a> {
             status: self.state,
             revision,
         })
+    }
+}
+
+/// Subscriber projection. Only a new authoritative subscription can switch epochs.
+pub struct Subscription {
+    view: Snapshot,
+}
+
+impl Subscription {
+    pub fn view(&self) -> &Snapshot {
+        &self.view
+    }
+
+    /// Consume a checkpointed delta. Obsolete deliveries and duplicates have no effect.
+    pub fn observe(&mut self, delta: &Delta) -> Result<(), ChatError> {
+        if delta.generation_id != self.view.generation_id
+            || delta.stream_epoch != self.view.stream_epoch
+        {
+            return Ok(());
+        }
+        match drm_contracts::classify_delta(self.view.through_seq, delta.seq)
+            .map_err(|_| ChatError::Sequence)?
+        {
+            drm_contracts::DeltaDisposition::Duplicate => return Ok(()),
+            drm_contracts::DeltaDisposition::ResyncRequired => return Err(ChatError::Sequence),
+            drm_contracts::DeltaDisposition::Append => {}
+        }
+        if !matches!(
+            self.view.status,
+            GenerationState::Created | GenerationState::Streaming | GenerationState::Stopping
+        ) {
+            return Err(ChatError::Terminal);
+        }
+        if delta.append_utf8.is_empty()
+            || delta.append_utf8.len() > MAX_DELTA_BYTES
+            || delta.seq.get() > MAX_SEQUENCE
+            || self.view.text.len().saturating_add(delta.append_utf8.len()) > MAX_BYTES
+        {
+            return Err(ChatError::Limit);
+        }
+        self.view.text.push_str(&delta.append_utf8);
+        self.view.through_seq = delta.seq;
+        self.view.persisted_through_seq = delta.seq;
+        if self.view.status == GenerationState::Created {
+            self.view.status = GenerationState::Streaming;
+        }
+        self.view.revision = format!("{}:{}", delta.seq, self.view.status.as_str());
+        Ok(())
     }
 }

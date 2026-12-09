@@ -1,5 +1,5 @@
 // Type-check the actual Rust-generated bindings, not a handwritten replacement.
-import type { OperationRequest, Delta, Snapshot } from "./enums.generated";
+import type { OperationRequest, Delta, Snapshot, HistoryEntry } from "./enums.generated";
 
 export const request: OperationRequest = {
     contractVersion: "0.2",
@@ -41,4 +41,16 @@ export const createSession: OperationRequest = {
     contractVersion: "0.2",
     operationId: "create-1",
     request: { command: "sessions.create", params: { sessionId: "s1" } },
+};
+
+export const readHistory: OperationRequest = {
+    contractVersion: "0.2",
+    operationId: "history-1",
+    request: { command: "sessions.read_history", params: { sessionId: "s1", limit: 100 } },
+};
+
+export const historyEntry: HistoryEntry = {
+    generationId: "g1",
+    state: "completed",
+    persistedSeq: "12",
 };

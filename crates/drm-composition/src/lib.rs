@@ -6,7 +6,7 @@ use drm_policy::{
 };
 use drm_resources::{Budget, Reservation, ResourceGovernor, Snapshot};
 use drm_runtime::{worker::WorkerSupervisor, Runtime, RuntimeState, RuntimeStatus};
-use drm_storage::{GenerationRecord, Receipt, StorageError, StorageWorker, Write};
+use drm_storage::{GenerationRecord, HistoryEntry, Receipt, StorageError, StorageWorker, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,7 @@ pub enum CoreResult {
     Hardware(Box<drm_platform::HardwarePassport>),
     SessionCreated { session_id: String, replay: bool },
     HistoricalGeneration(Box<GenerationRecord>),
+    History(Vec<HistoryEntry>),
 }
 
 #[derive(Debug)]
@@ -134,6 +135,7 @@ impl Core {
                 | Command::HardwareSnapshot
                 | Command::CreateSession(_)
                 | Command::ReadGeneration(_)
+                | Command::ReadHistory(_)
         ) {
             return Err(CoreError::Unsupported);
         }
@@ -217,6 +219,18 @@ impl Core {
                     .map_err(CoreError::StorageFailure)?;
                 CoreResult::HistoricalGeneration(Box::new(record))
             }
+            Command::ReadHistory(p) => {
+                let entries = self
+                    .storage
+                    .as_ref()
+                    .ok_or(CoreError::Storage)?
+                    .query_history(p.session_id, p.limit)
+                    .map_err(CoreError::StorageFailure)?
+                    .recv()
+                    .map_err(|_| CoreError::Storage)?
+                    .map_err(CoreError::StorageFailure)?;
+                CoreResult::History(entries)
+            }
             _ => return Err(CoreError::Unsupported),
         };
         Ok(CoreReply::Completed(result))
@@ -241,7 +255,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use drm_contracts::dto::{CreateSessionParams, GenerateParams};
+    use drm_contracts::dto::{CreateSessionParams, GenerateParams, ReadHistoryParams};
     use std::collections::BTreeMap;
 
     fn core() -> Core {
@@ -333,6 +347,61 @@ mod tests {
                 replay: true,
                 ..
             }))
+        ));
+        c.shutdown().unwrap();
+    }
+
+    #[test]
+    fn read_history_flows_through_policy_and_storage() {
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        c.configure_grant(
+            "a",
+            Action::CreateSession,
+            Scope::Resource("s".into()),
+            Some(Grant::Allow),
+        )
+        .unwrap();
+        c.configure_grant(
+            "a",
+            Action::ReadHistory,
+            Scope::Resource("s".into()),
+            Some(Grant::Allow),
+        )
+        .unwrap();
+        let create = || {
+            request(Command::CreateSession(CreateSessionParams {
+                session_id: "s".into(),
+            }))
+        };
+        assert!(matches!(
+            c.submit("a", create()),
+            Ok(CoreReply::Completed(CoreResult::SessionCreated { .. }))
+        ));
+        let history = || {
+            request(Command::ReadHistory(ReadHistoryParams {
+                session_id: "s".into(),
+                limit: 100,
+            }))
+        };
+        assert!(matches!(
+            c.submit("b", history()),
+            Err(CoreError::Policy(PolicyError::Denied))
+        ));
+        assert!(matches!(
+            c.submit("a", history()),
+            Ok(CoreReply::Completed(CoreResult::History(entries))) if entries.is_empty()
+        ));
+        let other = || {
+            request(Command::ReadHistory(ReadHistoryParams {
+                session_id: "other".into(),
+                limit: 100,
+            }))
+        };
+        assert!(matches!(
+            c.submit("a", other()),
+            Err(CoreError::Policy(PolicyError::Denied))
         ));
         c.shutdown().unwrap();
     }

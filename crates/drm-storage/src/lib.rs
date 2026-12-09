@@ -11,6 +11,7 @@ const SCHEMA: &str = include_str!("schema.sql");
 const MAX_FIELD: usize = 1024 * 1024;
 const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
 const MAX_CHECKPOINTS: u64 = 65536;
+const MAX_HISTORY: u32 = 1024;
 const QUEUE_LIMIT: usize = 32;
 const APPLICATION_ID: i64 = 0x44524d53;
 
@@ -105,9 +106,22 @@ pub struct GenerationRecord {
     pub state: GenerationState,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HistoryEntry {
+    pub generation_id: String,
+    pub state: GenerationState,
+    pub persisted_seq: Sequence,
+    pub bytes_written: u64,
+}
+
 enum Envelope {
     Write(Write, SyncSender<StorageResult<Receipt>>),
     ReadGeneration(String, SyncSender<StorageResult<GenerationRecord>>),
+    ReadHistory {
+        session_id: String,
+        limit: u32,
+        reply: SyncSender<StorageResult<Vec<HistoryEntry>>>,
+    },
 }
 
 impl Write {
@@ -393,6 +407,56 @@ fn read_generation(db: &mut Connection, id: String) -> StorageResult<GenerationR
     })
 }
 
+fn read_history(
+    db: &mut Connection,
+    session_id: String,
+    limit: u32,
+) -> StorageResult<Vec<HistoryEntry>> {
+    if !valid_id(&session_id) || !(1..=MAX_HISTORY).contains(&limit) {
+        return Err(StorageError::InvalidInput);
+    }
+    let tx = db.transaction()?;
+    let exists: i64 = tx.query_row(
+        "SELECT count(*) FROM sessions WHERE id=?1",
+        [&session_id],
+        |r| r.get(0),
+    )?;
+    if exists == 0 {
+        return Err(StorageError::Missing);
+    }
+    let mut entries = Vec::new();
+    {
+        let mut statement = tx.prepare(
+            "SELECT id,state,persisted_seq,bytes_written FROM generations
+             WHERE session_id=?1 ORDER BY rowid LIMIT ?2",
+        )?;
+        let mut rows = statement.query(params![session_id, limit as i64])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let state: GenerationState = row
+                .get::<_, String>(1)?
+                .parse()
+                .map_err(|_| StorageError::Incompatible)?;
+            let persisted_seq: Sequence = row
+                .get::<_, String>(2)?
+                .parse()
+                .map_err(|_| StorageError::Incompatible)?;
+            let bytes_written: u64 = row.get(3)?;
+            if persisted_seq.get() > MAX_CHECKPOINTS || bytes_written > MAX_OUTPUT {
+                return Err(StorageError::Limit);
+            }
+            entries.push(HistoryEntry {
+                generation_id: id,
+                state,
+                persisted_seq,
+                bytes_written,
+            });
+        }
+    }
+    tx.commit()?;
+    Ok(entries)
+}
+
 pub struct StorageWorker {
     sender: Option<SyncSender<Envelope>>,
     thread: Option<JoinHandle<()>>,
@@ -416,6 +480,13 @@ impl StorageWorker {
                             }
                             Envelope::ReadGeneration(id, reply) => {
                                 let _ = reply.send(read_generation(&mut db, id));
+                            }
+                            Envelope::ReadHistory {
+                                session_id,
+                                limit,
+                                reply,
+                            } => {
+                                let _ = reply.send(read_history(&mut db, session_id, limit));
                             }
                         }
                     }
@@ -468,6 +539,31 @@ impl StorageWorker {
             .as_ref()
             .ok_or(StorageError::Closed)?
             .try_send(Envelope::ReadGeneration(id, reply))
+            .map_err(|e| match e {
+                TrySendError::Full(_) => StorageError::Busy,
+                TrySendError::Disconnected(_) => StorageError::Closed,
+            })?;
+        Ok(result)
+    }
+
+    /// Nonblocking admission of a bounded session history read. Caller authorization is a host prerequisite.
+    pub fn query_history(
+        &self,
+        session_id: String,
+        limit: u32,
+    ) -> StorageResult<Receiver<StorageResult<Vec<HistoryEntry>>>> {
+        if !valid_id(&session_id) || !(1..=MAX_HISTORY).contains(&limit) {
+            return Err(StorageError::InvalidInput);
+        }
+        let (reply, result) = mpsc::sync_channel(1);
+        self.sender
+            .as_ref()
+            .ok_or(StorageError::Closed)?
+            .try_send(Envelope::ReadHistory {
+                session_id,
+                limit,
+                reply,
+            })
             .map_err(|e| match e {
                 TrySendError::Full(_) => StorageError::Busy,
                 TrySendError::Disconnected(_) => StorageError::Closed,
@@ -678,5 +774,93 @@ mod tests {
             text: "x".into(),
         };
         assert_eq!(invalid.validate(), Err(StorageError::InvalidInput));
+    }
+    #[test]
+    fn history_lists_generations_in_order_with_bounds() {
+        let mut db = db();
+        start(&mut db);
+        apply(
+            &mut db,
+            Write::StartGeneration {
+                id: "g2".into(),
+                session_id: "s".into(),
+                prompt: "second".into(),
+                snapshot: "{}".into(),
+            },
+        )
+        .unwrap();
+        apply(
+            &mut db,
+            Write::Checkpoint {
+                generation_id: "g".into(),
+                seq: "1".parse().unwrap(),
+                text: "ab".into(),
+            },
+        )
+        .unwrap();
+        apply(
+            &mut db,
+            Write::Finish {
+                generation_id: "g2".into(),
+                status: Terminal::Completed,
+            },
+        )
+        .unwrap();
+        let entries = read_history(&mut db, "s".into(), 10).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].generation_id, "g");
+        assert_eq!(entries[0].state, GenerationState::Streaming);
+        assert_eq!(entries[0].persisted_seq, "1".parse().unwrap());
+        assert_eq!(entries[0].bytes_written, 2);
+        assert_eq!(entries[1].generation_id, "g2");
+        assert_eq!(entries[1].state, GenerationState::Completed);
+        assert_eq!(entries[1].persisted_seq, Sequence::ZERO);
+        assert_eq!(read_history(&mut db, "s".into(), 1).unwrap().len(), 1);
+        assert_eq!(
+            read_history(&mut db, "missing".into(), 10),
+            Err(StorageError::Missing)
+        );
+        assert_eq!(
+            read_history(&mut db, "s".into(), 0),
+            Err(StorageError::InvalidInput)
+        );
+        assert_eq!(
+            read_history(&mut db, "s".into(), MAX_HISTORY + 1),
+            Err(StorageError::InvalidInput)
+        );
+    }
+    #[test]
+    fn worker_query_history_roundtrip() {
+        let worker = StorageWorker::start(PathBuf::from(":memory:")).unwrap();
+        worker
+            .submit(Write::CreateSession { id: "s".into() })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        worker
+            .submit(Write::StartGeneration {
+                id: "g".into(),
+                session_id: "s".into(),
+                prompt: "p".into(),
+                snapshot: "{}".into(),
+            })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        let entries = worker
+            .query_history("s".into(), 100)
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].generation_id, "g");
+        assert!(matches!(
+            worker.query_history("s".into(), 0),
+            Err(StorageError::InvalidInput)
+        ));
+        worker.shutdown().unwrap();
     }
 }
