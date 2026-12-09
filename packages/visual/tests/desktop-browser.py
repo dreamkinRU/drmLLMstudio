@@ -12,6 +12,7 @@ from playwright.sync_api import sync_playwright, expect
 ROOT = Path(__file__).resolve().parents[3]
 DIST = ROOT / "apps" / "desktop" / "dist"
 OUT = Path(os.environ.get("DRM_VISUAL_EVIDENCE", str(ROOT / "docs" / "visual" / "prototypes" / "desktop-candidate")))
+assert (DIST / "render-worker.js").is_file(), "Missing bundled worker entry"
 assert (DIST / "app.js").is_file(), "Build frontend: cd apps/desktop && npm ci && npm run build"
 OUT.mkdir(parents=True, exist_ok=True)
 server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(DIST)))
@@ -51,6 +52,30 @@ try:
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), "Horizontal overflow"
         page.screenshot(path=str(OUT/"settings-narrow-fixture.png"),full_page=True,animations="disabled")
+        # Exercise the actual separately bundled same-origin module; never enable it
+        # in production merely because the browser fixture passed.
+        result = page.evaluate("""async () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 64;
+          const worker = new Worker(new URL('./render-worker.js', location.href), {type:'module'});
+          try {
+            const off = canvas.transferControlToOffscreen();
+            const reply = new Promise((resolve,reject) => {
+              const timer = setTimeout(()=>reject(Error('worker timeout')),4000);
+              worker.onmessage = e => { clearTimeout(timer); resolve(e.data); };
+              worker.onerror = e => { clearTimeout(timer); reject(Error(e.message || 'worker error')); };
+            });
+            worker.postMessage({type:'init',canvas:off},[off]);
+            worker.postMessage({type:'draw',id:7,w:64,h:64,points:[{x:0,y:0},{x:1,y:1}],color:'#ff0000'});
+            return await reply;
+          } finally { worker.terminate(); }
+        }""")
+        assert result == {"id": 7}, result
+        # Browser accessibility modes are separate from an actual DarkReader extension.
+        page.emulate_media(forced_colors="active", reduced_motion="reduce")
+        expect(page.get_by_role("heading",name="Universal Workspace Composer")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), "Forced-colors overflow"
+        page.screenshot(path=str(OUT/"settings-forced-colors-fixture.png"),full_page=True,animations="disabled")
         assert not errors, errors
         print("PASS: desktop React fixture; screenshots are not native/real telemetry evidence; Chromium",browser.version)
         browser.close()
