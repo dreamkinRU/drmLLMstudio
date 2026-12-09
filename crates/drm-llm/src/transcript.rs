@@ -1,7 +1,6 @@
 //! Candidate bounded generation accumulator for independently delivered control
-//! and text streams. Requires an explicit terminal watermark from the future
-//! transport; current wire Terminal alone is not sufficient.
-use crate::protocol::{Frame, TerminalState, MAX_TEXT_BYTES};
+//! and text streams. Protocol v2 carries the required terminal watermark.
+use crate::protocol::{Control, Frame, TerminalState, MAX_TEXT_BYTES};
 
 const MAX_GENERATION_BYTES: usize = 16 * 1024 * 1024;
 
@@ -111,6 +110,17 @@ impl Transcript {
         }
         self.terminal = Some((through, state));
         Ok(())
+    }
+
+    pub fn accept_terminal(&mut self, control: Control) -> Result<(), TranscriptError> {
+        match control {
+            Control::Terminal {
+                generation_id,
+                through_sequence,
+                state,
+            } => self.terminal(generation_id, through_sequence, state),
+            _ => Err(TranscriptError::WrongChannel),
+        }
     }
 
     pub fn text(&self) -> &str {

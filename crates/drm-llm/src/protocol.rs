@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
-pub const VERSION: u16 = 1;
+// v2 makes the final text watermark mandatory on the independent control stream.
+pub const VERSION: u16 = 2;
 pub const HEADER_BYTES: usize = 28;
 pub const MAX_CONTROL_BYTES: usize = 1024 * 1024;
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
@@ -56,6 +57,7 @@ pub enum Control {
     },
     Terminal {
         generation_id: u64,
+        through_sequence: u64,
         state: TerminalState,
     },
     Error {

@@ -423,3 +423,5 @@ mod tests {
         ));
     }
 }
+
+pub mod durable_chat;
