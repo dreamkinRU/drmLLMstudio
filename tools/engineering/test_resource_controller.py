@@ -80,3 +80,27 @@ class ControllerTests(unittest.TestCase):
             if cores and cores*.1<.8:
                 self.assertLessEqual(data["cpu_seconds"]/data["wall_seconds"],cores*.1+.2)
             # Aggregate multicore accounting remains a separate requirement.
+
+    @unittest.skipUnless(sys.platform=="linux" and os.environ.get("DRM_TEST_CGROUP_PARENT"),"delegated Linux cgroup required")
+    def test_aggregate_cpu_quota(self):
+        import subprocess
+        import time
+        from cgroup_limits import scope,wrapped_command
+        parent=os.environ["DRM_TEST_CGROUP_PARENT"]
+        with scope(parent,512*1024**2,50,32) as group:
+            def usage():
+                return int(dict(line.split() for line in (group/"cpu.stat").read_text().splitlines())["usage_usec"])
+            code="import subprocess,sys; children=[subprocess.Popen([sys.executable,'-c','while True: pass']) for _ in range(4)]; [p.wait() for p in children]"
+            start=time.monotonic()
+            before=usage()
+            p=subprocess.Popen(wrapped_command(group,[sys.executable,"-c",code]))
+            try:
+                time.sleep(4)
+                elapsed=time.monotonic()-start
+                consumed=(usage()-before)/1e6
+                self.assertGreater(consumed,elapsed*.2)
+                self.assertLessEqual(consumed,elapsed*.65)
+                print("Aggregate CPU observation:",consumed/elapsed)
+            finally:
+                (group/"cgroup.kill").write_text("1")
+                p.wait(timeout=10)
