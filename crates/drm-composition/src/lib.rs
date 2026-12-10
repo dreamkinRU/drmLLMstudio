@@ -90,7 +90,9 @@ impl Core {
             return Err(CoreError::Lifecycle);
         }
         let next = self.next_revision()?;
-        self.storage = Some(Arc::new(StorageWorker::start(path).map_err(|_| CoreError::Storage)?));
+        self.storage = Some(Arc::new(
+            StorageWorker::start(path).map_err(|_| CoreError::Storage)?,
+        ));
         self.revision = next;
         Ok(())
     }

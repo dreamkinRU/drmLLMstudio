@@ -88,7 +88,14 @@ impl<'a> DurableChat<'a> {
         prompt: String,
         profile_snapshot: String,
     ) -> Result<Self, ChatError> {
-        Self::start_with_storage(ChatStorage::Borrowed(storage), id, session, epoch, prompt, profile_snapshot)
+        Self::start_with_storage(
+            ChatStorage::Borrowed(storage),
+            id,
+            session,
+            epoch,
+            prompt,
+            profile_snapshot,
+        )
     }
 
     fn start_with_storage(
@@ -300,7 +307,14 @@ impl DurableChat<'static> {
         prompt: String,
         profile_snapshot: String,
     ) -> Result<Self, ChatError> {
-        Self::start_with_storage(ChatStorage::Owned(storage), id, session, epoch, prompt, profile_snapshot)
+        Self::start_with_storage(
+            ChatStorage::Owned(storage),
+            id,
+            session,
+            epoch,
+            prompt,
+            profile_snapshot,
+        )
     }
 }
 
