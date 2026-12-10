@@ -32,6 +32,15 @@ class Ledger:
         finally:
             db.close()
 
+    def pending(self):
+        """Read the unresolved execution identifier without releasing admission."""
+        db = self._connect()
+        try:
+            row = db.execute("SELECT id FROM execution WHERE state='pending'").fetchone()
+            return None if row is None else row[0]
+        finally:
+            db.close()
+
     def confirm(self, execution_id):
         db = self._connect()
         try:
