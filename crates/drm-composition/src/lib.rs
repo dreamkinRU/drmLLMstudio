@@ -164,6 +164,28 @@ impl Core {
         Ok(())
     }
 
+    /// Trusted host cancellation intent. Actual worker delivery is separate.
+    #[allow(dead_code)]
+    fn request_generation_cancel(&mut self, id: &str) -> Result<bool, CoreError> {
+        self.generations
+            .get_mut(id)
+            .ok_or(CoreError::Lifecycle)?
+            .chat
+            .request_cancel()
+            .map_err(CoreError::Chat)
+    }
+
+    /// Trusted host resubscription; external callers require policy authorization.
+    #[allow(dead_code)]
+    fn generation_snapshot(&self, id: &str) -> Result<drm_contracts::dto::Snapshot, CoreError> {
+        self.generations
+            .get(id)
+            .ok_or(CoreError::Lifecycle)?
+            .chat
+            .snapshot()
+            .map_err(CoreError::Chat)
+    }
+
     /// Trusted worker frame path; the coordinator checks generation and epoch.
     #[allow(dead_code)]
     fn accept_generation_delta(
@@ -579,6 +601,11 @@ mod tests {
             append_utf8: "prefix".into(),
         })
         .unwrap();
+        assert!(c.request_generation_cancel("g").unwrap());
+        assert!(!c.request_generation_cancel("g").unwrap());
+        let snapshot = c.generation_snapshot("g").unwrap();
+        assert_eq!(snapshot.text, "prefix");
+        assert_eq!(snapshot.status, drm_contracts::GenerationState::Stopping);
         c.finish_generation_after_scope_exit("g").unwrap();
         let stored = c
             .storage
