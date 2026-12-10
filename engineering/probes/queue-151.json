@@ -1,1 +1,1 @@
-{"version":1,"tasks":[{"id":1,"resources":["core"],"dependencies":[]}],"claims":{"1":"probe"},"revision":1}
+{"version":2,"tasks":[{"id":1,"resources":["core"],"dependencies":[]}],"claims":{},"completed":{"1":{"owner":"probe","head_sha":"15efa87b7e7100158e6b36f7ce380f82fa12845c"}},"revision":2}
