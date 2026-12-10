@@ -41,3 +41,12 @@ class SupervisorTests(unittest.TestCase):
     def test_abrupt_exit(self):
         with self.assertRaises(UncertainExecution):
             supervise(abrupt_exit, (), threading.Event())
+
+    def test_deadline(self):
+        with self.assertRaises(UncertainExecution):
+            supervise(hang, (), threading.Event(), timeout=0.2, grace=0.1)
+
+    def test_invalid_deadlines(self):
+        for value in (0, -1, float("nan"), 10**1000, True):
+            with self.assertRaises(ValueError):
+                supervise(identify, (), threading.Event(), timeout=value)
