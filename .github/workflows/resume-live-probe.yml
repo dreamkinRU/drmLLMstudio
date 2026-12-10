@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/resume-live-probe.yml'
+      - 'tools/engineering/*resume*.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,3 +23,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python tools/engineering/resume_live_probe.py --repository ${{ github.repository }} --branch engineering/resume-probe-150-state
+      - name: Verify replay without write permission
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -c "import subprocess,json,sys; p=subprocess.run([sys.executable,'tools/engineering/resume_cli.py','--repository','${{ github.repository }}','--branch','engineering/resume-probe-150-state'],capture_output=True,text=True,check=True); assert json.loads(p.stdout)['status']=='READY',p.stdout"
