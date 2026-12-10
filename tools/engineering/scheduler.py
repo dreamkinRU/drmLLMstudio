@@ -1,14 +1,28 @@
 """Execute validated plans through a trusted worker callback."""
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from task_dag import layers
+from execution_journal import validate_result
 
-def execute(plan, worker, max_workers=2, *, on_result=None):
+def execute(plan, worker, max_workers=2, *, on_result=None, recovered=None, verify_recovered=None):
     layers(plan)
     if type(max_workers) is not int or not 1<=max_workers<=8:
         raise ValueError("invalid worker limit")
     nodes={row["id"]:row for row in plan["tasks"]}
-    remaining=set(nodes)
     results={}
+    if recovered is not None:
+        if not isinstance(recovered,dict) or not set(recovered)<=set(nodes) or not callable(verify_recovered):
+            raise ValueError("invalid recovery input")
+        for key,row in recovered.items():
+            validate_result(row)
+            if row["status"]!="passed":
+                raise ValueError("only verified successful tasks can be recovered")
+            if not all(d in recovered for d in nodes[key]["depends_on"]):
+                raise ValueError("recovered dependency missing")
+        for key in sorted(recovered):
+            if verify_recovered(key,nodes[key]["request"],dict(recovered[key])) is not True:
+                raise ValueError("recovered result not verified")
+            results[key]=dict(recovered[key])
+    remaining=set(nodes)-set(results)
     def record(key, result):
         if on_result is not None:
             on_result(key, dict(result))

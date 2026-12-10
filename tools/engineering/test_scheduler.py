@@ -92,3 +92,23 @@ class SchedulerTests(unittest.TestCase):
             execute({"schema":1,"tasks":[node("a"),node("b",["a"])]},
                     worker,on_result=persist)
         self.assertEqual(launched,["a"])
+
+
+    def test_verified_recovery_skips_completed_task(self):
+        launched=[]
+        saved={"a":{"status":"passed","exit_code":0}}
+        plan={"schema":1,"tasks":[node("a"),node("b",["a"])]}
+        def worker(key,request):
+            launched.append(key)
+            return 0
+        result=execute(plan,worker,recovered=saved,verify_recovered=lambda *_:True)
+        self.assertTrue(result["valid"])
+        self.assertEqual(launched,["b"])
+
+    def test_recovery_rejects_unverified_or_missing_dependency(self):
+        plan={"schema":1,"tasks":[node("a"),node("b",["a"])]}
+        for key,verify in (("a",False),("b",True)):
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                execute(plan,lambda *_:self.fail("worker launched"),
+                        recovered={key:{"status":"passed","exit_code":0}},
+                        verify_recovered=lambda *_:verify)
