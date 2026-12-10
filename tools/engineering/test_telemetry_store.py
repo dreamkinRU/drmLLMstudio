@@ -46,3 +46,16 @@ class StoreTests(unittest.TestCase):
             measure(r, cancel)
         self.assertEqual(r["status"], "cancelled")
         self.assertGreaterEqual(r["duration_ms"], 0)
+
+    def test_invalid_failure_telemetry_preserves_original_error(self):
+        r = record()
+        original = RuntimeError("operation failed")
+        def fail():
+            r["schema"] = -1
+            raise original
+        with self.assertRaises(RuntimeError) as caught:
+            measure(r, fail)
+        self.assertIs(caught.exception, original)
+        self.assertEqual(r["status"], "failure")
+        if hasattr(original, "add_note"):
+            self.assertIn("Telemetry validation failed: ValueError", original.__notes__)
