@@ -43,7 +43,8 @@ def bounded_executor(repo, output, policy, workers=2, cgroup_parent=None, *, iso
                         raise UncertainExecution('terminal revision mismatch')
                     verify_terminal(plan, result)
                 return result
-            return guarded_execute(output, verified_launch, bind_id=True)
+            from execution_journal import identity
+            return guarded_execute(output, verified_launch, bind_id=True, evidence=identity(plan, revision))
         result, _ = run(plan, repo, output, workers=workers, policy=policy,
                         cancel=cancel, cgroup_parent=cgroup_parent)
         return result
