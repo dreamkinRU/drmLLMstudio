@@ -425,7 +425,7 @@ impl Core {
                 drm_contracts::dto::Delta {
                     generation_id: id.into(),
                     stream_epoch: epoch.into(),
-                    seq: sequence,
+                    seq: sequence.into(),
                     append_utf8: text,
                 },
             ),
@@ -439,7 +439,7 @@ impl Core {
                     TerminalState::Cancelled => drm_contracts::GenerationState::Cancelled,
                     TerminalState::Failed => drm_contracts::GenerationState::Failed,
                 };
-                self.accept_worker_terminal(worker, id, epoch, through_sequence, state)
+                self.accept_worker_terminal(worker, id, epoch, through_sequence.into(), state)
             }
             _ => Err(CoreError::Configuration),
         }
