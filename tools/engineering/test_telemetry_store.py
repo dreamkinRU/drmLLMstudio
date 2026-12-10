@@ -26,3 +26,13 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(ZeroDivisionError):
             measure(r,lambda:1/0)
         self.assertEqual(r["status"],"failure")
+
+    def test_cancelled(self):
+        from concurrent.futures import CancelledError
+        r=record()
+        def cancel():
+            raise CancelledError()
+        with self.assertRaises(CancelledError):
+            measure(r,cancel)
+        self.assertEqual(r['status'],'cancelled')
+        self.assertGreaterEqual(r['duration_ms'],0)
