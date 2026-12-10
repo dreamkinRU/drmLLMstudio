@@ -730,3 +730,44 @@ os._exit(73)
             results,evidence=recover(root,plan,"rev")
             self.assertEqual(results,{"a":row["result"]})
             self.assertEqual(evidence,{"a":row["files"]})
+
+    def test_real_gateway_executor_resume_after_process_exit(self):
+        import shutil
+        if shutil.which("node") is None:
+            self.fail("node required for real executor regression")
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"repo"
+            target=root/"apps/web-lite/gateway/gateway.test.mjs"
+            target.parent.mkdir(parents=True)
+            target.write_text("import test from 'node:test'; test('smoke',()=>{});",encoding="utf-8")
+            subprocess.check_call(["git","-C",str(root),"init"])
+            subprocess.check_call(["git","-C",str(root),"add","."])
+            subprocess.check_call(["git","-C",str(root),"-c","user.name=Test","-c","user.email=test@example.invalid","commit","-m","fixture"])
+            request={"schema":1,"task":"web-gateway-tests","runs":1,"timeout_seconds":30}
+            plan={"schema":1,"tasks":[{"id":"a","depends_on":[],"request":request},{"id":"b","depends_on":["a"],"request":request}]}
+            output=Path(d)/"output"
+            import sys
+            script = """
+import os,sys,json
+from pathlib import Path
+from unittest.mock import patch
+import orchestrator
+from scheduler import execute
+def interrupted(plan,worker,workers,**kwargs):
+    def record(key,row):
+        kwargs["on_result"](key,row)
+        os._exit(77 if row["status"]=="passed" else 78)
+    return execute(plan,worker,workers,on_result=record)
+with patch("orchestrator.execute",side_effect=interrupted):
+    orchestrator.run(json.loads(sys.argv[3]),Path(sys.argv[1]),Path(sys.argv[2]),workers=1)
+"""
+            child=subprocess.run([sys.executable,"-c",script,str(root),str(output),json.dumps(plan)],
+                                 cwd=Path(__file__).resolve().parent,capture_output=True,timeout=90)
+            self.assertEqual(child.returncode,77,child.stderr)
+            source=next(output.glob("plan-*"))
+            with self.assertRaisesRegex(ValueError,"configuration mismatch"):
+                run(plan,root,output,workers=2,resume=source)
+            result,dest=run(plan,root,output,workers=1,resume=source)
+            self.assertTrue(result["valid"])
+            self.assertFalse((source/"task-62").exists())
+            self.assertTrue((dest/"task-62"/"results").is_dir())
