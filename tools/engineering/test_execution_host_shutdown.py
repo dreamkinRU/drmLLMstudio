@@ -58,6 +58,9 @@ class ShutdownTests(unittest.TestCase):
         try:
             future = host.dispatch({"jsonrpc":"2.0","id":7,"method":"tools/call",
                                     "params":{"name":"execute_plan"}})
+            host.dispatch({"jsonrpc":"invalid","method":"notifications/cancelled",
+                           "params":{"requestId":7}})
+            self.assertFalse(host._cancel.is_set())
             host.dispatch({"jsonrpc":"2.0","method":"notifications/cancelled",
                            "params":{"requestId":7}})
             gate.set()
