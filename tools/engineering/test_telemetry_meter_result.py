@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from telemetry_meter import measure
 from test_telemetry_contract import record
 
@@ -25,3 +26,12 @@ class MeterResultTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             measure(r, lambda: calls.append(1))
         self.assertEqual(calls, [])
+
+    def test_logging_failure_preserves_result(self):
+        r = record()
+        result = object()
+        def operation():
+            r["attempt"] = 0
+            return result
+        with patch("telemetry_meter.logging.getLogger", side_effect=RuntimeError("logging failed")):
+            self.assertIs(measure(r, operation), result)
