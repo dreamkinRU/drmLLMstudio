@@ -245,3 +245,6 @@ mod tests {
 // Fixed test-only entrypoint; no general-purpose model loading API.
 #[cfg(feature = "reference-fixture")]
 pub mod reference;
+
+#[cfg(feature = "reference-fixture")]
+mod request;
