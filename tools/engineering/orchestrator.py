@@ -116,10 +116,6 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
                                    "--output",str(taskdir/"results"),"--revision",commit],
                                   cwd=root,stdout=log,stderr=subprocess.STDOUT).returncode
     # Each terminal result is durable before dependent work is released.
-    journal=dest/"execution-results.jsonl"
-    append(journal,identity(plan,commit))
-    evidence=dest/"execution-evidence.jsonl"
-    append(evidence,identity(plan,commit))
     transaction=dest/"execution-transactions.jsonl"
     append(transaction,identity(plan,commit))
     def record(key,row):
@@ -127,8 +123,6 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
         if row["status"]=="passed":
             taskdir=dest/("task-"+key.encode("ascii").hex())
             files=manifest(taskdir)
-            append(evidence,{"task":key,"files":files})
-        append(journal,{"task":key,"result":row})
         append(transaction,{"task":key,"result":row,"files":files})
     for key,row in recovered.items():
         record(key,row)
