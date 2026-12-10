@@ -13,6 +13,7 @@ pub struct Coordinator<R, P: OwnedProcess> {
     incoming: Option<IncomingChannels>,
     outgoing: Option<OutgoingControl>,
     closing: Vec<JoinHandle<()>>,
+    closing_writer: Option<drm_llm::protocol::ClosingControl>,
     exited: bool,
     reservation: Option<R>,
 }
@@ -34,6 +35,7 @@ impl<R, P: OwnedProcess> Coordinator<R, P> {
             incoming: Some(incoming),
             outgoing: Some(outgoing),
             closing: Vec::new(),
+            closing_writer: None,
             exited: false,
             reservation: Some(reservation),
         }
@@ -69,11 +71,18 @@ impl<R, P: OwnedProcess> Coordinator<R, P> {
                     self.closing.extend(incoming.close());
                 }
                 if let Some(outgoing) = self.outgoing.take() {
-                    self.closing.push(outgoing.close());
+                    self.closing_writer = Some(outgoing.close());
                 }
             }
         }
-        if !self.exited || self.incoming.is_some() || self.outgoing.is_some() {
+        if let Some(writer) = self.closing_writer.take() {
+            match writer.try_join() {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => session.transport_failed(),
+                Err(pending) => self.closing_writer = Some(pending),
+            }
+        }
+        if !self.exited || self.incoming.is_some() || self.outgoing.is_some() || self.closing_writer.is_some() {
             return None;
         }
         if self.closing.iter().any(|handle| !handle.is_finished()) {
