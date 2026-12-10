@@ -24,10 +24,14 @@ def _read(backend):
     data = json.loads(raw, object_pairs_hook=unique)
     if not isinstance(data, dict):
         raise ValueError("invalid reservation snapshot")
+    revision = data.get("revision", 0)
+    if type(revision) is not int or revision < 0:
+        raise ValueError("invalid reservation revision")
+    fields = set(data) - {"revision"}
     version = data.get("version")
     if (type(version) is not int or
-        (version == 1 and set(data) != {"version", "tasks", "claims"}) or
-        (version == 2 and set(data) != {"version", "tasks", "claims", "completed"}) or
+        (version == 1 and fields != {"version", "tasks", "claims"}) or
+        (version == 2 and fields != {"version", "tasks", "claims", "completed"}) or
         version not in (1, 2) or type(data["claims"]) is not dict):
         raise ValueError("invalid reservation snapshot")
     tasks = decode_queue(json.dumps({"version": 1, "tasks": data["tasks"]}))
@@ -51,6 +55,7 @@ def _read(backend):
 
 
 def _encode(data):
+    data["revision"] = data.get("revision", 0) + 1
     return json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
 
 

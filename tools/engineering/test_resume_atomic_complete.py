@@ -116,5 +116,50 @@ class AtomicCompletionTests(unittest.TestCase):
             release(self.backend, "other", 2, {2})
         self.assertEqual(self.snapshot()["claims"], {"2": "other"})
 
+    def test_blob_token_aba_and_concurrent_completion(self):
+        import hashlib
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from resume_claim import release
+        class BlobBackend(Backend):
+            def __init__(self):
+                super().__init__()
+                self.lock = threading.Lock()
+                self.barrier = None
+            def read(self):
+                with self.lock:
+                    raw = self.raw
+                    token = hashlib.sha1(raw if isinstance(raw, bytes) else raw.encode()).hexdigest()
+                if self.barrier:
+                    self.barrier.wait(timeout=5)
+                return raw, token
+            def cas(self, token, raw):
+                with self.lock:
+                    current = self.raw
+                    if token != hashlib.sha1(current if isinstance(current, bytes) else current.encode()).hexdigest():
+                        raise RuntimeError("stale token")
+                    self.raw = raw
+                    self.writes += 1
+        b = BlobBackend()
+        original, stale = b.read()
+        claim(b, "agent", set())
+        release(b, "agent", 1, {1})
+        self.assertNotEqual(b.read()[1], stale)
+        with self.assertRaises(RuntimeError):
+            b.cas(stale, original)
+        claim(b, "agent", set())
+        b.barrier = threading.Barrier(2)
+        def attempt():
+            try:
+                return finish(b, "agent", 1, HEAD, {1})
+            except RuntimeError:
+                return "conflict"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: attempt(), range(2)))
+        b.barrier = None
+        self.assertCountEqual(results, [True, "conflict"])
+        self.assertFalse(finish(b, "agent", 1, HEAD, {1}))
+        self.assertEqual(json.loads(b.raw)["revision"], 4)
+
 if __name__ == "__main__":
     unittest.main()
