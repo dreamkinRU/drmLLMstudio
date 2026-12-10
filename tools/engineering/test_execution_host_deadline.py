@@ -44,7 +44,7 @@ class DeadlineTests(unittest.TestCase):
 
     def test_invalid_shutdown_timeout(self):
         host=ExecutionHost.__new__(ExecutionHost)
-        for value in (True, None, "1", -1, float("nan"), float("inf")):
+        for value in (True, None, "1", -1, float("nan"), float("inf"), threading.TIMEOUT_MAX * 2, 10**1000):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 host.close(timeout=value)
 
