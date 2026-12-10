@@ -289,3 +289,24 @@ with patch("orchestrator.subprocess.run",side_effect=child),patch("orchestrator.
             source=next(output.glob("plan-*"))
             revision=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
             self.assertEqual(recover(source,plan,revision),({},{}))
+
+
+    def test_unclaimed_successor_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            output=Path(d)/"output"
+            source=output/"plan-source"
+            successor=output/"plan-successor"
+            source.mkdir(parents=True)
+            successor.mkdir()
+            (successor/"resume-predecessor").write_text(source.name+"\n",encoding="utf-8")
+            with patch("orchestrator._run") as inner:
+                with self.assertRaisesRegex(ValueError,"unclaimed resume successor"):
+                    run({},Path(d),output,resume=successor)
+                inner.assert_not_called()
+                run({},Path(d),output,resume=source)
+                inner.assert_called_once()
+                (source/"resume-claimed").write_text(successor.name+"\n",encoding="utf-8")
+                run({},Path(d),output,resume=successor)
+                self.assertEqual(inner.call_count,2)
+                with self.assertRaisesRegex(ValueError,"already claimed"):
+                    run({},Path(d),output,resume=source)
