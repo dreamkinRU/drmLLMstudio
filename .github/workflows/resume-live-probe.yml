@@ -1,0 +1,24 @@
+name: Resume live probe
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/resume-live-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify actual pending operation
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python tools/engineering/resume_live_probe.py --repository ${{ github.repository }} --branch engineering/resume-probe-150-state
