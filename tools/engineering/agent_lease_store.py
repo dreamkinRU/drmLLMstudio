@@ -1,11 +1,12 @@
 """SQLite transactional reference store; shared GitHub CAS adapter is separate."""
 import sqlite3
+from contextlib import closing
 from agent_lease import Lease, acquire, renew, release
 
 class Ledger:
     def __init__(self, path):
         self.path = path
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS leases (key TEXT PRIMARY KEY, owner TEXT NOT NULL, fence INTEGER NOT NULL, expires INTEGER NOT NULL)")
 
     def change(self, key, operation, *args):
