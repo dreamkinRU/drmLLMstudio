@@ -32,7 +32,7 @@ def bounded_executor(repo, output, policy, workers=2, cgroup_parent=None, *, iso
                 import sys
                 if sys.platform == "linux":
                     from supervisor_cgroup import execution_scope
-                    with execution_scope(cgroup_parent) as group:
+                    with execution_scope(cgroup_parent, execution_id) as group:
                         return supervise(run_pinned_plan, (repo, execution_output, policy, workers, group, plan, revision), cancel)
                 return supervise(run_pinned_plan, (repo, execution_output, policy, workers, cgroup_parent, plan, revision), cancel)
             def verified_launch(execution_id):
