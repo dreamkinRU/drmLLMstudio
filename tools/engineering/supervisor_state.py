@@ -14,18 +14,22 @@ class Ledger:
         try:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("CREATE TABLE IF NOT EXISTS execution (id TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','confirmed')))")
+            db.execute("CREATE TABLE IF NOT EXISTS admission_evidence (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_pending ON execution(state) WHERE state='pending'")
             return db
         except BaseException:
             db.close()
             raise
 
-    def begin(self):
+    def begin(self, *, evidence=None):
         execution_id = uuid.uuid4().hex
         db = self._connect()
         try:
             with db:
                 db.execute("INSERT INTO execution VALUES (?, 'pending')", (execution_id,))
+                if evidence is not None:
+                    import json
+                    db.execute("INSERT INTO admission_evidence VALUES (?, ?)", (execution_id, json.dumps(evidence, sort_keys=True, allow_nan=False)))
             return execution_id
         except sqlite3.IntegrityError as exc:
             raise UncertainExecution("previous execution requires recovery review") from exc
