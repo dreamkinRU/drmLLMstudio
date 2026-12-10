@@ -29,12 +29,12 @@ class GuardTests(unittest.TestCase):
                 guarded_execute(root, retry)
             retry.assert_not_called()
 
-    def test_failed_deletion_sync_restores_marker(self):
+    def test_failed_confirmation_preserves_quarantine(self):
         with tempfile.TemporaryDirectory() as root:
-            with patch("supervisor_guard.sync_directory", side_effect=[None, OSError("sync failed")]):
+            with patch("supervisor_guard.Ledger.confirm", side_effect=OSError("commit failed")):
                 with self.assertRaises(UncertainExecution):
                     guarded_execute(root, lambda: 7)
-            self.assertTrue((Path(root) / ".supervisor-pending").exists())
+            self.assertTrue((Path(root) / ".supervisor-state.sqlite3").exists())
             retry = Mock()
             with self.assertRaises(UncertainExecution):
                 guarded_execute(root, retry)
