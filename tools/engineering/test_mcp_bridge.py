@@ -94,3 +94,21 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertTrue(replies[0]["result"]["isError"])
         self.assertIn("cancelled",replies[0]["result"]["content"][0]["text"])
+
+    def test_bounded_adapter(self):
+        import threading
+        from unittest.mock import patch
+        from resource_policy import Policy
+        from mcp_bridge import bounded_executor
+        with self.assertRaises(TypeError):
+            bounded_executor("repo","output",None)
+        policy=Policy(1024*1024*1024,100,32,10)
+        cancel=threading.Event()
+        with patch("orchestrator.run",return_value=({"valid":True},None)) as run:
+            execute=bounded_executor("repo","output",policy)
+            self.assertEqual(execute({},cancel),{"valid":True})
+            self.assertIs(run.call_args.kwargs["cancel"],cancel)
+            self.assertIs(run.call_args.kwargs["policy"],policy)
+            cancel.set()
+            self.assertEqual(execute({},cancel)["status"],"cancelled")
+            self.assertEqual(run.call_count,1)
