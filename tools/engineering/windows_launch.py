@@ -25,7 +25,9 @@ def run(command,cwd,timeout,cancel,memory_bytes,cpu_percent,max_processes,stream
         logpath=os.fspath(stream.name)
         bootstrap="import os,sys,subprocess; f=open(sys.argv[1],'ab',buffering=0); sys.exit(subprocess.call(sys.argv[2:],stdout=f,stderr=subprocess.STDOUT))"
         command=[sys.executable,"-c",bootstrap,logpath,*command]
-    with job(memory_bytes,cpu_percent,max_processes) as assign:
+    hp=ht=None
+    try:
+      with job(memory_bytes,cpu_percent,max_processes) as assign:
         hp,ht,pid,tid=_winapi.CreateProcess(None,subprocess.list2cmdline(command),None,None,False,4,None,os.fspath(cwd) if cwd is not None else None,subprocess.STARTUPINFO())
         try:
             try:
@@ -48,4 +50,11 @@ def run(command,cwd,timeout,cancel,memory_bytes,cpu_percent,max_processes,stream
                 raise
         finally:
             _winapi.CloseHandle(ht)
-            _winapi.CloseHandle(hp)
+            ht=None
+    finally:
+        if hp is not None:
+            try:
+                if _winapi.WaitForSingleObject(hp,10000)!=0:
+                    raise RuntimeError("process cleanup deadline exceeded")
+            finally:
+                _winapi.CloseHandle(hp)
