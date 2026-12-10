@@ -38,3 +38,32 @@ class SchedulerTests(unittest.TestCase):
             return 0
         result=execute({"schema":1,"tasks":[node("a"),node("b"),node("c",["a"])]},worker)
         self.assertTrue(result["valid"])
+
+
+    def test_reverse_order_blocked_chain(self):
+        launched=[]
+        def worker(key,request):
+            launched.append(key)
+            return 1
+        result=execute({"schema":1,"tasks":[node("z"),node("m",["z"]),node("a",["m"])]},worker)
+        self.assertEqual(launched,["z"])
+        self.assertEqual(result["tasks"]["a"]["status"],"blocked")
+        self.assertEqual(result["tasks"]["m"]["status"],"blocked")
+
+    def test_worker_limit(self):
+        lock=threading.Lock()
+        active=0
+        peak=0
+        barrier=threading.Barrier(2)
+        def worker(key,request):
+            nonlocal active,peak
+            with lock:
+                active+=1
+                peak=max(peak,active)
+            barrier.wait(timeout=5)
+            with lock:
+                active-=1
+            return 0
+        result=execute({"schema":1,"tasks":[node(k) for k in "abcd"]},worker,2)
+        self.assertTrue(result["valid"])
+        self.assertEqual(peak,2)
