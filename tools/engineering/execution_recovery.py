@@ -10,6 +10,8 @@ def recover(source,plan,revision):
                 raise ValueError("recovered dependency missing")
 
     transaction=source/"execution-transactions.jsonl"
+    if transaction.is_symlink():
+        raise ValueError("transaction journal must not be a link")
     if transaction.exists():
         raw=transaction.read_bytes()
         if not raw.endswith(b"\n"):
