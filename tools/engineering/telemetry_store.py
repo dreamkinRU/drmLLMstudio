@@ -1,5 +1,6 @@
 """Durable deduplicated span storage, serialized across threads."""
 import json
+import copy
 import sqlite3
 import threading
 from telemetry_contract import validate
@@ -10,6 +11,7 @@ class Store:
         self.db=sqlite3.connect(path, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS spans(trace TEXT, span TEXT, payload TEXT NOT NULL, PRIMARY KEY(trace,span))")
     def put(self,record):
+        record=copy.deepcopy(record)
         validate(record)
         payload=json.dumps(record,sort_keys=True,separators=(",",":"))
         key=(record["trace_id"],record["span_id"])
