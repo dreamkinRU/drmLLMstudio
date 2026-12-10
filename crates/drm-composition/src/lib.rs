@@ -510,6 +510,44 @@ mod tests {
     }
 
     #[test]
+    fn generation_admission_reserves_and_releases_resources() {
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        let db = c.storage.as_ref().unwrap();
+        db.submit(Write::CreateSession { id: "s".into() })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        let admit = |c: &mut Core, id: &str, session: &str, ram_bytes| {
+            c.admit_generation(
+                id.into(),
+                session.into(),
+                "epoch".into(),
+                "prompt".into(),
+                "profile".into(),
+                drm_resources::Request {
+                    ram_bytes,
+                    gpu: None,
+                },
+            )
+        };
+        assert_eq!(admit(&mut c, "g", "s", 2048), Err(CoreError::Resources));
+        assert!(admit(&mut c, "bad", "missing", 512).is_err());
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
+        admit(&mut c, "g", "s", 768).unwrap();
+        assert_eq!(c.active_generations(), 1);
+        assert_eq!(admit(&mut c, "g", "s", 1), Err(CoreError::Lifecycle));
+        assert_eq!(admit(&mut c, "other", "s", 512), Err(CoreError::Resources));
+        assert_eq!(c.shutdown(), Err(CoreError::WorkersActive));
+        c.finish_generation_after_scope_exit("g").unwrap();
+        assert_eq!(c.active_generations(), 0);
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
+        c.shutdown().unwrap();
+    }
+
+    #[test]
     fn no_user_generation_before_chat_readiness() {
         let mut c = core();
         c.start().unwrap();
