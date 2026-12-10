@@ -346,3 +346,22 @@ fn process_exit_after_checkpoint_keeps_only_the_confirmed_prefix() {
     assert_eq!(saved.persisted_seq, seq(1));
     assert_eq!(saved.state, GenerationState::Streaming);
 }
+
+#[test]
+fn owned_coordinator_keeps_storage_alive_until_terminal() {
+    use std::sync::Arc;
+    let db = Arc::new(database());
+    let mut chat = DurableChat::start_owned(
+        Arc::clone(&db), "g".into(), "s".into(), "epoch".into(),
+        "prompt".into(), "profile".into(),
+    ).unwrap();
+    assert_eq!(Arc::strong_count(&db), 2);
+    chat.accept_delta(delta(1, "owned")).unwrap();
+    chat.accept_terminal("g", "epoch", seq(1), GenerationState::Completed).unwrap();
+    drop(chat);
+    let db = Arc::try_unwrap(db).ok().expect("coordinator released storage");
+    let stored = db.query_generation("g".into()).unwrap().recv().unwrap().unwrap();
+    assert_eq!(stored.text, "owned");
+    assert_eq!(stored.state, GenerationState::Completed);
+    db.shutdown().unwrap();
+}
