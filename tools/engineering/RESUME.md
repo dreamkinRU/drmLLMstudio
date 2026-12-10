@@ -38,3 +38,18 @@ V2 migration verified at ce30e1a6ef74986b5294a14b56d0a2d103a4fb39. Scheduler loo
 - Run 48582515607: Ubuntu and Windows both passed remote verification and read-only CLI replay.
 - Temporary write-enabled workflow removed in 0043dd8961193d6e9b5884c2c0fb63259d28f597.
 - Interruption was simulated by withholding confirmation. Simultaneous CAS and independent cloud-agent restart remain unverified. CLI recovery is not a cloud-agent scheduler.
+
+## Atomic task completion (reservation snapshot v2)
+
+The reservation snapshot starts at version 1 with tasks and claims. The first
+CI-verified finish migrates it in one compare-and-swap write to version 2,
+which adds a completed mapping keyed by task ID. Each entry contains an
+immutable head_sha and owner. The same write removes the owner's active claim.
+A matching replay is a no-op; mismatched SHA or owner, malformed evidence,
+unowned tasks, and stale CAS tokens must fail closed.
+
+Call resume_complete.complete with the exact branch HEAD and the required CI
+runs for that HEAD. The old release helper does not record completion evidence
+and must not be used by the CI completion path. After a network timeout,
+reread the snapshot and reconcile by owner and SHA; never assume the write
+failed or blindly overwrite. Completed entries are excluded from future claims.
