@@ -32,7 +32,7 @@ el('file').addEventListener('change',async e=>{
  }catch(err){if(generation===benchmarkGeneration)el('status').textContent=String(err.message);}
 });
 </script>
-<section><h2>Local orchestration</h2><p>Offline import only. Live execution, cancellation and reconnect require a trusted Desktop execution API.</p><label>Import summary.json <input id="local" type="file" accept=".json,application/json"></label><p id="localstatus" role="status"></p><table><thead><tr><th>Task</th><th>Status</th></tr></thead><tbody id="localrows"></tbody></table></section>
+<section><h2>Local orchestration</h2><p>Offline import only; no commands are executed. Live execution, cancellation and reconnect require a trusted Desktop execution API.</p><label>Import summary.json <input id="local" type="file" accept=".json,application/json"></label><p id="localstatus" role="status"></p><table><thead><tr><th>Task</th><th>Status</th></tr></thead><tbody id="localrows"></tbody></table></section>
 <script>
 let localGeneration=0;
 el('local').addEventListener('change',async e=>{
