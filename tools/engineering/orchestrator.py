@@ -2,6 +2,7 @@
 import argparse
 from dataclasses import asdict
 import json
+import os
 import shutil
 from pathlib import Path
 import subprocess
@@ -64,7 +65,10 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
             if key not in recovered and (source/("task-"+key.encode("ascii").hex())).exists():
                 raise ValueError("uncertain prior task requires review")
     dest=Path(tempfile.mkdtemp(prefix="plan-",dir=output))
-    (dest/"execution-config.json").write_text(json.dumps(configuration,sort_keys=True),encoding="utf-8")
+    with (dest/"execution-config.json").open("x",encoding="utf-8") as stream:
+        json.dump(configuration,stream,sort_keys=True)
+        stream.flush()
+        os.fsync(stream.fileno())
     for key in recovered:
         name="task-"+key.encode("ascii").hex()
         shutil.copytree(source/name,dest/name)
