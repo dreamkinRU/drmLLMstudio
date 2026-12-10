@@ -6,7 +6,7 @@ use drm_runtime::worker::{OwnedProcess, WorkerEvent, WorkerId, WorkerSupervisor}
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-pub struct Coordinator<R, P: OwnedProcess> {
+pub struct Coordinator<R: Send + 'static, P: OwnedProcess> {
     workers: WorkerSupervisor<(), P>,
     worker: WorkerId,
     session: Option<Session>,
@@ -18,7 +18,7 @@ pub struct Coordinator<R, P: OwnedProcess> {
     reservation: Option<R>,
 }
 
-impl<R, P: OwnedProcess> Coordinator<R, P> {
+impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
     /// Accept an already adopted, dedicated worker and its trusted IPC endpoints.
     pub fn new(
         workers: WorkerSupervisor<(), P>,
@@ -106,13 +106,47 @@ impl<R, P: OwnedProcess> Coordinator<R, P> {
     }
 }
 
-impl<R, P: OwnedProcess> Drop for Coordinator<R, P> {
+impl<R: Send + 'static, P: OwnedProcess> Drop for Coordinator<R, P> {
     fn drop(&mut self) {
-        // An abandoned session cannot prove that its process and IPC have
-        // finished. Retain the reservation until host termination rather
-        // than permit conflicting admission. Normal tick completion releases it.
-        if let Some(reservation) = self.reservation.take() {
-            std::mem::forget(reservation);
+        if self.reservation.is_none() {
+            return;
+        }
+        let replacement = WorkerSupervisor::new(
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        let pending = Self {
+            workers: std::mem::replace(&mut self.workers, replacement),
+            worker: self.worker,
+            session: self.session.take(),
+            incoming: self.incoming.take(),
+            outgoing: self.outgoing.take(),
+            closing: std::mem::take(&mut self.closing),
+            closing_writer: self.closing_writer.take(),
+            exited: self.exited,
+            reservation: self.reservation.take(),
+        };
+        let owned = std::sync::Arc::new(std::sync::Mutex::new(Some(pending)));
+        let recovery = owned.clone();
+        if std::thread::Builder::new()
+            .name("drm-llm-recovery".into())
+            .spawn(move || {
+                let mut pending = recovery.lock().unwrap().take().unwrap();
+                loop {
+                    let now = Instant::now();
+                    let _ = pending.workers.request_stop(pending.worker, now);
+                    let _ = pending.retry_quarantined(now);
+                    if pending.tick(now).is_some() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                }
+            })
+            .is_err()
+        {
+            std::process::abort();
         }
     }
 }
