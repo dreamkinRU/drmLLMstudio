@@ -8,11 +8,13 @@ def manifest(root):
     root=Path(root)
     if root.is_symlink() or getattr(root,"is_junction",lambda:False)() or not root.is_dir():
         raise ValueError("invalid artifact root")
+    directories={root:root.lstat()}
     files={}
     for path in sorted(root.rglob("*")):
         if path.is_symlink() or getattr(path,"is_junction",lambda:False)():
             raise ValueError("artifact links are not supported")
         if path.is_dir():
+            directories[path]=path.lstat()
             continue
         if not path.is_file():
             raise ValueError("invalid artifact entry")
@@ -27,6 +29,10 @@ def manifest(root):
             if (opened.st_size,opened.st_mtime_ns,opened.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns) or not os.path.samestat(after,path.lstat()):
                 raise ValueError("artifact changed during hashing")
             files[path.relative_to(root).as_posix()]=digest
+    for directory,before in directories.items():
+        after=directory.lstat()
+        if not stat.S_ISDIR(after.st_mode) or not os.path.samestat(before,after) or before.st_mtime_ns!=after.st_mtime_ns or before.st_ctime_ns!=after.st_ctime_ns:
+            raise ValueError("artifact directory changed during hashing")
     if not files:
         raise ValueError("empty artifact set")
     return files

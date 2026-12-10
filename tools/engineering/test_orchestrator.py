@@ -694,3 +694,39 @@ os._exit(73)
             self.assertEqual(child.returncode,75)
             with self.assertRaisesRegex(ValueError,"incomplete transaction journal"):
                 recover(root,plan,"rev")
+
+    def test_artifact_directory_mutation_during_hash_is_rejected(self):
+        from recovery_artifacts import manifest
+        import hashlib
+        original=hashlib.file_digest
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"result").write_bytes(b"ok")
+            def mutate(stream, algorithm):
+                digest=original(stream,algorithm)
+                (root/"unexpected").write_bytes(b"new")
+                return digest
+            with patch("recovery_artifacts.hashlib.file_digest",side_effect=mutate):
+                with self.assertRaisesRegex(ValueError,"artifact directory changed"):
+                    manifest(root)
+
+    def test_complete_transaction_survives_process_exit(self):
+        import sys
+        from execution_journal import identity, append
+        from execution_recovery import recover
+        from recovery_artifacts import manifest
+        plan={"tasks":[{"id":"a","depends_on":[]},{"id":"b","depends_on":["a"]}]}
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            task=root/"task-61"
+            task.mkdir()
+            (task/"result").write_bytes(b"ok")
+            journal=root/"execution-transactions.jsonl"
+            append(journal,identity(plan,"rev"))
+            row={"task":"a","result":{"status":"passed","exit_code":0},"files":manifest(task)}
+            code="import os,sys,json; from pathlib import Path; from execution_journal import append; append(Path(sys.argv[1]),json.loads(sys.argv[2])); os._exit(76)"
+            child=subprocess.run([sys.executable,"-c",code,str(journal),json.dumps(row)],cwd=Path(__file__).resolve().parent,timeout=20)
+            self.assertEqual(child.returncode,76)
+            results,evidence=recover(root,plan,"rev")
+            self.assertEqual(results,{"a":row["result"]})
+            self.assertEqual(evidence,{"a":row["files"]})
