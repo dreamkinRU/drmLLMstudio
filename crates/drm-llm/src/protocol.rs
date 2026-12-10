@@ -305,3 +305,41 @@ pub fn write_frame(
     writer.write_all(payload).map_err(io_error)?;
     Ok(())
 }
+
+
+/// Decode exactly one already bounded transport packet using the canonical codec.
+/// Reject trailing bytes so a packet cannot hide a second message.
+pub fn decode_packet(channel: Channel, packet: &[u8]) -> Result<Frame, ProtocolError> {
+    let mut reader = packet;
+    let frame = read_frame(&mut reader, channel)?.ok_or(ProtocolError::Truncated)?;
+    if !reader.is_empty() {
+        return Err(ProtocolError::InvalidLength);
+    }
+    Ok(frame)
+}
+
+#[cfg(test)]
+mod packet_tests {
+    use super::*;
+
+    #[test]
+    fn packet_preserves_multiline_text_and_rejects_trailing_data() {
+        let frame = Frame::Text {
+            generation_id: 1,
+            sequence: 1,
+            text: "hello\nworld".into(),
+        };
+        let mut packet = Vec::new();
+        write_frame(&mut packet, Channel::Text, &frame).unwrap();
+        assert_eq!(decode_packet(Channel::Text, &packet), Ok(frame));
+        assert_eq!(
+            decode_packet(Channel::Control, &packet),
+            Err(ProtocolError::WrongChannel)
+        );
+        packet.push(0);
+        assert_eq!(
+            decode_packet(Channel::Text, &packet),
+            Err(ProtocolError::InvalidLength)
+        );
+    }
+}
