@@ -3,6 +3,7 @@ import argparse
 from dataclasses import asdict
 import json
 import os
+import platform
 import shutil
 from pathlib import Path
 import subprocess
@@ -43,7 +44,10 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
     repo=Path(repo).resolve()
     output=Path(output).resolve()
     configuration={"workers":workers,"policy":asdict(policy) if policy is not None else None,
-                   "cgroup_parent":str(Path(cgroup_parent).resolve()) if cgroup_parent is not None else None}
+                   "cgroup_parent":str(Path(cgroup_parent).resolve()) if cgroup_parent is not None else None,
+                   "platform":sys.platform,"machine":platform.machine(),
+                   "python":platform.python_version(),"node":shutil.which("node"),
+                   "cargo":shutil.which("cargo")}
     if policy is not None:
         # Policy is a plan-wide workload budget, divided conservatively.
         if policy.cpu_percent<workers or policy.memory_bytes<workers or policy.max_processes<workers:
