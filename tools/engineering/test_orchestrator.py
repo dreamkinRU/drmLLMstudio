@@ -310,3 +310,44 @@ with patch("orchestrator.subprocess.run",side_effect=child),patch("orchestrator.
                 self.assertEqual(inner.call_count,2)
                 with self.assertRaisesRegex(ValueError,"already claimed"):
                     run({},Path(d),output,resume=source)
+
+
+    def test_process_exit_before_successor_claim(self):
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"repo"
+            root.mkdir()
+            subprocess.check_call(["git","init",str(root)])
+            subprocess.check_call(["git","-C",str(root),"-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m","init"])
+            output=Path(d)/"output"
+            request={"schema":1,"task":"core-tests","runs":1,"timeout_seconds":10}
+            plan={"schema":1,"tasks":[{"id":"a","depends_on":[],"request":request}]}
+            with patch("orchestrator.execute",side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    run(plan,root,output)
+            source=next(output.glob("plan-*"))
+            script="""
+import os,sys,json
+from pathlib import Path
+from unittest.mock import patch
+import orchestrator
+root,output,source=map(Path,sys.argv[1:4])
+original=os.replace
+def replace(a,b):
+    if Path(b).name=="resume-claimed":
+        os._exit(73)
+    return original(a,b)
+with patch("orchestrator.os.replace",side_effect=replace):
+    orchestrator.run(json.loads(sys.argv[4]),root,output,resume=source)
+"""
+            result=subprocess.run([sys.executable,"-c",script,str(root),str(output),str(source),json.dumps(plan)],
+                                  cwd=Path(__file__).resolve().parent,capture_output=True,timeout=30)
+            self.assertEqual(result.returncode,73,result.stderr)
+            successor=next(p for p in output.glob("plan-*") if p!=source)
+            self.assertFalse((source/"resume-claimed").exists())
+            with self.assertRaisesRegex(ValueError,"unclaimed resume successor"):
+                run(plan,root,output,resume=successor)
+            with patch("orchestrator.execute",side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    run(plan,root,output,resume=source)
+            self.assertNotEqual((source/"resume-claimed").read_text().strip(),successor.name)
