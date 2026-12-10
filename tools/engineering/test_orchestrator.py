@@ -252,3 +252,15 @@ with patch("orchestrator.subprocess.run",side_effect=child),patch("orchestrator.
             self.assertEqual(recover(source,plan,revision),({},{}))
             with self.assertRaisesRegex(ValueError,"uncertain prior task"):
                 run(plan,root,output,resume=source)
+
+
+    def test_active_execution_rejects_resume(self):
+        from execution_lock import execution_lock
+        with tempfile.TemporaryDirectory() as d:
+            output=Path(d)/"output"
+            source=output/"plan-active"
+            source.mkdir(parents=True)
+            with execution_lock(source/".resume.lock"):
+                with self.assertRaises(OSError):
+                    run({},Path(d),output,resume=source)
+            self.assertFalse((source/"resume-claimed").exists())
