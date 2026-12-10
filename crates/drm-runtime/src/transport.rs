@@ -40,6 +40,88 @@ pub fn write_frame(writer: &mut impl Write, frame: &[u8]) -> io::Result<()> {
     writer.flush()
 }
 
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::thread::{self, JoinHandle};
+
+const QUEUE_DEPTH: usize = 8;
+
+/// The host owns the process and must close/reap it before joining pipe threads.
+/// No blocking I/O is performed by enqueue or receive polling.
+pub struct PipeTransport {
+    outgoing: SyncSender<Vec<u8>>,
+    incoming: Receiver<io::Result<Option<Vec<u8>>>>,
+    writes: Receiver<io::Result<()>>,
+    reader: JoinHandle<()>,
+    writer: JoinHandle<()>,
+}
+
+impl PipeTransport {
+    pub fn start<R, W>(mut reader: R, mut writer: W) -> Self
+    where
+        R: BufRead + Send + 'static,
+        W: Write + Send + 'static,
+    {
+        let (incoming_tx, incoming) = mpsc::sync_channel(QUEUE_DEPTH);
+        let (outgoing, outgoing_rx) = mpsc::sync_channel::<Vec<u8>>(QUEUE_DEPTH);
+        let (writes_tx, writes) = mpsc::sync_channel(QUEUE_DEPTH);
+        let reader = thread::spawn(move || loop {
+            let frame = read_frame(&mut reader);
+            let terminal = !matches!(&frame, Ok(Some(_)));
+            if incoming_tx.send(frame).is_err() || terminal {
+                break;
+            }
+        });
+        let writer = thread::spawn(move || {
+            while let Ok(frame) = outgoing_rx.recv() {
+                let result = write_frame(&mut writer, &frame);
+                let failed = result.is_err();
+                if writes_tx.send(result).is_err() || failed {
+                    break;
+                }
+            }
+        });
+        Self {
+            outgoing,
+            incoming,
+            writes,
+            reader,
+            writer,
+        }
+    }
+
+    pub fn enqueue(&self, frame: Vec<u8>) -> Result<(), TrySendError<Vec<u8>>> {
+        if frame.len() > MAX_FRAME || frame.contains(&b'\n') {
+            return Err(TrySendError::Disconnected(frame));
+        }
+        self.outgoing.try_send(frame)
+    }
+
+    pub fn incoming(&self) -> &Receiver<io::Result<Option<Vec<u8>>>> {
+        &self.incoming
+    }
+
+    pub fn writes(&self) -> &Receiver<io::Result<()>> {
+        &self.writes
+    }
+
+    /// Call only after the owned process has exited and its pipes are closed.
+    pub fn join_after_exit(self) -> thread::Result<()> {
+        let Self {
+            outgoing,
+            incoming,
+            writes,
+            reader,
+            writer,
+        } = self;
+        drop(outgoing);
+        drop(incoming);
+        drop(writes);
+        let read = reader.join();
+        let write = writer.join();
+        read.and(write)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -54,6 +136,20 @@ mod tests {
         assert_eq!(read_frame(&mut reader).unwrap().unwrap(), b"cancel");
         assert_eq!(read_frame(&mut reader).unwrap().unwrap().len(), MAX_FRAME);
         assert!(read_frame(&mut reader).unwrap().is_none());
+    }
+
+    #[test]
+    fn background_transport_reports_frames_and_eof() {
+        let transport = PipeTransport::start(Cursor::new(b"one\ntwo\n"), Vec::new());
+        let timeout = std::time::Duration::from_secs(2);
+        for expected in [b"one", b"two"] {
+            let frame = transport.incoming().recv_timeout(timeout).unwrap().unwrap();
+            assert_eq!(frame.unwrap(), expected);
+        }
+        assert!(transport.incoming().recv_timeout(timeout).unwrap().unwrap().is_none());
+        transport.enqueue(b"cancel".to_vec()).unwrap();
+        transport.writes().recv_timeout(timeout).unwrap().unwrap();
+        transport.join_after_exit().unwrap();
     }
 
     #[test]
