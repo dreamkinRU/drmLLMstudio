@@ -1,0 +1,27 @@
+name: Resume live confirmation
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: resume-probe-150-confirm
+  cancel-in-progress: false
+jobs:
+  confirm:
+    if: github.ref == 'refs/heads/engineering/resume-v1-150'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Recover and replay
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/engineering/resume_cli.py --repository "${{ github.repository }}" --branch engineering/resume-probe-150-state | tee first.json
+          python tools/engineering/resume_cli.py --repository "${{ github.repository }}" --branch engineering/resume-probe-150-state | tee second.json
+          python -c 'import json; assert json.load(open("first.json"))["status"] == "RECOVERED"; assert json.load(open("second.json"))["status"] == "READY"'
