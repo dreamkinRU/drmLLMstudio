@@ -266,6 +266,11 @@ fn check_history_database(path: PathBuf) -> Result<(), String> {
     if reopened.history("missing".into(), 10, None).is_ok() {
         return Err("missing session unexpectedly exists after reopen".into());
     }
+    for (session, limit) in [("", 10), ("self-check", 0), ("self-check", 1025), ("bad\nname", 10)] {
+        if reopened.history(session.into(), limit, None).is_ok() {
+            return Err("invalid history request accepted".into());
+        }
+    }
     reopened.stop()?;
     Ok(())
 }
