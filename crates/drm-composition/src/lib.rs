@@ -326,6 +326,39 @@ impl Core {
         self.generation_snapshot(&id)
     }
 
+    /// Transport supplies the worker identity from its owned channel, never
+    /// from a frame payload. Exited scopes may still have buffered frames.
+    #[allow(dead_code)]
+    fn verify_worker_generation(&self, worker: WorkerId, id: &str) -> Result<(), CoreError> {
+        match self.generations.get(id) {
+            Some(active) if active.worker == Some(worker) => Ok(()),
+            _ => Err(CoreError::Lifecycle),
+        }
+    }
+
+    #[allow(dead_code)]
+    fn accept_worker_delta(
+        &mut self,
+        worker: WorkerId,
+        delta: drm_contracts::dto::Delta,
+    ) -> Result<(), CoreError> {
+        self.verify_worker_generation(worker, &delta.generation_id)?;
+        self.accept_generation_delta(delta)
+    }
+
+    #[allow(dead_code)]
+    fn accept_worker_terminal(
+        &mut self,
+        worker: WorkerId,
+        id: &str,
+        epoch: &str,
+        through: drm_contracts::Sequence,
+        state: drm_contracts::GenerationState,
+    ) -> Result<(), CoreError> {
+        self.verify_worker_generation(worker, id)?;
+        self.accept_generation_terminal(id, epoch, through, state)
+    }
+
     /// Trusted worker frame path; the coordinator checks generation and epoch.
     #[allow(dead_code)]
     fn accept_generation_delta(
