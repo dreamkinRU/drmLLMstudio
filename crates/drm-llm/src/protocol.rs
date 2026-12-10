@@ -450,6 +450,49 @@ mod packet_tests {
     use super::*;
 
     #[test]
+    fn writer_flushes_generate_before_early_cancel() {
+        #[derive(Clone, Default)]
+        struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Capture {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let capture = Capture::default();
+        let outgoing = OutgoingControl::start(capture.clone());
+        let generate = Control::Generate {
+            generation_id: 7,
+            prompt: "test".into(),
+            max_new_tokens: 8,
+        };
+        outgoing.request_cancel(7).unwrap();
+        outgoing.enqueue(generate.clone()).unwrap();
+        for _ in 0..2 {
+            outgoing
+                .results
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+        }
+        outgoing.close().join().unwrap();
+        let mut expected = Vec::new();
+        write_frame(&mut expected, Channel::Control, &Frame::Control(generate)).unwrap();
+        write_frame(
+            &mut expected,
+            Channel::Control,
+            &Frame::Control(Control::Cancel { generation_id: 7 }),
+        )
+        .unwrap();
+        assert_eq!(*capture.0.lock().unwrap(), expected);
+    }
+
+    #[test]
     fn cancel_waits_for_matching_generate() {
         use std::sync::atomic::{AtomicU64, Ordering};
         let pending = AtomicU64::new(7);
