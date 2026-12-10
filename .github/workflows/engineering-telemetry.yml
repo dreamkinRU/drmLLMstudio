@@ -2,6 +2,8 @@ name: Engineering telemetry
 on:
   pull_request:
     paths:
+      - 'crates/**'
+      - 'apps/desktop/**'
       - 'tools/engineering/**'
       - '.github/workflows/engineering-*.yml'
   push:
