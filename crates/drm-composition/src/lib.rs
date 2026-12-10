@@ -78,6 +78,7 @@ struct ActiveGeneration {
     scope_exited: bool,
     piped: bool,
     drmf: Option<DrmfTransport>,
+    drmf_bound: bool,
     drmf_closing: Vec<std::thread::JoinHandle<()>>,
     transport: Option<drm_runtime::transport::PipeTransport>,
     closing_transport: Option<drm_runtime::transport::ClosingTransport>,
@@ -230,6 +231,7 @@ impl Core {
                 scope_exited: false,
                 piped: false,
                 drmf: None,
+                drmf_bound: false,
                 drmf_closing: Vec::new(),
                 transport: None,
                 closing_transport: None,
@@ -282,6 +284,7 @@ impl Core {
         {
             return Err(CoreError::Lifecycle);
         }
+        active.drmf_bound = true;
         active.drmf = Some(DrmfTransport {
             wire_id,
             epoch,
@@ -513,7 +516,7 @@ impl Core {
         let ids: Vec<_> = self
             .generations
             .iter()
-            .filter(|(_, active)| active.drmf.is_some() || !active.drmf_closing.is_empty())
+            .filter(|(_, active)| active.drmf_bound)
             .map(|(id, _)| id.clone())
             .collect();
         for id in ids {
