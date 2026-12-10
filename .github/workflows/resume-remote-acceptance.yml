@@ -1,11 +1,21 @@
 name: Resume remote CLI acceptance
 on:
   workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - '.github/workflows/resume-remote-acceptance.yml'
+      - 'tools/engineering/*resume*.py'
 permissions:
   contents: read
 jobs:
   acceptance:
-    if: github.repository == 'dreamkinRU/drmLLMstudio' && github.ref == 'refs/heads/engineering/resume-v1-150'
+    if: >-
+      github.repository == 'dreamkinRU/drmLLMstudio' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.number == 151 &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'engineering/resume-v1-150' && github.base_ref == 'main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/engineering/resume-v1-150'))
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -14,10 +24,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Remote acceptance on unique disposable branch
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          RESUME_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: python tools/engineering/resume_remote_acceptance.py

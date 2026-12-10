@@ -7,7 +7,7 @@ from unittest.mock import patch
 from agent_resume import Checkpoint
 from resume_journal import Journal
 from resume_github import GitHubBackend
-from resume_claim import claim, finish
+from resume_claim import finish
 
 def require(condition, message):
     if not condition:
@@ -15,9 +15,22 @@ def require(condition, message):
 
 def main():
     repo = os.environ["GITHUB_REPOSITORY"]
-    head = os.environ["GITHUB_SHA"]
+    head = os.environ["RESUME_SOURCE_SHA"]
     require(repo == "dreamkinRU/drmLLMstudio", "wrong repository")
-    require(os.environ["GITHUB_REF"] == "refs/heads/engineering/resume-v1-150", "wrong source")
+    event = os.environ["GITHUB_EVENT_NAME"]
+    if event == "pull_request":
+        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
+            pr = json.load(stream)["pull_request"]
+        require(pr["number"] == 151 and pr["head"]["repo"]["full_name"] == repo
+                and pr["head"]["ref"] == "engineering/resume-v1-150"
+                and pr["base"]["ref"] == "main" and pr["head"]["sha"] == head,
+                "wrong PR source")
+    else:
+        require(event == "workflow_dispatch" and os.environ["GITHUB_REF"] ==
+                "refs/heads/engineering/resume-v1-150" and head == os.environ["GITHUB_SHA"],
+                "wrong source")
+    require(subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip() == head,
+            "checkout mismatch")
     branch = "engineering/resume-probe-151-" + str(int(os.environ["GITHUB_RUN_ID"])) + "-" + str(int(os.environ["GITHUB_RUN_ATTEMPT"]))
     token = os.environ["GITHUB_TOKEN"]
     journal = GitHubBackend(repo, branch, "agent-checkpoint.json", token)
