@@ -104,8 +104,14 @@ impl PipeTransport {
         &self.writes
     }
 
-    /// Call only after the owned process has exited and its pipes are closed.
-    pub fn join_after_exit(self) -> thread::Result<()> {
+    /// Nonblocking observation. A process exit alone does not prove pipe EOF.
+    pub fn threads_finished(&self) -> bool {
+        self.reader.is_finished() && self.writer.is_finished()
+    }
+
+    /// Close queues without joining potentially blocked OS pipe operations.
+    /// The returned handles remain owned by the caller until they finish.
+    pub fn close(self) -> ClosingTransport {
         let Self {
             outgoing,
             incoming,
@@ -116,9 +122,24 @@ impl PipeTransport {
         drop(outgoing);
         drop(incoming);
         drop(writes);
-        let read = reader.join();
-        let write = writer.join();
-        read.and(write)
+        ClosingTransport { reader, writer }
+    }
+}
+
+pub struct ClosingTransport {
+    reader: JoinHandle<()>,
+    writer: JoinHandle<()>,
+}
+
+impl ClosingTransport {
+    /// Retain ownership on incomplete shutdown; never block the controller.
+    pub fn try_join(self) -> Result<thread::Result<()>, Self> {
+        if !self.reader.is_finished() || !self.writer.is_finished() {
+            return Err(self);
+        }
+        let read = self.reader.join();
+        let write = self.writer.join();
+        Ok(read.and(write))
     }
 }
 
@@ -149,7 +170,19 @@ mod tests {
         assert!(transport.incoming().recv_timeout(timeout).unwrap().unwrap().is_none());
         transport.enqueue(b"cancel".to_vec()).unwrap();
         transport.writes().recv_timeout(timeout).unwrap().unwrap();
-        transport.join_after_exit().unwrap();
+        let mut closing = transport.close();
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match closing.try_join() {
+                Ok(result) => {
+                    result.unwrap();
+                    break;
+                }
+                Err(pending) => closing = pending,
+            }
+            assert!(std::time::Instant::now() < deadline);
+            thread::yield_now();
+        }
     }
 
     #[test]
