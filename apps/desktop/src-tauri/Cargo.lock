@@ -598,6 +598,7 @@ name = "drm-composition"
 version = "0.0.0"
 dependencies = [
  "drm-contracts",
+ "drm-llm",
  "drm-platform",
  "drm-policy",
  "drm-resources",
@@ -630,6 +631,15 @@ dependencies = [
  "tauri-runtime-wry",
  "tauri-utils",
  "wry",
+]
+
+[[package]]
+name = "drm-llm"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
