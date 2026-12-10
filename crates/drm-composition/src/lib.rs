@@ -52,6 +52,7 @@ pub struct Core {
     workers: WorkerSupervisor<()>,
     revision: u64,
     generations: BTreeMap<String, ActiveGeneration>,
+    llm_quarantine: Vec<llm_session::Coordinator<Reservation, std::process::Child>>,
 }
 #[allow(dead_code)]
 struct GenerationLaunch {
@@ -89,7 +90,30 @@ impl Core {
             .map_err(|_| CoreError::Configuration)?,
             revision: 0,
             generations: BTreeMap::new(),
+            llm_quarantine: Vec::new(),
         })
+    }
+
+    /// Transfer an unresolved owned session into Core before abandoning it.
+    pub fn quarantine_llm(
+        &mut self,
+        coordinator: llm_session::Coordinator<Reservation, std::process::Child>,
+    ) {
+        self.llm_quarantine.push(coordinator);
+    }
+
+    /// Drive quarantined sessions off the UI thread; retain pending ownership.
+    pub fn poll_llm_quarantine(&mut self, now: Instant) -> usize {
+        let before = self.llm_quarantine.len();
+        self.llm_quarantine.retain_mut(|coordinator| {
+            let _ = coordinator.retry_quarantined(now);
+            coordinator.tick(now).is_none()
+        });
+        before - self.llm_quarantine.len()
+    }
+
+    pub fn quarantined_llm_count(&self) -> usize {
+        self.llm_quarantine.len()
     }
 
     fn next_revision(&self) -> Result<u64, CoreError> {
@@ -722,7 +746,7 @@ impl Core {
     /// No destruction of live worker handles during normal shutdown. Storage join is
     /// synchronous and must run off the UI thread; hard I/O timeout not claimed.
     pub fn shutdown(&mut self) -> Result<(), CoreError> {
-        if !self.workers.is_empty() || !self.generations.is_empty() {
+        if !self.workers.is_empty() || !self.generations.is_empty() || !self.llm_quarantine.is_empty() {
             return Err(CoreError::WorkersActive);
         }
         let next = self.next_revision()?;
