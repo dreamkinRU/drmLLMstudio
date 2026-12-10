@@ -73,3 +73,17 @@ class DeadlineTests(unittest.TestCase):
         with patch("execution_host.wait", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 host.close(timeout=1)
+
+    def test_session_close_failure_shuts_down_pool(self):
+        host=ExecutionHost.__new__(ExecutionHost)
+        host._lock=threading.Lock()
+        host._pool=Mock()
+        host._session=Mock()
+        host._session.close.side_effect=RuntimeError("close failed")
+        host._closed=False
+        host._cancel=threading.Event()
+        host._pending=None
+        with self.assertRaises(RuntimeError):
+            host.close(timeout=0)
+        host._pool.shutdown.assert_called_once_with(wait=False, cancel_futures=True)
+        self.assertTrue(host._cancel.is_set())
