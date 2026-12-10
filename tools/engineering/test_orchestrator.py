@@ -645,3 +645,52 @@ os._exit(73)
                     publish_bytes(target,b"next")
             self.assertEqual(target.read_bytes(),b"previous")
             self.assertEqual(list(root.glob(".publish-*")),[])
+
+    def test_directory_sync_failure_leaves_replaced_report(self):
+        from orchestrator import publish_bytes
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            target=root/"summary.json"
+            target.write_bytes(b"previous")
+            with patch("orchestrator.sync_directory",side_effect=OSError("directory sync failed")):
+                with self.assertRaisesRegex(OSError,"directory sync failed"):
+                    publish_bytes(target,b"next")
+            self.assertEqual(target.read_bytes(),b"next")
+            self.assertEqual(list(root.glob(".publish-*")),[])
+
+    def test_process_exit_before_replace_preserves_report(self):
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            target=root/"summary.json"
+            target.write_bytes(b"previous")
+            code="import os,sys; from pathlib import Path; import orchestrator; orchestrator.os.replace=lambda *args: os._exit(73); orchestrator.publish_bytes(Path(sys.argv[1]),b'next')"
+            child=subprocess.run([sys.executable,"-c",code,str(target)],cwd=Path(__file__).resolve().parent,timeout=20)
+            self.assertEqual(child.returncode,73)
+            self.assertEqual(target.read_bytes(),b"previous")
+
+    def test_process_exit_after_replace_exposes_complete_report(self):
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            target=root/"summary.json"
+            target.write_bytes(b"previous")
+            code="import os,sys; from pathlib import Path; import orchestrator; orchestrator.sync_directory=lambda *args: os._exit(74); orchestrator.publish_bytes(Path(sys.argv[1]),b'next')"
+            child=subprocess.run([sys.executable,"-c",code,str(target)],cwd=Path(__file__).resolve().parent,timeout=20)
+            self.assertEqual(child.returncode,74)
+            self.assertEqual(target.read_bytes(),b"next")
+
+    def test_process_exit_with_torn_transaction_rejects_recovery(self):
+        import sys
+        from execution_journal import identity, append
+        from execution_recovery import recover
+        plan={"tasks":[]}
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            journal=root/"execution-transactions.jsonl"
+            append(journal,identity(plan,"rev"))
+            code="import os,sys; f=open(sys.argv[1],'ab'); f.write(b'{'); f.flush(); os.fsync(f.fileno()); os._exit(75)"
+            child=subprocess.run([sys.executable,"-c",code,str(journal)],timeout=20)
+            self.assertEqual(child.returncode,75)
+            with self.assertRaisesRegex(ValueError,"incomplete transaction journal"):
+                recover(root,plan,"rev")
