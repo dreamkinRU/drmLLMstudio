@@ -389,3 +389,45 @@ impl IncomingChannels {
         self.readers
     }
 }
+
+
+/// Single writer for the independent control stream. The host retains the
+/// thread handle until the owned process has closed the stream.
+pub struct OutgoingControl {
+    sender: std::sync::mpsc::SyncSender<Control>,
+    pub results: std::sync::mpsc::Receiver<Result<(), ProtocolError>>,
+    writer: std::thread::JoinHandle<()>,
+}
+
+impl OutgoingControl {
+    pub fn start<W: Write + Send + 'static>(mut writer: W) -> Self {
+        let (sender, queue) = std::sync::mpsc::sync_channel(8);
+        let (tx, results) = std::sync::mpsc::sync_channel(8);
+        let writer = std::thread::spawn(move || {
+            while let Ok(control) = queue.recv() {
+                let result = write_frame(&mut writer, Channel::Control, &Frame::Control(control))
+                    .and_then(|_| writer.flush().map_err(io_error));
+                let failed = result.is_err();
+                if tx.send(result).is_err() || failed {
+                    break;
+                }
+            }
+        });
+        Self {
+            sender,
+            results,
+            writer,
+        }
+    }
+
+    pub fn enqueue(
+        &self,
+        control: Control,
+    ) -> Result<(), std::sync::mpsc::TrySendError<Control>> {
+        self.sender.try_send(control)
+    }
+
+    pub fn close(self) -> std::thread::JoinHandle<()> {
+        self.writer
+    }
+}
