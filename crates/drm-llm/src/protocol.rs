@@ -395,6 +395,7 @@ impl IncomingChannels {
 /// thread handle until the owned process has closed the stream.
 pub struct OutgoingControl {
     sender: std::sync::mpsc::SyncSender<Control>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub results: std::sync::mpsc::Receiver<Result<(), ProtocolError>>,
     writer: std::thread::JoinHandle<()>,
 }
@@ -403,18 +404,29 @@ impl OutgoingControl {
     pub fn start<W: Write + Send + 'static>(mut writer: W) -> Self {
         let (sender, queue) = std::sync::mpsc::sync_channel(8);
         let (tx, results) = std::sync::mpsc::sync_channel(8);
-        let writer = std::thread::spawn(move || {
-            while let Ok(control) = queue.recv() {
-                let result = write_frame(&mut writer, Channel::Control, &Frame::Control(control))
-                    .and_then(|_| writer.flush().map_err(io_error));
-                let failed = result.is_err();
-                if tx.send(result).is_err() || failed {
-                    break;
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let pending = cancel.clone();
+        let writer = std::thread::spawn(move || loop {
+            let id = pending.swap(0, std::sync::atomic::Ordering::AcqRel);
+            let control = if id != 0 {
+                Control::Cancel { generation_id: id }
+            } else {
+                match queue.recv_timeout(std::time::Duration::from_millis(10)) {
+                    Ok(control) => control,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 }
+            };
+            let result = write_frame(&mut writer, Channel::Control, &Frame::Control(control))
+                .and_then(|_| writer.flush().map_err(io_error));
+            let failed = result.is_err();
+            if tx.send(result).is_err() || failed {
+                break;
             }
         });
         Self {
             sender,
+            cancel,
             results,
             writer,
         }
@@ -425,6 +437,19 @@ impl OutgoingControl {
         control: Control,
     ) -> Result<(), std::sync::mpsc::TrySendError<Control>> {
         self.sender.try_send(control)
+    }
+
+    /// One active generation per worker; never overwrite another pending cancel.
+    pub fn request_cancel(&self, generation_id: u64) -> Result<(), ProtocolError> {
+        use std::sync::atomic::Ordering;
+        if generation_id == 0 {
+            return Err(ProtocolError::InvalidIdentity);
+        }
+        match self.cancel.compare_exchange(0, generation_id, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => Ok(()),
+            Err(id) if id == generation_id => Ok(()),
+            Err(_) => Err(ProtocolError::InvalidIdentity),
+        }
     }
 
     pub fn close(self) -> std::thread::JoinHandle<()> {
