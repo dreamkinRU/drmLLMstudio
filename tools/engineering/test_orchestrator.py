@@ -264,3 +264,28 @@ with patch("orchestrator.subprocess.run",side_effect=child),patch("orchestrator.
                 with self.assertRaises(OSError):
                     run({},Path(d),output,resume=source)
             self.assertFalse((source/"resume-claimed").exists())
+
+
+    def test_artifact_mutation_during_sync_rejected(self):
+        from execution_recovery import recover
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"repo"
+            root.mkdir()
+            subprocess.check_call(["git","init",str(root)])
+            subprocess.check_call(["git","-C",str(root),"-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m","init"])
+            output=Path(d)/"output"
+            request={"schema":1,"task":"core-tests","runs":1,"timeout_seconds":10}
+            plan={"schema":1,"tasks":[{"id":"a","depends_on":[],"request":request}]}
+            original=subprocess.run
+            def child(args,*a,**kw):
+                if len(args)>1 and str(args[1]).endswith("isolated_executor.py"):
+                    return subprocess.CompletedProcess(args,0)
+                return original(args,*a,**kw)
+            def mutate(path):
+                (path/"request.json").write_text("changed",encoding="utf-8")
+            with patch("orchestrator.subprocess.run",side_effect=child),patch("orchestrator.sync_artifacts",side_effect=mutate):
+                with self.assertRaisesRegex(ValueError,"artifacts changed"):
+                    run(plan,root,output)
+            source=next(output.glob("plan-*"))
+            revision=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
+            self.assertEqual(recover(source,plan,revision),({},{}))

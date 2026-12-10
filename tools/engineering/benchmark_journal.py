@@ -21,8 +21,8 @@ def measure(root, count, unified):
 
 def measure_artifacts():
     from orchestrator import sync_artifacts
-    from recovery_artifacts import manifest
-    samples={"hash_only":[],"hash_and_sync":[]}
+    from recovery_artifacts import manifest, verify
+    samples={"hash_only":[],"hash_sync_verify":[]}
     for i in range(5):
         for durable in (bool(i%2),not bool(i%2)):
             with tempfile.TemporaryDirectory() as d:
@@ -31,10 +31,12 @@ def measure_artifacts():
                 for j in range(20):
                     (root/str(j)).write_bytes(b"x"*65536)
                 start=time.perf_counter()
-                manifest(root)
+                hashes=manifest(root)
                 if durable:
                     sync_artifacts(root)
-                samples["hash_and_sync" if durable else "hash_only"].append(time.perf_counter()-start)
+                    if not verify(root,hashes):
+                        raise RuntimeError("benchmark artifact mismatch")
+                samples["hash_sync_verify" if durable else "hash_only"].append(time.perf_counter()-start)
     return {"files":20,"bytes_per_file":65536,"samples_seconds":samples,
             "median_seconds":{k:statistics.median(v) for k,v in samples.items()}}
 
