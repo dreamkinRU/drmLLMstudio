@@ -28,6 +28,9 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
     if source.parent!=Path(output).resolve() or not source.name.startswith("plan-") or not source.is_dir():
         raise ValueError("invalid resume source")
     with execution_lock(source/".resume.lock"):
+        marker=source/"resume-claimed"
+        if marker.exists():
+            raise ValueError("resume source already claimed")
         return _run(plan,repo,output,workers,policy,cancel,cgroup_parent,resume)
 
 def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=None, resume=None):
@@ -64,6 +67,12 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
             key=row["id"]
             if key not in recovered and (source/("task-"+key.encode("ascii").hex())).exists():
                 raise ValueError("uncertain prior task requires review")
+    if resume is not None:
+        # Claim only after validating source, before launching any new work.
+        with (source/"resume-claimed").open("x",encoding="utf-8") as stream:
+            stream.write("claimed\n")
+            stream.flush()
+            os.fsync(stream.fileno())
     dest=Path(tempfile.mkdtemp(prefix="plan-",dir=output))
     with (dest/"execution-config.json").open("x",encoding="utf-8") as stream:
         json.dump(configuration,stream,sort_keys=True)

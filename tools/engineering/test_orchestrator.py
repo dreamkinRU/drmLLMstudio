@@ -70,6 +70,8 @@ class OrchestratorTests(unittest.TestCase):
             self.assertNotEqual(source,dest)
             self.assertFalse((source/"task-62").exists())
             self.assertTrue((dest/"task-61"/"request.json").is_file())
+            with self.assertRaisesRegex(ValueError,"already claimed"):
+                run(plan,root,output,workers=1,resume=source)
 
 
     def test_resume_rejects_uncertain_task(self):
