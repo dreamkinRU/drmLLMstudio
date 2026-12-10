@@ -75,7 +75,9 @@ class ExecutionHost:
             pending.result(timeout=timeout)
         except TimeoutError:
             return pending.done()
-        except Exception:
+        except BaseException:
+            if not pending.done():
+                raise
             # Shutdown reports completion, not the execution outcome.
             return True
         return True
