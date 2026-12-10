@@ -317,32 +317,6 @@ pub fn decode_packet(channel: Channel, packet: &[u8]) -> Result<Frame, ProtocolE
     Ok(frame)
 }
 
-#[cfg(test)]
-mod packet_tests {
-    use super::*;
-
-    #[test]
-    fn packet_preserves_multiline_text_and_rejects_trailing_data() {
-        let frame = Frame::Text {
-            generation_id: 1,
-            sequence: 1,
-            text: "hello\nworld".into(),
-        };
-        let mut packet = Vec::new();
-        write_frame(&mut packet, Channel::Text, &frame).unwrap();
-        assert_eq!(decode_packet(Channel::Text, &packet), Ok(frame));
-        assert_eq!(
-            decode_packet(Channel::Control, &packet),
-            Err(ProtocolError::WrongChannel)
-        );
-        packet.push(0);
-        assert_eq!(
-            decode_packet(Channel::Text, &packet),
-            Err(ProtocolError::InvalidLength)
-        );
-    }
-}
-
 /// Read independent control and text channels on dedicated threads.
 /// Bounded queues preserve backpressure without blocking the host poll loop.
 pub struct IncomingChannels {
@@ -448,5 +422,31 @@ impl OutgoingControl {
 
     pub fn close(self) -> std::thread::JoinHandle<()> {
         self.writer
+    }
+}
+
+#[cfg(test)]
+mod packet_tests {
+    use super::*;
+
+    #[test]
+    fn packet_preserves_multiline_text_and_rejects_trailing_data() {
+        let frame = Frame::Text {
+            generation_id: 1,
+            sequence: 1,
+            text: "hello\nworld".into(),
+        };
+        let mut packet = Vec::new();
+        write_frame(&mut packet, Channel::Text, &frame).unwrap();
+        assert_eq!(decode_packet(Channel::Text, &packet), Ok(frame));
+        assert_eq!(
+            decode_packet(Channel::Control, &packet),
+            Err(ProtocolError::WrongChannel)
+        );
+        packet.push(0);
+        assert_eq!(
+            decode_packet(Channel::Text, &packet),
+            Err(ProtocolError::InvalidLength)
+        );
     }
 }
