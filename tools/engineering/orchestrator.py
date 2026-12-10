@@ -31,6 +31,18 @@ def sync_directory(path):
         finally:
             os.close(fd)
 
+def publish_bytes(path,data):
+    fd,name=tempfile.mkstemp(prefix=".publish-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name,path)
+        sync_directory(path.parent)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
 def sync_artifacts(root):
     # Flush file contents before committing their hashes to the journal.
     for path in root.rglob("*"):
@@ -188,9 +200,9 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
                     row["resource_outcome"]=json.loads(outcome_path.read_text(encoding="utf-8"))
         result["commit"]=commit
         data=json.dumps(result,indent=2).encode("utf-8")
-        (dest/"summary.json").write_bytes(data)
         digest=BlobStore(output/"cas").put(data)
-        (dest/"artifact-index.json").write_text(json.dumps({"schema":1,"summary_sha256":digest}),encoding="utf-8")
+        publish_bytes(dest/"summary.json",data)
+        publish_bytes(dest/"artifact-index.json",json.dumps({"schema":1,"summary_sha256":digest}).encode("utf-8"))
         return result,dest
 
 def main():

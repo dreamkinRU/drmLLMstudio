@@ -428,3 +428,18 @@ with patch("orchestrator._run",side_effect=hold):
             self.assertEqual(len(launched),1)
             self.assertTrue((dest/"task-61").is_dir())
             self.assertFalse(list(source.glob("task-*")))
+
+
+    def test_report_publication_replace_failure_preserves_previous_file(self):
+        from orchestrator import publish_bytes
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            path=root/"summary.json"
+            path.write_bytes(b"old")
+            with patch("orchestrator.os.replace",side_effect=OSError("injected")):
+                with self.assertRaises(OSError):
+                    publish_bytes(path,b"new")
+            self.assertEqual(path.read_bytes(),b"old")
+            self.assertEqual(list(root.iterdir()),[path])
+            publish_bytes(path,b"new")
+            self.assertEqual(path.read_bytes(),b"new")
