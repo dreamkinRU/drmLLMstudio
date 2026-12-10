@@ -362,6 +362,7 @@ impl Core {
         frame: &[u8],
     ) -> Result<(), CoreError> {
         let text = std::str::from_utf8(frame).map_err(|_| CoreError::Configuration)?;
+        let text = text.strip_suffix('\r').unwrap_or(text);
         let mut fields = text.splitn(5, '\t');
         let kind = fields.next().ok_or(CoreError::Configuration)?;
         let id = fields.next().ok_or(CoreError::Configuration)?;
@@ -1115,6 +1116,43 @@ mod tests {
             c.verify_worker_generation(worker, "g"),
             Err(CoreError::Lifecycle)
         );
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
+        c.shutdown().unwrap();
+    }
+
+    #[test]
+    fn piped_worker_drains_and_releases_generation() {
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        c.storage.as_ref().unwrap()
+            .submit(Write::CreateSession { id: "s".into() })
+            .unwrap().recv().unwrap().unwrap();
+        c.admit_generation(
+            "g".into(), "s".into(), "e".into(), "prompt".into(), "profile".into(),
+            drm_resources::Request { ram_bytes: 512, gpu: None },
+        ).unwrap();
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = std::process::Command::new("cmd");
+            command.args(["/C", "echo delta\tg\te\t1\t68690a&echo terminal\tg\te\t1\tcompleted"]);
+            command
+        };
+        #[cfg(not(windows))]
+        let mut command = {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", "printf 'delta\\tg\\te\\t1\\t68690a\\nterminal\\tg\\te\\t1\\tcompleted\\n'"]);
+            command
+        };
+        let child = command.stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped()).spawn().unwrap();
+        c.bind_piped_generation_worker("g", child, Instant::now()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while c.generations.contains_key("g") {
+            assert!(Instant::now() < deadline);
+            c.tick_piped_generations(Instant::now()).unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
         c.shutdown().unwrap();
     }
