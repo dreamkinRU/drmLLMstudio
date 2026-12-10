@@ -1,13 +1,22 @@
-"""Minimal read-only MCP stdio bridge; no execution or filesystem tools."""
+"""MCP bridge; execution is available only through a trusted host adapter."""
 import json
 import sys
 from task_dag import layers
 
 TOOL={"name":"validate_plan","description":"Validate a local engineering plan and return dependency layers without executing it.","inputSchema":{"type":"object","properties":{"plan":{"type":"object"}},"required":["plan"],"additionalProperties":False}}
 
+EXECUTE_TOOL={"name":"execute_plan","description":"Execute a host-approved engineering plan once.","inputSchema":{"type":"object","properties":{"plan":{"type":"object"},"approval":{"type":"string"}},"required":["plan","approval"],"additionalProperties":False}}
+
 class Session:
-    def __init__(self):
+    def __init__(self, authorization=None, principal=None, execute=None):
         self.state="new"
+        self.authorization=authorization
+        self.principal=principal
+        self.execute=execute
+
+    @property
+    def execution_enabled(self):
+        return self.authorization is not None and self.principal is not None and callable(self.execute)
 
     def dispatch(self,message):
         return dispatch(message,self)
@@ -40,12 +49,29 @@ def dispatch(message,session):
         elif session.state!="ready":
             return dict(response,error={"code":-32002,"message":"Session not initialized"})
         elif method=="tools/list":
-            result={"tools":[TOOL]}
+            result={"tools":[TOOL]+([EXECUTE_TOOL] if session.execution_enabled else [])}
         elif method=="tools/call" and params.get("name")=="validate_plan":
             try:
                 result={"content":[{"type":"text","text":json.dumps({"layers":layers(params["arguments"]["plan"])})}]}
             except (ValueError,KeyError,TypeError):
                 result={"content":[{"type":"text","text":"Invalid engineering plan"}],"isError":True}
+        elif method=="tools/call" and params.get("name")=="execute_plan" and session.execution_enabled:
+            try:
+                args=params["arguments"]
+                if not isinstance(args,dict) or set(args)!={"plan","approval"}:
+                    raise ValueError("invalid arguments")
+                plan=args["plan"]
+                layers(plan)
+                scope=sorted({row["request"]["task"] for row in plan["tasks"]})
+                approved=session.authorization.redeem(session.principal,args["approval"],plan,scope)
+                layers(approved)
+            except (ValueError,KeyError,TypeError,PermissionError,RecursionError):
+                return dict(response,result={"content":[{"type":"text","text":"Execution denied"}],"isError":True})
+            try:
+                outcome=session.execute(approved)
+                result={"content":[{"type":"text","text":json.dumps(outcome,allow_nan=False)}]}
+            except Exception:
+                result={"content":[{"type":"text","text":"Execution failed"}],"isError":True}
         else:
             return dict(response,error={"code":-32601,"message":"Method not found"})
         return dict(response,result=result)
