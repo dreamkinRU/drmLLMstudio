@@ -31,7 +31,7 @@ def supervise(target, args, cancel, *, grace=2.0):
     def receive():
         try:
             messages.put(receiver.recv())
-        except (EOFError, OSError):
+        except Exception:
             messages.put(("error", None))
     reader = threading.Thread(target=receive, daemon=True)
     try:
@@ -48,6 +48,8 @@ def supervise(target, args, cancel, *, grace=2.0):
             try:
                 status, result = messages.get(timeout=0.05)
             except queue.Empty:
+                if not process.is_alive() and not reader.is_alive() and messages.empty():
+                    raise UncertainExecution("worker exited without result")
                 continue
             else:
                 if status != "ok":
