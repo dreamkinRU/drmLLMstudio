@@ -15,10 +15,20 @@ from scheduler import execute
 from execution_journal import append, identity
 from recovery_artifacts import manifest, verify
 from execution_recovery import recover
+from execution_lock import execution_lock
 from cas import BlobStore
 from task_dag import layers
 
 def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=None, resume=None):
+    if resume is None:
+        return _run(plan,repo,output,workers,policy,cancel,cgroup_parent,resume)
+    source=Path(resume).resolve()
+    if source.parent!=Path(output).resolve() or not source.name.startswith("plan-") or not source.is_dir():
+        raise ValueError("invalid resume source")
+    with execution_lock(source/".resume.lock"):
+        return _run(plan,repo,output,workers,policy,cancel,cgroup_parent,resume)
+
+def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=None, resume=None):
     if policy is not None and not isinstance(policy,Policy):
         raise TypeError('invalid resource policy')
     cancel=threading.Event() if cancel is None else cancel
