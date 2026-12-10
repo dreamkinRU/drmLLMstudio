@@ -70,3 +70,40 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(dispatch(d,b,winner,set()).status,"RESERVED")
         self.assertEqual(dispatch(d,b,loser,set()).status,"RETRY")
         self.assertEqual(b.writes,1)
+
+    def test_stale_revision_blocks_new_claim(self):
+        from resume_claim import claim, release
+        b = Backend()
+        d = Cycle("READY",1,"next")
+        claim(b,"other",set())
+        release(b,"other",1,{1})
+        self.assertEqual(dispatch(d,b,"a",set(),expected_revision=0).status,"RETRY")
+        self.assertEqual(b.writes,2)
+        self.assertEqual(dispatch(d,b,"a",set(),expected_revision=2).status,"RESERVED")
+
+    def test_lost_response_restart_then_finish(self):
+        import json
+        from resume_complete import complete
+        b = Backend()
+        d = Cycle("READY",1,"next")
+        save = b.cas
+        def lost(token, raw):
+            save(token, raw)
+            raise TimeoutError("response lost")
+        b.cas = lost
+        with self.assertRaises(TimeoutError):
+            dispatch(d,b,"a",set(),expected_revision=0)
+        b.cas = save
+        self.assertEqual(dispatch(d,b,"a",set(),expected_revision=0).status,"RESERVED")
+        self.assertEqual(b.writes,1)
+        head = "a"*40
+        runs = [{"head_sha":head,"name":"tests","id":7,"run_attempt":1,
+                 "status":"completed","conclusion":"success"}]
+        b.cas = lost
+        with self.assertRaises(TimeoutError):
+            complete(b,"a",1,head,{"tests"},runs)
+        b.cas = save
+        self.assertEqual(complete(b,"a",1,head,{"tests"},runs),"VERIFIED")
+        self.assertEqual(dispatch(d,b,"b",set()).status,"RETRY")
+        self.assertEqual(json.loads(b.raw)["completed"]["1"]["head_sha"],head)
+        self.assertEqual(b.writes,2)

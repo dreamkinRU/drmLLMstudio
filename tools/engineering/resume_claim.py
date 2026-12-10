@@ -59,7 +59,7 @@ def _encode(data):
     return json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
 
 
-def claim(backend, owner, verified, allowed=None):
+def claim(backend, owner, verified, allowed=None, expected_revision=None):
     if not isinstance(owner, str) or not owner.strip():
         raise ValueError("owner required")
     data, token, tasks, by_id = _read(backend)
@@ -69,6 +69,8 @@ def claim(backend, owner, verified, allowed=None):
         raise ValueError("ambiguous owner")
     if existing:
         return existing[0]
+    if expected_revision is not None and data.get("revision", 0) != expected_revision:
+        return None
     completed_ids = {int(k) for k in data.get("completed", {})}
     # An active reservation is authoritative until atomically finished.
     verified = (set(verified) - {int(k) for k in claims}) | completed_ids
