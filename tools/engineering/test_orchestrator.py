@@ -588,3 +588,16 @@ os._exit(73)
                     with patch.object(type(root),"is_symlink",lambda path: path.name==name):
                         with self.assertRaisesRegex(ValueError,"legacy journal must not be a link"):
                             recover(root,{"tasks":[]},"rev")
+
+    def test_report_read_and_repair_reject_linked_files(self):
+        from orchestrator import read_published_report, restore_report_index
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            for name in ("summary.json","artifact-index.json"):
+                with self.subTest(name=name):
+                    with patch.object(type(root),"is_symlink",lambda path: path.name==name):
+                        with self.assertRaisesRegex(ValueError,"report files must not be links"):
+                            read_published_report(root)
+                        with self.assertRaisesRegex(ValueError,"report files must not be links"):
+                            restore_report_index(root,"0"*64)
