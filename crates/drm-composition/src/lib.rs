@@ -542,6 +542,16 @@ mod tests {
         assert_eq!(admit(&mut c, "other", "s", 512), Err(CoreError::Resources));
         assert_eq!(c.shutdown(), Err(CoreError::WorkersActive));
         c.finish_generation_after_scope_exit("g").unwrap();
+        let stored = c
+            .storage
+            .as_ref()
+            .unwrap()
+            .query_generation("g".into())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.state, drm_contracts::GenerationState::Interrupted);
         assert_eq!(c.active_generations(), 0);
         assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
         c.shutdown().unwrap();
