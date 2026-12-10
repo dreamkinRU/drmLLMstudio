@@ -39,3 +39,60 @@ def run_block(operations, completed, persist, budget=10, *, on_failure=None):
         persist(sorted(candidate))
         done = candidate
     return done, calls
+
+
+def run_cycle(operations, checkpoint, persist, budget=10, *, max_attempts=3):
+    """Durable round-robin cycle. persist must atomically replace the checkpoint."""
+    if not 5 <= budget <= 10 or max_attempts < 1:
+        raise ValueError('invalid budget or attempt limit')
+    ops = list(operations)
+    keys = [op.key for op in ops]
+    if len(set(keys)) != len(keys):
+        raise ValueError('duplicate operation key')
+    state = {'completed': list(checkpoint.get('completed', [])),
+             'attempts': dict(checkpoint.get('attempts', {})),
+             'cursor': checkpoint.get('cursor', 0),
+             'failed': dict(checkpoint.get('failed', {}))}
+    calls = 0
+    class CheckpointError(Exception):
+        pass
+    def save():
+        nonlocal calls
+        calls += 1
+        try:
+            persist({'completed': list(state['completed']),
+                     'attempts': dict(state['attempts']),
+                     'cursor': state['cursor'], 'failed': dict(state['failed'])})
+        except Exception as exc:
+            raise CheckpointError('checkpoint persistence failed') from exc
+    for _ in ops:
+        if calls + 5 > budget:
+            break
+        i = state['cursor'] % len(ops)
+        op = ops[i]
+        state['cursor'] = (i + 1) % len(ops)
+        if op.key in state['completed'] or op.key in state['failed']:
+            continue
+        try:
+            calls += 1
+            verified = op.verify()
+            if not verified and state['attempts'].get(op.key, 0) < max_attempts:
+                state['attempts'][op.key] = state['attempts'].get(op.key, 0) + 1
+                save()
+                calls += 1
+                try:
+                    op.apply()
+                except (TimeoutError, ConnectionError, RuntimeError):
+                    pass
+                calls += 1
+                verified = op.verify()
+            if verified:
+                state['completed'].append(op.key)
+            elif state['attempts'].get(op.key, 0) >= max_attempts:
+                state['failed'][op.key] = 'attempt limit reached; mutation unverified'
+        except (TimeoutError, ConnectionError, RuntimeError) as exc:
+            state['attempts'][op.key] = min(max_attempts, state['attempts'].get(op.key, 0) + 1)
+            if state['attempts'][op.key] >= max_attempts:
+                state['failed'][op.key] = type(exc).__name__
+        save()
+    return state, calls

@@ -1,0 +1,31 @@
+import unittest
+from batch_runner import Operation, run_cycle
+
+class CycleTests(unittest.TestCase):
+    def test_fairness_and_limit(self):
+        remote=set(); state={}; attempts=[]
+        ops=[Operation('a',lambda:attempts.append(1),lambda:False),Operation('b',lambda:remote.add('b'),lambda:'b' in remote)]
+        for _ in range(8):
+            state,calls=run_cycle(ops,state,lambda _:None,5,max_attempts=2)
+            self.assertLessEqual(calls,5)
+        self.assertEqual(state['completed'],['b'])
+        self.assertEqual(len(attempts),2)
+        self.assertIn('a',state['failed'])
+    def test_interruption(self):
+        remote=set(); saved={}; mutations=[]
+        def apply():
+            mutations.append(1); remote.add('a'); raise KeyboardInterrupt()
+        def persist(s):
+            saved.clear(); saved.update(s)
+        op=Operation('a',apply,lambda:'a' in remote)
+        with self.assertRaises(KeyboardInterrupt):
+            run_cycle([op],saved,persist,5)
+        state,calls=run_cycle([op],saved,persist,5)
+        self.assertEqual(state['completed'],['a'])
+        self.assertEqual(len(mutations),1)
+    def test_persistence_failure_prevents_mutation(self):
+        mutations=[]
+        def fail(_): raise RuntimeError('disk')
+        with self.assertRaisesRegex(Exception,'checkpoint persistence failed'):
+            run_cycle([Operation('a',lambda:mutations.append(1),lambda:False)],{},fail,5)
+        self.assertEqual(mutations,[])
