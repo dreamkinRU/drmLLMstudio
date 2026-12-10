@@ -91,3 +91,46 @@ class OrchestratorTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"uncertain prior task"):
                 run(plan,root,output,resume=source)
             self.assertEqual(list(output.glob("plan-*")),[source])
+
+
+    def test_real_process_exit_after_durable_result(self):
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"repo"
+            root.mkdir()
+            subprocess.check_call(["git","-C",str(root),"init"])
+            subprocess.check_call(["git","-C",str(root),"-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m","init"])
+            output=Path(d)/"output"
+            request={"schema":1,"task":"core-tests","runs":1,"timeout_seconds":10}
+            plan={"schema":1,"tasks":[{"id":"a","depends_on":[],"request":request},
+                                      {"id":"b","depends_on":["a"],"request":request}]}
+            script = """
+import os,sys,json,subprocess
+from pathlib import Path
+from unittest.mock import patch
+import orchestrator
+from scheduler import execute
+root,output=map(Path,sys.argv[1:3])
+plan=json.loads(sys.argv[3])
+original=subprocess.run
+def child(args,*a,**kw):
+    if len(args)>1 and str(args[1]).endswith("isolated_executor.py"):
+        return subprocess.CompletedProcess(args,0)
+    return original(args,*a,**kw)
+def interrupted(plan,worker,workers,**kwargs):
+    def record(key,row):
+        kwargs["on_result"](key,row)
+        os._exit(73)
+    return execute(plan,worker,workers,on_result=record)
+with patch("orchestrator.subprocess.run",side_effect=child),patch("orchestrator.execute",side_effect=interrupted):
+    orchestrator.run(plan,root,output,workers=1)
+"""
+            result=subprocess.run([sys.executable,"-c",script,str(root),str(output),json.dumps(plan)],
+                                  cwd=Path(__file__).resolve().parent,capture_output=True,timeout=30)
+            self.assertEqual(result.returncode,73,result.stderr)
+            source=next(output.glob("plan-*"))
+            from execution_recovery import recover
+            revision=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
+            recovered,_=recover(source,plan,revision)
+            self.assertEqual(set(recovered),{"a"})
+            self.assertFalse((source/"task-62").exists())
