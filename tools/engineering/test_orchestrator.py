@@ -351,3 +351,49 @@ with patch("orchestrator.os.replace",side_effect=replace):
                 with self.assertRaises(KeyboardInterrupt):
                     run(plan,root,output,resume=source)
             self.assertNotEqual((source/"resume-claimed").read_text().strip(),successor.name)
+
+
+    def test_concurrent_resume_admission(self):
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            output=Path(d)/"output"
+            source=output/"plan-source"
+            source.mkdir(parents=True)
+            script="""
+import sys,time
+from pathlib import Path
+from unittest.mock import patch
+import orchestrator
+source=Path(sys.argv[1])
+def hold(*args):
+    (source/"entered").touch()
+    deadline=time.monotonic()+15
+    while not (source/"release").exists():
+        if time.monotonic()>deadline:
+            raise TimeoutError("release missing")
+        time.sleep(.02)
+with patch("orchestrator._run",side_effect=hold):
+    orchestrator.run({},source.parent,source.parent,resume=source)
+"""
+            import time
+            args=[sys.executable,"-c",script,str(source)]
+            cwd=Path(__file__).resolve().parent
+            first=subprocess.Popen(args,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            try:
+                deadline=time.monotonic()+10
+                while not (source/"entered").exists():
+                    if first.poll() is not None or time.monotonic()>deadline:
+                        self.fail("first resume did not acquire lock")
+                    time.sleep(.02)
+                second=subprocess.run(args,cwd=cwd,capture_output=True,timeout=10)
+                self.assertNotEqual(second.returncode,0)
+                self.assertIn(b"Error",second.stderr)
+            finally:
+                (source/"release").touch()
+                try:
+                    _,err=first.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    first.kill()
+                    first.communicate()
+                    raise
+            self.assertEqual(first.returncode,0,err)
