@@ -52,11 +52,11 @@ class Session:
             for event in self._active.values():
                 event.set()
 
-    def dispatch(self,message):
-        return dispatch(message,self)
+    def dispatch(self,message,cancel=None):
+        return dispatch(message,self,cancel)
 
-    def run_approved(self, request_id, plan):
-        event=threading.Event()
+    def run_approved(self, request_id, plan, cancel=None):
+        event=cancel if cancel is not None else threading.Event()
         with self._lock:
             if self._closed:
                 return {"status":"cancelled"}, True
@@ -64,13 +64,15 @@ class Session:
                 raise ValueError("duplicate active request")
             self._active[request_id]=event
         try:
+            if event.is_set():
+                return {"status":"cancelled"}, True
             outcome=self.execute(plan, event)
             return outcome, event.is_set()
         finally:
             with self._lock:
                 del self._active[request_id]
 
-def dispatch(message,session):
+def dispatch(message,session,cancel=None):
     if not isinstance(message,dict) or message.get("jsonrpc")!="2.0":
         return {"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid request"}}
     if not isinstance(message.get("method"),str):
@@ -121,7 +123,7 @@ def dispatch(message,session):
             except (ValueError,KeyError,TypeError,PermissionError,RecursionError):
                 return dict(response,result={"content":[{"type":"text","text":"Execution denied"}],"isError":True})
             try:
-                outcome,cancelled=session.run_approved(message["id"],approved)
+                outcome,cancelled=session.run_approved(message["id"],approved,cancel)
                 if cancelled:
                     result={"content":[{"type":"text","text":"Execution cancelled"}],"isError":True}
                 else:
