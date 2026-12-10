@@ -43,7 +43,5 @@ class ExecutionHost:
     def close(self):
         with self._lock:
             self._closed = True
-            with self._session._lock:
-                for event in self._session._active.values():
-                    event.set()
+            self._session.close()
         self._pool.shutdown(wait=True, cancel_futures=True)
