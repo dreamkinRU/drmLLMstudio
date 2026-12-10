@@ -420,8 +420,39 @@ impl OutgoingControl {
         }
     }
 
-    pub fn close(self) -> std::thread::JoinHandle<()> {
-        self.writer
+    pub fn close(self) -> ClosingControl {
+        ClosingControl {
+            results: self.results,
+            writer: self.writer,
+            failed: false,
+        }
+    }
+}
+
+/// Keep receiving write outcomes until the writer has actually stopped.
+pub struct ClosingControl {
+    results: std::sync::mpsc::Receiver<Result<(), ProtocolError>>,
+    writer: std::thread::JoinHandle<()>,
+    failed: bool,
+}
+
+impl ClosingControl {
+    pub fn try_join(mut self) -> Result<Result<(), ProtocolError>, Self> {
+        while let Ok(result) = self.results.try_recv() {
+            self.failed |= result.is_err();
+        }
+        if !self.writer.is_finished() {
+            return Err(self);
+        }
+        self.failed |= self.writer.join().is_err();
+        while let Ok(result) = self.results.try_recv() {
+            self.failed |= result.is_err();
+        }
+        Ok(if self.failed {
+            Err(ProtocolError::Io)
+        } else {
+            Ok(())
+        })
     }
 }
 
