@@ -532,3 +532,23 @@ os._exit(73)
             publish_bytes(dest/"artifact-index.json",json.dumps({"schema":1,"summary_sha256":other}).encode())
             with self.assertRaisesRegex(ValueError,"existing index conflicts"):
                 restore_report_index(dest,digest)
+
+
+    def test_restore_report_index_rejects_corrupt_blob_and_active_writer(self):
+        from orchestrator import restore_report_index, publish_bytes
+        from execution_lock import execution_lock
+        from cas import BlobStore
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            dest=root/"plan-report"
+            dest.mkdir()
+            data=b'{"valid":true}'
+            digest=BlobStore(root/"cas").put(data)
+            publish_bytes(dest/"summary.json",data)
+            with execution_lock(dest/".resume.lock"):
+                with self.assertRaises(OSError):
+                    restore_report_index(dest,digest)
+            (root/"cas"/digest).write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError,"corrupt blob"):
+                restore_report_index(dest,digest)
+            self.assertFalse((dest/"artifact-index.json").exists())
