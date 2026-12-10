@@ -36,3 +36,13 @@ class StoreTests(unittest.TestCase):
             measure(r,cancel)
         self.assertEqual(r['status'],'cancelled')
         self.assertGreaterEqual(r['duration_ms'],0)
+
+    def test_async_cancelled(self):
+        from asyncio import CancelledError
+        r = record()
+        def cancel():
+            raise CancelledError()
+        with self.assertRaises(CancelledError):
+            measure(r, cancel)
+        self.assertEqual(r["status"], "cancelled")
+        self.assertGreaterEqual(r["duration_ms"], 0)
