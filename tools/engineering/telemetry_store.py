@@ -12,7 +12,10 @@ class Store:
         try:
             self.db.execute("CREATE TABLE IF NOT EXISTS spans(trace TEXT, span TEXT, payload TEXT NOT NULL, PRIMARY KEY(trace,span))")
         except BaseException:
-            self.db.close()
+            try:
+                self.db.close()
+            except Exception:
+                pass  # Preserve the initialization failure.
             raise
     def put(self,record):
         record=copy.deepcopy(record)
