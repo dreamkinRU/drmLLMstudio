@@ -63,12 +63,22 @@ struct GenerationLaunch {
     resources: drm_resources::Request,
 }
 
+struct DrmfTransport {
+    wire_id: u64,
+    epoch: String,
+    incoming: drm_llm::protocol::IncomingChannels,
+    outgoing: drm_llm::protocol::OutgoingControl,
+    eof: [bool; 2],
+}
+
 struct ActiveGeneration {
     chat: durable_chat::DurableChat<'static>,
     _reservation: Reservation,
     worker: Option<WorkerId>,
     scope_exited: bool,
     piped: bool,
+    drmf: Option<DrmfTransport>,
+    drmf_closing: Vec<std::thread::JoinHandle<()>>,
     transport: Option<drm_runtime::transport::PipeTransport>,
     closing_transport: Option<drm_runtime::transport::ClosingTransport>,
 }
@@ -219,6 +229,8 @@ impl Core {
                 worker: None,
                 scope_exited: false,
                 piped: false,
+                drmf: None,
+                drmf_closing: Vec::new(),
                 transport: None,
                 closing_transport: None,
             },
@@ -247,6 +259,37 @@ impl Core {
             .map_err(|(_, child, ())| (CoreError::Lifecycle, child))?;
         active.worker = Some(worker);
         Ok(worker)
+    }
+
+    /// Bind independent, trusted launch channels to an already owned worker.
+    #[allow(dead_code)]
+    fn bind_drmf_channels(
+        &mut self,
+        id: &str,
+        epoch: String,
+        wire_id: u64,
+        control: impl std::io::Read + Send + 'static,
+        text: impl std::io::Read + Send + 'static,
+        writer: impl std::io::Write + Send + 'static,
+    ) -> Result<(), CoreError> {
+        let active = self.generations.get_mut(id).ok_or(CoreError::Lifecycle)?;
+        if wire_id == 0
+            || active.worker.is_none()
+            || active.scope_exited
+            || active.piped
+            || active.drmf.is_some()
+            || !active.drmf_closing.is_empty()
+        {
+            return Err(CoreError::Lifecycle);
+        }
+        active.drmf = Some(DrmfTransport {
+            wire_id,
+            epoch,
+            incoming: drm_llm::protocol::IncomingChannels::start(control, text),
+            outgoing: drm_llm::protocol::OutgoingControl::start(writer),
+            eof: [false; 2],
+        });
+        Ok(())
     }
 
     /// Bind the pipes from the same owned child, never from a caller payload.
@@ -456,6 +499,93 @@ impl Core {
         String::from_utf8(bytes).map_err(|_| CoreError::Configuration)
     }
 
+    /// Poll both bounded DRMF streams fairly; never join a live I/O thread.
+    #[allow(dead_code)]
+    fn tick_drmf_generations(&mut self, now: Instant) -> Result<(), CoreError> {
+        use std::sync::mpsc::TryRecvError;
+        self.poll_generation_workers(now);
+        let ids: Vec<_> = self
+            .generations
+            .iter()
+            .filter(|(_, active)| active.drmf.is_some() || !active.drmf_closing.is_empty())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            let mut fault = false;
+            for channel in 0..2 {
+                for _ in 0..8 {
+                    let active = self.generations.get_mut(&id).ok_or(CoreError::Lifecycle)?;
+                    let Some(transport) = active.drmf.as_mut() else {
+                        break;
+                    };
+                    if transport.eof[channel] {
+                        break;
+                    }
+                    let rx = if channel == 0 {
+                        &transport.incoming.control
+                    } else {
+                        &transport.incoming.text
+                    };
+                    match rx.try_recv() {
+                        Ok(Ok(Some(frame))) => {
+                            let worker = active.worker.ok_or(CoreError::Lifecycle)?;
+                            let epoch = transport.epoch.clone();
+                            let wire_id = transport.wire_id;
+                            if self.accept_drmf_frame(worker, &id, &epoch, wire_id, frame).is_err() {
+                                fault = true;
+                                break;
+                            }
+                        }
+                        Ok(Ok(None)) => {
+                            transport.eof[channel] = true;
+                            break;
+                        }
+                        Err(TryRecvError::Empty) => break,
+                        _ => {
+                            fault = true;
+                            break;
+                        }
+                    }
+                }
+                if fault {
+                    break;
+                }
+            }
+            let active = self.generations.get_mut(&id).ok_or(CoreError::Lifecycle)?;
+            if let Some(transport) = &active.drmf {
+                for _ in 0..8 {
+                    match transport.outgoing.results.try_recv() {
+                        Ok(Ok(())) => {}
+                        Err(TryRecvError::Empty) => break,
+                        _ => {
+                            fault = true;
+                            break;
+                        }
+                    }
+                }
+                if fault || transport.eof == [true, true] {
+                    let transport = active.drmf.take().expect("checked transport");
+                    active.drmf_closing.extend(transport.incoming.close());
+                    active.drmf_closing.push(transport.outgoing.close());
+                    if !active.scope_exited {
+                        self.workers
+                            .request_stop(active.worker.ok_or(CoreError::Lifecycle)?, now)
+                            .map_err(|_| CoreError::Lifecycle)?;
+                    }
+                }
+            }
+            if active.drmf_closing.iter().all(|handle| handle.is_finished()) {
+                for handle in active.drmf_closing.drain(..) {
+                    handle.join().map_err(|_| CoreError::Lifecycle)?;
+                }
+            }
+            if active.scope_exited && active.drmf.is_none() && active.drmf_closing.is_empty() {
+                self.finish_generation_after_scope_exit(&id)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Drive process observation, frame drain and durable completion together.
     #[allow(dead_code)]
     fn tick_piped_generations(&mut self, now: Instant) -> Result<(), CoreError> {
@@ -490,6 +620,12 @@ impl Core {
         active.chat.request_cancel().map_err(CoreError::Chat)?;
         if let Some(transport) = &active.transport {
             transport.request_cancel();
+        }
+        if let Some(transport) = &active.drmf {
+            transport
+                .outgoing
+                .request_cancel(transport.wire_id)
+                .map_err(|_| CoreError::Lifecycle)?;
         }
         self.workers
             .request_stop(worker, now)
@@ -615,7 +751,11 @@ impl Core {
         if active.worker.is_some() && !active.scope_exited {
             return Err(CoreError::WorkersActive);
         }
-        if active.transport.is_some() || active.closing_transport.is_some() {
+        if active.transport.is_some()
+            || active.closing_transport.is_some()
+            || active.drmf.is_some()
+            || !active.drmf_closing.is_empty()
+        {
             return Err(CoreError::WorkersActive);
         }
         let snapshot = active.chat.snapshot().map_err(CoreError::Chat)?;
@@ -1264,6 +1404,22 @@ mod tests {
         assert_eq!(stored.text, "hi\n");
         assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
         c.shutdown().unwrap();
+    }
+
+    #[test]
+    fn drmf_channels_reject_unowned_generation() {
+        let mut c = core();
+        assert_eq!(
+            c.bind_drmf_channels(
+                "missing",
+                "e".into(),
+                1,
+                std::io::empty(),
+                std::io::empty(),
+                std::io::sink(),
+            ),
+            Err(CoreError::Lifecycle)
+        );
     }
 
     #[test]
