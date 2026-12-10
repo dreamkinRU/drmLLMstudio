@@ -15,7 +15,9 @@ class PublicationTests(unittest.TestCase):
         fake={"id":4,"user":{"login":"attacker"},"body":first["body"]}
         self.assertEqual(publish([fake])["action"],"create")
         real=dict(fake,id=5,user={"login":"github-actions[bot]"})
-        self.assertEqual(publish([fake,real]),{"action":"update","id":5,"body":first["body"]})
+        self.assertEqual(publish([fake,real]),{"action":"noop","id":5,"body":first["body"]}
+        )
+        self.assertEqual(publish([dict(real,body=first["body"]+"\nold")])["action"],"update")
         with self.assertRaises(ValueError):
             publish([real,dict(real,id=6)])
         with self.assertRaises(ValueError):
