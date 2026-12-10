@@ -601,3 +601,21 @@ os._exit(73)
                             read_published_report(root)
                         with self.assertRaisesRegex(ValueError,"report files must not be links"):
                             restore_report_index(root,"0"*64)
+
+    def test_artifact_mutation_during_hash_is_rejected(self):
+        from recovery_artifacts import manifest
+        from unittest.mock import patch
+        import hashlib
+        original=hashlib.file_digest
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            artifact=root/"result"
+            artifact.write_bytes(b"before")
+            def mutate(stream, algorithm):
+                digest=original(stream,algorithm)
+                with artifact.open("ab") as writer:
+                    writer.write(b"changed")
+                return digest
+            with patch("recovery_artifacts.hashlib.file_digest",side_effect=mutate):
+                with self.assertRaisesRegex(ValueError,"artifact changed during hashing"):
+                    manifest(root)
