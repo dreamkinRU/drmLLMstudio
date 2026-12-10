@@ -4,16 +4,24 @@ from concurrent.futures import CancelledError
 from asyncio import CancelledError as AsyncCancelledError
 from telemetry_contract import validate
 
+def _failed(record, start, status, error):
+    try:
+        record.update(status=status, duration_ms=(monotonic_ns()-start)//1000000)
+        validate(record)
+    except Exception as telemetry_error:
+        if hasattr(error, "add_note"):
+            error.add_note("Telemetry validation failed: " + type(telemetry_error).__name__)
+
 def measure(record, operation):
     validate(record)
     start = monotonic_ns()
     try:
         result = operation()
-    except (CancelledError, AsyncCancelledError):
-        record.update(status="cancelled", duration_ms=(monotonic_ns()-start)//1000000)
+    except (CancelledError, AsyncCancelledError) as error:
+        _failed(record, start, "cancelled", error)
         raise
-    except Exception:
-        record.update(status="failure", duration_ms=(monotonic_ns()-start)//1000000)
+    except Exception as error:
+        _failed(record, start, "failure", error)
         raise
     record.update(status="success", duration_ms=(monotonic_ns()-start)//1000000)
     validate(record)
