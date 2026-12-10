@@ -1,6 +1,7 @@
 """Trusted local orchestrator; no remote requests or arbitrary commands."""
 import argparse
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -12,11 +13,12 @@ from snapshot_manifest import capture
 from resource_controller import run as bounded_run
 from scheduler import execute
 from execution_journal import append, identity
-from recovery_artifacts import manifest
+from recovery_artifacts import manifest, verify
+from execution_recovery import recover
 from cas import BlobStore
 from task_dag import layers
 
-def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=None):
+def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=None, resume=None):
     if policy is not None and not isinstance(policy,Policy):
         raise TypeError('invalid resource policy')
     cancel=threading.Event() if cancel is None else cancel
@@ -35,7 +37,25 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
         raise ValueError("output must be outside repository")
     commit=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
     output.mkdir(parents=True,exist_ok=True)
+    recovered={}
+    evidence_old={}
+    if resume is not None:
+        if policy is not None:
+            raise ValueError("resource-policy recovery is not supported yet")
+        source=Path(resume).resolve()
+        if source.parent!=output or not source.name.startswith("plan-"):
+            raise ValueError("resume source must be a previous execution in output")
+        recovered,evidence_old=recover(source,plan,commit)
+        for row in plan["tasks"]:
+            key=row["id"]
+            if key not in recovered and (source/("task-"+key.encode("ascii").hex())).exists():
+                raise ValueError("uncertain prior task requires review")
     dest=Path(tempfile.mkdtemp(prefix="plan-",dir=output))
+    for key in recovered:
+        name="task-"+key.encode("ascii").hex()
+        shutil.copytree(source/name,dest/name)
+        if not verify(dest/name,evidence_old[key]):
+            raise ValueError("copied artifact verification failed")
     script=Path(__file__).with_name("isolated_executor.py").resolve()
     def worker(key,request):
         # Prefix avoids Windows reserved device names in user-provided IDs.
@@ -71,7 +91,12 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
             taskdir=dest/("task-"+key.encode("ascii").hex())
             append(evidence,{"task":key,"files":manifest(taskdir)})
         append(journal,{"task":key,"result":row})
-    result=execute(plan,worker,workers,on_result=record)
+    for key,row in recovered.items():
+        record(key,row)
+    result=execute(plan,worker,workers,on_result=record,
+                   recovered=recovered if resume is not None else None,
+                   verify_recovered=lambda key,request,row: verify(
+                       dest/("task-"+key.encode("ascii").hex()),evidence_old[key]))
     if policy is not None:
         for key,row in result["tasks"].items():
             outcome_path=dest/("task-"+key.encode("ascii").hex())/"resource-outcome.json"
@@ -89,6 +114,7 @@ def main():
     p.add_argument("plan",type=Path)
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--workers",type=int,default=2)
+    p.add_argument("--resume",type=Path)
     p.add_argument("--resource-policy",type=Path)
     p.add_argument("--cgroup-parent",type=Path)
     a=p.parse_args()
@@ -114,7 +140,7 @@ def main():
     if policy is not None:
         signal.signal(signal.SIGINT,lambda *_: cancel.set())
     try:
-        result,dest=run(json.loads(raw),Path.cwd(),a.output,a.workers,policy=policy,cgroup_parent=a.cgroup_parent,cancel=cancel)
+        result,dest=run(json.loads(raw),Path.cwd(),a.output,a.workers,policy=policy,cgroup_parent=a.cgroup_parent,cancel=cancel,resume=a.resume)
     finally:
         if policy is not None:
             signal.signal(signal.SIGINT,previous)
