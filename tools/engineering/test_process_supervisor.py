@@ -5,6 +5,18 @@ import unittest
 from process_supervisor import supervise, UncertainExecution
 
 
+def in_windows_job(cancel):
+    import ctypes as c
+    from ctypes import wintypes as w
+    k = c.WinDLL("kernel32", use_last_error=True)
+    k.GetCurrentProcess.restype = w.HANDLE
+    k.IsProcessInJob.argtypes = [w.HANDLE, w.HANDLE, c.POINTER(w.BOOL)]
+    result = w.BOOL()
+    if not k.IsProcessInJob(k.GetCurrentProcess(), None, c.byref(result)):
+        raise c.WinError(c.get_last_error())
+    return bool(result.value)
+
+
 def identify(cancel):
     return {"pid": os.getpid()}
 
@@ -67,3 +79,7 @@ class SupervisorTests(unittest.TestCase):
     def test_cooperative_deadline(self):
         result = supervise(cooperative, (), threading.Event(), timeout=0.2, grace=5)
         self.assertEqual(result["status"], "cancelled")
+
+    @unittest.skipUnless(os.name == "nt", "Windows only")
+    def test_windows_job_membership(self):
+        self.assertTrue(supervise(in_windows_job, (), threading.Event()))
