@@ -82,10 +82,12 @@ class TreeTests(unittest.TestCase):
             cancel = threading.Event()
             watcher = threading.Thread(target=cancel_when_ready, args=(marker, cancel))
             with execution_scope(parent) as group:
+                leaf = group / "workload"
+                leaf.mkdir()
                 watcher.start()
                 try:
                     with self.assertRaises(UncertainExecution):
-                        supervise(spawn_descendant, (marker, group), cancel, grace=0.2, timeout=20)
+                        supervise(spawn_descendant, (marker, leaf), cancel, grace=0.2, timeout=20)
                 finally:
                     watcher.join()
                 self.assertTrue(marker.exists())
