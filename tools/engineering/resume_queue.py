@@ -27,4 +27,15 @@ def decode_queue(raw):
             raise ValueError("invalid task scope or dependencies")
         seen.add(i)
         tasks.append(Task(i,frozenset(resources),frozenset(deps)))
+    graph={t.id:t.dependencies & seen for t in tasks}
+    remaining=set(graph)
+    while remaining:
+        ready={i for i in remaining if not graph[i] & remaining}
+        if not ready:
+            raise ValueError("cyclic dependencies")
+        remaining-=ready
     return tuple(tasks)
+
+def read_queue(backend):
+    raw, token = backend.read()
+    return decode_queue(raw), token
