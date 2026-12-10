@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from task_dag import layers
 from execution_journal import validate_result
 
-def execute(plan, worker, max_workers=2, *, on_result=None, recovered=None, verify_recovered=None):
+def execute(plan, worker, max_workers=2, *, on_result=None, recovered=None, verify_recovered=None, cancel=None):
     layers(plan)
     if type(max_workers) is not int or not 1<=max_workers<=8:
         raise ValueError("invalid worker limit")
@@ -31,6 +31,10 @@ def execute(plan, worker, max_workers=2, *, on_result=None, recovered=None, veri
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         while remaining or pending:
             for key in sorted(remaining):
+                if cancel is not None and cancel.is_set():
+                    record(key, {"status":"blocked"})
+                    remaining.remove(key)
+                    continue
                 row=nodes[key]
                 deps=row["depends_on"]
                 if not all(d in results for d in deps):
