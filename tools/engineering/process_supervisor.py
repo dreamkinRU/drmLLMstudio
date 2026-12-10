@@ -111,7 +111,11 @@ def _stop_process(process):
 
 
 def run_plan(repo, output, policy, workers, cgroup_parent, plan, cancel):
+    return run_pinned_plan(repo, output, policy, workers, cgroup_parent, plan, None, cancel)
+
+
+def run_pinned_plan(repo, output, policy, workers, cgroup_parent, plan, revision, cancel):
     from orchestrator import run
     result, dest = run(plan, repo, output, workers=workers, policy=policy,
-                       cancel=cancel, cgroup_parent=cgroup_parent)
+                       cancel=cancel, cgroup_parent=cgroup_parent, expected_revision=revision)
     return dict(result, recovery_directory=str(dest))
