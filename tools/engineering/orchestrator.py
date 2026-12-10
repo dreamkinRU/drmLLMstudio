@@ -45,6 +45,8 @@ def publish_bytes(path,data):
 
 def read_published_report(dest):
     dest=Path(dest)
+    if any((dest/name).is_symlink() for name in ("artifact-index.json","summary.json")):
+        raise ValueError("report files must not be links")
     index=json.loads((dest/"artifact-index.json").read_text(encoding="utf-8"))
     if not isinstance(index,dict) or set(index)!={"schema","summary_sha256"} or type(index["schema"]) is not int or index["schema"]!=1:
         raise ValueError("invalid artifact index")
@@ -58,6 +60,8 @@ def restore_report_index(dest, expected_digest):
     """Repair a missing index using an independently trusted summary digest."""
     dest=Path(dest).resolve()
     with execution_lock(dest/".resume.lock"):
+        if any((dest/name).is_symlink() for name in ("artifact-index.json","summary.json")):
+            raise ValueError("report files must not be links")
         data=BlobStore(dest.parent/"cas").get(expected_digest)
         if (dest/"summary.json").read_bytes()!=data:
             raise ValueError("summary does not match trusted digest")
