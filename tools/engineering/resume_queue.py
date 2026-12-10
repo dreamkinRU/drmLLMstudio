@@ -34,7 +34,17 @@ def decode_queue(raw):
         if not ready:
             raise ValueError("cyclic dependencies")
         remaining-=ready
+    graph={t.id:t.dependencies & seen for t in tasks}
+    while graph:
+        ready={i for i,deps in graph.items() if not deps}
+        if not ready:
+            raise ValueError("cyclic dependencies")
+        graph={i:deps-ready for i,deps in graph.items() if i not in ready}
     return tuple(tasks)
+
+def read_queue(backend):
+    raw, token = backend.read()
+    return decode_queue(raw), token
 
 def read_queue(backend):
     raw, token = backend.read()
