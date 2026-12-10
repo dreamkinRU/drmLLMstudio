@@ -4,9 +4,16 @@ from execution_journal import identity
 from orchestrator import read_published_report
 from supervisor_evidence import verify_terminal
 from supervisor_inspect import inspect_pending
+from execution_lock import execution_lock
 
 
 def review_pending(output, plan):
+    root = Path(output).resolve(strict=True)
+    with execution_lock(root / '.supervisor-owner.lock'):
+        return _review_pending(root, plan)
+
+
+def _review_pending(output, plan):
     state = inspect_pending(output)
     if state["status"] != "recovery_required":
         raise ValueError("no reviewable pending execution")
