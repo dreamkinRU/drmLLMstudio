@@ -85,3 +85,14 @@ impl<R, P: OwnedProcess> Coordinator<R, P> {
         Some(result)
     }
 }
+
+impl<R, P: OwnedProcess> Drop for Coordinator<R, P> {
+    fn drop(&mut self) {
+        // An abandoned session cannot prove that its process and IPC have
+        // finished. Retain the reservation until host termination rather
+        // than permit conflicting admission. Normal tick completion releases it.
+        if let Some(reservation) = self.reservation.take() {
+            std::mem::forget(reservation);
+        }
+    }
+}
