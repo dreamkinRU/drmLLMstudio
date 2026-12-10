@@ -25,3 +25,18 @@ class ShutdownTests(unittest.TestCase):
             thread.join(3)
         self.assertFalse(thread.is_alive())
         self.assertEqual(results, [(True, True)])
+
+    def test_pre_cancelled_execution_never_starts(self):
+        session = Session(execute=lambda *_: self.fail("executed after cancellation"))
+        event = threading.Event()
+        event.set()
+        _, cancelled = session.run_approved(1, {}, event)
+        self.assertTrue(cancelled)
+        self.assertEqual(session._active, {})
+
+    def test_request_id_reusable_after_cancellation(self):
+        session = Session(execute=lambda plan, cancel: 42)
+        event = threading.Event()
+        event.set()
+        self.assertTrue(session.run_approved(1, {}, event)[1])
+        self.assertEqual(session.run_approved(1, {}), (42, False))
