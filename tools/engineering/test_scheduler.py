@@ -125,7 +125,7 @@ class SchedulerTests(unittest.TestCase):
         plan={"schema":1,"tasks":[node("a"),node("b"),node("c",["a"])]}
         result=execute(plan,worker,1,cancel=cancel,on_result=lambda k,r:saved.update({k:r}))
         self.assertEqual(launched,["a"])
-        self.assertEqual(result["tasks"],{"a":{"status":"passed","exit_code":0},"b":{"status":"blocked"},"c":{"status":"blocked"}})
+        self.assertEqual(result["tasks"],{"a":{"status":"passed","exit_code":0},"b":{"status":"cancelled"},"c":{"status":"cancelled"}})
         self.assertEqual(saved,result["tasks"])
         self.assertFalse(result["valid"])
 
@@ -133,4 +133,4 @@ class SchedulerTests(unittest.TestCase):
         cancel=threading.Event()
         cancel.set()
         result=execute({"schema":1,"tasks":[node("a")]},lambda *_:self.fail("launched"),cancel=cancel)
-        self.assertEqual(result["tasks"],{"a":{"status":"blocked"}})
+        self.assertEqual(result["tasks"],{"a":{"status":"cancelled"}})
