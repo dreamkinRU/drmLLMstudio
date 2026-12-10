@@ -67,3 +67,15 @@ class SchedulerTests(unittest.TestCase):
         result=execute({"schema":1,"tasks":[node(k) for k in "abcd"]},worker,2)
         self.assertTrue(result["valid"])
         self.assertEqual(peak,2)
+
+
+    def test_result_persisted_before_dependent_starts(self):
+        saved={}
+        def worker(key,request):
+            if key=="b":
+                self.assertEqual(saved["a"]["status"],"passed")
+            return 0
+        result=execute({"schema":1,"tasks":[node("a"),node("b",["a"])]},
+                       worker,on_result=lambda k,r:saved.update({k:r}))
+        self.assertTrue(result["valid"])
+        self.assertEqual(saved,result["tasks"])

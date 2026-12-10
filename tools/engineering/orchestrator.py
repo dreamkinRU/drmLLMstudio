@@ -1,6 +1,7 @@
 """Trusted local orchestrator; no remote requests or arbitrary commands."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -59,7 +60,14 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
             return subprocess.run([sys.executable,str(script),str(request_path),
                                    "--output",str(taskdir/"results"),"--revision",commit],
                                   cwd=root,stdout=log,stderr=subprocess.STDOUT).returncode
-    result=execute(plan,worker,workers)
+    # Each terminal result is durable before dependent work is released.
+    journal=dest/"task-results.jsonl"
+    def record(key,row):
+        with journal.open("a",encoding="utf-8") as stream:
+            stream.write(json.dumps({"task":key,"result":row},sort_keys=True)+"\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+    result=execute(plan,worker,workers,on_result=record)
     if policy is not None:
         for key,row in result["tasks"].items():
             outcome_path=dest/("task-"+key.encode("ascii").hex())/"resource-outcome.json"
