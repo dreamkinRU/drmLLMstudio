@@ -1,9 +1,37 @@
 """Read verified successful tasks from a previous trusted execution."""
 import json
-from execution_journal import identity, read
+from execution_journal import identity, read, validate_result
 from recovery_artifacts import verify
 
 def recover(source,plan,revision):
+    transaction=source/"execution-transactions.jsonl"
+    if transaction.exists():
+        raw=transaction.read_bytes()
+        if not raw.endswith(b"\n"):
+            raise ValueError("incomplete transaction journal")
+        rows=[json.loads(line) for line in raw.splitlines()]
+        if not rows or rows[0]!=identity(plan,revision):
+            raise ValueError("transaction identity mismatch")
+        keys={row["id"] for row in plan["tasks"]}
+        seen=set()
+        results={}
+        evidence={}
+        for row in rows[1:]:
+            if not isinstance(row,dict) or set(row)!={"task","result","files"}:
+                raise ValueError("invalid transaction")
+            key=row["task"]
+            if not isinstance(key,str) or key not in keys or key in seen:
+                raise ValueError("invalid transaction task")
+            seen.add(key)
+            validate_result(row["result"])
+            if row["result"]["status"]=="passed":
+                if not verify(source/("task-"+key.encode("ascii").hex()),row["files"]):
+                    raise ValueError("artifact verification failed")
+                results[key]=row["result"]
+                evidence[key]=row["files"]
+            elif row["files"] is not None:
+                raise ValueError("unexpected transaction evidence")
+        return results,evidence
     results,torn=read(source/"execution-results.jsonl",plan,revision)
     if torn:
         raise ValueError("incomplete result journal requires review")
