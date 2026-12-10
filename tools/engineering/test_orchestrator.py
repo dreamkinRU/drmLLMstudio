@@ -577,3 +577,14 @@ os._exit(73)
             with patch.object(type(root),"is_symlink",return_value=True):
                 with self.assertRaisesRegex(ValueError,"journal must not be a link"):
                     recover(root,{"tasks":[]},"rev")
+
+    def test_recovery_rejects_linked_legacy_journals(self):
+        from execution_recovery import recover
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            for name in ("execution-results.jsonl","execution-evidence.jsonl"):
+                with self.subTest(name=name):
+                    with patch.object(type(root),"is_symlink",lambda path: path.name==name):
+                        with self.assertRaisesRegex(ValueError,"legacy journal must not be a link"):
+                            recover(root,{"tasks":[]},"rev")
