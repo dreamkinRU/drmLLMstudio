@@ -43,6 +43,17 @@ def publish_bytes(path,data):
     finally:
         Path(name).unlink(missing_ok=True)
 
+def read_published_report(dest):
+    dest=Path(dest)
+    index=json.loads((dest/"artifact-index.json").read_text(encoding="utf-8"))
+    if not isinstance(index,dict) or set(index)!={"schema","summary_sha256"} or type(index["schema"]) is not int or index["schema"]!=1:
+        raise ValueError("invalid artifact index")
+    digest=index["summary_sha256"]
+    data=BlobStore(dest.parent/"cas").get(digest)
+    if (dest/"summary.json").read_bytes()!=data:
+        raise ValueError("summary does not match committed artifact")
+    return json.loads(data)
+
 def sync_artifacts(root):
     # Flush file contents before committing their hashes to the journal.
     for path in root.rglob("*"):

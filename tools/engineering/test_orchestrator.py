@@ -443,3 +443,22 @@ with patch("orchestrator._run",side_effect=hold):
             self.assertEqual(list(root.iterdir()),[path])
             publish_bytes(path,b"new")
             self.assertEqual(path.read_bytes(),b"new")
+
+
+    def test_published_report_requires_matching_index_and_cas(self):
+        from orchestrator import read_published_report, publish_bytes
+        from cas import BlobStore
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            dest=root/"plan-report"
+            dest.mkdir()
+            data=b'{"valid":true}'
+            digest=BlobStore(root/"cas").put(data)
+            publish_bytes(dest/"summary.json",data)
+            with self.assertRaises(FileNotFoundError):
+                read_published_report(dest)
+            publish_bytes(dest/"artifact-index.json",json.dumps({"schema":1,"summary_sha256":digest}).encode())
+            self.assertEqual(read_published_report(dest),{"valid":True})
+            publish_bytes(dest/"summary.json",b'{"valid":false}')
+            with self.assertRaisesRegex(ValueError,"summary does not match"):
+                read_published_report(dest)
