@@ -29,7 +29,11 @@ def measure(record, operation):
         validate(record)
     except Exception as telemetry_error:
         # Do not turn a committed operation into an apparent failure.
-        logging.getLogger(__name__).error("Post-operation telemetry failed: %s", type(telemetry_error).__name__)
+        try:
+            logging.getLogger(__name__).error("Post-operation telemetry failed: %s", type(telemetry_error).__name__)
+        except Exception:
+            # A failing diagnostic sink must not mask a committed result.
+            pass
     return result
 
 def usage(input_tokens=None, output_tokens=None, cached=None, reasoning=None, source="unavailable"):
