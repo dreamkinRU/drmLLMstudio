@@ -58,15 +58,17 @@ def run_cycle(operations, checkpoint, persist, budget=10, *, max_attempts=3):
             or set(state['completed']) & set(state['failed'])):
         raise ValueError('invalid checkpoint state')
     calls = 0
+    durable_cursor = state['cursor']
     class CheckpointError(Exception):
         pass
     def save():
-        nonlocal calls
+        nonlocal calls, durable_cursor
         calls += 1
         try:
             persist({'completed': list(state['completed']),
                      'attempts': dict(state['attempts']),
                      'cursor': state['cursor'], 'failed': dict(state['failed'])})
+            durable_cursor = state['cursor']
         except Exception as exc:
             raise CheckpointError('checkpoint persistence failed') from exc
     for _ in ops:
@@ -115,4 +117,6 @@ def run_cycle(operations, checkpoint, persist, budget=10, *, max_attempts=3):
             if state['attempts'][op.key] >= max_attempts:
                 state['failed'][op.key] = type(exc).__name__
         save()
+    # Return the durable cursor, not transient traversal of completed entries.
+    state['cursor'] = durable_cursor
     return state, calls
