@@ -9,7 +9,7 @@ TOOL={"name":"validate_plan","description":"Validate a local engineering plan an
 
 EXECUTE_TOOL={"name":"execute_plan","description":"Execute a host-approved engineering plan once.","inputSchema":{"type":"object","properties":{"plan":{"type":"object"},"approval":{"type":"string"}},"required":["plan","approval"],"additionalProperties":False}}
 
-def bounded_executor(repo, output, policy, workers=2, cgroup_parent=None):
+def bounded_executor(repo, output, policy, workers=2, cgroup_parent=None, *, isolated=False):
     """Build a trusted host adapter; never take resource settings from MCP."""
     from resource_policy import Policy
     from orchestrator import run
@@ -19,6 +19,9 @@ def bounded_executor(repo, output, policy, workers=2, cgroup_parent=None):
     def execute(plan, cancel):
         if cancel.is_set():
             return {"valid":False,"status":"cancelled"}
+        if isolated:
+            from process_supervisor import supervise, run_plan
+            return supervise(run_plan, (repo, output, policy, workers, cgroup_parent, plan), cancel)
         result, _ = run(plan, repo, output, workers=workers, policy=policy,
                         cancel=cancel, cgroup_parent=cgroup_parent)
         return result
