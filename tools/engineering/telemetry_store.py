@@ -17,16 +17,35 @@ class Store:
             except Exception:
                 pass  # Preserve the initialization failure.
             raise
-    def put(self,record):
+    @staticmethod
+    def _prepare(record):
         record=copy.deepcopy(record)
         validate(record)
         payload=json.dumps(record,sort_keys=True,separators=(",",":"))
         key=(record["trace_id"],record["span_id"])
+        return key, payload
+
+    def _insert(self, key, payload):
+        self.db.execute("INSERT OR IGNORE INTO spans VALUES(?,?,?)",(*key,payload))
+        old=self.db.execute("SELECT payload FROM spans WHERE trace=? AND span=?",key).fetchone()[0]
+        if old != payload:
+            raise ValueError("conflicting span")
+    def put(self, record):
+        key, payload = self._prepare(record)
         with self._lock, self.db:
-            self.db.execute("INSERT OR IGNORE INTO spans VALUES(?,?,?)",(*key,payload))
-            old=self.db.execute("SELECT payload FROM spans WHERE trace=? AND span=?",key).fetchone()[0]
-            if old != payload:
-                raise ValueError("conflicting span")
+            self._insert(key, payload)
+
+    def put_many(self, records):
+        """Atomically persist up to 1000 spans; conflicts roll back the batch."""
+        prepared = []
+        for record in records:
+            if len(prepared) >= 1000:
+                raise ValueError("batch limit exceeded")
+            prepared.append(self._prepare(record))
+        with self._lock, self.db:
+            for key, payload in prepared:
+                self._insert(key, payload)
+
     def records(self):
         with self._lock:
             return [json.loads(row[0]) for row in self.db.execute("SELECT payload FROM spans ORDER BY trace,span")]
