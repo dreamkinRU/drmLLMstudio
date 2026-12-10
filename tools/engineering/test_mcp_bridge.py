@@ -130,3 +130,22 @@ class BridgeTests(unittest.TestCase):
         session.close()
         self.assertTrue(session.dispatch(message)["result"]["isError"])
         self.assertEqual(auth.redeem(principal,token,plan,["core-tests"]),plan)
+
+
+    def test_pre_cancelled_request_preserves_approval(self):
+        import threading
+        from execution_authorization import Authorization, Principal
+        auth=Authorization()
+        principal=Principal("host")
+        calls=[]
+        session=Session(auth,principal,lambda plan,cancel: calls.append(plan))
+        session.state="ready"
+        plan={"schema":1,"tasks":[{"id":"test","depends_on":[],"request":{"schema":1,"task":"core-tests","runs":1,"timeout_seconds":10}}]}
+        token=auth.approve(principal,plan,["core-tests"])
+        event=threading.Event()
+        event.set()
+        message={"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"execute_plan","arguments":{"plan":plan,"approval":token}}}
+        self.assertTrue(session.dispatch(message,event)["result"]["isError"])
+        self.assertEqual(calls,[])
+        self.assertEqual(session._active,{})
+        self.assertEqual(auth.redeem(principal,token,plan,["core-tests"]),plan)
