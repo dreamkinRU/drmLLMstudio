@@ -306,7 +306,6 @@ pub fn write_frame(
     Ok(())
 }
 
-
 /// Decode exactly one already bounded transport packet using the canonical codec.
 /// Reject trailing bytes so a packet cannot hide a second message.
 pub fn decode_packet(channel: Channel, packet: &[u8]) -> Result<Frame, ProtocolError> {
@@ -344,7 +343,6 @@ mod packet_tests {
     }
 }
 
-
 /// Read independent control and text channels on dedicated threads.
 /// Bounded queues preserve backpressure without blocking the host poll loop.
 pub struct IncomingChannels {
@@ -354,10 +352,7 @@ pub struct IncomingChannels {
 }
 
 impl IncomingChannels {
-    pub fn start<C: Read + Send + 'static, T: Read + Send + 'static>(
-        control: C,
-        text: T,
-    ) -> Self {
+    pub fn start<C: Read + Send + 'static, T: Read + Send + 'static>(control: C, text: T) -> Self {
         fn spawn<R: Read + Send + 'static>(
             mut reader: R,
             channel: Channel,
@@ -389,7 +384,6 @@ impl IncomingChannels {
         self.readers
     }
 }
-
 
 /// Single writer for the independent control stream. The host retains the
 /// thread handle until the owned process has closed the stream.
@@ -432,10 +426,7 @@ impl OutgoingControl {
         }
     }
 
-    pub fn enqueue(
-        &self,
-        control: Control,
-    ) -> Result<(), std::sync::mpsc::TrySendError<Control>> {
+    pub fn enqueue(&self, control: Control) -> Result<(), std::sync::mpsc::TrySendError<Control>> {
         self.sender.try_send(control)
     }
 
@@ -445,7 +436,10 @@ impl OutgoingControl {
         if generation_id == 0 {
             return Err(ProtocolError::InvalidIdentity);
         }
-        match self.cancel.compare_exchange(0, generation_id, Ordering::AcqRel, Ordering::Acquire) {
+        match self
+            .cancel
+            .compare_exchange(0, generation_id, Ordering::AcqRel, Ordering::Acquire)
+        {
             Ok(_) => Ok(()),
             Err(id) if id == generation_id => Ok(()),
             Err(_) => Err(ProtocolError::InvalidIdentity),
