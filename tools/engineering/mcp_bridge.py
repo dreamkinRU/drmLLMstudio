@@ -11,6 +11,21 @@ TOOL={"name":"validate_plan","description":"Validate a local engineering plan an
 
 EXECUTE_TOOL={"name":"execute_plan","description":"Execute a host-approved engineering plan once.","inputSchema":{"type":"object","properties":{"plan":{"type":"object"},"approval":{"type":"string"}},"required":["plan","approval"],"additionalProperties":False}}
 
+def bounded_executor(repo, output, policy, workers=2, cgroup_parent=None):
+    """Build a trusted host adapter; never take resource settings from MCP."""
+    from resource_policy import Policy
+    from orchestrator import run
+    if not isinstance(policy, Policy):
+        raise TypeError("bounded execution requires resource policy")
+
+    def execute(plan, cancel):
+        if cancel.is_set():
+            return {"valid":False,"status":"cancelled"}
+        result, _ = run(plan, repo, output, workers=workers, policy=policy,
+                        cancel=cancel, cgroup_parent=cgroup_parent)
+        return result
+    return execute
+
 class Session:
     def __init__(self, authorization=None, principal=None, execute=None):
         self.state="new"
