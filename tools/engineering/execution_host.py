@@ -44,7 +44,8 @@ class ExecutionHost:
                 self._cancel = threading.Event()
                 self._pending = self._pool.submit(self._session.dispatch, copy.deepcopy(message), self._cancel)
                 return self._pending
-            if (isinstance(params, dict) and message.get("method") == "notifications/cancelled"
+            if (isinstance(params, dict) and message.get("jsonrpc") == "2.0"
+                    and message.get("method") == "notifications/cancelled"
                     and "id" not in message and self._cancel is not None
                     and self._pending is not None and not self._pending.done()
                     and type(params.get("requestId")) in (str, int)
