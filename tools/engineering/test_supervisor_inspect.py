@@ -25,3 +25,11 @@ class InspectTests(unittest.TestCase):
             self.assertFalse(result["plans"][0]["journal_present"])
             with self.assertRaises(UncertainExecution):
                 ledger.begin()
+
+    def test_admission_evidence_survives_restart(self):
+        with tempfile.TemporaryDirectory() as root:
+            evidence = {"schema": 1, "revision": "abc", "plan_sha256": "digest"}
+            identity = Ledger(root).begin(evidence=evidence)
+            result = inspect_pending(root)
+            self.assertEqual(result["execution_id"], identity)
+            self.assertEqual(result["admission_evidence"], evidence)
