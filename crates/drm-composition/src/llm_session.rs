@@ -150,3 +150,87 @@ impl<R: Send + 'static, P: OwnedProcess> Drop for Coordinator<R, P> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use drm_llm::protocol::{write_frame, Channel, Control, Frame};
+    use std::io::{self, Cursor};
+    use std::process::ExitStatus;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+
+    struct Exited;
+
+    impl OwnedProcess for Exited {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            self.wait_for_exit().map(Some)
+        }
+
+        fn request_termination(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            #[cfg(unix)]
+            use std::os::unix::process::ExitStatusExt;
+            #[cfg(windows)]
+            use std::os::windows::process::ExitStatusExt;
+            Ok(ExitStatus::from_raw(0))
+        }
+    }
+
+    struct Probe(Arc<AtomicBool>);
+
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn completed_session_releases_after_ipc_drain() {
+        let released = Arc::new(AtomicBool::new(false));
+        let now = Instant::now();
+        let mut workers = WorkerSupervisor::new(
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let worker = workers.adopt_trusted_child(Exited, (), now).ok().unwrap();
+        let mut control = Vec::new();
+        write_frame(
+            &mut control,
+            Channel::Control,
+            &Frame::Control(Control::Terminal {
+                generation_id: 1,
+                through_sequence: 0,
+                state: TerminalState::Completed,
+            }),
+        )
+        .unwrap();
+        let mut coordinator = Coordinator::new(
+            workers,
+            worker,
+            Session::new(1).unwrap(),
+            IncomingChannels::start(Cursor::new(control), io::empty()),
+            OutgoingControl::start(io::sink()),
+            Probe(released.clone()),
+        );
+        let deadline = now + Duration::from_secs(5);
+        loop {
+            if let Some(result) = coordinator.tick(Instant::now()) {
+                assert_eq!(result, Ok((TerminalState::Completed, String::new())));
+                assert!(released.load(Ordering::SeqCst));
+                break;
+            }
+            assert!(!released.load(Ordering::SeqCst));
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
