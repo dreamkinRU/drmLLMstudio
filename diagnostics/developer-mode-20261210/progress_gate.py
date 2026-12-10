@@ -23,3 +23,14 @@ def next_action(cycle, max_stalled_cycles=3):
             return "report_stalled", None
         return "restart_cycle", None
     return "report_blocked", None
+
+
+def advance_cycle(cycle, completed):
+    """Reset attempts for a new cycle; count only verified progress."""
+    from dataclasses import replace
+    old = set(cycle.completed)
+    new = set(completed)
+    if not old <= new or not new <= set(cycle.pending):
+        raise ValueError("invalid completion checkpoint")
+    return replace(cycle, attempted=(), completed=tuple(sorted(new)),
+                   stalled_cycles=0 if new != old else cycle.stalled_cycles + 1)
