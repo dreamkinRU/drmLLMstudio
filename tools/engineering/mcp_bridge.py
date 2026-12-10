@@ -68,6 +68,8 @@ class Session:
                 return {"status":"cancelled"}, True
             if redeem is not None:
                 plan=redeem()
+            if event.is_set():
+                return {"status":"cancelled"}, True
             outcome=self.execute(plan, event)
             return outcome, event.is_set()
         finally:
