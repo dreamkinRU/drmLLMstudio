@@ -844,6 +844,59 @@ mod tests {
     }
 
     #[test]
+    fn bound_worker_must_exit_before_generation_release() {
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        c.storage
+            .as_ref()
+            .unwrap()
+            .submit(Write::CreateSession { id: "s".into() })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        c.admit_generation(
+            "g".into(),
+            "s".into(),
+            "e".into(),
+            "prompt".into(),
+            "profile".into(),
+            drm_resources::Request {
+                ram_bytes: 512,
+                gpu: None,
+            },
+        )
+        .unwrap();
+        #[cfg(windows)]
+        let child = std::process::Command::new("cmd")
+            .args(["/C", "exit", "0"])
+            .spawn()
+            .unwrap();
+        #[cfg(not(windows))]
+        let child = std::process::Command::new("sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        c.bind_generation_worker("g", child, Instant::now())
+            .unwrap();
+        assert_eq!(
+            c.finish_generation_after_scope_exit("g"),
+            Err(CoreError::WorkersActive)
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !c.workers.is_empty() {
+            assert!(Instant::now() < deadline);
+            c.poll_generation_workers(Instant::now());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 1);
+        c.finish_generation_after_scope_exit("g").unwrap();
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
+        c.shutdown().unwrap();
+    }
+
+    #[test]
     fn no_user_generation_before_chat_readiness() {
         let mut c = core();
         c.start().unwrap();
