@@ -552,3 +552,19 @@ os._exit(73)
             with self.assertRaisesRegex(ValueError,"corrupt blob"):
                 restore_report_index(dest,digest)
             self.assertFalse((dest/"artifact-index.json").exists())
+
+    def test_recovery_rejects_missing_successful_dependency(self):
+        from execution_recovery import recover
+        from execution_journal import identity, append
+        from recovery_artifacts import manifest
+        plan={"tasks":[{"id":"a","depends_on":[]},{"id":"b","depends_on":["a"]}]}
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            task=root/"task-62"
+            task.mkdir()
+            (task/"result").write_text("ok")
+            journal=root/"execution-transactions.jsonl"
+            append(journal,identity(plan,"rev"))
+            append(journal,{"task":"b","result":{"status":"passed","exit_code":0},"files":manifest(task)})
+            with self.assertRaisesRegex(ValueError,"recovered dependency missing"):
+                recover(root,plan,"rev")
