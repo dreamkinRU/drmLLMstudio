@@ -1,0 +1,32 @@
+"""Compare durable journal write overhead using identical synthetic results."""
+import json
+import statistics
+import tempfile
+import time
+from pathlib import Path
+from execution_journal import append
+
+def measure(root, count, unified):
+    start=time.perf_counter()
+    for i in range(count):
+        result={"task":str(i),"result":{"status":"passed","exit_code":0}}
+        evidence={"task":str(i),"files":{"request.json":"0"*64}}
+        if unified:
+            append(root/"transaction.jsonl",{**result,"files":evidence["files"]})
+        else:
+            append(root/"evidence.jsonl",evidence)
+            append(root/"result.jsonl",result)
+            append(root/"transaction.jsonl",{**result,"files":evidence["files"]})
+    return time.perf_counter()-start
+
+def main():
+    samples={"triple":[],"unified":[]}
+    for i in range(5):
+        for unified in (bool(i%2),not bool(i%2)):
+            with tempfile.TemporaryDirectory() as d:
+                samples["unified" if unified else "triple"].append(measure(Path(d),100,unified))
+    medians={k:statistics.median(v) for k,v in samples.items()}
+    print(json.dumps({"tasks_per_sample":100,"samples_seconds":samples,"median_seconds":medians,"speedup":medians["triple"]/medians["unified"]},sort_keys=True))
+
+if __name__=="__main__":
+    main()

@@ -46,6 +46,7 @@ jobs:
           echo "DRM_TEST_CGROUP_PARENT=$parent" >> "$GITHUB_ENV"
       - run: python -m unittest discover -s tools/engineering -p "test_*.py" -v
       - run: python tools/engineering/smoke_orchestrator.py
+      - run: python tools/engineering/benchmark_journal.py
       - name: Cleanup Linux delegation
         if: always() && runner.os == 'Linux'
         shell: bash
