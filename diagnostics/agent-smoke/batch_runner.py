@@ -66,10 +66,11 @@ def run_cycle(operations, checkpoint, persist, budget=10, *, max_attempts=3):
         except Exception as exc:
             raise CheckpointError('checkpoint persistence failed') from exc
     for _ in ops:
-        if calls + 5 > budget:
-            break
         i = state['cursor'] % len(ops)
         op = ops[i]
+        needed = 0 if op.key in state['completed'] else 2 if op.key in state['failed'] else 5
+        if calls + needed > budget:
+            break
         state['cursor'] = (i + 1) % len(ops)
         if op.key in state['completed']:
             continue

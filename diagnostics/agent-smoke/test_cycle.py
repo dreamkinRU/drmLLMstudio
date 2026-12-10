@@ -58,3 +58,14 @@ class ReconciliationTests(unittest.TestCase):
         self.assertNotIn('a', state['failed'])
         self.assertEqual(mutations, [1])
         self.assertEqual(used, 2)
+
+
+class BudgetTests(unittest.TestCase):
+    def test_terminal_reconciliation_uses_remaining_budget(self):
+        ops = [Operation('a', lambda: None, lambda: False),
+               Operation('b', lambda: None, lambda: True)]
+        state, used = run_cycle(ops, {'failed': {'b': 'uncertain'}},
+                                lambda _: None, 7, max_attempts=1)
+        self.assertEqual(used, 7)
+        self.assertIn('b', state['completed'])
+        self.assertIn('a', state['failed'])
