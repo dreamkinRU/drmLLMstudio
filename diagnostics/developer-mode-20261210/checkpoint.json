@@ -1,0 +1,13 @@
+{
+  "completed": [
+    "D16",
+    "D17",
+    "D18",
+    "D19",
+    "D20"
+  ],
+  "next": "D21-verify",
+  "head": "ed93cc4ce107d20aaca40bd233b49ed809d07a19",
+  "batchLimitObserved": 20,
+  "recommendedBatch": 10
+}
