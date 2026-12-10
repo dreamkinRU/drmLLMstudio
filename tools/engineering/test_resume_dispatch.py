@@ -21,3 +21,52 @@ class DispatchTests(unittest.TestCase):
         dispatch(d,b,"a",set())
         self.assertEqual(dispatch(d,b,"b",set()).status,"RETRY")
         self.assertEqual(b.writes,1)
+
+    def test_uncommitted_dependency_cannot_be_dispatched(self):
+        import json
+        from resume_claim import finish
+        b = Backend()
+        data = json.loads(b.raw)
+        data["tasks"][1]["dependencies"] = [1]
+        b.raw = json.dumps(data).encode()
+        dispatch(Cycle("READY",1,"next"),b,"a",set())
+        d = Cycle("READY",2,"next")
+        self.assertEqual(dispatch(d,b,"b",{1}).status,"RETRY")
+        finish(b,"a",1,"a"*40,{1})
+        self.assertEqual(dispatch(d,b,"b",set()).status,"RESERVED")
+
+    def test_concurrent_dispatch_and_recovery(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        class ConcurrentBackend(Backend):
+            def __init__(self):
+                super().__init__()
+                self.lock = threading.Lock()
+                self.barrier = threading.Barrier(2)
+            def read(self):
+                with self.lock:
+                    result = self.raw, self.writes
+                if self.barrier:
+                    self.barrier.wait(timeout=5)
+                return result
+            def cas(self, token, raw):
+                with self.lock:
+                    super().cas(token, raw)
+        b = ConcurrentBackend()
+        d = Cycle("READY",1,"next")
+        def attempt(owner):
+            try:
+                return owner, dispatch(d,b,owner,set()).status
+            except RuntimeError as exc:
+                if str(exc) != "conflict":
+                    raise
+                return owner, "CONFLICT"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(attempt, ["a","b"]))
+        b.barrier = None
+        self.assertCountEqual([status for _,status in results], ["RESERVED","CONFLICT"])
+        winner = next(owner for owner,status in results if status == "RESERVED")
+        loser = next(owner for owner,status in results if status == "CONFLICT")
+        self.assertEqual(dispatch(d,b,winner,set()).status,"RESERVED")
+        self.assertEqual(dispatch(d,b,loser,set()).status,"RETRY")
+        self.assertEqual(b.writes,1)

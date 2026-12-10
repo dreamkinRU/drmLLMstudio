@@ -70,7 +70,8 @@ def claim(backend, owner, verified, allowed=None):
     if existing:
         return existing[0]
     completed_ids = {int(k) for k in data.get("completed", {})}
-    verified = set(verified) | completed_ids
+    # An active reservation is authoritative until atomically finished.
+    verified = (set(verified) - {int(k) for k in claims}) | completed_ids
     chosen = select([t for t in tasks if allowed is None or t.id in allowed],
                     [by_id[k] for k in claims], verified)
     if chosen is None:
