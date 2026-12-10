@@ -50,3 +50,11 @@ class SupervisorTests(unittest.TestCase):
         for value in (0, -1, float("nan"), 10**1000, True):
             with self.assertRaises(ValueError):
                 supervise(identify, (), threading.Event(), timeout=value)
+
+    def test_recovery_directory(self):
+        from unittest.mock import patch
+        from pathlib import Path
+        from process_supervisor import run_plan
+        with patch("orchestrator.run", return_value=({"valid": True}, Path("plan-test"))):
+            result = run_plan(None, None, None, 1, None, {}, threading.Event())
+        self.assertEqual(result["recovery_directory"], "plan-test")
