@@ -39,6 +39,10 @@ impl<R, P: OwnedProcess> Coordinator<R, P> {
         }
     }
 
+    pub fn retry_quarantined(&mut self, now: Instant) -> Result<(), drm_runtime::worker::WorkerError> {
+        self.workers.retry_quarantined(self.worker, now)
+    }
+
     pub fn tick(
         &mut self,
         now: Instant,
