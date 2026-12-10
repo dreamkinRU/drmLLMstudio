@@ -1,6 +1,9 @@
 name: Resume live confirmation
 on:
   workflow_dispatch:
+  push:
+    branches: [engineering/resume-v1-150]
+    paths: ['.github/workflows/resume-live-confirm.yml']
 permissions:
   contents: write
 concurrency:
