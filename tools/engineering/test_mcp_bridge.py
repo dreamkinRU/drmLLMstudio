@@ -149,3 +149,14 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(calls,[])
         self.assertEqual(session._active,{})
         self.assertEqual(auth.redeem(principal,token,plan,["core-tests"]),plan)
+
+    def test_cancel_during_redemption_does_not_invoke_executor(self):
+        import threading
+        event=threading.Event()
+        session=Session(execute=lambda *_: self.fail("executor invoked after cancellation"))
+        def redeem():
+            event.set()
+            return {}
+        self.assertEqual(session.run_approved(9, {}, event, redeem=redeem),
+                         ({"status":"cancelled"}, True))
+        self.assertEqual(session._active,{})
