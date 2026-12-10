@@ -16,9 +16,14 @@ def main():
                             os.environ.get("GITHUB_TOKEN"))
     raw, token = backend.read()
     journal = Journal.decode(raw)
-    if journal.intent is None:
-        raise RuntimeError("probe requires pending intent")
-    evidence = RemoteEvidence(backend, args.repository).verify(journal.intent)
+    intent = journal.intent
+    if intent is None:
+        if not journal.evidence:
+            raise RuntimeError("probe requires pending or confirmed evidence")
+        intent = journal.evidence[-1].intent
+    evidence = RemoteEvidence(backend, args.repository).verify(intent)
+    if journal.intent is None and evidence != journal.evidence[-1]:
+        raise RuntimeError("confirmed evidence differs from remote evidence")
     if evidence is None:
         raise RuntimeError("remote evidence not verified")
     if backend.read()[1] != token:
