@@ -197,6 +197,34 @@ mod tests {
     }
 
     #[test]
+    fn one_eof_is_not_completion() {
+        let mut s = Session::new(1).unwrap();
+        s.accept(terminal()).unwrap();
+        s.accept(text(1, 1)).unwrap();
+        s.eof(crate::protocol::Channel::Control);
+        assert!(s.finish().is_err());
+    }
+
+    #[test]
+    fn frame_after_eof_poisoned() {
+        let mut s = Session::new(1).unwrap();
+        s.eof(crate::protocol::Channel::Text);
+        assert!(s.accept(text(1, 1)).is_err());
+        assert!(s.state().is_err());
+    }
+
+    #[test]
+    fn transport_failure_overrides_uncommitted_terminal() {
+        let mut s = Session::new(1).unwrap();
+        s.accept(terminal()).unwrap();
+        s.accept(text(1, 1)).unwrap();
+        s.eof(crate::protocol::Channel::Control);
+        s.eof(crate::protocol::Channel::Text);
+        s.transport_failed();
+        assert!(s.finish().is_err());
+    }
+
+    #[test]
     fn duplicate_text_invalidates_session() {
         let mut s = Session::new(1).unwrap();
         s.accept(text(1, 1)).unwrap();
