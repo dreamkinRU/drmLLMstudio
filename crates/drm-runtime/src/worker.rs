@@ -269,13 +269,14 @@ impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
 }
 impl<R, P: OwnedProcess> Drop for WorkerSupervisor<R, P> {
     fn drop(&mut self) {
-        // Explicit shutdown must reap workers before normal destruction. Last resort
-        // only: request termination and wait, not bounded or proof of descendant cleanup.
-        for worker in self.workers.values_mut() {
-            if matches!(worker.child.poll_exit(), Ok(None))
-                && worker.child.request_termination().is_ok()
-            {
-                let _ = worker.child.wait_for_exit();
+        // Fail closed: quarantine ownership for the remaining host lifetime
+        // if exit cannot be established. Explicit shutdown is preferred.
+        for (_, mut worker) in std::mem::take(&mut self.workers) {
+            let exited = matches!(worker.child.poll_exit(), Ok(Some(_)))
+                || (worker.child.request_termination().is_ok()
+                    && worker.child.wait_for_exit().is_ok());
+            if !exited {
+                std::mem::forget(worker);
             }
         }
     }
