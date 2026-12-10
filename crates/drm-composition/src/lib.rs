@@ -53,6 +53,7 @@ pub struct Core {
     revision: u64,
     generations: BTreeMap<String, ActiveGeneration>,
     llm_quarantine: Vec<llm_session::Coordinator<Reservation, std::process::Child>>,
+    llm_retry_after: Option<Instant>,
 }
 #[allow(dead_code)]
 struct GenerationLaunch {
@@ -91,6 +92,7 @@ impl Core {
             revision: 0,
             generations: BTreeMap::new(),
             llm_quarantine: Vec::new(),
+            llm_retry_after: None,
         })
     }
 
@@ -105,8 +107,14 @@ impl Core {
     /// Drive quarantined sessions off the UI thread; retain pending ownership.
     pub fn poll_llm_quarantine(&mut self, now: Instant) -> usize {
         let before = self.llm_quarantine.len();
+        let retry = self.llm_retry_after.is_none_or(|deadline| now >= deadline);
+        if retry {
+            self.llm_retry_after = now.checked_add(Duration::from_secs(5));
+        }
         self.llm_quarantine.retain_mut(|coordinator| {
-            let _ = coordinator.retry_quarantined(now);
+            if retry {
+                let _ = coordinator.retry_quarantined(now);
+            }
             coordinator.tick(now).is_none()
         });
         before - self.llm_quarantine.len()
@@ -298,6 +306,7 @@ impl Core {
     /// until all available worker frames have been drained by the host.
     #[allow(dead_code)]
     fn poll_generation_workers(&mut self, now: Instant) -> Vec<WorkerEvent> {
+        self.poll_llm_quarantine(now);
         let events = self.workers.poll(now);
         for event in &events {
             if let WorkerEvent::Exited { id, .. } = event {
