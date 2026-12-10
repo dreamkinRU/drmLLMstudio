@@ -281,3 +281,44 @@ impl<R, P: OwnedProcess> Drop for WorkerSupervisor<R, P> {
         }
     }
 }
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+
+    struct Uncertain;
+    impl OwnedProcess for Uncertain {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            Err(io::Error::other("poll failed"))
+        }
+        fn request_termination(&mut self) -> io::Result<()> {
+            Err(io::Error::other("kill failed"))
+        }
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            Err(io::Error::other("wait failed"))
+        }
+    }
+
+    struct ReservationProbe(Arc<AtomicBool>);
+    impl Drop for ReservationProbe {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn uncertain_exit_retains_reservation() {
+        let released = Arc::new(AtomicBool::new(false));
+        let mut supervisor = WorkerSupervisor::new(
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        ).unwrap();
+        assert!(supervisor.adopt_trusted_child(
+            Uncertain, ReservationProbe(released.clone()), Instant::now()
+        ).is_ok());
+        drop(supervisor);
+        assert!(!released.load(Ordering::SeqCst));
+    }
+}
