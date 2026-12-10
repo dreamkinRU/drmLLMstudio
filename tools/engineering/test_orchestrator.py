@@ -227,3 +227,28 @@ with patch("orchestrator.subprocess.run",side_effect=child),patch("orchestrator.
             append(path,row)
             with self.assertRaisesRegex(ValueError,"invalid transaction task"):
                 recover(source,plan,"revision")
+
+
+    def test_artifact_sync_failure_prevents_terminal_commit(self):
+        from execution_recovery import recover
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"repo"
+            root.mkdir()
+            subprocess.check_call(["git","init",str(root)])
+            subprocess.check_call(["git","-C",str(root),"-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m","init"])
+            output=Path(d)/"output"
+            request={"schema":1,"task":"core-tests","runs":1,"timeout_seconds":10}
+            plan={"schema":1,"tasks":[{"id":"a","depends_on":[],"request":request}]}
+            original=subprocess.run
+            def child(args,*a,**kw):
+                if len(args)>1 and str(args[1]).endswith("isolated_executor.py"):
+                    return subprocess.CompletedProcess(args,0)
+                return original(args,*a,**kw)
+            with patch("orchestrator.subprocess.run",side_effect=child),patch("orchestrator.sync_artifacts",side_effect=OSError("sync failed")):
+                with self.assertRaisesRegex(OSError,"sync failed"):
+                    run(plan,root,output)
+            source=next(output.glob("plan-*"))
+            revision=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
+            self.assertEqual(recover(source,plan,revision),({},{}))
+            with self.assertRaisesRegex(ValueError,"uncertain prior task"):
+                run(plan,root,output,resume=source)
