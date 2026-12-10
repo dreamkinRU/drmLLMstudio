@@ -14,7 +14,7 @@ def validate(record):
         raise ValueError("invalid commit")
     for name in ("parent_span_id","model"):
         v = record[name]
-        if v is not None and (not isinstance(v,str) or not re.fullmatch(r"[A-Za-z0-9_./:-]{1,128}",v)):
+        if v is not None and (not isinstance(v,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}" if name == "parent_span_id" else r"[A-Za-z0-9_./:-]{1,128}",v)):
             raise ValueError("invalid optional identity")
     if record["parent_span_id"] == record["span_id"]:
         raise ValueError("self parent")
