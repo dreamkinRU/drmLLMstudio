@@ -83,7 +83,7 @@ class Authorization:
             raw = canonical(plan)
             digest = hashlib.sha256(raw).hexdigest()
             scope = scope_key(scope)
-        except (ValueError, TypeError, RecursionError):
+        except (ValueError, TypeError, RecursionError, OverflowError):
             raise PermissionError("execution denied") from None
         with self._lock:
             approval = self._pending.get(token)
