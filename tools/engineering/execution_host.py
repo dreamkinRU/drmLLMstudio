@@ -44,10 +44,12 @@ class ExecutionHost:
                 if self._pending is not None and not self._pending.done():
                     return {"jsonrpc":"2.0","id":message.get("id"),
                             "error":{"code":-32000,"message":"Host busy"}}
+                cancel = threading.Event()
+                pending = self._pool.submit(self._session.dispatch, message, cancel)
                 self._pending_id = message.get("id")
-                self._cancel = threading.Event()
-                self._pending = self._pool.submit(self._session.dispatch, message, self._cancel)
-                return self._pending
+                self._cancel = cancel
+                self._pending = pending
+                return pending
             if (isinstance(params, dict) and message.get("jsonrpc") == "2.0"
                     and message.get("method") == "notifications/cancelled"
                     and "id" not in message and self._cancel is not None
