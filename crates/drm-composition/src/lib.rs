@@ -164,6 +164,37 @@ impl Core {
         Ok(())
     }
 
+    /// Trusted worker frame path; the coordinator checks generation and epoch.
+    #[allow(dead_code)]
+    fn accept_generation_delta(
+        &mut self,
+        delta: drm_contracts::dto::Delta,
+    ) -> Result<(), CoreError> {
+        self.generations
+            .get_mut(&delta.generation_id)
+            .ok_or(CoreError::Lifecycle)?
+            .chat
+            .accept_delta(delta)
+            .map_err(CoreError::Chat)
+    }
+
+    /// Trusted worker terminal path. Resource release still requires scope exit.
+    #[allow(dead_code)]
+    fn accept_generation_terminal(
+        &mut self,
+        id: &str,
+        epoch: &str,
+        through: drm_contracts::Sequence,
+        state: drm_contracts::GenerationState,
+    ) -> Result<(), CoreError> {
+        self.generations
+            .get_mut(id)
+            .ok_or(CoreError::Lifecycle)?
+            .chat
+            .accept_terminal(id, epoch, through, state)
+            .map_err(CoreError::Chat)
+    }
+
     /// Internal worker-scope exit path. Retain the reservation on uncertain
     /// storage outcomes; only release after a durable terminal is confirmed.
     #[allow(dead_code)]
@@ -541,6 +572,13 @@ mod tests {
         assert_eq!(admit(&mut c, "g", "s", 1), Err(CoreError::Lifecycle));
         assert_eq!(admit(&mut c, "other", "s", 512), Err(CoreError::Resources));
         assert_eq!(c.shutdown(), Err(CoreError::WorkersActive));
+        c.accept_generation_delta(drm_contracts::dto::Delta {
+            generation_id: "g".into(),
+            stream_epoch: "epoch".into(),
+            seq: "1".parse().unwrap(),
+            append_utf8: "prefix".into(),
+        })
+        .unwrap();
         c.finish_generation_after_scope_exit("g").unwrap();
         let stored = c
             .storage
@@ -552,6 +590,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(stored.state, drm_contracts::GenerationState::Interrupted);
+        assert_eq!(stored.text, "prefix");
         assert_eq!(c.active_generations(), 0);
         assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
         c.shutdown().unwrap();
