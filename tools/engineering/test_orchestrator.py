@@ -568,3 +568,12 @@ os._exit(73)
             append(journal,{"task":"b","result":{"status":"passed","exit_code":0},"files":manifest(task)})
             with self.assertRaisesRegex(ValueError,"recovered dependency missing"):
                 recover(root,plan,"rev")
+
+    def test_recovery_rejects_linked_transaction_journal(self):
+        from execution_recovery import recover
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            with patch.object(type(root),"is_symlink",return_value=True):
+                with self.assertRaisesRegex(ValueError,"journal must not be a link"):
+                    recover(root,{"tasks":[]},"rev")
