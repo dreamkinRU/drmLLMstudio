@@ -32,7 +32,7 @@ el('file').addEventListener('change',async e=>{
  }catch(err){if(generation===benchmarkGeneration)el('status').textContent=String(err.message);}
 });
 </script>
-<section><h2>Local orchestration</h2><label>Import summary.json <input id="local" type="file" accept=".json,application/json"></label><p id="localstatus" role="status"></p><table><thead><tr><th>Task</th><th>Status</th></tr></thead><tbody id="localrows"></tbody></table></section>
+<section><h2>Local orchestration</h2><p>Offline import only. Live execution, cancellation and reconnect require a trusted Desktop execution API.</p><label>Import summary.json <input id="local" type="file" accept=".json,application/json"></label><p id="localstatus" role="status"></p><table><thead><tr><th>Task</th><th>Status</th></tr></thead><tbody id="localrows"></tbody></table></section>
 <script>
 let localGeneration=0;
 el('local').addEventListener('change',async e=>{
@@ -41,9 +41,9 @@ el('local').addEventListener('change',async e=>{
  try{
  const f=e.target.files[0];if(!f)return;if(f.size>1000000)throw Error('File too large');
  const r=JSON.parse(await f.text());if(generation!==localGeneration)return;
- if(r.schema!==1||typeof r.valid!=='boolean'||!r.tasks||typeof r.tasks!=='object'||Array.isArray(r.tasks)||typeof r.commit!=='string')throw Error('Invalid orchestration summary');
+ if(r.schema!==1||typeof r.valid!=='boolean'||!r.tasks||typeof r.tasks!=='object'||Array.isArray(r.tasks)||typeof r.commit!=='string'||!/^[0-9a-f]{40}$/.test(r.commit))throw Error('Invalid orchestration summary');
  const entries=Object.entries(r.tasks);
- if(entries.length<1||entries.length>100||entries.some(([k,v])=>!v||!['passed','failed','blocked','error'].includes(v.status)))throw Error('Invalid tasks');
+ if(entries.length<1||entries.length>100||entries.some(([k,v])=>!/^[A-Za-z0-9_-]{1,64}$/.test(k)||!v||!['passed','failed','blocked','error'].includes(v.status)))throw Error('Invalid tasks');
  if(r.valid!==entries.every(([k,v])=>v.status==='passed'))throw Error('Inconsistent summary');
  status.textContent='Commit '+r.commit+' · '+(r.valid?'Passed':'Not passed');
  for(const [key,value] of entries){const tr=rows.insertRow();tr.insertCell().textContent=key;tr.insertCell().textContent=value.status;}
