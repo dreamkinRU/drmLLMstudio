@@ -8,11 +8,11 @@ from mcp_bridge import Session, bounded_executor
 from task_dag import layers
 
 class ExecutionHost:
-    def __init__(self, repo, output, policy, workers=2, cgroup_parent=None):
+    def __init__(self, repo, output, policy, workers=2, cgroup_parent=None, *, isolated=False):
         self._authorization = Authorization()
         self._principal = Principal("local-host")
         self._session = Session(self._authorization, self._principal,
-            bounded_executor(repo, output, policy, workers, cgroup_parent))
+            bounded_executor(repo, output, policy, workers, cgroup_parent, isolated=isolated))
         self._pool = ThreadPoolExecutor(max_workers=1)
         self._lock = threading.Lock()
         self._pending = None
