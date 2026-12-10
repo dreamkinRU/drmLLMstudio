@@ -61,7 +61,7 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
                                    "--output",str(taskdir/"results"),"--revision",commit],
                                   cwd=root,stdout=log,stderr=subprocess.STDOUT).returncode
     # Each terminal result is durable before dependent work is released.
-    journal=dest/"task-results.jsonl"
+    journal=dest/"execution-results.jsonl"
     def record(key,row):
         with journal.open("a",encoding="utf-8") as stream:
             stream.write(json.dumps({"task":key,"result":row},sort_keys=True)+"\n")
