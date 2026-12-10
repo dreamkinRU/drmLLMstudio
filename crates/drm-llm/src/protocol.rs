@@ -343,3 +343,49 @@ mod packet_tests {
         );
     }
 }
+
+
+/// Read independent control and text channels on dedicated threads.
+/// Bounded queues preserve backpressure without blocking the host poll loop.
+pub struct IncomingChannels {
+    pub control: std::sync::mpsc::Receiver<Result<Option<Frame>, ProtocolError>>,
+    pub text: std::sync::mpsc::Receiver<Result<Option<Frame>, ProtocolError>>,
+    readers: [std::thread::JoinHandle<()>; 2],
+}
+
+impl IncomingChannels {
+    pub fn start<C: Read + Send + 'static, T: Read + Send + 'static>(
+        control: C,
+        text: T,
+    ) -> Self {
+        fn spawn<R: Read + Send + 'static>(
+            mut reader: R,
+            channel: Channel,
+        ) -> (
+            std::sync::mpsc::Receiver<Result<Option<Frame>, ProtocolError>>,
+            std::thread::JoinHandle<()>,
+        ) {
+            let (tx, rx) = std::sync::mpsc::sync_channel(8);
+            let thread = std::thread::spawn(move || loop {
+                let frame = read_frame(&mut reader, channel);
+                let done = !matches!(&frame, Ok(Some(_)));
+                if tx.send(frame).is_err() || done {
+                    break;
+                }
+            });
+            (rx, thread)
+        }
+        let (control, c) = spawn(control, Channel::Control);
+        let (text, t) = spawn(text, Channel::Text);
+        Self {
+            control,
+            text,
+            readers: [c, t],
+        }
+    }
+
+    /// The owner must close the process scope and retain unfinished handles.
+    pub fn close(self) -> [std::thread::JoinHandle<()>; 2] {
+        self.readers
+    }
+}
