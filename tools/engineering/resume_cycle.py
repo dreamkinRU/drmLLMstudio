@@ -10,6 +10,7 @@ class Cycle:
     status: str
     next_task: int | None
     detail: str
+    revision: int | None = None
 
 def cycle(backend, verify, tasks, active, verified, checks, emit=None):
     run = lambda: _cycle(backend, verify, tasks, active, verified, checks)
@@ -37,3 +38,14 @@ def _cycle(backend, verify, tasks, active, verified, checks):
     chosen = select(tasks,waiting,verified)
     return Cycle("READY" if chosen else "WAITING_CI" if waiting else "IDLE",
                  chosen.id if chosen else None,decision.next_action)
+
+
+def reservation_cycle(journal_backend, verify, queue_backend, verified, checks):
+    """Derive a dispatchable decision from one authoritative queue snapshot."""
+    from resume_claim import _read
+    data, _, tasks, by_id = _read(queue_backend)
+    active = [by_id[key] for key in data["claims"]]
+    durable = {int(key) for key in data.get("completed", {})}
+    verified = (set(verified) - {task.id for task in tasks}) | durable
+    result = cycle(journal_backend, verify, tasks, active, verified, checks)
+    return Cycle(result.status, result.next_task, result.detail, data.get("revision", 0))
