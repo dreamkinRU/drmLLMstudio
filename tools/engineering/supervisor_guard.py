@@ -8,7 +8,10 @@ from process_supervisor import UncertainExecution
 
 def guarded_execute(output, execute):
     root = Path(output).resolve()
-    root.mkdir(parents=True, exist_ok=True)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise UncertainExecution("cannot establish execution directory") from exc
     marker = root / ".supervisor-pending"
     execution_id = uuid.uuid4().hex
     try:
@@ -25,7 +28,15 @@ def guarded_execute(output, execute):
         sync_directory(root)
         result = execute()
         marker.unlink()
-        sync_directory(root)
+        try:
+            sync_directory(root)
+        except OSError:
+            # Re-establish quarantine if deletion durability is unknown.
+            with marker.open("x", encoding="utf-8") as stream:
+                json.dump({"schema": 1, "execution_id": execution_id}, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            raise
         return result
     except Exception as exc:
         raise UncertainExecution("execution marker requires recovery review") from exc
