@@ -65,20 +65,27 @@ def supervise(target, args, cancel, *, grace=2.0, timeout=3600.0):
                 return result
     finally:
         sender.close()
-        if started:
-            if process.is_alive():
-                process.terminate()
-                process.join(timeout=1)
-            if process.is_alive():
-                process.kill()
-                process.join(timeout=1)
-            if process.is_alive():
-                raise UncertainExecution("worker survived termination; manual cleanup required")
-            process.join()
-            process.close()
-        if reader.ident is not None:
-            reader.join(timeout=0.5)
-        receiver.close()
+        try:
+            if started:
+                _stop_process(process)
+        finally:
+            if reader.ident is not None:
+                reader.join(timeout=0.5)
+            receiver.close()
+
+
+def _stop_process(process):
+    if process.is_alive():
+        process.terminate()
+        process.join(timeout=1)
+    if process.is_alive():
+        process.kill()
+        process.join(timeout=1)
+    if process.is_alive():
+        raise UncertainExecution("worker survived termination; manual cleanup required")
+    process.join()
+    process.close()
+
 
 
 def run_plan(repo, output, policy, workers, cgroup_parent, plan, cancel):
