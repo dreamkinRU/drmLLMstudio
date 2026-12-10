@@ -1,5 +1,6 @@
 """Local measurement helpers; never fabricate provider usage."""
 from time import monotonic_ns
+import logging
 from concurrent.futures import CancelledError
 from asyncio import CancelledError as AsyncCancelledError
 from telemetry_contract import validate
@@ -23,8 +24,12 @@ def measure(record, operation):
     except Exception as error:
         _failed(record, start, "failure", error)
         raise
-    record.update(status="success", duration_ms=(monotonic_ns()-start)//1000000)
-    validate(record)
+    try:
+        record.update(status="success", duration_ms=(monotonic_ns()-start)//1000000)
+        validate(record)
+    except Exception as telemetry_error:
+        # Do not turn a committed operation into an apparent failure.
+        logging.getLogger(__name__).error("Post-operation telemetry failed: %s", type(telemetry_error).__name__)
     return result
 
 def usage(input_tokens=None, output_tokens=None, cached=None, reasoning=None, source="unavailable"):
