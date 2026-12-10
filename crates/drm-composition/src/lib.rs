@@ -5,7 +5,7 @@ use drm_policy::{
     Action, Authorization, ChallengeId, Decision, Grant, PolicyEngine, PolicyError, Scope,
 };
 use drm_resources::{Budget, Reservation, ResourceGovernor, Snapshot};
-use drm_runtime::{worker::WorkerSupervisor, Runtime, RuntimeState, RuntimeStatus};
+use drm_runtime::{worker::{WorkerEvent, WorkerId, WorkerSupervisor}, Runtime, RuntimeState, RuntimeStatus};
 use drm_storage::{GenerationRecord, HistoryEntry, Receipt, StorageError, StorageWorker, Write};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -46,7 +46,7 @@ pub struct Core {
     storage: Option<Arc<StorageWorker>>,
     policy: PolicyEngine,
     resources: ResourceGovernor,
-    workers: WorkerSupervisor<Reservation>,
+    workers: WorkerSupervisor<()>,
     revision: u64,
     generations: BTreeMap<String, ActiveGeneration>,
 }
@@ -63,6 +63,8 @@ struct GenerationLaunch {
 struct ActiveGeneration {
     chat: durable_chat::DurableChat<'static>,
     _reservation: Reservation,
+    worker: Option<WorkerId>,
+    scope_exited: bool,
 }
 
 impl Core {
@@ -208,9 +210,51 @@ impl Core {
             ActiveGeneration {
                 chat,
                 _reservation: reservation,
+                worker: None,
+                scope_exited: false,
             },
         );
         Ok(())
+    }
+
+    /// Adopt a trusted direct child only for an admitted generation.
+    /// On rejection the launch adapter retains the child and must reap it.
+    #[allow(dead_code)]
+    fn bind_generation_worker(
+        &mut self,
+        id: &str,
+        child: std::process::Child,
+        now: Instant,
+    ) -> Result<WorkerId, (CoreError, std::process::Child)> {
+        let Some(active) = self.generations.get_mut(id) else {
+            return Err((CoreError::Lifecycle, child));
+        };
+        if active.worker.is_some() || active.scope_exited {
+            return Err((CoreError::Lifecycle, child));
+        }
+        let worker = self
+            .workers
+            .adopt_trusted_child(child, (), now)
+            .map_err(|(_, child, ())| (CoreError::Lifecycle, child))?;
+        active.worker = Some(worker);
+        Ok(worker)
+    }
+
+    /// Poll the owned scopes. Retain the durable coordinator and reservation
+    /// until all available worker frames have been drained by the host.
+    #[allow(dead_code)]
+    fn poll_generation_workers(&mut self, now: Instant) -> Vec<WorkerEvent> {
+        let events = self.workers.poll(now);
+        for event in &events {
+            if let WorkerEvent::Exited { id, .. } = event {
+                for active in self.generations.values_mut() {
+                    if active.worker == Some(*id) {
+                        active.scope_exited = true;
+                    }
+                }
+            }
+        }
+        events
     }
 
     /// Trusted host cancellation intent. Actual worker delivery is separate.
@@ -296,6 +340,9 @@ impl Core {
     #[allow(dead_code)]
     fn finish_generation_after_scope_exit(&mut self, id: &str) -> Result<(), CoreError> {
         let active = self.generations.get_mut(id).ok_or(CoreError::Lifecycle)?;
+        if active.worker.is_some() && !active.scope_exited {
+            return Err(CoreError::WorkersActive);
+        }
         let snapshot = active.chat.snapshot().map_err(CoreError::Chat)?;
         if matches!(
             snapshot.status,
