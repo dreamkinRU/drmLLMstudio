@@ -70,3 +70,24 @@ class OrchestratorTests(unittest.TestCase):
             self.assertNotEqual(source,dest)
             self.assertFalse((source/"task-62").exists())
             self.assertTrue((dest/"task-61"/"request.json").is_file())
+
+
+    def test_resume_rejects_uncertain_task(self):
+        from execution_journal import append, identity
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"repo"
+            root.mkdir()
+            subprocess.check_call(["git","-C",str(root),"init"])
+            subprocess.check_call(["git","-C",str(root),"-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m","init"])
+            revision=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
+            output=Path(d)/"output"
+            source=output/"plan-interrupted"
+            source.mkdir(parents=True)
+            request={"schema":1,"task":"core-tests","runs":1,"timeout_seconds":10}
+            plan={"schema":1,"tasks":[{"id":"a","depends_on":[],"request":request}]}
+            for name in ("execution-results.jsonl","execution-evidence.jsonl"):
+                append(source/name,identity(plan,revision))
+            (source/"task-61").mkdir()
+            with self.assertRaisesRegex(ValueError,"uncertain prior task"):
+                run(plan,root,output,resume=source)
+            self.assertEqual(list(output.glob("plan-*")),[source])
