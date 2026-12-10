@@ -43,3 +43,18 @@ class RetryAccountingTests(unittest.TestCase):
         self.assertEqual(state['attempts']['a'], 1)
         self.assertNotIn('a', state['failed'])
         self.assertEqual(used, 5)
+
+
+class ReconciliationTests(unittest.TestCase):
+    def test_late_remote_success_is_reconciled_without_mutation(self):
+        mutations = []
+        remote = set()
+        op = Operation('a', lambda: mutations.append(1), lambda: 'a' in remote)
+        state, _ = run_cycle([op], {}, lambda _: None, 5, max_attempts=1)
+        self.assertIn('a', state['failed'])
+        remote.add('a')
+        state, used = run_cycle([op], state, lambda _: None, 5, max_attempts=1)
+        self.assertEqual(state['completed'], ['a'])
+        self.assertNotIn('a', state['failed'])
+        self.assertEqual(mutations, [1])
+        self.assertEqual(used, 2)

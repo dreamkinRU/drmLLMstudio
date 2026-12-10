@@ -71,7 +71,19 @@ def run_cycle(operations, checkpoint, persist, budget=10, *, max_attempts=3):
         i = state['cursor'] % len(ops)
         op = ops[i]
         state['cursor'] = (i + 1) % len(ops)
-        if op.key in state['completed'] or op.key in state['failed']:
+        if op.key in state['completed']:
+            continue
+        if op.key in state['failed']:
+            # Terminal mutations stay terminal; allow read-only reconciliation.
+            calls += 1
+            try:
+                verified = op.verify()
+            except (TimeoutError, ConnectionError, RuntimeError):
+                verified = False
+            if verified:
+                state['completed'].append(op.key)
+                del state['failed'][op.key]
+            save()
             continue
         reserved = False
         try:
