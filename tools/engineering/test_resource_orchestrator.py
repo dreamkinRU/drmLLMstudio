@@ -29,3 +29,39 @@ class ResourceOrchestratorTests(unittest.TestCase):
             self.assertEqual(result["tasks"]["a"]["resource_outcome"]["status"],"timeout")
             self.assertEqual(json.loads((dest/"summary.json").read_text()),result)
             self.assertEqual(subprocess.check_output(["git","-C",str(root),"worktree","list","--porcelain"]),before)
+
+
+    def test_bounded_resume_real_executor(self):
+        import os
+        import sys
+        from scheduler import execute
+        parent=os.environ.get("DRM_TEST_CGROUP_PARENT")
+        if sys.platform=="linux" and not parent:
+            self.skipTest("delegated cgroup required")
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"repo"
+            target=root/"apps/web-lite/gateway/gateway.test.mjs"
+            target.parent.mkdir(parents=True)
+            target.write_text("import test from 'node:test'; test('smoke',()=>{});",encoding="utf-8")
+            subprocess.check_call(["git","init",str(root)])
+            subprocess.check_call(["git","-C",str(root),"add","."])
+            subprocess.check_call(["git","-C",str(root),"-c","user.name=Test","-c","user.email=test@example.invalid","commit","-m","fixture"])
+            request={"schema":1,"task":"web-gateway-tests","runs":1,"timeout_seconds":30}
+            plan={"schema":1,"tasks":[{"id":"a","depends_on":[],"request":request},{"id":"b","depends_on":["a"],"request":request}]}
+            output=Path(d)/"out"
+            policy=Policy(1024**3,80,32,60)
+            def interrupted(plan,worker,workers,**kwargs):
+                def record(key,row):
+                    kwargs["on_result"](key,row)
+                    self.assertEqual(row["status"],"passed")
+                    raise KeyboardInterrupt()
+                return execute(plan,worker,workers,on_result=record)
+            with patch("orchestrator.execute",side_effect=interrupted):
+                with self.assertRaises(KeyboardInterrupt):
+                    run(plan,root,output,1,policy=policy,cgroup_parent=parent)
+            source=next(output.glob("plan-*"))
+            result,dest=run(plan,root,output,1,policy=policy,cgroup_parent=parent,resume=source)
+            self.assertTrue(result["valid"])
+            self.assertFalse((source/"task-62").exists())
+            for key in ("a","b"):
+                self.assertEqual(result["tasks"][key]["resource_outcome"]["status"],"passed")
