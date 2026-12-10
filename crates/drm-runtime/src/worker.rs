@@ -135,7 +135,10 @@ impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
     /// Retry termination of a quarantined scope without releasing its reservation.
     pub fn retry_quarantined(&mut self, id: WorkerId, now: Instant) -> Result<(), WorkerError> {
         let w = self.workers.get_mut(&id).ok_or(WorkerError::Missing)?;
-        if !matches!(w.state, WorkerState::EscalationFailed | WorkerState::Terminating) {
+        if !matches!(
+            w.state,
+            WorkerState::EscalationFailed | WorkerState::Terminating
+        ) {
             return Err(WorkerError::InvalidTransition);
         }
         w.deadline = Some(now);
@@ -296,7 +299,10 @@ impl<R, P: OwnedProcess> Drop for WorkerSupervisor<R, P> {
 #[cfg(test)]
 mod drop_tests {
     use super::*;
-    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
 
     struct Uncertain;
     impl OwnedProcess for Uncertain {
@@ -363,7 +369,10 @@ mod drop_tests {
         .unwrap();
         let id = supervisor
             .adopt_trusted_child(
-                Recovering { attempts: 0, exited: false },
+                Recovering {
+                    attempts: 0,
+                    exited: false,
+                },
                 ReservationProbe(released.clone()),
                 now,
             )
@@ -371,10 +380,14 @@ mod drop_tests {
             .unwrap();
         supervisor.request_stop(id, now).unwrap();
         let later = now + Duration::from_secs(2);
-        assert!(supervisor.poll(later).contains(&WorkerEvent::KillFailed(id)));
+        assert!(supervisor
+            .poll(later)
+            .contains(&WorkerEvent::KillFailed(id)));
         assert!(!released.load(Ordering::SeqCst));
         supervisor.retry_quarantined(id, later).unwrap();
-        assert!(supervisor.poll(later).contains(&WorkerEvent::KillRequested(id)));
+        assert!(supervisor
+            .poll(later)
+            .contains(&WorkerEvent::KillRequested(id)));
         assert!(!released.load(Ordering::SeqCst));
         assert!(supervisor.poll(later).iter().any(|event| matches!(
             event, WorkerEvent::Exited { id: observed, .. } if *observed == id
@@ -389,10 +402,15 @@ mod drop_tests {
             Duration::from_secs(1),
             Duration::from_secs(1),
             Duration::from_secs(1),
-        ).unwrap();
-        assert!(supervisor.adopt_trusted_child(
-            Uncertain, ReservationProbe(released.clone()), Instant::now()
-        ).is_ok());
+        )
+        .unwrap();
+        assert!(supervisor
+            .adopt_trusted_child(
+                Uncertain,
+                ReservationProbe(released.clone()),
+                Instant::now()
+            )
+            .is_ok());
         drop(supervisor);
         assert!(!released.load(Ordering::SeqCst));
     }
