@@ -28,6 +28,9 @@ class OrchestratorTests(unittest.TestCase):
             evidence=[json.loads(line) for line in (dest/"execution-evidence.jsonl").read_text().splitlines()]
             self.assertEqual({row["task"] for row in evidence[1:]},{"A","a"})
             self.assertTrue(all("request.json" in row["files"] for row in evidence[1:]))
+            transactions=[json.loads(line) for line in (dest/"execution-transactions.jsonl").read_text().splitlines()]
+            self.assertEqual({row["task"] for row in transactions[1:]},{"A","a"})
+            self.assertTrue(all(row["result"]["status"]=="passed" and row["files"] for row in transactions[1:]))
             from execution_recovery import recover
             recovered,_=recover(dest,plan,result["commit"])
             self.assertEqual(set(recovered),{"A","a"})

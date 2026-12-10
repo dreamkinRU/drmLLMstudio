@@ -107,11 +107,16 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
     append(journal,identity(plan,commit))
     evidence=dest/"execution-evidence.jsonl"
     append(evidence,identity(plan,commit))
+    transaction=dest/"execution-transactions.jsonl"
+    append(transaction,identity(plan,commit))
     def record(key,row):
+        files=None
         if row["status"]=="passed":
             taskdir=dest/("task-"+key.encode("ascii").hex())
-            append(evidence,{"task":key,"files":manifest(taskdir)})
+            files=manifest(taskdir)
+            append(evidence,{"task":key,"files":files})
         append(journal,{"task":key,"result":row})
+        append(transaction,{"task":key,"result":row,"files":files})
     for key,row in recovered.items():
         record(key,row)
     if resume is not None:
