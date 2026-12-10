@@ -5,6 +5,7 @@ import secrets
 import threading
 import time
 import math
+import logging
 from dataclasses import dataclass
 
 def canonical(plan):
@@ -58,6 +59,17 @@ class Authorization:
             return token
 
     def redeem(self, principal, token, plan, scope):
+        """Audit decisions without recording credentials or request contents."""
+        logger = logging.getLogger(__name__)
+        try:
+            approved = self._redeem(principal, token, plan, scope)
+        except PermissionError:
+            logger.warning("execution authorization denied")
+            raise
+        logger.info("execution authorization redeemed")
+        return approved
+
+    def _redeem(self, principal, token, plan, scope):
         """Return a detached approved plan or deny; never log tokens."""
         try:
             if not isinstance(principal, Principal) or type(token) is not str:
