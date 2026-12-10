@@ -14,6 +14,11 @@ def inspect_pending(output):
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)
     try:
         row = db.execute("SELECT id FROM execution WHERE state='pending'").fetchone()
+        evidence = None
+        if row is not None and db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='admission_evidence'").fetchone():
+            stored = db.execute("SELECT payload FROM admission_evidence WHERE id=?", (row[0],)).fetchone()
+            if stored is not None:
+                evidence = json.loads(stored[0])
     finally:
         db.close()
     if row is None:
@@ -33,7 +38,7 @@ def inspect_pending(output):
                           "journal_present": (candidate / "execution-transactions.jsonl").is_file(),
                           "report_present": (candidate / "summary.json").is_file(),
                           "index_present": (candidate / "artifact-index.json").is_file()})
-    return {"status": "recovery_required", "execution_id": identity, "plans": plans}
+    return {"status": "recovery_required", "execution_id": identity, "admission_evidence": evidence, "plans": plans}
 
 
 if __name__ == "__main__":
