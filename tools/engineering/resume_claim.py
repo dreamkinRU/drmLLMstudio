@@ -3,11 +3,18 @@ import json
 from resume_queue import decode_queue
 from resume_select import select
 
-def claim(backend, owner, verified):
+def claim(backend, owner, verified, allowed=None):
     if not isinstance(owner,str) or not owner.strip():
         raise ValueError("owner required")
     raw, token = backend.read()
-    data = json.loads(raw)
+    def unique(pairs):
+        out = {}
+        for k,v in pairs:
+            if k in out:
+                raise ValueError("duplicate key")
+            out[k]=v
+        return out
+    data = json.loads(raw,object_pairs_hook=unique)
     if set(data) != {"version","tasks","claims"} or type(data["claims"]) is not dict:
         raise ValueError("invalid reservation snapshot")
     tasks = decode_queue(json.dumps({"version":data["version"],"tasks":data["tasks"]}))
@@ -20,7 +27,7 @@ def claim(backend, owner, verified):
         raise ValueError("ambiguous owner")
     if existing:
         return existing[0]
-    chosen = select(tasks,[by_id[k] for k in claims],set(verified))
+    chosen = select([t for t in tasks if allowed is None or t.id in allowed],[by_id[k] for k in claims],set(verified))
     if chosen is None:
         return None
     claims[str(chosen.id)] = owner
