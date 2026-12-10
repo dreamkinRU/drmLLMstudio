@@ -4,14 +4,18 @@ import time
 import queue
 import threading
 import math
+import os
+from contextlib import nullcontext
 
 
 class UncertainExecution(RuntimeError):
     """The worker stopped without a confirmed terminal result."""
 
 
-def _entry(target, args, cancel, sender):
+def _entry(target, args, cancel, sender, admitted):
     try:
+        if not admitted.wait(timeout=30):
+            return
         sender.send(("ok", target(*args, cancel)))
     except Exception:
         sender.send(("error", None))
@@ -28,7 +32,8 @@ def supervise(target, args, cancel, *, grace=2.0, timeout=3600.0):
     ctx = multiprocessing.get_context("spawn")
     stop = ctx.Event()
     receiver, sender = ctx.Pipe(duplex=False)
-    process = ctx.Process(target=_entry, args=(target, args, stop, sender))
+    admitted = ctx.Event()
+    process = ctx.Process(target=_entry, args=(target, args, stop, sender, admitted))
     started = False
     deadline = None
     messages = queue.Queue(maxsize=1)
@@ -38,9 +43,23 @@ def supervise(target, args, cancel, *, grace=2.0, timeout=3600.0):
         except Exception:
             messages.put(("error", None))
     reader = threading.Thread(target=receive, daemon=True)
+    containment = nullcontext(None)
+    if os.name == "nt":
+        from windows_job import job
+        containment = job()
+    with containment as assign:
+        return _supervise_started(process, sender, receiver, reader, messages, stop, admitted, assign, cancel, grace, timeout)
+
+
+def _supervise_started(process, sender, receiver, reader, messages, stop, admitted, assign, cancel, grace, timeout):
+    started = False
+    deadline = None
     try:
         process.start()
         started = True
+        if assign is not None:
+            assign(process.sentinel)
+        admitted.set()
         sender.close()
         reader.start()
         expires = time.monotonic() + timeout
