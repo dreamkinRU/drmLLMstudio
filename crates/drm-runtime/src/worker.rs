@@ -132,6 +132,17 @@ impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
         Ok(id)
     }
 
+    /// Retry termination of a quarantined scope without releasing its reservation.
+    pub fn retry_quarantined(&mut self, id: WorkerId, now: Instant) -> Result<(), WorkerError> {
+        let w = self.workers.get_mut(&id).ok_or(WorkerError::Missing)?;
+        if !matches!(w.state, WorkerState::EscalationFailed | WorkerState::Terminating) {
+            return Err(WorkerError::InvalidTransition);
+        }
+        w.deadline = Some(now);
+        w.state = WorkerState::Stopping;
+        Ok(())
+    }
+
     pub fn state(&self, id: WorkerId) -> Option<WorkerState> {
         self.workers.get(&id).map(|w| w.state)
     }
