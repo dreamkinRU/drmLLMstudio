@@ -1,0 +1,30 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+from supervisor_guard import guarded_execute
+from process_supervisor import UncertainExecution
+
+
+class GuardTests(unittest.TestCase):
+    def test_confirmed_result_clears_marker(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(guarded_execute(root, lambda: 7), 7)
+            self.assertFalse((Path(root) / ".supervisor-pending").exists())
+
+    def test_failure_blocks_new_executor(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaises(UncertainExecution):
+                guarded_execute(root, Mock(side_effect=RuntimeError("lost")))
+            retry = Mock()
+            with self.assertRaises(UncertainExecution):
+                guarded_execute(root, retry)
+            retry.assert_not_called()
+
+    def test_existing_empty_marker_blocks_execution(self):
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / ".supervisor-pending").touch()
+            retry = Mock()
+            with self.assertRaises(UncertainExecution):
+                guarded_execute(root, retry)
+            retry.assert_not_called()
