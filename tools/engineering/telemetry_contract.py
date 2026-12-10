@@ -2,7 +2,7 @@
 import re
 
 def validate(record):
-    required = {"schema","task_id","trace_id","span_id","attempt","commit","target","operation","duration_ms","status","tokens"}
+    required = {"schema","task_id","trace_id","span_id","attempt","commit","target","operation","duration_ms","status","tokens","parent_span_id","model"}
     if not isinstance(record, dict) or set(record) != required:
         raise ValueError("invalid record fields")
     if type(record["schema"]) is not int or record["schema"] != 1:
@@ -12,6 +12,12 @@ def validate(record):
             raise ValueError("invalid identifier")
     if not isinstance(record["commit"],str) or not re.fullmatch(r"[0-9a-f]{40}",record["commit"]):
         raise ValueError("invalid commit")
+    for name in ("parent_span_id","model"):
+        v = record[name]
+        if v is not None and (not isinstance(v,str) or not re.fullmatch(r"[A-Za-z0-9_./:-]{1,128}",v)):
+            raise ValueError("invalid optional identity")
+    if record["parent_span_id"] == record["span_id"]:
+        raise ValueError("self parent")
     if record["target"] not in ("cloud","local","ci"):
         raise ValueError("invalid target")
     if record["status"] not in ("success","failure","cancelled"):
