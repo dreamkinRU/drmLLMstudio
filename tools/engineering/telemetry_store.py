@@ -21,6 +21,23 @@ class Store:
     def records(self):
         with self._lock:
             return [json.loads(row[0]) for row in self.db.execute("SELECT payload FROM spans ORDER BY trace,span")]
+    def page(self, limit=1000, after=None):
+        """Read a bounded keyset page; not a snapshot across calls."""
+        if type(limit) is not int or not 1 <= limit <= 10000:
+            raise ValueError("invalid page limit")
+        if after is not None and (not isinstance(after, tuple) or len(after) != 2
+                                  or any(not isinstance(v, str) for v in after)):
+            raise ValueError("invalid page cursor")
+        with self._lock:
+            if after is None:
+                rows = self.db.execute(
+                    "SELECT payload FROM spans ORDER BY trace,span LIMIT ?", (limit,))
+            else:
+                rows = self.db.execute(
+                    "SELECT payload FROM spans WHERE (trace,span) > (?,?) ORDER BY trace,span LIMIT ?",
+                    (*after, limit))
+            return [json.loads(row[0]) for row in rows]
+
     def close(self):
         with self._lock:
             self.db.close()
