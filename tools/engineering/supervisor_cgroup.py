@@ -6,9 +6,12 @@ import uuid
 
 
 @contextmanager
-def execution_scope(parent):
+def execution_scope(parent, execution_id=None):
     root = Path(parent).resolve(strict=True)
-    group = root / ("drm-supervisor-" + uuid.uuid4().hex)
+    execution_id = uuid.uuid4().hex if execution_id is None else execution_id
+    if not isinstance(execution_id, str) or len(execution_id) != 32 or any(ch not in "0123456789abcdef" for ch in execution_id):
+        raise ValueError("invalid execution identity")
+    group = root / ("drm-supervisor-" + execution_id)
     group.mkdir()
     try:
         if not (group / "cgroup.kill").is_file():
