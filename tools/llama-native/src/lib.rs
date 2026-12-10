@@ -116,6 +116,19 @@ impl NativeBackend {
         prompt: &str,
         cancelled: &AtomicBool,
     ) -> Result<Generation, EngineError> {
+        self.decode_streaming(model, profile, prompt, cancelled, |_| Ok(()))
+    }
+
+    /// Internal streaming decoder for an already admitted model.
+    #[allow(dead_code)]
+    fn decode_streaming(
+        &self,
+        model: &LlamaModel,
+        profile: Profile,
+        prompt: &str,
+        cancelled: &AtomicBool,
+        mut emit: impl FnMut(&str) -> Result<(), EngineError>,
+    ) -> Result<Generation, EngineError> {
         let p = profile.validate()?;
         if prompt.is_empty() || prompt.len() > 128 * 1024 {
             return Err(EngineError::Prompt);
@@ -153,6 +166,7 @@ impl NativeBackend {
         let prefill = start.elapsed();
         let mut sampler = LlamaSampler::greedy();
         let mut bytes = Vec::new();
+        let mut emitted = 0usize;
         let mut generated = 0u32;
         let mut reason = Finish::TokenLimit;
         let mut first_token = None;
@@ -172,6 +186,7 @@ impl NativeBackend {
                 return Err(EngineError::OutputLimit);
             }
             bytes.extend_from_slice(&piece);
+            emit_utf8_prefix(&bytes, &mut emitted, &mut emit)?;
             generated += 1;
             first_token.get_or_insert_with(|| start.elapsed());
             if generated == p.output_tokens {
@@ -187,6 +202,27 @@ impl NativeBackend {
         Ok(Generation { text, prompt_tokens: tokens.len(), generated_tokens: generated,
             prefill, first_token, elapsed: start.elapsed(), reason })
     }
+}
+
+// Retain only the incomplete suffix logically; the full buffer remains bounded
+// by the existing output limit and is returned for fixture compatibility.
+fn emit_utf8_prefix(
+    bytes: &[u8],
+    emitted: &mut usize,
+    emit: &mut impl FnMut(&str) -> Result<(), EngineError>,
+) -> Result<(), EngineError> {
+    let tail = bytes.get(*emitted..).ok_or(EngineError::InvalidUtf8)?;
+    let len = match std::str::from_utf8(tail) {
+        Ok(_) => tail.len(),
+        Err(error) if error.error_len().is_none() => error.valid_up_to(),
+        Err(_) => return Err(EngineError::InvalidUtf8),
+    };
+    if len != 0 {
+        let text = std::str::from_utf8(&tail[..len]).map_err(|_| EngineError::InvalidUtf8)?;
+        emit(text)?;
+        *emitted += len;
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -215,6 +251,38 @@ mod tests {
     use super::*;
     fn profile() -> Profile {
         Profile { placement: Placement::Cpu, context: 2048, batch: 256, threads: 8, output_tokens: 64 }
+    }
+
+    #[test]
+    fn streaming_utf8_handles_every_byte_boundary() {
+        let source = "Aé中🙂Z";
+        let mut bytes = Vec::new();
+        let mut emitted = 0;
+        let mut received = String::new();
+        for byte in source.bytes() {
+            bytes.push(byte);
+            emit_utf8_prefix(&bytes, &mut emitted, &mut |text| {
+                received.push_str(text);
+                Ok(())
+            }).unwrap();
+            assert!(source.starts_with(&received));
+        }
+        assert_eq!(received, source);
+        assert_eq!(emitted, bytes.len());
+    }
+
+    #[test]
+    fn streaming_utf8_rejects_invalid_and_propagates_sink_failure() {
+        let mut emitted = 0;
+        assert_eq!(
+            emit_utf8_prefix(&[0xff], &mut emitted, &mut |_| Ok(())),
+            Err(EngineError::InvalidUtf8)
+        );
+        assert_eq!(
+            emit_utf8_prefix(b"ok", &mut emitted, &mut |_| Err(EngineError::Decode)),
+            Err(EngineError::Decode)
+        );
+        assert_eq!(emitted, 0);
     }
 
     #[test]
