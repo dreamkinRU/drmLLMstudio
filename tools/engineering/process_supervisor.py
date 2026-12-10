@@ -53,7 +53,10 @@ def supervise(target, args, cancel, *, grace=2.0, timeout=3600.0):
             try:
                 status, result = messages.get(timeout=0.05)
             except queue.Empty:
-                if not process.is_alive() and not reader.is_alive() and messages.empty():
+                if not process.is_alive() and messages.empty():
+                    reader.join(timeout=0.1)
+                    if not messages.empty():
+                        continue
                     raise UncertainExecution("worker exited without result")
                 continue
             else:
