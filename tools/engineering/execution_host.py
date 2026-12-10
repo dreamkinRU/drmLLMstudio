@@ -1,7 +1,7 @@
 """Trusted in-process host for engineering clients; no network listener."""
 import threading
 import copy
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 import math
 from execution_authorization import Authorization, Principal
 from mcp_bridge import Session, bounded_executor
@@ -56,7 +56,7 @@ class ExecutionHost:
         """Reject new work and request cancellation; return False if still running.
         A non-cooperative thread cannot be killed by this in-process host.
         """
-        if not math.isfinite(timeout) or timeout < 0:
+        if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout < 0:
             raise ValueError("invalid shutdown timeout")
         with self._lock:
             if not self._closed:
@@ -68,4 +68,11 @@ class ExecutionHost:
             self._pool.shutdown(wait=False, cancel_futures=True)
         if pending is None:
             return True
-        return not wait([pending], timeout=timeout).not_done if not pending.done() else True
+        try:
+            pending.result(timeout=timeout)
+        except TimeoutError:
+            return pending.done()
+        except Exception:
+            # Shutdown reports completion, not the execution outcome.
+            return True
+        return True
