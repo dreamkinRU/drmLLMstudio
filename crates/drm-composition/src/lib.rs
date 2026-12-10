@@ -755,7 +755,10 @@ impl Core {
     /// No destruction of live worker handles during normal shutdown. Storage join is
     /// synchronous and must run off the UI thread; hard I/O timeout not claimed.
     pub fn shutdown(&mut self) -> Result<(), CoreError> {
-        if !self.workers.is_empty() || !self.generations.is_empty() || !self.llm_quarantine.is_empty() {
+        if !self.workers.is_empty()
+            || !self.generations.is_empty()
+            || !self.llm_quarantine.is_empty()
+        {
             return Err(CoreError::WorkersActive);
         }
         let next = self.next_revision()?;
