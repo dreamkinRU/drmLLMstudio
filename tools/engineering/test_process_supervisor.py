@@ -14,6 +14,10 @@ def hang(cancel):
         time.sleep(0.1)
 
 
+def abrupt_exit(cancel):
+    os._exit(7)
+
+
 class SupervisorTests(unittest.TestCase):
     def test_separate_process(self):
         self.assertNotEqual(supervise(identify, (), threading.Event())["pid"], os.getpid())
@@ -33,3 +37,7 @@ class SupervisorTests(unittest.TestCase):
         finally:
             timer.cancel()
             timer.join()
+
+    def test_abrupt_exit(self):
+        with self.assertRaises(UncertainExecution):
+            supervise(abrupt_exit, (), threading.Event())
