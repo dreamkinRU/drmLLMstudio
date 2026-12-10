@@ -23,8 +23,14 @@ def bounded_executor(repo, output, policy, workers=2, cgroup_parent=None, *, iso
         if isolated:
             from process_supervisor import supervise, run_plan
             from supervisor_guard import guarded_execute
-            return guarded_execute(output, lambda: supervise(
-                run_plan, (repo, output, policy, workers, cgroup_parent, plan), cancel))
+            def launch():
+                import sys
+                if sys.platform == "linux":
+                    from supervisor_cgroup import execution_scope
+                    with execution_scope(cgroup_parent) as group:
+                        return supervise(run_plan, (repo, output, policy, workers, group, plan), cancel)
+                return supervise(run_plan, (repo, output, policy, workers, cgroup_parent, plan), cancel)
+            return guarded_execute(output, launch)
         result, _ = run(plan, repo, output, workers=workers, policy=policy,
                         cancel=cancel, cgroup_parent=cgroup_parent)
         return result
