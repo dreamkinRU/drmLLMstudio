@@ -3,6 +3,8 @@ import json
 import sys
 import threading
 import logging
+import threading
+import logging
 from task_dag import layers
 
 TOOL={"name":"validate_plan","description":"Validate a local engineering plan and return dependency layers without executing it.","inputSchema":{"type":"object","properties":{"plan":{"type":"object"}},"required":["plan"],"additionalProperties":False}}
@@ -17,10 +19,20 @@ class Session:
         self.execute=execute
         self._active={}
         self._lock=threading.Lock()
+        self._active={}
+        self._lock=threading.Lock()
 
     @property
     def execution_enabled(self):
         return self.authorization is not None and self.principal is not None and callable(self.execute)
+
+    def cancel(self, request_id):
+        if type(request_id) not in (str,int):
+            return
+        with self._lock:
+            event=self._active.get(request_id)
+            if event is not None:
+                event.set()
 
     def dispatch(self,message):
         return dispatch(message,self)
@@ -49,6 +61,8 @@ def dispatch(message,session):
     if not isinstance(message.get("method"),str):
         return {"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid request"}}
     if "id" not in message:
+        if message["method"]=="notifications/cancelled" and isinstance(message.get("params"),dict):
+            session.cancel(message["params"].get("requestId"))
         if (message["method"]=="notifications/initialized" and session.state=="initializing"
                 and isinstance(message.get("params",{}),dict)):
             session.state="ready"
