@@ -43,3 +43,37 @@ class ContentionTests(unittest.TestCase):
                 self.assertIn(b"Error", blocked.stderr)
             released = subprocess.run(args, cwd=cwd, capture_output=True, timeout=10)
             self.assertEqual(released.returncode, 0, released.stderr)
+
+
+class CrashRecoveryTests(unittest.TestCase):
+    def test_abrupt_exit_after_mutation_recovers_without_duplicate(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "state.json"
+            marker = Path(root) / "remote.txt"
+            script = """
+import os
+import sys
+from pathlib import Path
+from batch_runner import Operation
+from durable_cycle import execute_cycle
+path, marker = map(Path, sys.argv[1:])
+def apply():
+    with marker.open("a") as stream:
+        stream.write("mutation\\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os._exit(73)
+execute_cycle([Operation("a", apply, marker.exists)], path, 5)
+"""
+            result = subprocess.run([sys.executable, "-c", script, str(path),
+                                     str(marker)], cwd=Path(__file__).resolve().parent,
+                                    capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 73, result.stderr)
+            def unexpected():
+                self.fail("duplicate mutation")
+            state, _ = execute_cycle([Operation("a", unexpected, marker.exists)],
+                                     path, 5)
+            self.assertEqual(state["completed"], ["a"])
+            self.assertEqual(marker.read_text().splitlines(), ["mutation"])
