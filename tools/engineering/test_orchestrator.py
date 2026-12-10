@@ -25,3 +25,6 @@ class OrchestratorTests(unittest.TestCase):
             self.assertTrue(result["valid"])
             self.assertEqual(len(list(dest.glob("task-*"))),2)
             self.assertEqual(json.loads((dest/"summary.json").read_text()),result)
+            evidence=[json.loads(line) for line in (dest/"execution-evidence.jsonl").read_text().splitlines()]
+            self.assertEqual({row["task"] for row in evidence[1:]},{"A","a"})
+            self.assertTrue(all("request.json" in row["files"] for row in evidence[1:]))

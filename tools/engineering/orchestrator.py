@@ -12,6 +12,7 @@ from snapshot_manifest import capture
 from resource_controller import run as bounded_run
 from scheduler import execute
 from execution_journal import append, identity
+from recovery_artifacts import manifest
 from cas import BlobStore
 from task_dag import layers
 
@@ -63,7 +64,12 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
     # Each terminal result is durable before dependent work is released.
     journal=dest/"execution-results.jsonl"
     append(journal,identity(plan,commit))
+    evidence=dest/"execution-evidence.jsonl"
+    append(evidence,identity(plan,commit))
     def record(key,row):
+        if row["status"]=="passed":
+            taskdir=dest/("task-"+key.encode("ascii").hex())
+            append(evidence,{"task":key,"files":manifest(taskdir)})
         append(journal,{"task":key,"result":row})
     result=execute(plan,worker,workers,on_result=record)
     if policy is not None:
