@@ -192,6 +192,33 @@ mod tests {
     }
 
     #[test]
+    fn abandoned_session_recovers_owned_resources() {
+        let released = Arc::new(AtomicBool::new(false));
+        let now = Instant::now();
+        let mut workers = WorkerSupervisor::new(
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let worker = workers.adopt_trusted_child(Exited, (), now).ok().unwrap();
+        let coordinator = Coordinator::new(
+            workers,
+            worker,
+            Session::new(1).unwrap(),
+            IncomingChannels::start(io::empty(), io::empty()),
+            OutgoingControl::start(io::sink()),
+            Probe(released.clone()),
+        );
+        drop(coordinator);
+        let deadline = now + Duration::from_secs(15);
+        while !released.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
     fn completed_session_releases_after_ipc_drain() {
         let released = Arc::new(AtomicBool::new(false));
         let now = Instant::now();
