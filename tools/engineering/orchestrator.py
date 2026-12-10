@@ -57,6 +57,14 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
     if source.parent!=Path(output).resolve() or not source.name.startswith("plan-") or not source.is_dir():
         raise ValueError("invalid resume source")
     with execution_lock(source/".resume.lock"):
+        predecessor=source/"resume-predecessor"
+        if predecessor.exists():
+            name=predecessor.read_text(encoding="utf-8").strip()
+            if not name.startswith("plan-") or Path(name).name!=name or name==source.name:
+                raise ValueError("invalid resume predecessor")
+            claim=source.parent/name/"resume-claimed"
+            if not claim.is_file() or claim.read_text(encoding="utf-8").strip()!=source.name:
+                raise ValueError("unclaimed resume successor")
         marker=source/"resume-claimed"
         if marker.exists():
             raise ValueError("resume source already claimed")
@@ -102,6 +110,12 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
     dest=Path(tempfile.mkdtemp(prefix="plan-",dir=output))
     with execution_lock(dest/".resume.lock"):
         sync_directory(output)
+        if resume is not None:
+            with (dest/"resume-predecessor").open("x",encoding="utf-8") as stream:
+                stream.write(source.name+"\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            sync_directory(dest)
         with (dest/"execution-config.json").open("x",encoding="utf-8") as stream:
             json.dump(configuration,stream,sort_keys=True)
             stream.flush()
@@ -153,10 +167,15 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
         sync_directory(dest)
         if resume is not None:
             # Prepare a recoverable successor before consuming the source.
-            with (source/"resume-claimed").open("x",encoding="utf-8") as stream:
-                stream.write(dest.name+"\n")
-                stream.flush()
-                os.fsync(stream.fileno())
+            fd, temporary=tempfile.mkstemp(prefix=".claim-",dir=source)
+            try:
+                with os.fdopen(fd,"w",encoding="utf-8") as stream:
+                    stream.write(dest.name+"\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary,source/"resume-claimed")
+            finally:
+                Path(temporary).unlink(missing_ok=True)
             sync_directory(source)
         result=execute(plan,worker,workers,on_result=record,
                        recovered=recovered if resume is not None else None,
