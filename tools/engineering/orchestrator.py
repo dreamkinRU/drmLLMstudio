@@ -31,6 +31,17 @@ def sync_directory(path):
         finally:
             os.close(fd)
 
+def sync_artifacts(root):
+    # Flush file contents before committing their hashes to the journal.
+    for path in root.rglob("*"):
+        if path.is_file():
+            with path.open("rb" if os.name=="posix" else "r+b") as stream:
+                os.fsync(stream.fileno())
+    for path in sorted((p for p in root.rglob("*") if p.is_dir()),key=lambda p:len(p.parts),reverse=True):
+        sync_directory(path)
+    sync_directory(root)
+    sync_directory(root.parent)
+
 def tool_identity(name):
     path=shutil.which(name)
     if path is None:
@@ -133,6 +144,7 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
             if row["status"]=="passed":
                 taskdir=dest/("task-"+key.encode("ascii").hex())
                 files=manifest(taskdir)
+                sync_artifacts(taskdir)
             append(transaction,{"task":key,"result":row,"files":files})
         for key,row in recovered.items():
             record(key,row)
