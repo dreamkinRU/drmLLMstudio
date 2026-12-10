@@ -628,7 +628,25 @@ mod tests {
         .unwrap();
         assert!(c.request_generation_cancel("g").unwrap());
         assert!(!c.request_generation_cancel("g").unwrap());
-        let snapshot = c.generation_snapshot("g").unwrap();
+        let read = || {
+            request(Command::ReadGeneration(
+                drm_contracts::dto::ReadGenerationParams {
+                    generation_id: "g".into(),
+                },
+            ))
+        };
+        assert!(matches!(
+            c.authorized_generation_snapshot("a", read()),
+            Err(CoreError::Policy(PolicyError::Denied))
+        ));
+        c.configure_grant(
+            "a",
+            Action::ReadGeneration,
+            Scope::Resource("g".into()),
+            Some(Grant::Allow),
+        )
+        .unwrap();
+        let snapshot = c.authorized_generation_snapshot("a", read()).unwrap();
         assert_eq!(snapshot.text, "prefix");
         assert_eq!(snapshot.status, drm_contracts::GenerationState::Stopping);
         c.finish_generation_after_scope_exit("g").unwrap();
