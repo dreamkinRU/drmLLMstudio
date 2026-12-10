@@ -26,7 +26,7 @@ def select(tasks, active, verified):
     for task in tasks:
         if task.id in active_ids or task.id in verified:
             continue
-        if not task.dependencies <= verified or not task.resources:
+        if not task.dependencies <= verified or not valid_scope(task.resources):
             continue
         if "*" in task.resources and active:
             continue
