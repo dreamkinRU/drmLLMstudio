@@ -1,7 +1,6 @@
 """Trusted local orchestrator; no remote requests or arbitrary commands."""
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,6 +11,7 @@ from worktrees import isolated_checkout
 from snapshot_manifest import capture
 from resource_controller import run as bounded_run
 from scheduler import execute
+from execution_journal import append, identity
 from cas import BlobStore
 from task_dag import layers
 
@@ -62,11 +62,9 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
                                   cwd=root,stdout=log,stderr=subprocess.STDOUT).returncode
     # Each terminal result is durable before dependent work is released.
     journal=dest/"execution-results.jsonl"
+    append(journal,identity(plan,commit))
     def record(key,row):
-        with journal.open("a",encoding="utf-8") as stream:
-            stream.write(json.dumps({"task":key,"result":row},sort_keys=True)+"\n")
-            stream.flush()
-            os.fsync(stream.fileno())
+        append(journal,{"task":key,"result":row})
     result=execute(plan,worker,workers,on_result=record)
     if policy is not None:
         for key,row in result["tasks"].items():
