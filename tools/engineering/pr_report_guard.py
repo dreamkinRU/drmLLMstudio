@@ -2,6 +2,8 @@
 import re
 
 def validate(report,pr,run,repository,*,trusted_workflow_id):
+    if run.get("event")!="pull_request":
+        raise ValueError("unexpected workflow event")
     for value in (report.get("run_id"),report.get("attempt"),run.get("id"),
                   run.get("run_attempt"),trusted_workflow_id,run.get("workflow_id")):
         if type(value) is not int or value<1:
