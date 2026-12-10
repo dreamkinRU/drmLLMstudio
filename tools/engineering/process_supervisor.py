@@ -72,9 +72,10 @@ def supervise(target, args, cancel, *, grace=2.0, timeout=3600.0):
             if process.is_alive():
                 process.kill()
                 process.join(timeout=1)
-            if not process.is_alive():
-                process.join()
-                process.close()
+            if process.is_alive():
+                raise UncertainExecution("worker survived termination; manual cleanup required")
+            process.join()
+            process.close()
         if reader.ident is not None:
             reader.join(timeout=0.5)
         receiver.close()
