@@ -10,8 +10,11 @@ def _failed(record, start, status, error):
         record.update(status=status, duration_ms=(monotonic_ns()-start)//1000000)
         validate(record)
     except Exception as telemetry_error:
-        if hasattr(error, "add_note"):
-            error.add_note("Telemetry validation failed: " + type(telemetry_error).__name__)
+        try:
+            if hasattr(error, "add_note"):
+                error.add_note("Telemetry validation failed: " + type(telemetry_error).__name__)
+        except Exception:
+            pass  # Preserve the original operation exception.
 
 def measure(record, operation):
     validate(record)
