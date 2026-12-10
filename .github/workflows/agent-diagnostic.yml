@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
@@ -44,7 +44,8 @@ jobs:
           echo '+cpu +memory +pids' | sudo tee "$parent/cgroup.subtree_control"
           sudo chown "$(id -u):$(id -g)" "$parent" "$parent/cgroup.procs" "$parent/cgroup.subtree_control" /sys/fs/cgroup/cgroup.procs
           echo "DRM_TEST_CGROUP_PARENT=$parent" >> "$GITHUB_ENV"
-      - run: python -m unittest discover -s tools/engineering -p test_resource_orchestrator.py -v
+      - run: python -m unittest discover -s tools/engineering -p "test_*.py" -v
+      - run: python tools/engineering/smoke_orchestrator.py
       - name: Cleanup Linux delegation
         if: always() && runner.os == 'Linux'
         shell: bash
