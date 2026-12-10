@@ -494,3 +494,19 @@ os._exit(73)
             self.assertEqual(BlobStore(root/"cas").get(digest),data)
             publish_bytes(dest/"artifact-index.json",json.dumps({"schema":1,"summary_sha256":digest}).encode())
             self.assertEqual(read_published_report(dest),{"valid":True})
+
+
+    def test_published_report_rejects_corrupt_cas(self):
+        from orchestrator import read_published_report, publish_bytes
+        from cas import BlobStore
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            dest=root/"plan-report"
+            dest.mkdir()
+            data=b'{"valid":true}'
+            digest=BlobStore(root/"cas").put(data)
+            publish_bytes(dest/"summary.json",data)
+            publish_bytes(dest/"artifact-index.json",json.dumps({"schema":1,"summary_sha256":digest}).encode())
+            (root/"cas"/digest).write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError,"corrupt blob"):
+                read_published_report(dest)

@@ -214,6 +214,8 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
         digest=BlobStore(output/"cas").put(data)
         publish_bytes(dest/"summary.json",data)
         publish_bytes(dest/"artifact-index.json",json.dumps({"schema":1,"summary_sha256":digest}).encode("utf-8"))
+        if read_published_report(dest)!=result:
+            raise ValueError("published report differs from execution result")
         return result,dest
 
 def main():
