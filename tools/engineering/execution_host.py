@@ -22,6 +22,7 @@ class ExecutionHost:
 
     def approve(self, plan, ttl=60):
         """Call only after explicit approval in the trusted host UI."""
+        plan = copy.deepcopy(plan)
         layers(plan)
         scope = sorted({row["request"]["task"] for row in plan["tasks"]})
         with self._lock:
