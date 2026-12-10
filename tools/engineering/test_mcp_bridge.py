@@ -31,3 +31,19 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(replies[1]["result"]["tools"][0]["name"],"validate_plan")
         oversized=subprocess.run([sys.executable,str(path)],input=b"x"*262145,capture_output=True,timeout=10)
         self.assertEqual(oversized.returncode,2)
+
+    def test_approved_execution(self):
+        from execution_authorization import Authorization, Principal
+        auth=Authorization()
+        principal=Principal("trusted-host")
+        calls=[]
+        session=Session(auth,principal,lambda plan: calls.append(plan) or {"valid":True})
+        session.state="ready"
+        plan={"schema":1,"tasks":[{"id":"test","depends_on":[],"request":{"schema":1,"task":"core-tests","runs":1,"timeout_seconds":10}}]}
+        token=auth.approve(principal,plan,["core-tests"])
+        def call(args):
+            return session.dispatch({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute_plan","arguments":args}})
+        self.assertTrue(call({"plan":plan,"approval":token,"principal":"trusted-host"})["result"]["isError"])
+        self.assertNotIn("isError",call({"plan":plan,"approval":token})["result"])
+        self.assertTrue(call({"plan":plan,"approval":token})["result"]["isError"])
+        self.assertEqual(calls,[plan])
