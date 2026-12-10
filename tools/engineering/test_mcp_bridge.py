@@ -37,7 +37,7 @@ class BridgeTests(unittest.TestCase):
         auth=Authorization()
         principal=Principal("trusted-host")
         calls=[]
-        session=Session(auth,principal,lambda plan: calls.append(plan) or {"valid":True})
+        session=Session(auth,principal,lambda plan, cancel: calls.append(plan) or {"valid":True})
         session.state="ready"
         plan={"schema":1,"tasks":[{"id":"test","depends_on":[],"request":{"schema":1,"task":"core-tests","runs":1,"timeout_seconds":10}}]}
         token=auth.approve(principal,plan,["core-tests"])
@@ -47,3 +47,23 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn("isError",call({"plan":plan,"approval":token})["result"])
         self.assertTrue(call({"plan":plan,"approval":token})["result"]["isError"])
         self.assertEqual(calls,[plan])
+
+    def test_cancel_active_request(self):
+        import threading
+        entered=threading.Event()
+        observed=[]
+        def execute(plan, cancel):
+            entered.set()
+            observed.append(cancel.wait(2))
+        session=Session(execute=execute)
+        session.state="ready"
+        thread=threading.Thread(target=session.run_approved,args=(7,{}))
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(2))
+            session.dispatch({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}})
+        finally:
+            thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(observed,[True])
+        self.assertEqual(session._active,{})
