@@ -3,6 +3,7 @@ import multiprocessing
 import time
 import queue
 import threading
+import math
 
 
 class UncertainExecution(RuntimeError):
@@ -18,7 +19,10 @@ def _entry(target, args, cancel, sender):
         sender.close()
 
 
-def supervise(target, args, cancel, *, grace=2.0):
+def supervise(target, args, cancel, *, grace=2.0, timeout=3600.0):
+    for value in (grace, timeout):
+        if type(value) not in (int, float) or not 0 < value <= 86400 or not math.isfinite(value):
+            raise ValueError("invalid supervisor deadline")
     if cancel.is_set():
         return {"valid": False, "status": "cancelled"}
     ctx = multiprocessing.get_context("spawn")
@@ -39,8 +43,9 @@ def supervise(target, args, cancel, *, grace=2.0):
         started = True
         sender.close()
         reader.start()
+        expires = time.monotonic() + timeout
         while True:
-            if cancel.is_set() and deadline is None:
+            if (cancel.is_set() or time.monotonic() >= expires) and deadline is None:
                 stop.set()
                 deadline = time.monotonic() + grace
             if deadline is not None and time.monotonic() >= deadline:
