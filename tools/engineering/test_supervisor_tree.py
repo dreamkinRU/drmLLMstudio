@@ -15,6 +15,12 @@ def spawn_descendant(marker, group, cancel):
         from cgroup_limits import wrapped_command
         command = wrapped_command(group, command)
     child = subprocess.Popen(command)
+    if group is not None:
+        deadline = time.monotonic() + 10
+        while str(child.pid) not in (Path(group) / "cgroup.procs").read_text().split():
+            if child.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("descendant did not join cgroup")
+            time.sleep(0.05)
     Path(marker).write_text(str(child.pid))
     while True:
         time.sleep(0.1)
@@ -86,5 +92,8 @@ class TreeTests(unittest.TestCase):
             self.assertFalse(group.exists())
             pid = int(marker.read_text())
             stat = Path("/proc") / str(pid) / "stat"
-            if stat.exists():
-                self.assertEqual(stat.read_text().rsplit(")", 1)[1].split()[0], "Z")
+            try:
+                state = stat.read_text().rsplit(")", 1)[1].split()[0]
+            except FileNotFoundError:
+                return
+            self.assertEqual(state, "Z")
