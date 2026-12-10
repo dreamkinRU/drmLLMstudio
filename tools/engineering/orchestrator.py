@@ -23,6 +23,14 @@ from execution_lock import execution_lock
 from cas import BlobStore
 from task_dag import layers
 
+def sync_directory(path):
+    if os.name=="posix":
+        fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
 def tool_identity(name):
     path=shutil.which(name)
     if path is None:
@@ -82,6 +90,7 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
                 raise ValueError("uncertain prior task requires review")
     dest=Path(tempfile.mkdtemp(prefix="plan-",dir=output))
     with execution_lock(dest/".resume.lock"):
+        sync_directory(output)
         with (dest/"execution-config.json").open("x",encoding="utf-8") as stream:
             json.dump(configuration,stream,sort_keys=True)
             stream.flush()
@@ -127,12 +136,14 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
             append(transaction,{"task":key,"result":row,"files":files})
         for key,row in recovered.items():
             record(key,row)
+        sync_directory(dest)
         if resume is not None:
             # Prepare a recoverable successor before consuming the source.
             with (source/"resume-claimed").open("x",encoding="utf-8") as stream:
                 stream.write(dest.name+"\n")
                 stream.flush()
                 os.fsync(stream.fileno())
+            sync_directory(source)
         result=execute(plan,worker,workers,on_result=record,
                        recovered=recovered if resume is not None else None,
                        verify_recovered=lambda key,request,row: verify(
