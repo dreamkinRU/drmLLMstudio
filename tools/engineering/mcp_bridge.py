@@ -137,7 +137,10 @@ def dispatch(message,session,cancel=None):
             except PermissionError:
                 result={"content":[{"type":"text","text":"Execution denied"}],"isError":True}
             except Exception:
-                logging.getLogger(__name__).warning("approved execution failed")
+                try:
+                    logging.getLogger(__name__).warning("approved execution failed")
+                except Exception:
+                    pass  # Diagnostics must not replace the protocol error.
                 result={"content":[{"type":"text","text":"Execution failed"}],"isError":True}
         else:
             return dict(response,error={"code":-32601,"message":"Method not found"})
