@@ -169,6 +169,30 @@ fn reconnect_uses_snapshot_then_ignores_late_epoch_and_duplicate() {
     assert_eq!(resumed.view(), &chat.snapshot().unwrap());
 }
 
+fn with_full_queue(db: &StorageWorker, path: &std::path::Path, check: impl FnOnce()) {
+    use drm_storage::StorageError;
+    let locker = rusqlite::Connection::open(path).unwrap();
+    locker.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let mut queued = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    // One writer waiting for the lock and 32 entries in the bounded queue.
+    while queued.len() < 33 {
+        assert!(std::time::Instant::now() < deadline);
+        match db.submit(Write::CreateSession {
+            id: format!("queued-{}", queued.len()),
+        }) {
+            Ok(reply) => queued.push(reply),
+            Err(StorageError::Busy) => std::thread::yield_now(),
+            Err(error) => panic!("unexpected admission error: {error:?}"),
+        }
+    }
+    check();
+    locker.execute_batch("ROLLBACK").unwrap();
+    for reply in queued {
+        reply.recv().unwrap().unwrap();
+    }
+}
+
 #[test]
 fn full_queue_allows_retry_of_the_same_uncommitted_delta() {
     use drm_storage::StorageError;
@@ -184,30 +208,13 @@ fn full_queue_allows_retry_of_the_same_uncommitted_delta() {
         .unwrap()
         .unwrap();
     let mut chat = start(&db);
-    let locker = rusqlite::Connection::open(&path).unwrap();
-    locker.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let mut queued = Vec::new();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    // One writer waiting for the lock and 32 entries in the bounded queue.
-    while queued.len() < 33 {
-        assert!(std::time::Instant::now() < deadline);
-        match db.submit(Write::CreateSession {
-            id: format!("queued-{}", queued.len()),
-        }) {
-            Ok(reply) => queued.push(reply),
-            Err(StorageError::Busy) => std::thread::yield_now(),
-            Err(error) => panic!("unexpected admission error: {error:?}"),
-        }
-    }
-    assert_eq!(
-        chat.accept_delta(delta(1, "текст")),
-        Err(ChatError::Storage(StorageError::Busy))
-    );
-    assert_eq!(chat.snapshot().unwrap().through_seq, seq(0));
-    locker.execute_batch("ROLLBACK").unwrap();
-    for reply in queued {
-        reply.recv().unwrap().unwrap();
-    }
+    with_full_queue(&db, &path, || {
+        assert_eq!(
+            chat.accept_delta(delta(1, "текст")),
+            Err(ChatError::Storage(StorageError::Busy))
+        );
+        assert_eq!(chat.snapshot().unwrap().through_seq, seq(0));
+    });
     chat.accept_delta(delta(1, "текст")).unwrap();
     chat.accept_terminal("g", "epoch", seq(1), GenerationState::Completed)
         .unwrap();
@@ -221,6 +228,121 @@ fn full_queue_allows_retry_of_the_same_uncommitted_delta() {
     assert_eq!(saved.persisted_seq, seq(1));
     drop(chat);
     db.shutdown().unwrap();
-    drop(locker);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn drained_terminal_survives_queue_pressure_worker_exit_and_database_reopen() {
+    for terminal in [
+        GenerationState::Completed,
+        GenerationState::Cancelled,
+        GenerationState::Failed,
+    ] {
+        let path = std::env::temp_dir().join(format!(
+            "drm-terminal-{}-{:?}-{}.db",
+            std::process::id(),
+            std::thread::current().id(),
+            terminal.as_str()
+        ));
+        let db = StorageWorker::start(path.clone()).unwrap();
+        db.submit(Write::CreateSession { id: "s".into() })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        let mut chat = start(&db);
+        if terminal == GenerationState::Cancelled {
+            assert!(chat.request_cancel().unwrap());
+        }
+        chat.accept_delta(delta(1, "сохранённый текст")).unwrap();
+        with_full_queue(&db, &path, || {
+            assert_eq!(
+                chat.accept_terminal("g", "epoch", seq(1), terminal),
+                Err(ChatError::TerminalWritePending)
+            );
+            assert_eq!(
+                chat.interrupt_after_scope_exit(),
+                Err(ChatError::TerminalWritePending)
+            );
+        });
+        chat.interrupt_after_scope_exit().unwrap();
+        let snapshot = chat.snapshot().unwrap();
+        drop(chat);
+        db.shutdown().unwrap();
+
+        let reopened = StorageWorker::start(path.clone()).unwrap();
+        let saved = reopened
+            .query_generation("g".into())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        let history = reopened
+            .query_history("s".into(), 1)
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        reopened.shutdown().unwrap();
+        std::fs::remove_file(path).unwrap();
+
+        assert_eq!(saved.state, terminal);
+        assert_eq!(snapshot.status, saved.state);
+        assert_eq!(saved.text, "сохранённый текст");
+        assert_eq!(saved.persisted_seq, seq(1));
+        assert_eq!(history[0].generation_id, saved.id);
+        assert_eq!(history[0].state, saved.state);
+        assert_eq!(history[0].persisted_seq, saved.persisted_seq);
+    }
+}
+
+#[test]
+fn process_exit_after_checkpoint_keeps_only_the_confirmed_prefix() {
+    const CHILD_DB: &str = "DRM_TEST_CHECKPOINT_EXIT_DB";
+    if let Some(path) = std::env::var_os(CHILD_DB) {
+        let db = StorageWorker::start(path.into()).unwrap();
+        db.submit(Write::CreateSession { id: "s".into() })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        let mut chat = start(&db);
+        chat.accept_delta(delta(1, "первая часть")).unwrap();
+        chat.accept_terminal("g", "epoch", seq(2), GenerationState::Completed)
+            .unwrap();
+        // Leave without running destructors, before the announced final delta arrives.
+        std::process::exit(42);
+    }
+
+    let dir = std::env::temp_dir().join(format!(
+        "drm-test-checkpoint-exit-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("chat.sqlite3");
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "process_exit_after_checkpoint_keeps_only_the_confirmed_prefix",
+        ])
+        .env(CHILD_DB, &path)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(42));
+    let db = StorageWorker::start(path).unwrap();
+    let saved = db
+        .query_generation("g".into())
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
+    db.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(saved.text, "первая часть");
+    assert_eq!(saved.persisted_seq, seq(1));
+    assert_eq!(saved.state, GenerationState::Streaming);
 }

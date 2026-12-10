@@ -224,6 +224,10 @@ impl<'a> DurableChat<'a> {
     /// and after draining available frames. Keeps the committed prefix.
     pub fn interrupt_after_scope_exit(&mut self) -> Result<(), ChatError> {
         self.require_open()?;
+        // A drained terminal can still be waiting for admission to the storage queue.
+        if self.pending.is_some_and(|p| p.through == self.through) {
+            return self.retry_terminal();
+        }
         self.persist(Write::Finish {
             generation_id: self.id.clone(),
             status: Terminal::Interrupted,
