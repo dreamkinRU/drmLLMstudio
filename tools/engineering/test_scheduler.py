@@ -134,3 +134,16 @@ class SchedulerTests(unittest.TestCase):
         cancel.set()
         result=execute({"schema":1,"tasks":[node("a")]},lambda *_:self.fail("launched"),cancel=cancel)
         self.assertEqual(result["tasks"],{"a":{"status":"cancelled"}})
+
+
+    def test_cancel_between_submission_and_worker_entry(self):
+        from unittest.mock import patch
+        from concurrent.futures import ThreadPoolExecutor
+        cancel=threading.Event()
+        original=ThreadPoolExecutor.submit
+        def submit(pool,fn,*args,**kwargs):
+            cancel.set()
+            return original(pool,fn,*args,**kwargs)
+        with patch("scheduler.ThreadPoolExecutor.submit",new=submit):
+            result=execute({"schema":1,"tasks":[node("a")]},lambda *_:self.fail("launched"),cancel=cancel)
+        self.assertEqual(result["tasks"],{"a":{"status":"cancelled"}})
