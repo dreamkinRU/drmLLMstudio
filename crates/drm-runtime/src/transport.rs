@@ -51,6 +51,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 const QUEUE_DEPTH: usize = 8;
 
