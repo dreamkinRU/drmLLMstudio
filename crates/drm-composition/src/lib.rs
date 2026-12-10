@@ -141,6 +141,9 @@ impl Core {
         request: OperationRequest,
         launch: &GenerationLaunch,
     ) -> Result<(), CoreError> {
+        if self.status().state != RuntimeState::Ready {
+            return Err(CoreError::Lifecycle);
+        }
         let Command::Generate(params) = &request.request else {
             return Err(CoreError::Unsupported);
         };
@@ -767,6 +770,9 @@ mod tests {
         launch.profile_id = "p".into();
         c.authorize_generation("a", generate(), &launch).unwrap();
         assert_eq!(c.active_generations(), 1);
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 1);
+        assert!(c.authorize_generation("a", generate(), &launch).is_err());
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 1);
         c.finish_generation_after_scope_exit("g").unwrap();
         c.shutdown().unwrap();
     }
