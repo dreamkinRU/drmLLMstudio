@@ -25,7 +25,12 @@ def run_block(operations, completed, persist, budget=10):
         calls += 1
         if not op.verify():
             calls += 1
-            op.apply()
+            try:
+                op.apply()
+            except (TimeoutError, ConnectionError):
+                # A transport failure does not establish whether the write committed.
+                # Reconcile once; never blindly repeat an ambiguous mutation.
+                pass
             calls += 1
             if not op.verify():
                 raise RuntimeError("unverified mutation: " + op.key)
