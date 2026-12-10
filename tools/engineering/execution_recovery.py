@@ -4,6 +4,11 @@ from execution_journal import identity, read, validate_result
 from recovery_artifacts import verify
 
 def recover(source,plan,revision):
+    def check_dependencies(results):
+        for node in plan["tasks"]:
+            if node["id"] in results and not all(dep in results for dep in node.get("depends_on", [])):
+                raise ValueError("recovered dependency missing")
+
     transaction=source/"execution-transactions.jsonl"
     if transaction.exists():
         raw=transaction.read_bytes()
@@ -31,6 +36,7 @@ def recover(source,plan,revision):
                 evidence[key]=row["files"]
             elif row["files"] is not None:
                 raise ValueError("unexpected transaction evidence")
+        check_dependencies(results)
         return results,evidence
     results,torn=read(source/"execution-results.jsonl",plan,revision)
     if torn:
@@ -52,4 +58,6 @@ def recover(source,plan,revision):
     for key in evidence:
         if not verify(source/("task-"+key.encode("ascii").hex()),evidence[key]):
             raise ValueError("artifact verification failed")
-    return {key:results[key] for key in evidence},evidence
+    successful={key:results[key] for key in evidence}
+    check_dependencies(successful)
+    return successful,evidence
