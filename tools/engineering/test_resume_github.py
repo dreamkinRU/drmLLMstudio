@@ -33,3 +33,8 @@ class GitHubTests(unittest.TestCase):
     def test_main_rejected(self):
         with self.assertRaises(ValueError):
             GitHubBackend("owner/repo", "main", "state.json", "test-token")
+
+    def test_queue_bytes_cas(self):
+        with patch.object(self.backend, "_request") as request:
+            self.backend.cas("a" * 40, b'{"version":2}')
+            self.assertEqual(base64.b64decode(request.call_args.args[2]["content"]), b'{"version":2}')

@@ -90,5 +90,23 @@ class AtomicCompletionTests(unittest.TestCase):
             finish(self.backend, "other", 1, HEAD, {1})
         self.assertEqual(self.backend.writes, 1)
 
+    def test_real_adapter_accepts_queue_snapshot(self):
+        import base64
+        from unittest.mock import patch
+        from resume_github import GitHubBackend
+        remote = GitHubBackend("owner/repo", "checkpoint", "queue.json", "test-token")
+        raw = self.backend.raw
+        with patch.object(remote, "_request", side_effect=[
+            {"type": "file", "encoding": "base64", "sha": "c" * 40,
+             "content": base64.b64encode(raw).decode()},
+            {}
+        ]) as request:
+            self.assertEqual(complete(remote, "agent", 1, HEAD, {"tests"}, [run(HEAD)]), "VERIFIED")
+            payload = request.call_args.args[2]
+            state = json.loads(base64.b64decode(payload["content"]))
+            self.assertEqual(payload["sha"], "c" * 40)
+            self.assertEqual(state["completed"]["1"]["head_sha"], HEAD)
+            self.assertNotIn("1", state["claims"])
+
 if __name__ == "__main__":
     unittest.main()

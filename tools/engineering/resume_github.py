@@ -45,7 +45,7 @@ class GitHubBackend:
         # No retry: a transport failure can mean the commit succeeded.
         return self._request("PUT", self.url, {
             "message": "Update agent checkpoint",
-            "content": base64.b64encode(raw.encode("utf-8")).decode("ascii"),
+            "content": base64.b64encode(raw.encode("utf-8") if isinstance(raw, str) else raw).decode("ascii"),
             "sha": token,
             "branch": self.branch,
         })
