@@ -50,6 +50,16 @@ pub struct Core {
     revision: u64,
     generations: BTreeMap<String, ActiveGeneration>,
 }
+#[allow(dead_code)]
+struct GenerationLaunch {
+    generation_id: String,
+    epoch: String,
+    instance_id: String,
+    profile_id: String,
+    profile_snapshot: String,
+    resources: drm_resources::Request,
+}
+
 struct ActiveGeneration {
     chat: durable_chat::DurableChat<'static>,
     _reservation: Reservation,
@@ -120,6 +130,42 @@ impl Core {
     /// Number of retained generation coordinators, including unresolved writes.
     pub fn active_generations(&self) -> usize {
         self.generations.len()
+    }
+
+    /// Trusted launch adapter supplies resolved instance/profile identity,
+    /// immutable profile snapshot and resource estimate, never UI estimates.
+    #[allow(dead_code)]
+    fn authorize_generation(
+        &mut self,
+        caller: &str,
+        request: OperationRequest,
+        launch: &GenerationLaunch,
+    ) -> Result<(), CoreError> {
+        let Command::Generate(params) = &request.request else {
+            return Err(CoreError::Unsupported);
+        };
+        if params.instance_id != launch.instance_id || params.profile_id != launch.profile_id {
+            return Err(CoreError::Configuration);
+        }
+        let revision = self.revision.to_string();
+        let Decision::Allowed(auth) = self
+            .policy
+            .prepare(caller, request.clone(), &revision, Instant::now())
+            .map_err(CoreError::Policy)?
+        else {
+            return Err(CoreError::Unsupported);
+        };
+        self.policy
+            .consume(auth, caller, &request, &revision, Instant::now())
+            .map_err(CoreError::Policy)?;
+        self.admit_generation(
+            launch.generation_id.clone(),
+            params.session_id.clone(),
+            launch.epoch.clone(),
+            params.input.clone(),
+            launch.profile_snapshot.clone(),
+            launch.resources.clone(),
+        )
     }
 
     /// Internal admission primitive; caller must already be authorized and
