@@ -21,7 +21,9 @@ def bounded_executor(repo, output, policy, workers=2, cgroup_parent=None, *, iso
         if cancel.is_set():
             return {"valid":False,"status":"cancelled"}
         if isolated:
-            from process_supervisor import supervise, run_plan
+            from process_supervisor import supervise, run_pinned_plan
+            import subprocess
+            revision = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True, timeout=10).strip()
             from supervisor_guard import guarded_execute
             def launch(execution_id):
                 from pathlib import Path
@@ -31,12 +33,14 @@ def bounded_executor(repo, output, policy, workers=2, cgroup_parent=None, *, iso
                 if sys.platform == "linux":
                     from supervisor_cgroup import execution_scope
                     with execution_scope(cgroup_parent) as group:
-                        return supervise(run_plan, (repo, execution_output, policy, workers, group, plan), cancel)
-                return supervise(run_plan, (repo, execution_output, policy, workers, cgroup_parent, plan), cancel)
+                        return supervise(run_pinned_plan, (repo, execution_output, policy, workers, group, plan, revision), cancel)
+                return supervise(run_pinned_plan, (repo, execution_output, policy, workers, cgroup_parent, plan, revision), cancel)
             def verified_launch(execution_id):
                 result = launch(execution_id)
                 if "recovery_directory" in result:
                     from supervisor_evidence import verify_terminal
+                    if result.get('commit') != revision:
+                        raise UncertainExecution('terminal revision mismatch')
                     verify_terminal(plan, result)
                 return result
             return guarded_execute(output, verified_launch, bind_id=True)
