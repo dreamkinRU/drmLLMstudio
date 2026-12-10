@@ -35,7 +35,9 @@ class ExecutionHost:
             if self._closed:
                 raise RuntimeError("host closed")
             params = message.get("params") if isinstance(message, dict) else None
-            if (isinstance(params, dict) and message.get("method") == "tools/call"
+            if (isinstance(params, dict) and message.get("jsonrpc") == "2.0"
+                    and type(message.get("id")) in (str, int)
+                    and message.get("method") == "tools/call"
                     and params.get("name") == "execute_plan"):
                 if self._pending is not None and not self._pending.done():
                     return {"jsonrpc":"2.0","id":message.get("id"),
