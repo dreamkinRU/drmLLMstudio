@@ -100,3 +100,37 @@ class ResourceOrchestratorTests(unittest.TestCase):
                 watcher.join(timeout=16)
             self.assertEqual(observed,[True])
             self.assertEqual(result["status"],"cancelled")
+
+
+    def test_cancelled_process_tree_stops_heartbeat(self):
+        import os, sys, threading, time
+        from resource_controller import run as bounded
+        parent=os.environ.get("DRM_TEST_CGROUP_PARENT")
+        if sys.platform=="linux" and not parent:
+            self.skipTest("delegated cgroup required")
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            heartbeat=root/"heartbeat"
+            event=threading.Event()
+            child="import time,pathlib; p=pathlib.Path('heartbeat'); exec('while True:\\n with p.open(\\'ab\\') as f: f.write(b\\'x\\')\\n time.sleep(.05)')"
+            command=[sys.executable,"-c","import subprocess,sys,time; subprocess.Popen([sys.executable,'-c',sys.argv[1]]); time.sleep(60)",child]
+            def watch():
+                deadline=time.monotonic()+15
+                while time.monotonic()<deadline:
+                    if heartbeat.exists() and heartbeat.stat().st_size>=3:
+                        break
+                    time.sleep(.05)
+                event.set()
+            watcher=threading.Thread(target=watch)
+            watcher.start()
+            try:
+                result=bounded(command,root,Policy(1024**3,80,32,30),event,parent)
+            finally:
+                event.set()
+                watcher.join(timeout=16)
+            self.assertEqual(result["status"],"cancelled")
+            self.assertTrue(heartbeat.exists())
+            size=heartbeat.stat().st_size
+            self.assertGreaterEqual(size,3)
+            time.sleep(.5)
+            self.assertEqual(heartbeat.stat().st_size,size)
