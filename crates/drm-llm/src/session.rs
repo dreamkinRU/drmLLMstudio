@@ -84,6 +84,68 @@ impl Session {
     }
 }
 
+/// Nonblocking bounded polling of the existing binary pipe adapters.
+pub fn poll_transport(
+    session: &mut Session,
+    incoming: &crate::protocol::IncomingChannels,
+    outgoing: &crate::protocol::OutgoingControl,
+) -> Result<(), TranscriptError> {
+    use crate::protocol::Channel;
+    use std::sync::mpsc::TryRecvError;
+
+    for (channel, receiver) in [
+        (Channel::Control, &incoming.control),
+        (Channel::Text, &incoming.text),
+    ] {
+        for _ in 0..8 {
+            match receiver.try_recv() {
+                Ok(Ok(Some(frame))) => session.accept(frame)?,
+                Ok(Ok(None)) => {
+                    session.eof(channel);
+                    break;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected)
+                    if match channel {
+                        Channel::Control => session.control_eof,
+                        Channel::Text => session.text_eof,
+                    } =>
+                {
+                    break;
+                }
+                _ => {
+                    session.transport_failed();
+                    return Err(TranscriptError::Terminal);
+                }
+            }
+        }
+    }
+    for _ in 0..8 {
+        match outgoing.results.try_recv() {
+            Ok(Ok(())) => {}
+            Err(TryRecvError::Empty) => break,
+            _ => {
+                session.transport_failed();
+                return Err(TranscriptError::Terminal);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn request_transport_cancel(
+    session: &mut Session,
+    outgoing: &crate::protocol::OutgoingControl,
+) -> Result<(), TranscriptError> {
+    if let Some(Control::Cancel { generation_id }) = session.cancel() {
+        if outgoing.request_cancel(generation_id).is_err() {
+            session.transport_failed();
+            return Err(TranscriptError::Terminal);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
