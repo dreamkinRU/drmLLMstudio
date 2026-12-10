@@ -68,6 +68,8 @@ struct ActiveGeneration {
     _reservation: Reservation,
     worker: Option<WorkerId>,
     scope_exited: bool,
+    transport: Option<drm_runtime::transport::PipeTransport>,
+    closing_transport: Option<drm_runtime::transport::ClosingTransport>,
 }
 
 impl Core {
@@ -215,6 +217,8 @@ impl Core {
                 _reservation: reservation,
                 worker: None,
                 scope_exited: false,
+                transport: None,
+                closing_transport: None,
             },
         );
         Ok(())
@@ -240,6 +244,24 @@ impl Core {
             .adopt_trusted_child(child, (), now)
             .map_err(|(_, child, ())| (CoreError::Lifecycle, child))?;
         active.worker = Some(worker);
+        Ok(worker)
+    }
+
+    /// Bind the pipes from the same owned child, never from a caller payload.
+    #[allow(dead_code)]
+    fn bind_piped_generation_worker(
+        &mut self,
+        id: &str,
+        mut child: std::process::Child,
+        now: Instant,
+    ) -> Result<WorkerId, (CoreError, std::process::Child)> {
+        let (Some(stdout), Some(stdin)) = (child.stdout.take(), child.stdin.take()) else {
+            return Err((CoreError::Configuration, child));
+        };
+        let worker = self.bind_generation_worker(id, child, now)?;
+        self.generations.get_mut(id).expect("bound generation").transport = Some(
+            drm_runtime::transport::PipeTransport::start(std::io::BufReader::new(stdout), stdin),
+        );
         Ok(worker)
     }
 
@@ -274,6 +296,9 @@ impl Core {
             return Ok(None);
         }
         active.chat.request_cancel().map_err(CoreError::Chat)?;
+        if let Some(transport) = &active.transport {
+            transport.request_cancel();
+        }
         self.workers
             .request_stop(worker, now)
             .map_err(|_| CoreError::Lifecycle)
@@ -396,6 +421,9 @@ impl Core {
     fn finish_generation_after_scope_exit(&mut self, id: &str) -> Result<(), CoreError> {
         let active = self.generations.get_mut(id).ok_or(CoreError::Lifecycle)?;
         if active.worker.is_some() && !active.scope_exited {
+            return Err(CoreError::WorkersActive);
+        }
+        if active.transport.is_some() || active.closing_transport.is_some() {
             return Err(CoreError::WorkersActive);
         }
         let snapshot = active.chat.snapshot().map_err(CoreError::Chat)?;
