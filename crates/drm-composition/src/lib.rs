@@ -499,11 +499,17 @@ impl Core {
         String::from_utf8(bytes).map_err(|_| CoreError::Configuration)
     }
 
+    /// Host service entry point. Call off the UI thread while workers are owned.
+    pub fn service_workers(&mut self, now: Instant) -> Result<(), CoreError> {
+        self.poll_generation_workers(now);
+        self.tick_drmf_generations(now)?;
+        self.tick_piped_generations(now)
+    }
+
     /// Poll both bounded DRMF streams fairly; never join a live I/O thread.
     #[allow(dead_code)]
     fn tick_drmf_generations(&mut self, now: Instant) -> Result<(), CoreError> {
         use std::sync::mpsc::TryRecvError;
-        self.poll_generation_workers(now);
         let ids: Vec<_> = self
             .generations
             .iter()
@@ -589,7 +595,6 @@ impl Core {
     /// Drive process observation, frame drain and durable completion together.
     #[allow(dead_code)]
     fn tick_piped_generations(&mut self, now: Instant) -> Result<(), CoreError> {
-        self.poll_generation_workers(now);
         let ids: Vec<_> = self
             .generations
             .iter()
@@ -1388,7 +1393,96 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         while c.generations.contains_key("g") {
             assert!(Instant::now() < deadline);
-            c.tick_piped_generations(Instant::now()).unwrap();
+            c.service_workers(Instant::now()).unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let stored = c
+            .storage
+            .as_ref()
+            .unwrap()
+            .query_generation("g".into())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.state, drm_contracts::GenerationState::Completed);
+        assert_eq!(stored.text, "hi\n");
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
+        c.shutdown().unwrap();
+    }
+
+    #[test]
+    fn drmf_service_drains_owned_worker_and_releases_resources() {
+        use drm_llm::protocol::{write_frame, Channel, Control, Frame, TerminalState};
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        c.storage
+            .as_ref()
+            .unwrap()
+            .submit(Write::CreateSession { id: "s".into() })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        c.admit_generation(
+            "g".into(),
+            "s".into(),
+            "e".into(),
+            "prompt".into(),
+            "profile".into(),
+            drm_resources::Request {
+                ram_bytes: 512,
+                gpu: None,
+            },
+        )
+        .unwrap();
+        #[cfg(windows)]
+        let child = std::process::Command::new("cmd")
+            .args(["/C", "exit 0"])
+            .spawn()
+            .unwrap();
+        #[cfg(not(windows))]
+        let child = std::process::Command::new("sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        c.bind_generation_worker("g", child, Instant::now()).unwrap();
+        let mut control = Vec::new();
+        let mut text = Vec::new();
+        write_frame(
+            &mut control,
+            Channel::Control,
+            &Frame::Control(Control::Terminal {
+                generation_id: 7,
+                through_sequence: 1,
+                state: TerminalState::Completed,
+            }),
+        )
+        .unwrap();
+        write_frame(
+            &mut text,
+            Channel::Text,
+            &Frame::Text {
+                generation_id: 7,
+                sequence: 1,
+                text: "hi\n".into(),
+            },
+        )
+        .unwrap();
+        c.bind_drmf_channels(
+            "g",
+            "e".into(),
+            7,
+            std::io::Cursor::new(control),
+            std::io::Cursor::new(text),
+            std::io::sink(),
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while c.generations.contains_key("g") {
+            assert!(Instant::now() < deadline);
+            c.service_workers(Instant::now()).unwrap();
             std::thread::sleep(Duration::from_millis(10));
         }
         let stored = c
