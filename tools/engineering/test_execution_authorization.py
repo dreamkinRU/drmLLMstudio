@@ -49,5 +49,10 @@ class AuthorizationTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=8) as pool:
             self.assertEqual(sum(pool.map(attempt, range(32))), 1)
 
+    def test_invalid_principal_identity(self):
+        for identity in (None, 1, True, [], ""):
+            with self.assertRaises(ValueError):
+                self.auth.approve(Principal(identity), self.plan, self.scope)
+
 if __name__ == "__main__":
     unittest.main()

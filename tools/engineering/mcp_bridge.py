@@ -55,7 +55,7 @@ class Session:
     def dispatch(self,message,cancel=None):
         return dispatch(message,self,cancel)
 
-    def run_approved(self, request_id, plan, cancel=None):
+    def run_approved(self, request_id, plan, cancel=None, *, redeem=None):
         event=cancel if cancel is not None else threading.Event()
         with self._lock:
             if self._closed:
@@ -66,6 +66,8 @@ class Session:
         try:
             if event.is_set():
                 return {"status":"cancelled"}, True
+            if redeem is not None:
+                plan=redeem()
             outcome=self.execute(plan, event)
             return outcome, event.is_set()
         finally:
@@ -118,16 +120,20 @@ def dispatch(message,session,cancel=None):
                 plan=args["plan"]
                 layers(plan)
                 scope=sorted({row["request"]["task"] for row in plan["tasks"]})
-                approved=session.authorization.redeem(session.principal,args["approval"],plan,scope)
-                layers(approved)
+                def redeem():
+                    approved=session.authorization.redeem(session.principal,args["approval"],plan,scope)
+                    layers(approved)
+                    return approved
             except (ValueError,KeyError,TypeError,PermissionError,RecursionError):
                 return dict(response,result={"content":[{"type":"text","text":"Execution denied"}],"isError":True})
             try:
-                outcome,cancelled=session.run_approved(message["id"],approved,cancel)
+                outcome,cancelled=session.run_approved(message["id"],plan,cancel,redeem=redeem)
                 if cancelled:
                     result={"content":[{"type":"text","text":"Execution cancelled"}],"isError":True}
                 else:
                     result={"content":[{"type":"text","text":json.dumps(outcome,allow_nan=False)}]}
+            except PermissionError:
+                result={"content":[{"type":"text","text":"Execution denied"}],"isError":True}
             except Exception:
                 logging.getLogger(__name__).warning("approved execution failed")
                 result={"content":[{"type":"text","text":"Execution failed"}],"isError":True}

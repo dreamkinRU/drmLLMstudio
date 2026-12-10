@@ -7,7 +7,7 @@ class PublicationTests(unittest.TestCase):
         sha="a"*40
         report={"commit":sha,"run_id":12,"attempt":1,"pr_number":3}
         pr={"number":3,"state":"open","head":{"sha":sha},"base":{"repo":{"full_name":repo}}}
-        run={"id":12,"workflow_id":7,"pull_requests":[{"number":3,"head":{"sha":sha}}],"run_attempt":1,"head_sha":sha,"status":"completed","conclusion":"success","repository":{"full_name":repo}}
+        run={"event":"pull_request","id":12,"workflow_id":7,"pull_requests":[{"number":3,"head":{"sha":sha}}],"run_attempt":1,"head_sha":sha,"status":"completed","conclusion":"success","repository":{"full_name":repo}}
         def publish(comments, current=pr):
             return publication(report,current,run,repo,7,comments,"github-actions[bot]")
         first=publish([])
