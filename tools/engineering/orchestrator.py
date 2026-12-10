@@ -145,6 +145,8 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
                 taskdir=dest/("task-"+key.encode("ascii").hex())
                 files=manifest(taskdir)
                 sync_artifacts(taskdir)
+                if not verify(taskdir,files):
+                    raise ValueError("artifacts changed during synchronization")
             append(transaction,{"task":key,"result":row,"files":files})
         for key,row in recovered.items():
             record(key,row)
