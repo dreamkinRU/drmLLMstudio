@@ -1190,6 +1190,17 @@ mod tests {
             c.tick_piped_generations(Instant::now()).unwrap();
             std::thread::sleep(Duration::from_millis(10));
         }
+        let stored = c
+            .storage
+            .as_ref()
+            .unwrap()
+            .query_generation("g".into())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.state, drm_contracts::GenerationState::Completed);
+        assert_eq!(stored.text, "hi\n");
         assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
         c.shutdown().unwrap();
     }
