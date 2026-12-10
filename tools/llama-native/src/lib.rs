@@ -272,6 +272,68 @@ impl GenerationControl {
     }
 }
 
+// The protected launcher must supply the admitted model and identity.
+#[allow(dead_code)]
+fn run_drmf_generation(
+    engine: &NativeBackend,
+    model: &LlamaModel,
+    mut profile: Profile,
+    admitted: &GenerationControl,
+    command: drm_llm::protocol::Control,
+    text: &mut impl std::io::Write,
+    control: &mut impl std::io::Write,
+) -> Result<(), drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError, TerminalState, MAX_TEXT_BYTES};
+    let Control::Generate { generation_id, prompt, max_new_tokens } = command else {
+        return Err(ProtocolError::InvalidControl);
+    };
+    if generation_id != admitted.id || max_new_tokens == 0 || max_new_tokens > profile.output_tokens {
+        return Err(ProtocolError::InvalidIdentity);
+    }
+    profile.output_tokens = max_new_tokens;
+    let mut sequence = 0u64;
+    let mut transport_failed = false;
+    let result = engine.decode_streaming(model, profile, &prompt, &admitted.cancelled, |mut fragment| {
+        while !fragment.is_empty() {
+            let mut end = fragment.len().min(MAX_TEXT_BYTES);
+            while !fragment.is_char_boundary(end) { end -= 1; }
+            let next = sequence.checked_add(1).ok_or(EngineError::OutputLimit)?;
+            if write_frame(text, Channel::Text, &Frame::Text {
+                generation_id, sequence: next, text: fragment[..end].into(),
+            }).is_err() || text.flush().is_err() {
+                transport_failed = true;
+                return Err(EngineError::Decode);
+            }
+            sequence = next;
+            fragment = &fragment[end..];
+        }
+        Ok(())
+    });
+    if transport_failed { return Err(ProtocolError::Io); }
+    let state = match result {
+        Ok(generation) if generation.reason == Finish::Cancelled => TerminalState::Cancelled,
+        Ok(_) => TerminalState::Completed,
+        Err(_) => TerminalState::Failed,
+    };
+    write_frame(control, Channel::Control, &Frame::Control(Control::Terminal {
+        generation_id, through_sequence: sequence, state,
+    }))?;
+    control.flush().map_err(|_| ProtocolError::Io)
+}
+
+#[allow(dead_code)]
+fn accept_drmf_cancel(
+    admitted: &GenerationControl,
+    command: drm_llm::protocol::Control,
+) -> Result<(), drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::{Control, ProtocolError};
+    match command {
+        Control::Cancel { generation_id } => admitted.cancel(generation_id)
+            .map_err(|_| ProtocolError::InvalidIdentity),
+        _ => Err(ProtocolError::InvalidControl),
+    }
+}
+
 #[cfg(test)]
 mod generation_control_tests {
     use super::*;
@@ -282,8 +344,11 @@ mod generation_control_tests {
         let control = GenerationControl::new(7).unwrap();
         assert!(control.cancel(8).is_err());
         assert!(!control.cancelled.load(Ordering::Acquire));
-        control.cancel(7).unwrap();
-        control.cancel(7).unwrap();
+        use drm_llm::protocol::{Control, ProtocolError};
+        assert_eq!(accept_drmf_cancel(&control, Control::Cancel { generation_id: 8 }), Err(ProtocolError::InvalidIdentity));
+        assert_eq!(accept_drmf_cancel(&control, Control::Shutdown), Err(ProtocolError::InvalidControl));
+        accept_drmf_cancel(&control, Control::Cancel { generation_id: 7 }).unwrap();
+        accept_drmf_cancel(&control, Control::Cancel { generation_id: 7 }).unwrap();
         assert!(control.cancelled.load(Ordering::Acquire));
     }
 }
