@@ -632,3 +632,16 @@ os._exit(73)
                     publish_bytes(target,b"next")
             self.assertEqual(target.read_bytes(),b"previous")
             self.assertEqual(list(root.glob(".publish-*")),[])
+
+    def test_failed_file_sync_preserves_previous_report(self):
+        from orchestrator import publish_bytes
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            target=root/"summary.json"
+            target.write_bytes(b"previous")
+            with patch("orchestrator.os.fsync",side_effect=OSError("injected sync failure")):
+                with self.assertRaisesRegex(OSError,"injected sync failure"):
+                    publish_bytes(target,b"next")
+            self.assertEqual(target.read_bytes(),b"previous")
+            self.assertEqual(list(root.glob(".publish-*")),[])
