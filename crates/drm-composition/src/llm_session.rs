@@ -41,7 +41,10 @@ impl<R, P: OwnedProcess> Coordinator<R, P> {
         }
     }
 
-    pub fn retry_quarantined(&mut self, now: Instant) -> Result<(), drm_runtime::worker::WorkerError> {
+    pub fn retry_quarantined(
+        &mut self,
+        now: Instant,
+    ) -> Result<(), drm_runtime::worker::WorkerError> {
         self.workers.retry_quarantined(self.worker, now)
     }
 
@@ -82,7 +85,11 @@ impl<R, P: OwnedProcess> Coordinator<R, P> {
                 Err(pending) => self.closing_writer = Some(pending),
             }
         }
-        if !self.exited || self.incoming.is_some() || self.outgoing.is_some() || self.closing_writer.is_some() {
+        if !self.exited
+            || self.incoming.is_some()
+            || self.outgoing.is_some()
+            || self.closing_writer.is_some()
+        {
             return None;
         }
         if self.closing.iter().any(|handle| !handle.is_finished()) {
