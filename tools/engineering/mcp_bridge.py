@@ -31,6 +31,7 @@ class Session:
         self.principal=principal
         self.execute=execute
         self._active={}
+        self._closed=False
         self._lock=threading.Lock()
 
     @property
@@ -45,12 +46,20 @@ class Session:
             if event is not None:
                 event.set()
 
+    def close(self):
+        with self._lock:
+            self._closed=True
+            for event in self._active.values():
+                event.set()
+
     def dispatch(self,message):
         return dispatch(message,self)
 
     def run_approved(self, request_id, plan):
         event=threading.Event()
         with self._lock:
+            if self._closed:
+                return {"status":"cancelled"}, True
             if request_id in self._active:
                 raise ValueError("duplicate active request")
             self._active[request_id]=event
