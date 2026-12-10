@@ -67,12 +67,6 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
             key=row["id"]
             if key not in recovered and (source/("task-"+key.encode("ascii").hex())).exists():
                 raise ValueError("uncertain prior task requires review")
-    if resume is not None:
-        # Claim only after validating source, before launching any new work.
-        with (source/"resume-claimed").open("x",encoding="utf-8") as stream:
-            stream.write("claimed\n")
-            stream.flush()
-            os.fsync(stream.fileno())
     dest=Path(tempfile.mkdtemp(prefix="plan-",dir=output))
     with (dest/"execution-config.json").open("x",encoding="utf-8") as stream:
         json.dump(configuration,stream,sort_keys=True)
@@ -120,6 +114,12 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
         append(journal,{"task":key,"result":row})
     for key,row in recovered.items():
         record(key,row)
+    if resume is not None:
+        # Prepare a recoverable successor before consuming the source.
+        with (source/"resume-claimed").open("x",encoding="utf-8") as stream:
+            stream.write(dest.name+"\n")
+            stream.flush()
+            os.fsync(stream.fileno())
     result=execute(plan,worker,workers,on_result=record,
                    recovered=recovered if resume is not None else None,
                    verify_recovered=lambda key,request,row: verify(
