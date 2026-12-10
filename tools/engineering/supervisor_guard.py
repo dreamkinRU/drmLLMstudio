@@ -16,6 +16,14 @@ def guarded_execute(output, execute, *, bind_id=False):
         if bind_id:
             if not isinstance(result, dict):
                 raise UncertainExecution("invalid execution result")
+            directory = result.get("recovery_directory")
+            if directory is not None:
+                expected = (root / ("execution-" + execution_id)).resolve(strict=True)
+                actual = Path(directory).resolve(strict=True)
+                if expected.parent != root or actual.parent != expected or not actual.is_dir():
+                    raise UncertainExecution("execution artifact identity mismatch")
+            elif result.get("status") != "cancelled":
+                raise UncertainExecution("execution result lacks recovery directory")
             result = dict(result, execution_id=execution_id)
         ledger.confirm(execution_id)
         return result
