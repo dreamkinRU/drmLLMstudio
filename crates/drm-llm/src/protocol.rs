@@ -358,6 +358,17 @@ impl IncomingChannels {
 
 /// Single writer for the independent control stream. The host retains the
 /// thread handle until the owned process has closed the stream.
+// A pending cancel remains reserved until its Generate has been flushed.
+fn take_ready_cancel(pending: &std::sync::atomic::AtomicU64, generated: u64) -> u64 {
+    use std::sync::atomic::Ordering;
+    if generated == 0 {
+        return 0;
+    }
+    pending
+        .compare_exchange(generated, 0, Ordering::AcqRel, Ordering::Acquire)
+        .map_or(0, |id| id)
+}
+
 pub struct OutgoingControl {
     sender: std::sync::mpsc::SyncSender<Control>,
     cancel: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -371,22 +382,34 @@ impl OutgoingControl {
         let (tx, results) = std::sync::mpsc::sync_channel(8);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let pending = cancel.clone();
-        let writer = std::thread::spawn(move || loop {
-            let id = pending.swap(0, std::sync::atomic::Ordering::AcqRel);
-            let control = if id != 0 {
-                Control::Cancel { generation_id: id }
-            } else {
-                match queue.recv_timeout(std::time::Duration::from_millis(10)) {
-                    Ok(control) => control,
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        let writer = std::thread::spawn(move || {
+            let mut generated = 0;
+            loop {
+                let id = take_ready_cancel(&pending, generated);
+                let control = if id != 0 {
+                    Control::Cancel { generation_id: id }
+                } else {
+                    match queue.recv_timeout(std::time::Duration::from_millis(10)) {
+                        Ok(control) => control,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                };
+                let next_generation = match &control {
+                    Control::Generate { generation_id, .. } => Some(*generation_id),
+                    _ => None,
+                };
+                let result = write_frame(&mut writer, Channel::Control, &Frame::Control(control))
+                    .and_then(|_| writer.flush().map_err(io_error));
+                let failed = result.is_err();
+                if !failed {
+                    if let Some(id) = next_generation {
+                        generated = id;
+                    }
                 }
-            };
-            let result = write_frame(&mut writer, Channel::Control, &Frame::Control(control))
-                .and_then(|_| writer.flush().map_err(io_error));
-            let failed = result.is_err();
-            if tx.send(result).is_err() || failed {
-                break;
+                if tx.send(result).is_err() || failed {
+                    break;
+                }
             }
         });
         Self {
@@ -425,6 +448,17 @@ impl OutgoingControl {
 #[cfg(test)]
 mod packet_tests {
     use super::*;
+
+    #[test]
+    fn cancel_waits_for_matching_generate() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let pending = AtomicU64::new(7);
+        assert_eq!(take_ready_cancel(&pending, 0), 0);
+        assert_eq!(take_ready_cancel(&pending, 6), 0);
+        assert_eq!(pending.load(Ordering::Acquire), 7);
+        assert_eq!(take_ready_cancel(&pending, 7), 7);
+        assert_eq!(take_ready_cancel(&pending, 7), 0);
+    }
 
     #[test]
     fn packet_rejects_every_truncated_prefix() {
