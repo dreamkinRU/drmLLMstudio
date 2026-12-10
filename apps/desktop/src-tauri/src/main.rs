@@ -234,7 +234,7 @@ fn self_check() -> Result<(), String> {
 
 fn check_history_database(path: PathBuf) -> Result<(), String> {
     let host = Host::new()?;
-    host.0.lock().map_err(|_| "core unavailable")?.activate_storage(path)
+    host.0.lock().map_err(|_| "core unavailable")?.activate_storage(path.clone())
         .map_err(|e| format!("{e:?}"))?;
     let status = host.status()?;
     if status.state != "ready" || status.model_required || status.inference_available {
@@ -254,6 +254,19 @@ fn check_history_database(path: PathBuf) -> Result<(), String> {
         return Err("unexpected self-check history".into());
     }
     host.stop()?;
+    drop(host);
+    let reopened = Host::new()?;
+    reopened.0.lock().map_err(|_| "core unavailable")?.activate_storage(path)
+        .map_err(|e| format!("{e:?}"))?;
+    for session in ["second", "self-check"] {
+        if !reopened.history(session.into(), 10, None)?.is_empty() {
+            return Err("unexpected reopened history".into());
+        }
+    }
+    if reopened.history("missing".into(), 10, None).is_ok() {
+        return Err("missing session unexpectedly exists after reopen".into());
+    }
+    reopened.stop()?;
     Ok(())
 }
 
