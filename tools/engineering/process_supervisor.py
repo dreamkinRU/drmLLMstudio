@@ -1,6 +1,8 @@
 """Process boundary for trusted orchestration; forced stop requires recovery review."""
 import multiprocessing
 import time
+import queue
+import threading
 
 
 class UncertainExecution(RuntimeError):
@@ -25,32 +27,37 @@ def supervise(target, args, cancel, *, grace=2.0):
     process = ctx.Process(target=_entry, args=(target, args, stop, sender))
     started = False
     deadline = None
+    messages = queue.Queue(maxsize=1)
+    def receive():
+        try:
+            messages.put(receiver.recv())
+        except (EOFError, OSError):
+            messages.put(("error", None))
+    reader = threading.Thread(target=receive, daemon=True)
     try:
         process.start()
         started = True
         sender.close()
+        reader.start()
         while True:
             if cancel.is_set() and deadline is None:
                 stop.set()
                 deadline = time.monotonic() + grace
             if deadline is not None and time.monotonic() >= deadline:
                 raise UncertainExecution("forced stop; review journal before retry")
-            if receiver.poll(0.05):
-                try:
-                    status, result = receiver.recv()
-                except EOFError:
-                    raise UncertainExecution("worker exited without result") from None
+            try:
+                status, result = messages.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            else:
                 if status != "ok":
                     raise UncertainExecution("worker failed; review journal before retry")
                 process.join(timeout=0.5)
                 if process.is_alive() or process.exitcode != 0:
                     raise UncertainExecution("worker did not exit cleanly")
                 return result
-            if not process.is_alive():
-                raise UncertainExecution("worker exited without result")
     finally:
         sender.close()
-        receiver.close()
         if started:
             if process.is_alive():
                 process.terminate()
@@ -61,6 +68,9 @@ def supervise(target, args, cancel, *, grace=2.0):
             if not process.is_alive():
                 process.join()
                 process.close()
+        if reader.ident is not None:
+            reader.join(timeout=0.5)
+        receiver.close()
 
 
 def run_plan(repo, output, policy, workers, cgroup_parent, plan, cancel):
