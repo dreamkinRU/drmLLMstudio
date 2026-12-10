@@ -4,7 +4,7 @@ from process_supervisor import UncertainExecution
 from supervisor_state import Ledger
 
 
-def guarded_execute(output, execute):
+def guarded_execute(output, execute, *, bind_id=False):
     try:
         root = Path(output).resolve()
         root.mkdir(parents=True, exist_ok=True)
@@ -12,7 +12,11 @@ def guarded_execute(output, execute):
             raise UncertainExecution("legacy execution requires recovery review")
         ledger = Ledger(root)
         execution_id = ledger.begin()
-        result = execute()
+        result = execute(execution_id) if bind_id else execute()
+        if bind_id:
+            if not isinstance(result, dict):
+                raise UncertainExecution("invalid execution result")
+            result = dict(result, execution_id=execution_id)
         ledger.confirm(execution_id)
         return result
     except UncertainExecution:
