@@ -457,7 +457,7 @@ impl ClosingControl {
 }
 
 #[cfg(test)]
-mod packet_tests {
+mod session_packet_tests {
     use super::*;
 
     #[test]
