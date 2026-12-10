@@ -397,3 +397,27 @@ with patch("orchestrator._run",side_effect=hold):
                     first.communicate()
                     raise
             self.assertEqual(first.returncode,0,err)
+
+
+    def test_resume_pre_cancelled_plan(self):
+        import threading
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"repo"
+            root.mkdir()
+            subprocess.check_call(["git","init",str(root)])
+            subprocess.check_call(["git","-C",str(root),"-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m","fixture"])
+            output=Path(d)/"output"
+            request={"schema":1,"task":"core-tests","runs":1,"timeout_seconds":10}
+            plan={"schema":1,"tasks":[{"id":"a","depends_on":[],"request":request}]}
+            event=threading.Event()
+            event.set()
+            result,source=run(plan,root,output,1,cancel=event)
+            self.assertEqual(result["tasks"],{"a":{"status":"cancelled"}})
+            self.assertFalse(list(source.glob("task-*")))
+            event.clear()
+            with patch("orchestrator.subprocess.run",return_value=subprocess.CompletedProcess([],0)) as child:
+                result,dest=run(plan,root,output,1,cancel=event,resume=source)
+            self.assertTrue(result["valid"])
+            self.assertEqual(child.call_count,1)
+            self.assertTrue((dest/"task-61").is_dir())
+            self.assertFalse(list(source.glob("task-*")))
