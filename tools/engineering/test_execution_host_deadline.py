@@ -28,3 +28,22 @@ class DeadlineTests(unittest.TestCase):
             gate.set()
             self.assertTrue(host.close(timeout=5))
         host._session.close.assert_called_once()
+
+    def test_cancelled_pending_future_is_complete(self):
+        from concurrent.futures import Future
+        host=ExecutionHost.__new__(ExecutionHost)
+        host._lock=threading.Lock()
+        host._pool=Mock()
+        host._session=Mock()
+        host._closed=False
+        host._cancel=threading.Event()
+        host._pending=Future()
+        host._pending.cancel()
+        self.assertTrue(host.close(timeout=0))
+        self.assertTrue(host._cancel.is_set())
+
+    def test_invalid_shutdown_timeout(self):
+        host=ExecutionHost.__new__(ExecutionHost)
+        for value in (True, None, "1", -1, float("nan"), float("inf")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                host.close(timeout=value)
