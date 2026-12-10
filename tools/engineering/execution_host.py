@@ -32,6 +32,7 @@ class ExecutionHost:
 
     def dispatch(self, message):
         """Return a Future for execution, immediate response for control."""
+        message = copy.deepcopy(message)
         with self._lock:
             if self._closed:
                 raise RuntimeError("host closed")
@@ -45,7 +46,7 @@ class ExecutionHost:
                             "error":{"code":-32000,"message":"Host busy"}}
                 self._pending_id = message.get("id")
                 self._cancel = threading.Event()
-                self._pending = self._pool.submit(self._session.dispatch, copy.deepcopy(message), self._cancel)
+                self._pending = self._pool.submit(self._session.dispatch, message, self._cancel)
                 return self._pending
             if (isinstance(params, dict) and message.get("jsonrpc") == "2.0"
                     and message.get("method") == "notifications/cancelled"
