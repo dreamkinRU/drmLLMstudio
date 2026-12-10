@@ -27,3 +27,4 @@ jobs:
       - run: python -m unittest discover -s diagnostics/agent-smoke -v
 
       - run: python -m unittest discover -s tools/engineering -p test_scheduler.py -v
+      - run: python -m unittest discover -s tools/engineering -p test_orchestrator.py -v

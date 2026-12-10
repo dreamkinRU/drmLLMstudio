@@ -79,3 +79,16 @@ class SchedulerTests(unittest.TestCase):
                        worker,on_result=lambda k,r:saved.update({k:r}))
         self.assertTrue(result["valid"])
         self.assertEqual(saved,result["tasks"])
+
+
+    def test_persistence_failure_prevents_dependent_execution(self):
+        launched=[]
+        def worker(key,request):
+            launched.append(key)
+            return 0
+        def persist(key,result):
+            raise OSError("disk unavailable")
+        with self.assertRaisesRegex(OSError,"disk unavailable"):
+            execute({"schema":1,"tasks":[node("a"),node("b",["a"])]},
+                    worker,on_result=persist)
+        self.assertEqual(launched,["a"])
