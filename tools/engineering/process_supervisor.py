@@ -83,6 +83,6 @@ def supervise(target, args, cancel, *, grace=2.0, timeout=3600.0):
 
 def run_plan(repo, output, policy, workers, cgroup_parent, plan, cancel):
     from orchestrator import run
-    result, _ = run(plan, repo, output, workers=workers, policy=policy,
-                    cancel=cancel, cgroup_parent=cgroup_parent)
-    return result
+    result, dest = run(plan, repo, output, workers=workers, policy=policy,
+                       cancel=cancel, cgroup_parent=cgroup_parent)
+    return dict(result, recovery_directory=str(dest))
