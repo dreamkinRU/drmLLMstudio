@@ -7,11 +7,19 @@ class Task:
     resources: frozenset
     dependencies: frozenset = frozenset()
 
+def overlaps(a, b):
+    # Resource identifiers are canonical slash-separated repository paths.
+    a, b = a.casefold(), b.casefold()
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+def valid_scope(resources):
+    return bool(resources) and all(isinstance(p,str) and p and "\\" not in p and all(s not in ("", ".", "..") for s in p.split("/")) for p in resources)
+
 def select(tasks, active, verified):
     active = tuple(active)
     occupied = set()
     for task in active:
-        if not task.resources or "*" in task.resources:
+        if not valid_scope(task.resources) or "*" in task.resources:
             return None
         occupied.update(task.resources)
     active_ids = {t.id for t in active}
@@ -22,7 +30,7 @@ def select(tasks, active, verified):
             continue
         if "*" in task.resources and active:
             continue
-        if task.resources & occupied:
+        if any(overlaps(a,b) for a in task.resources for b in occupied):
             continue
         return task
     return None
