@@ -26,3 +26,15 @@ class SchedulerTests(unittest.TestCase):
             raise RuntimeError("private detail")
         result=execute({"schema":1,"tasks":[node("a")]},worker)
         self.assertEqual(result["tasks"]["a"],{"status":"error","error_type":"RuntimeError"})
+
+
+    def test_ready_dependency_does_not_wait_for_unrelated_task(self):
+        released=threading.Event()
+        def worker(key,request):
+            if key=="b":
+                return 0 if released.wait(timeout=5) else 1
+            if key=="c":
+                released.set()
+            return 0
+        result=execute({"schema":1,"tasks":[node("a"),node("b"),node("c",["a"])]},worker)
+        self.assertTrue(result["valid"])

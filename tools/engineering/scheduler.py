@@ -1,24 +1,33 @@
 """Execute validated plans through a trusted worker callback."""
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from task_dag import layers
 
 def execute(plan, worker, max_workers=2):
-    order=layers(plan)
+    layers(plan)
     if type(max_workers) is not int or not 1<=max_workers<=8:
         raise ValueError("invalid worker limit")
     nodes={row["id"]:row for row in plan["tasks"]}
+    remaining=set(nodes)
     results={}
+    pending={}
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        for group in order:
-            pending={}
-            for key in group:
+        while remaining or pending:
+            for key in sorted(remaining):
                 row=nodes[key]
-                if any(results[d]["status"]!="passed" for d in row["depends_on"]):
-                    results[key]={"status":"blocked"}
+                deps=row["depends_on"]
+                if not all(d in results for d in deps):
                     continue
-                pending[pool.submit(worker,key,row["request"])]=key
-            for future in as_completed(pending):
-                key=pending[future]
+                if any(results[d]["status"]!="passed" for d in deps):
+                    results[key]={"status":"blocked"}
+                    remaining.remove(key)
+                elif len(pending)<max_workers:
+                    pending[pool.submit(worker,key,row["request"])]=key
+                    remaining.remove(key)
+            if not pending:
+                continue
+            done,_=wait(pending,return_when=FIRST_COMPLETED)
+            for future in done:
+                key=pending.pop(future)
                 try:
                     code=future.result()
                     results[key]={"status":"passed" if type(code) is int and code==0 else "failed",

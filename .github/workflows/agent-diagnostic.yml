@@ -4,6 +4,7 @@ on:
     branches: ['diagnostics/agent-smoke-*']
     paths:
       - 'diagnostics/agent-smoke/**'
+      - 'tools/engineering/**'
       - '.github/workflows/agent-diagnostic.yml'
   workflow_dispatch:
 permissions:
@@ -24,3 +25,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s diagnostics/agent-smoke -v
+
+      - run: python -m unittest discover -s tools/engineering -p test_scheduler.py -v
