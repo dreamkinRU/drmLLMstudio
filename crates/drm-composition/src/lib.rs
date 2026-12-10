@@ -68,6 +68,7 @@ struct ActiveGeneration {
     _reservation: Reservation,
     worker: Option<WorkerId>,
     scope_exited: bool,
+    piped: bool,
     transport: Option<drm_runtime::transport::PipeTransport>,
     closing_transport: Option<drm_runtime::transport::ClosingTransport>,
 }
@@ -217,6 +218,7 @@ impl Core {
                 _reservation: reservation,
                 worker: None,
                 scope_exited: false,
+                piped: false,
                 transport: None,
                 closing_transport: None,
             },
@@ -259,7 +261,9 @@ impl Core {
             return Err((CoreError::Configuration, child));
         };
         let worker = self.bind_generation_worker(id, child, now)?;
-        self.generations.get_mut(id).expect("bound generation").transport = Some(
+        let active = self.generations.get_mut(id).expect("bound generation");
+        active.piped = true;
+        active.transport = Some(
             drm_runtime::transport::PipeTransport::start(std::io::BufReader::new(stdout), stdin),
         );
         Ok(worker)
@@ -337,7 +341,7 @@ impl Core {
     }
 
     /// Internal worker protocol: tab-separated identity, epoch, sequence and
-    /// payload. Delta payload may contain tabs but not literal newlines.
+    /// payload. Delta payload is hexadecimal UTF-8, including newlines.
     #[allow(dead_code)]
     fn decode_worker_frame(
         &mut self,
@@ -357,7 +361,7 @@ impl Core {
                 generation_id: id.into(),
                 stream_epoch: epoch.into(),
                 seq,
-                append_utf8: payload.into(),
+                append_utf8: Self::decode_delta_payload(payload)?,
             }),
             "terminal" => {
                 let state = match payload {
@@ -372,12 +376,23 @@ impl Core {
         }
     }
 
+    fn decode_delta_payload(payload: &str) -> Result<String, CoreError> {
+        if payload.len() % 2 != 0 || payload.len() > 128 * 1024 {
+            return Err(CoreError::Configuration);
+        }
+        let bytes = payload.as_bytes().chunks_exact(2).map(|pair| {
+            let digit = |b: u8| (b as char).to_digit(16).ok_or(CoreError::Configuration);
+            Ok((digit(pair[0])? * 16 + digit(pair[1])?) as u8)
+        }).collect::<Result<Vec<_>, CoreError>>()?;
+        String::from_utf8(bytes).map_err(|_| CoreError::Configuration)
+    }
+
     /// Drive process observation, frame drain and durable completion together.
     #[allow(dead_code)]
     fn tick_piped_generations(&mut self, now: Instant) -> Result<(), CoreError> {
         self.poll_generation_workers(now);
         let ids: Vec<_> = self.generations.iter()
-            .filter(|(_, active)| active.transport.is_some() || active.closing_transport.is_some())
+            .filter(|(_, active)| active.piped)
             .map(|(id, _)| id.clone()).collect();
         for id in ids {
             if self.pump_generation_transport(&id, now, Self::decode_worker_frame)? {
