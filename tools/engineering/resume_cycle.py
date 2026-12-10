@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from resume_ci import ci_decision
 from resume_select import select
 from resume_recovery import recover
+from resume_telemetry import observed_cycle
 
 @dataclass(frozen=True)
 class Cycle:
@@ -10,7 +11,11 @@ class Cycle:
     next_task: int | None
     detail: str
 
-def cycle(backend, verify, tasks, active, verified, checks):
+def cycle(backend, verify, tasks, active, verified, checks, emit=None):
+    run = lambda: _cycle(backend, verify, tasks, active, verified, checks)
+    return run() if emit is None else observed_cycle(run, emit)
+
+def _cycle(backend, verify, tasks, active, verified, checks):
     decision = recover(backend, verify)
     if decision.status != "READY":
         return Cycle(decision.status,None,decision.next_action)
