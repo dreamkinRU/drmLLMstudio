@@ -14,6 +14,11 @@ def hang(cancel):
         time.sleep(0.1)
 
 
+def cooperative(cancel):
+    cancel.wait()
+    return {"status": "cancelled"}
+
+
 def abrupt_exit(cancel):
     os._exit(7)
 
@@ -58,3 +63,7 @@ class SupervisorTests(unittest.TestCase):
         with patch("orchestrator.run", return_value=({"valid": True}, Path("plan-test"))):
             result = run_plan(None, None, None, 1, None, {}, threading.Event())
         self.assertEqual(result["recovery_directory"], "plan-test")
+
+    def test_cooperative_deadline(self):
+        result = supervise(cooperative, (), threading.Event(), timeout=0.2, grace=5)
+        self.assertEqual(result["status"], "cancelled")
