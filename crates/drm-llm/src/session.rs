@@ -6,6 +6,8 @@ pub struct Session {
     generation: u64,
     transcript: Transcript,
     failed: bool,
+    control_eof: bool,
+    text_eof: bool,
 }
 
 impl Session {
@@ -14,12 +16,20 @@ impl Session {
             generation,
             transcript: Transcript::new(generation)?,
             failed: false,
+            control_eof: false,
+            text_eof: false,
         })
     }
 
     /// Any invalid incoming frame permanently invalidates this session.
     pub fn accept(&mut self, frame: Frame) -> Result<(), TranscriptError> {
-        if self.failed {
+        if self.failed
+            || match &frame {
+                Frame::Control(_) => self.control_eof,
+                Frame::Text { .. } => self.text_eof,
+            }
+        {
+            self.failed = true;
             return Err(TranscriptError::Terminal);
         }
         let result = match frame {
@@ -50,9 +60,23 @@ impl Session {
         }
     }
 
-    /// Call only after both incoming channels have drained to EOF.
+    /// Record actual EOF from the channel reader, not process exit.
+    pub fn eof(&mut self, channel: crate::protocol::Channel) {
+        match channel {
+            crate::protocol::Channel::Control => self.control_eof = true,
+            crate::protocol::Channel::Text => self.text_eof = true,
+        }
+    }
+
+    pub fn transport_failed(&mut self) {
+        self.failed = true;
+    }
+
     /// Process exit alone cannot establish successful generation.
     pub fn finish(self) -> Result<(crate::protocol::TerminalState, String), TranscriptError> {
+        if !self.control_eof || !self.text_eof {
+            return Err(TranscriptError::Terminal);
+        }
         match self.state()? {
             State::Finished(state) => Ok((state, self.transcript.text().to_owned())),
             _ => Err(TranscriptError::Terminal),
@@ -105,6 +129,8 @@ mod tests {
         assert_eq!(s.cancel(), None);
         s.accept(terminal()).unwrap();
         s.accept(text(1, 1)).unwrap();
+        s.eof(crate::protocol::Channel::Control);
+        s.eof(crate::protocol::Channel::Text);
         assert_eq!(s.finish(), Ok((TerminalState::Completed, "hello".into())));
     }
 
