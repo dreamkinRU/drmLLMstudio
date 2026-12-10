@@ -25,6 +25,15 @@ class AuthorizationTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.redeem()
 
+    def test_audit_redacts_credentials(self):
+        with self.assertLogs("execution_authorization", level="INFO") as logs:
+            self.redeem()
+            with self.assertRaises(PermissionError):
+                self.redeem()
+        self.assertIn("redeemed", logs.output[0])
+        self.assertIn("denied", logs.output[1])
+        self.assertNotIn(self.token, " ".join(logs.output))
+
     def test_expiry(self):
         self.now = 60
         with self.assertRaises(PermissionError):
