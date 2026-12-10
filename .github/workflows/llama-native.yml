@@ -1,8 +1,8 @@
 name: Windows native llama candidate
 on:
   pull_request:
-    branches: [main]
-    paths: ['tools/llama-native/**', 'tools/sandbox-compat/**', '.github/workflows/llama-native.yml', '.github/ci/**']
+    branches: [main, 'integration/p0-20261210']
+    paths: ['tools/llama-native/**', 'tools/sandbox-compat/**', 'crates/drm-llm/**', 'crates/drm-composition/**', '.github/workflows/llama-native.yml', '.github/ci/**']
   push:
     branches: [main]
     paths: ['tools/llama-native/**', 'tools/sandbox-compat/**', '.github/workflows/llama-native.yml', '.github/ci/**']
