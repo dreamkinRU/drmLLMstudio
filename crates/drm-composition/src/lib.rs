@@ -7,6 +7,7 @@ use drm_policy::{
 use drm_resources::{Budget, Reservation, ResourceGovernor, Snapshot};
 use drm_runtime::{worker::WorkerSupervisor, Runtime, RuntimeState, RuntimeStatus};
 use drm_storage::{GenerationRecord, HistoryEntry, Receipt, StorageError, StorageWorker, Write};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -46,6 +47,7 @@ pub struct Core {
     resources: ResourceGovernor,
     workers: WorkerSupervisor<Reservation>,
     revision: u64,
+    generations: BTreeMap<String, durable_chat::DurableChat<'static>>,
 }
 impl Core {
     /// No disk access, GPU query, external model or process started by construction.
@@ -62,6 +64,7 @@ impl Core {
             )
             .map_err(|_| CoreError::Configuration)?,
             revision: 0,
+            generations: BTreeMap::new(),
         })
     }
 
@@ -106,6 +109,11 @@ impl Core {
 
     pub fn resource_snapshot(&self) -> Result<Snapshot, CoreError> {
         self.resources.snapshot().map_err(|_| CoreError::Resources)
+    }
+
+    /// Number of retained generation coordinators, including unresolved writes.
+    pub fn active_generations(&self) -> usize {
+        self.generations.len()
     }
 
     /// Trusted host configuration, not an externally exposed command.
@@ -242,7 +250,7 @@ impl Core {
     /// No destruction of live worker handles during normal shutdown. Storage join is
     /// synchronous and must run off the UI thread; hard I/O timeout not claimed.
     pub fn shutdown(&mut self) -> Result<(), CoreError> {
-        if !self.workers.is_empty() {
+        if !self.workers.is_empty() || !self.generations.is_empty() {
             return Err(CoreError::WorkersActive);
         }
         let next = self.next_revision()?;
@@ -288,6 +296,7 @@ mod tests {
         let mut c = core();
         c.start().unwrap();
         assert!(!c.storage_active());
+        assert_eq!(c.active_generations(), 0);
         assert!(!c.status().model_required);
         assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
         c.shutdown().unwrap();
