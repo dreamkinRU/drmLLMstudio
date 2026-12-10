@@ -20,7 +20,8 @@ def summarize(records):
             path.add(current)
             current=parents[current]
         resolved.update(path)
-    groups=defaultdict(lambda: dict(spans=0,known_tokens=0,unknown_spans=0,span_ms=0))
+    # Raw span totals are not wall time or deduplicated provider usage.
+    groups=defaultdict(lambda: dict(spans=0,known_tokens=0,unknown_spans=0,span_ms=0,root_span_ms=0,nested_spans=0))
     seen=set()
     for r in records:
         validate(r)
@@ -31,6 +32,10 @@ def summarize(records):
         g=groups[(r["task_id"],r["target"],r["tokens"]["source"])]
         g["spans"]+=1
         g["span_ms"]+=r["duration_ms"]
+        if parents[key] is None:
+            g["root_span_ms"]+=r["duration_ms"]
+        else:
+            g["nested_spans"]+=1
         n=total_tokens(r)
         if n is None:
             g["unknown_spans"]+=1
