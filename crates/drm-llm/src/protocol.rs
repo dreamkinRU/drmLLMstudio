@@ -218,10 +218,7 @@ fn validate_header(
 
 /// Clean EOF before a header is distinct from a truncated frame.
 /// No allocation of payload occurs before validation of kind, channel and length.
-pub fn read_frame(
-    reader: &mut impl Read,
-    channel: Channel,
-) -> Result<Option<Frame>, ProtocolError> {
+pub fn read_frame(reader: &mut impl Read, channel: Channel) -> Result<Option<Frame>, ProtocolError> {
     let mut header = [0u8; HEADER_BYTES];
     match reader.read_exact(&mut header[..1]) {
         Ok(()) => {}
@@ -306,7 +303,6 @@ pub fn write_frame(
     Ok(())
 }
 
-
 /// Decode exactly one already bounded transport packet using the canonical codec.
 /// Reject trailing bytes so a packet cannot hide a second message.
 pub fn decode_packet(channel: Channel, packet: &[u8]) -> Result<Frame, ProtocolError> {
@@ -318,33 +314,6 @@ pub fn decode_packet(channel: Channel, packet: &[u8]) -> Result<Frame, ProtocolE
     Ok(frame)
 }
 
-#[cfg(test)]
-mod packet_tests {
-    use super::*;
-
-    #[test]
-    fn packet_preserves_multiline_text_and_rejects_trailing_data() {
-        let frame = Frame::Text {
-            generation_id: 1,
-            sequence: 1,
-            text: "hello\nworld".into(),
-        };
-        let mut packet = Vec::new();
-        write_frame(&mut packet, Channel::Text, &frame).unwrap();
-        assert_eq!(decode_packet(Channel::Text, &packet), Ok(frame));
-        assert_eq!(
-            decode_packet(Channel::Control, &packet),
-            Err(ProtocolError::WrongChannel)
-        );
-        packet.push(0);
-        assert_eq!(
-            decode_packet(Channel::Text, &packet),
-            Err(ProtocolError::InvalidLength)
-        );
-    }
-}
-
-
 /// Read independent control and text channels on dedicated threads.
 /// Bounded queues preserve backpressure without blocking the host poll loop.
 pub struct IncomingChannels {
@@ -354,10 +323,7 @@ pub struct IncomingChannels {
 }
 
 impl IncomingChannels {
-    pub fn start<C: Read + Send + 'static, T: Read + Send + 'static>(
-        control: C,
-        text: T,
-    ) -> Self {
+    pub fn start<C: Read + Send + 'static, T: Read + Send + 'static>(control: C, text: T) -> Self {
         fn spawn<R: Read + Send + 'static>(
             mut reader: R,
             channel: Channel,
@@ -389,7 +355,6 @@ impl IncomingChannels {
         self.readers
     }
 }
-
 
 /// Single writer for the independent control stream. The host retains the
 /// thread handle until the owned process has closed the stream.
@@ -432,10 +397,7 @@ impl OutgoingControl {
         }
     }
 
-    pub fn enqueue(
-        &self,
-        control: Control,
-    ) -> Result<(), std::sync::mpsc::TrySendError<Control>> {
+    pub fn enqueue(&self, control: Control) -> Result<(), std::sync::mpsc::TrySendError<Control>> {
         self.sender.try_send(control)
     }
 
@@ -445,7 +407,10 @@ impl OutgoingControl {
         if generation_id == 0 {
             return Err(ProtocolError::InvalidIdentity);
         }
-        match self.cancel.compare_exchange(0, generation_id, Ordering::AcqRel, Ordering::Acquire) {
+        match self
+            .cancel
+            .compare_exchange(0, generation_id, Ordering::AcqRel, Ordering::Acquire)
+        {
             Ok(_) => Ok(()),
             Err(id) if id == generation_id => Ok(()),
             Err(_) => Err(ProtocolError::InvalidIdentity),
@@ -454,5 +419,31 @@ impl OutgoingControl {
 
     pub fn close(self) -> std::thread::JoinHandle<()> {
         self.writer
+    }
+}
+
+#[cfg(test)]
+mod packet_tests {
+    use super::*;
+
+    #[test]
+    fn packet_preserves_multiline_text_and_rejects_trailing_data() {
+        let frame = Frame::Text {
+            generation_id: 1,
+            sequence: 1,
+            text: "hello\nworld".into(),
+        };
+        let mut packet = Vec::new();
+        write_frame(&mut packet, Channel::Text, &frame).unwrap();
+        assert_eq!(decode_packet(Channel::Text, &packet), Ok(frame));
+        assert_eq!(
+            decode_packet(Channel::Control, &packet),
+            Err(ProtocolError::WrongChannel)
+        );
+        packet.push(0);
+        assert_eq!(
+            decode_packet(Channel::Text, &packet),
+            Err(ProtocolError::InvalidLength)
+        );
     }
 }
