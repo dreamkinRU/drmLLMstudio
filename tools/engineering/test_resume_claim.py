@@ -1,6 +1,6 @@
 import json
 import unittest
-from resume_claim import claim
+from resume_claim import claim, release
 
 class Backend:
     def __init__(self):
@@ -32,3 +32,25 @@ class ClaimTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             claim(b,"a",set())
         self.assertEqual(b.writes,0)
+
+    def test_release(self):
+        b=Backend()
+        claim(b,"a",set())
+        with self.assertRaises(ValueError):
+            release(b,"a",1,set())
+        with self.assertRaises(ValueError):
+            release(b,"b",1,{1})
+        self.assertTrue(release(b,"a",1,{1}))
+        self.assertFalse(release(b,"a",1,{1}))
+        self.assertEqual(claim(b,"a",{1}).id,2)
+    def test_lost_response(self):
+        b=Backend()
+        save=b.cas
+        def lost(token,raw):
+            save(token,raw)
+            raise TimeoutError()
+        b.cas=lost
+        with self.assertRaises(TimeoutError):
+            claim(b,"a",set())
+        self.assertEqual(claim(b,"a",set()).id,1)
+        self.assertEqual(b.writes,1)
