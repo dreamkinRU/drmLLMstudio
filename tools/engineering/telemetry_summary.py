@@ -2,6 +2,24 @@ from collections import defaultdict
 from telemetry_contract import validate,total_tokens
 
 def summarize(records):
+    records=list(records)
+    parents={}
+    for r in records:
+        validate(r)
+        key=(r["trace_id"],r["span_id"])
+        if key in parents:
+            raise ValueError("duplicate span")
+        parents[key]=(r["trace_id"],r["parent_span_id"]) if r["parent_span_id"] is not None else None
+    resolved=set()
+    for key in parents:
+        path=set()
+        current=key
+        while current in parents and current not in resolved:
+            if current in path:
+                raise ValueError("cyclic span ancestry")
+            path.add(current)
+            current=parents[current]
+        resolved.update(path)
     groups=defaultdict(lambda: dict(spans=0,known_tokens=0,unknown_spans=0,span_ms=0))
     seen=set()
     for r in records:
