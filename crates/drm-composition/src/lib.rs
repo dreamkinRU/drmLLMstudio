@@ -8,6 +8,7 @@ use drm_resources::{Budget, Reservation, ResourceGovernor, Snapshot};
 use drm_runtime::{worker::WorkerSupervisor, Runtime, RuntimeState, RuntimeStatus};
 use drm_storage::{GenerationRecord, HistoryEntry, Receipt, StorageError, StorageWorker, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,7 +41,7 @@ pub enum CoreReply {
 
 pub struct Core {
     runtime: Runtime,
-    storage: Option<StorageWorker>,
+    storage: Option<Arc<StorageWorker>>,
     policy: PolicyEngine,
     resources: ResourceGovernor,
     workers: WorkerSupervisor<Reservation>,
@@ -89,7 +90,7 @@ impl Core {
             return Err(CoreError::Lifecycle);
         }
         let next = self.next_revision()?;
-        self.storage = Some(StorageWorker::start(path).map_err(|_| CoreError::Storage)?);
+        self.storage = Some(Arc::new(StorageWorker::start(path).map_err(|_| CoreError::Storage)?));
         self.revision = next;
         Ok(())
     }
@@ -244,7 +245,13 @@ impl Core {
         }
         let next = self.next_revision()?;
         if let Some(storage) = self.storage.take() {
-            storage.shutdown().map_err(|_| CoreError::Storage)?;
+            match Arc::try_unwrap(storage) {
+                Ok(worker) => worker.shutdown().map_err(|_| CoreError::Storage)?,
+                Err(shared) => {
+                    self.storage = Some(shared);
+                    return Err(CoreError::WorkersActive);
+                }
+            }
         }
         self.runtime.shutdown().map_err(|_| CoreError::Lifecycle)?;
         self.revision = next;
@@ -299,6 +306,20 @@ mod tests {
             c.activate_storage(PathBuf::from(":memory:")),
             Err(CoreError::Lifecycle)
         );
+        c.shutdown().unwrap();
+        assert!(!c.storage_active());
+    }
+
+    #[test]
+    fn shutdown_preserves_storage_while_generation_holds_handle() {
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        let held = Arc::clone(c.storage.as_ref().unwrap());
+        assert_eq!(c.shutdown(), Err(CoreError::WorkersActive));
+        assert!(c.storage_active());
+        assert_eq!(c.status().state, RuntimeState::Ready);
+        drop(held);
         c.shutdown().unwrap();
         assert!(!c.storage_active());
     }
