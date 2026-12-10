@@ -1,0 +1,27 @@
+"""Read verified successful tasks from a previous trusted execution."""
+import json
+from execution_journal import identity, read
+from recovery_artifacts import verify
+
+def recover(source,plan,revision):
+    results,torn=read(source/"execution-results.jsonl",plan,revision)
+    if torn:
+        raise ValueError("incomplete result journal requires review")
+    raw=(source/"execution-evidence.jsonl").read_bytes()
+    if not raw.endswith(b"\n"):
+        raise ValueError("incomplete evidence journal")
+    rows=[json.loads(line) for line in raw.splitlines()]
+    if not rows or rows[0]!=identity(plan,revision):
+        raise ValueError("evidence identity mismatch")
+    evidence={}
+    keys={row["id"] for row in plan["tasks"]}
+    for row in rows[1:]:
+        if not isinstance(row,dict) or set(row)!={"task","files"} or not isinstance(row["task"],str) or row["task"] not in keys or row["task"] in evidence:
+            raise ValueError("invalid evidence record")
+        evidence[row["task"]]=row["files"]
+    if set(evidence)!={k for k,v in results.items() if v["status"]=="passed"}:
+        raise ValueError("evidence and results disagree")
+    for key in evidence:
+        if not verify(source/("task-"+key.encode("ascii").hex()),evidence[key]):
+            raise ValueError("artifact verification failed")
+    return {key:results[key] for key in evidence},evidence

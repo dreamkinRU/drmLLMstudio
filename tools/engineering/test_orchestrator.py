@@ -28,3 +28,9 @@ class OrchestratorTests(unittest.TestCase):
             evidence=[json.loads(line) for line in (dest/"execution-evidence.jsonl").read_text().splitlines()]
             self.assertEqual({row["task"] for row in evidence[1:]},{"A","a"})
             self.assertTrue(all("request.json" in row["files"] for row in evidence[1:]))
+            from execution_recovery import recover
+            recovered,_=recover(dest,plan,result["commit"])
+            self.assertEqual(set(recovered),{"A","a"})
+            (dest/"task-41"/"request.json").write_text("changed")
+            with self.assertRaisesRegex(ValueError,"artifact verification failed"):
+                recover(dest,plan,result["commit"])
