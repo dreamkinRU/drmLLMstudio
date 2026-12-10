@@ -914,8 +914,12 @@ mod tests {
             .args(["-c", "exit 0"])
             .spawn()
             .unwrap();
-        c.bind_generation_worker("g", child, Instant::now())
-            .unwrap();
+        let worker = c.bind_generation_worker("g", child, Instant::now()).unwrap();
+        assert_eq!(
+            c.verify_worker_generation(worker, "other"),
+            Err(CoreError::Lifecycle)
+        );
+        assert_eq!(c.verify_worker_generation(worker, "g"), Ok(()));
         assert_eq!(
             c.finish_generation_after_scope_exit("g"),
             Err(CoreError::WorkersActive)
@@ -927,7 +931,29 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(c.resource_snapshot().unwrap().reservations, 1);
+        c.accept_worker_delta(
+            worker,
+            drm_contracts::dto::Delta {
+                generation_id: "g".into(),
+                stream_epoch: "e".into(),
+                seq: "1".parse().unwrap(),
+                append_utf8: "drained".into(),
+            },
+        )
+        .unwrap();
+        c.accept_worker_terminal(
+            worker,
+            "g",
+            "e",
+            "1".parse().unwrap(),
+            drm_contracts::GenerationState::Completed,
+        )
+        .unwrap();
         c.finish_generation_after_scope_exit("g").unwrap();
+        assert_eq!(
+            c.verify_worker_generation(worker, "g"),
+            Err(CoreError::Lifecycle)
+        );
         assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
         c.shutdown().unwrap();
     }
