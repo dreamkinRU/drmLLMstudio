@@ -34,3 +34,24 @@ class RootJunctionTests(unittest.TestCase):
             with patch.object(type(root),"is_junction",return_value=True,create=True):
                 with self.assertRaisesRegex(ValueError,"invalid artifact root"):
                     manifest(root)
+
+
+    @unittest.skipUnless(__import__("os").name=="nt","Windows junction integration")
+    def test_real_windows_junction(self):
+        import subprocess
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d)
+            target=base/"target"
+            target.mkdir()
+            (target/"file").write_text("data")
+            link=base/"junction"
+            subprocess.run(["cmd.exe","/d","/c","mklink","/J",str(link),str(target)],check=True,capture_output=True)
+            try:
+                self.assertTrue(link.is_junction())
+                with self.assertRaisesRegex(ValueError,"invalid artifact root"):
+                    manifest(link)
+                with self.assertRaisesRegex(ValueError,"artifact links"):
+                    manifest(base)
+            finally:
+                os.rmdir(link)
