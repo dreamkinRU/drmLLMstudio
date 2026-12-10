@@ -132,10 +132,11 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
             stream.write(dest.name+"\n")
             stream.flush()
             os.fsync(stream.fileno())
-    result=execute(plan,worker,workers,on_result=record,
-                   recovered=recovered if resume is not None else None,
-                   verify_recovered=lambda key,request,row: verify(
-                       dest/("task-"+key.encode("ascii").hex()),evidence_old[key]))
+    with execution_lock(dest/".resume.lock"):
+        result=execute(plan,worker,workers,on_result=record,
+                       recovered=recovered if resume is not None else None,
+                       verify_recovered=lambda key,request,row: verify(
+                           dest/("task-"+key.encode("ascii").hex()),evidence_old[key]))
     if policy is not None:
         for key,row in result["tasks"].items():
             outcome_path=dest/("task-"+key.encode("ascii").hex())/"resource-outcome.json"
