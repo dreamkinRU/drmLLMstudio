@@ -257,6 +257,25 @@ impl Core {
         events
     }
 
+    /// Request cancellation on the bound scope. The returned directive must
+    /// be delivered by the trusted transport; it is not an acknowledgement.
+    #[allow(dead_code)]
+    fn stop_generation_worker(
+        &mut self,
+        id: &str,
+        now: Instant,
+    ) -> Result<Option<WorkerEvent>, CoreError> {
+        let active = self.generations.get_mut(id).ok_or(CoreError::Lifecycle)?;
+        let worker = active.worker.ok_or(CoreError::Lifecycle)?;
+        if active.scope_exited {
+            return Ok(None);
+        }
+        active.chat.request_cancel().map_err(CoreError::Chat)?;
+        self.workers
+            .request_stop(worker, now)
+            .map_err(|_| CoreError::Lifecycle)
+    }
+
     /// Trusted host cancellation intent. Actual worker delivery is separate.
     #[allow(dead_code)]
     fn request_generation_cancel(&mut self, id: &str) -> Result<bool, CoreError> {
