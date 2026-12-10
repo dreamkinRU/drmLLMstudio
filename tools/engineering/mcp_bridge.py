@@ -36,6 +36,7 @@ class Session:
         self.execute=execute
         self._active={}
         self._closed=False
+        self._recovery_required=False
         self._lock=threading.Lock()
 
     @property
@@ -62,6 +63,8 @@ class Session:
     def run_approved(self, request_id, plan, cancel=None, *, redeem=None):
         event=cancel if cancel is not None else threading.Event()
         with self._lock:
+            if self._recovery_required:
+                raise UncertainExecution("session quarantined; recovery required")
             if self._closed:
                 return {"status":"cancelled"}, True
             if request_id in self._active:
@@ -76,6 +79,12 @@ class Session:
                 return {"status":"cancelled"}, True
             outcome=self.execute(plan, event)
             return outcome, event.is_set()
+        except UncertainExecution:
+            with self._lock:
+                self._recovery_required=True
+                for active in self._active.values():
+                    active.set()
+            raise
         finally:
             with self._lock:
                 del self._active[request_id]
