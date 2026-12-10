@@ -33,7 +33,13 @@ def bounded_executor(repo, output, policy, workers=2, cgroup_parent=None, *, iso
                     with execution_scope(cgroup_parent) as group:
                         return supervise(run_plan, (repo, execution_output, policy, workers, group, plan), cancel)
                 return supervise(run_plan, (repo, execution_output, policy, workers, cgroup_parent, plan), cancel)
-            return guarded_execute(output, launch, bind_id=True)
+            def verified_launch(execution_id):
+                result = launch(execution_id)
+                if "recovery_directory" in result:
+                    from supervisor_evidence import verify_terminal
+                    verify_terminal(plan, result)
+                return result
+            return guarded_execute(output, verified_launch, bind_id=True)
         result, _ = run(plan, repo, output, workers=workers, policy=policy,
                         cancel=cancel, cgroup_parent=cgroup_parent)
         return result
