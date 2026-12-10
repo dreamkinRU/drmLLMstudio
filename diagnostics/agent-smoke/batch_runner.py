@@ -73,12 +73,14 @@ def run_cycle(operations, checkpoint, persist, budget=10, *, max_attempts=3):
         state['cursor'] = (i + 1) % len(ops)
         if op.key in state['completed'] or op.key in state['failed']:
             continue
+        reserved = False
         try:
             calls += 1
             verified = op.verify()
             if not verified and state['attempts'].get(op.key, 0) < max_attempts:
                 state['attempts'][op.key] = state['attempts'].get(op.key, 0) + 1
                 save()
+                reserved = True
                 calls += 1
                 try:
                     op.apply()
@@ -91,7 +93,8 @@ def run_cycle(operations, checkpoint, persist, budget=10, *, max_attempts=3):
             elif state['attempts'].get(op.key, 0) >= max_attempts:
                 state['failed'][op.key] = 'attempt limit reached; mutation unverified'
         except (TimeoutError, ConnectionError, RuntimeError) as exc:
-            state['attempts'][op.key] = min(max_attempts, state['attempts'].get(op.key, 0) + 1)
+            if not reserved:
+                state['attempts'][op.key] = min(max_attempts, state['attempts'].get(op.key, 0) + 1)
             if state['attempts'][op.key] >= max_attempts:
                 state['failed'][op.key] = type(exc).__name__
         save()

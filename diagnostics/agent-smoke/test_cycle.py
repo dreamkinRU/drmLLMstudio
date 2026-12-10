@@ -29,3 +29,17 @@ class CycleTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception,'checkpoint persistence failed'):
             run_cycle([Operation('a',lambda:mutations.append(1),lambda:False)],{},fail,5)
         self.assertEqual(mutations,[])
+
+
+class RetryAccountingTests(unittest.TestCase):
+    def test_post_mutation_verify_failure_counts_once(self):
+        calls = []
+        def verify():
+            calls.append(1)
+            if len(calls) == 2:
+                raise TimeoutError('lost verification')
+            return False
+        state, used = run_cycle([Operation('a', lambda: None, verify)], {}, lambda _: None, 5, max_attempts=2)
+        self.assertEqual(state['attempts']['a'], 1)
+        self.assertNotIn('a', state['failed'])
+        self.assertEqual(used, 5)
