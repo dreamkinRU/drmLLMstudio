@@ -64,13 +64,15 @@ class ExecutionHost:
         if type(timeout) not in (int, float) or timeout < 0 or timeout > threading.TIMEOUT_MAX or not math.isfinite(timeout):
             raise ValueError("invalid shutdown timeout")
         with self._lock:
-            if not self._closed:
-                self._closed = True
-                if self._cancel is not None:
-                    self._cancel.set()
-                self._session.close()
-            pending = self._pending
-            self._pool.shutdown(wait=False, cancel_futures=True)
+            try:
+                if not self._closed:
+                    self._closed = True
+                    if self._cancel is not None:
+                        self._cancel.set()
+                    self._session.close()
+                pending = self._pending
+            finally:
+                self._pool.shutdown(wait=False, cancel_futures=True)
         if pending is None or pending.done():
             return True
         # Wait for completion without re-raising the worker's exception.
