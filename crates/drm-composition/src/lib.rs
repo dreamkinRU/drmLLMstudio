@@ -1224,3 +1224,4 @@ mod tests {
 }
 
 pub mod durable_chat;
+pub mod llm_session;
