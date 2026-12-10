@@ -53,6 +53,10 @@ def run_cycle(operations, checkpoint, persist, budget=10, *, max_attempts=3):
              'attempts': dict(checkpoint.get('attempts', {})),
              'cursor': checkpoint.get('cursor', 0),
              'failed': dict(checkpoint.get('failed', {}))}
+    if (type(state['cursor']) is not int or state['cursor'] < 0
+            or any(type(n) is not int or n < 0 for n in state['attempts'].values())
+            or set(state['completed']) & set(state['failed'])):
+        raise ValueError('invalid checkpoint state')
     calls = 0
     class CheckpointError(Exception):
         pass

@@ -69,3 +69,15 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(used, 7)
         self.assertIn('b', state['completed'])
         self.assertIn('a', state['failed'])
+
+
+class InvalidCheckpointTests(unittest.TestCase):
+    def test_invalid_state_rejected_before_mutation(self):
+        for checkpoint in ({'cursor': -1}, {'attempts': {'a': -1}},
+                           {'completed': ['a'], 'failed': {'a': 'uncertain'}}):
+            with self.subTest(checkpoint=checkpoint):
+                def unexpected():
+                    self.fail('unexpected remote call')
+                with self.assertRaisesRegex(ValueError, 'invalid checkpoint'):
+                    run_cycle([Operation('a', unexpected, unexpected)],
+                              checkpoint, lambda _: None)
