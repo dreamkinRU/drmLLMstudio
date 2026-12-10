@@ -40,7 +40,10 @@ pub fn write_frame(writer: &mut impl Write, frame: &[u8]) -> io::Result<()> {
     writer.flush()
 }
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::Arc;
+use std::time::Duration;
 use std::thread::{self, JoinHandle};
 
 const QUEUE_DEPTH: usize = 8;
@@ -49,6 +52,7 @@ const QUEUE_DEPTH: usize = 8;
 /// No blocking I/O is performed by enqueue or receive polling.
 pub struct PipeTransport {
     outgoing: SyncSender<Vec<u8>>,
+    cancel: Arc<AtomicBool>,
     incoming: Receiver<io::Result<Option<Vec<u8>>>>,
     writes: Receiver<io::Result<()>>,
     reader: JoinHandle<()>,
@@ -71,17 +75,27 @@ impl PipeTransport {
                 break;
             }
         });
-        let writer = thread::spawn(move || {
-            while let Ok(frame) = outgoing_rx.recv() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_writer = Arc::clone(&cancel);
+        let writer = thread::spawn(move || loop {
+            let frame = if cancel_writer.swap(false, Ordering::AcqRel) {
+                b"cancel".to_vec()
+            } else {
+                match outgoing_rx.recv_timeout(Duration::from_millis(10)) {
+                    Ok(frame) => frame,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            };
                 let result = write_frame(&mut writer, &frame);
                 let failed = result.is_err();
                 if writes_tx.send(result).is_err() || failed {
                     break;
                 }
-            }
         });
         Self {
             outgoing,
+            cancel,
             incoming,
             writes,
             reader,
@@ -94,6 +108,11 @@ impl PipeTransport {
             return Err(TrySendError::Disconnected(frame));
         }
         self.outgoing.try_send(frame)
+    }
+
+    /// Coalesced priority intent; cannot preempt an in-flight OS write.
+    pub fn request_cancel(&self) {
+        self.cancel.store(true, Ordering::Release);
     }
 
     pub fn incoming(&self) -> &Receiver<io::Result<Option<Vec<u8>>>> {
@@ -114,6 +133,7 @@ impl PipeTransport {
     pub fn close(self) -> ClosingTransport {
         let Self {
             outgoing,
+            cancel: _,
             incoming,
             writes,
             reader,
@@ -168,7 +188,7 @@ mod tests {
             assert_eq!(frame.unwrap(), expected);
         }
         assert!(transport.incoming().recv_timeout(timeout).unwrap().unwrap().is_none());
-        transport.enqueue(b"cancel".to_vec()).unwrap();
+        transport.request_cancel();
         transport.writes().recv_timeout(timeout).unwrap().unwrap();
         let mut closing = transport.close();
         let deadline = std::time::Instant::now() + timeout;
