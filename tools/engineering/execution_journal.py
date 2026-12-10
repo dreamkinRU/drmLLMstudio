@@ -21,7 +21,7 @@ def validate_result(result):
         valid=set(result)=={"status","exit_code"} and type(result["exit_code"]) is int and result["exit_code"]==0
     elif status=="failed":
         valid=set(result)=={"status","exit_code"} and (result["exit_code"] is None or (type(result["exit_code"]) is int and result["exit_code"]!=0))
-    elif status=="blocked":
+    elif status in ("blocked","cancelled"):
         valid=set(result)=={"status"}
     elif status=="error":
         valid=set(result)=={"status","error_type"} and isinstance(result["error_type"],str) and bool(result["error_type"])

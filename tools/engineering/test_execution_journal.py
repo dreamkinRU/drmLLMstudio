@@ -35,3 +35,12 @@ class JournalTests(unittest.TestCase):
                     {"status":"error","error_type":""}):
             with self.subTest(row=row), self.assertRaises(ValueError):
                 validate_result(row)
+
+
+    def test_cancelled_result_roundtrip(self):
+        plan={"tasks":[{"id":"a"}]}
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"journal"
+            append(path,identity(plan,"rev"))
+            append(path,{"task":"a","result":{"status":"cancelled"}})
+            self.assertEqual(read(path,plan,"rev"),({"a":{"status":"cancelled"}},False))

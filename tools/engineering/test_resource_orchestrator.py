@@ -65,3 +65,38 @@ class ResourceOrchestratorTests(unittest.TestCase):
             self.assertFalse((source/"task-62").exists())
             for key in ("a","b"):
                 self.assertEqual(result["tasks"][key]["resource_outcome"]["status"],"passed")
+
+
+    def test_real_bounded_process_cancellation(self):
+        import os
+        import sys
+        import threading
+        import time
+        from resource_controller import run as bounded
+        parent=os.environ.get("DRM_TEST_CGROUP_PARENT")
+        if sys.platform=="linux" and not parent:
+            self.skipTest("delegated cgroup required")
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            marker=root/"started"
+            event=threading.Event()
+            observed=[]
+            def cancel_after_start():
+                deadline=time.monotonic()+15
+                while time.monotonic()<deadline:
+                    if marker.exists():
+                        observed.append(True)
+                        event.set()
+                        return
+                    time.sleep(.02)
+                event.set()
+            watcher=threading.Thread(target=cancel_after_start)
+            watcher.start()
+            try:
+                result=bounded([sys.executable,"-c","import pathlib,time; pathlib.Path('started').touch(); time.sleep(60)"],
+                               root,Policy(1024**3,80,32,30),event,parent)
+            finally:
+                event.set()
+                watcher.join(timeout=16)
+            self.assertEqual(observed,[True])
+            self.assertEqual(result["status"],"cancelled")
