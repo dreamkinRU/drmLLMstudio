@@ -81,73 +81,73 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
             if key not in recovered and (source/("task-"+key.encode("ascii").hex())).exists():
                 raise ValueError("uncertain prior task requires review")
     dest=Path(tempfile.mkdtemp(prefix="plan-",dir=output))
-    with (dest/"execution-config.json").open("x",encoding="utf-8") as stream:
-        json.dump(configuration,stream,sort_keys=True)
-        stream.flush()
-        os.fsync(stream.fileno())
-    for key in recovered:
-        name="task-"+key.encode("ascii").hex()
-        shutil.copytree(source/name,dest/name)
-        if not verify(dest/name,evidence_old[key]):
-            raise ValueError("copied artifact verification failed")
-    script=Path(__file__).with_name("isolated_executor.py").resolve()
-    def worker(key,request):
-        # Prefix avoids Windows reserved device names in user-provided IDs.
-        taskdir=dest/("task-"+key.encode("ascii").hex())
-        taskdir.mkdir()
-        request_path=taskdir/"request.json"
-        request_path.write_text(json.dumps(request),encoding="utf-8")
-        if policy is not None:
-            # The supervisor owns checkout lifetime, outside the killed job.
-            with isolated_checkout(root,commit) as (checkout,actual):
-                provenance=capture(checkout)
-                if actual!=commit or provenance["manifest"]["commit"]!=commit:
-                    raise RuntimeError("checkout commit mismatch")
-                results=taskdir/"results"
-                results.mkdir()
-                (results/"snapshot.json").write_text(json.dumps(provenance),encoding="utf-8")
-                command=[sys.executable,str(script.with_name("executor.py")),str(request_path),"--output",str(results)]
-                with (taskdir/"executor.log").open("wb") as log:
-                    outcome=bounded_run(command,checkout,policy,cancel,cgroup_parent,stream=log)
-            (taskdir/"resource-outcome.json").write_text(json.dumps(outcome),encoding="utf-8")
-            return 0 if outcome["status"]=="passed" else 1
-        with (taskdir/"executor.log").open("wb") as log:
-            return subprocess.run([sys.executable,str(script),str(request_path),
-                                   "--output",str(taskdir/"results"),"--revision",commit],
-                                  cwd=root,stdout=log,stderr=subprocess.STDOUT).returncode
-    # Each terminal result is durable before dependent work is released.
-    transaction=dest/"execution-transactions.jsonl"
-    append(transaction,identity(plan,commit))
-    def record(key,row):
-        files=None
-        if row["status"]=="passed":
-            taskdir=dest/("task-"+key.encode("ascii").hex())
-            files=manifest(taskdir)
-        append(transaction,{"task":key,"result":row,"files":files})
-    for key,row in recovered.items():
-        record(key,row)
-    if resume is not None:
-        # Prepare a recoverable successor before consuming the source.
-        with (source/"resume-claimed").open("x",encoding="utf-8") as stream:
-            stream.write(dest.name+"\n")
+    with execution_lock(dest/".resume.lock"):
+        with (dest/"execution-config.json").open("x",encoding="utf-8") as stream:
+            json.dump(configuration,stream,sort_keys=True)
             stream.flush()
             os.fsync(stream.fileno())
-    with execution_lock(dest/".resume.lock"):
+        for key in recovered:
+            name="task-"+key.encode("ascii").hex()
+            shutil.copytree(source/name,dest/name)
+            if not verify(dest/name,evidence_old[key]):
+                raise ValueError("copied artifact verification failed")
+        script=Path(__file__).with_name("isolated_executor.py").resolve()
+        def worker(key,request):
+            # Prefix avoids Windows reserved device names in user-provided IDs.
+            taskdir=dest/("task-"+key.encode("ascii").hex())
+            taskdir.mkdir()
+            request_path=taskdir/"request.json"
+            request_path.write_text(json.dumps(request),encoding="utf-8")
+            if policy is not None:
+                # The supervisor owns checkout lifetime, outside the killed job.
+                with isolated_checkout(root,commit) as (checkout,actual):
+                    provenance=capture(checkout)
+                    if actual!=commit or provenance["manifest"]["commit"]!=commit:
+                        raise RuntimeError("checkout commit mismatch")
+                    results=taskdir/"results"
+                    results.mkdir()
+                    (results/"snapshot.json").write_text(json.dumps(provenance),encoding="utf-8")
+                    command=[sys.executable,str(script.with_name("executor.py")),str(request_path),"--output",str(results)]
+                    with (taskdir/"executor.log").open("wb") as log:
+                        outcome=bounded_run(command,checkout,policy,cancel,cgroup_parent,stream=log)
+                (taskdir/"resource-outcome.json").write_text(json.dumps(outcome),encoding="utf-8")
+                return 0 if outcome["status"]=="passed" else 1
+            with (taskdir/"executor.log").open("wb") as log:
+                return subprocess.run([sys.executable,str(script),str(request_path),
+                                       "--output",str(taskdir/"results"),"--revision",commit],
+                                      cwd=root,stdout=log,stderr=subprocess.STDOUT).returncode
+        # Each terminal result is durable before dependent work is released.
+        transaction=dest/"execution-transactions.jsonl"
+        append(transaction,identity(plan,commit))
+        def record(key,row):
+            files=None
+            if row["status"]=="passed":
+                taskdir=dest/("task-"+key.encode("ascii").hex())
+                files=manifest(taskdir)
+            append(transaction,{"task":key,"result":row,"files":files})
+        for key,row in recovered.items():
+            record(key,row)
+        if resume is not None:
+            # Prepare a recoverable successor before consuming the source.
+            with (source/"resume-claimed").open("x",encoding="utf-8") as stream:
+                stream.write(dest.name+"\n")
+                stream.flush()
+                os.fsync(stream.fileno())
         result=execute(plan,worker,workers,on_result=record,
                        recovered=recovered if resume is not None else None,
                        verify_recovered=lambda key,request,row: verify(
                            dest/("task-"+key.encode("ascii").hex()),evidence_old[key]))
-    if policy is not None:
-        for key,row in result["tasks"].items():
-            outcome_path=dest/("task-"+key.encode("ascii").hex())/"resource-outcome.json"
-            if outcome_path.is_file():
-                row["resource_outcome"]=json.loads(outcome_path.read_text(encoding="utf-8"))
-    result["commit"]=commit
-    data=json.dumps(result,indent=2).encode("utf-8")
-    (dest/"summary.json").write_bytes(data)
-    digest=BlobStore(output/"cas").put(data)
-    (dest/"artifact-index.json").write_text(json.dumps({"schema":1,"summary_sha256":digest}),encoding="utf-8")
-    return result,dest
+        if policy is not None:
+            for key,row in result["tasks"].items():
+                outcome_path=dest/("task-"+key.encode("ascii").hex())/"resource-outcome.json"
+                if outcome_path.is_file():
+                    row["resource_outcome"]=json.loads(outcome_path.read_text(encoding="utf-8"))
+        result["commit"]=commit
+        data=json.dumps(result,indent=2).encode("utf-8")
+        (dest/"summary.json").write_bytes(data)
+        digest=BlobStore(output/"cas").put(data)
+        (dest/"artifact-index.json").write_text(json.dumps({"schema":1,"summary_sha256":digest}),encoding="utf-8")
+        return result,dest
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
