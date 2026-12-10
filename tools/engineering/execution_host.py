@@ -1,7 +1,7 @@
 """Trusted in-process host for engineering clients; no network listener."""
 import threading
 import copy
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import math
 from execution_authorization import Authorization, Principal
 from mcp_bridge import Session, bounded_executor
@@ -71,13 +71,6 @@ class ExecutionHost:
             self._pool.shutdown(wait=False, cancel_futures=True)
         if pending is None:
             return True
-        try:
-            pending.result(timeout=timeout)
-        except TimeoutError:
-            return pending.done()
-        except BaseException:
-            if not pending.done():
-                raise
-            # Shutdown reports completion, not the execution outcome.
-            return True
-        return True
+        # Wait for completion without re-raising the worker's exception.
+        done, _ = wait([pending], timeout=timeout)
+        return pending in done or pending.done()
