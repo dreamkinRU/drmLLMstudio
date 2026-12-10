@@ -40,10 +40,14 @@ def recover(source,plan,revision):
                 raise ValueError("unexpected transaction evidence")
         check_dependencies(results)
         return results,evidence
-    results,torn=read(source/"execution-results.jsonl",plan,revision)
+    result_path=source/"execution-results.jsonl"
+    evidence_path=source/"execution-evidence.jsonl"
+    if result_path.is_symlink() or evidence_path.is_symlink():
+        raise ValueError("legacy journal must not be a link")
+    results,torn=read(result_path,plan,revision)
     if torn:
         raise ValueError("incomplete result journal requires review")
-    raw=(source/"execution-evidence.jsonl").read_bytes()
+    raw=evidence_path.read_bytes()
     if not raw.endswith(b"\n"):
         raise ValueError("incomplete evidence journal")
     rows=[json.loads(line) for line in raw.splitlines()]
