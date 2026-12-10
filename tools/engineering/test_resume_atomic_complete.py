@@ -108,5 +108,13 @@ class AtomicCompletionTests(unittest.TestCase):
             self.assertEqual(state["completed"]["1"]["head_sha"], HEAD)
             self.assertNotIn("1", state["claims"])
 
+    def test_legacy_release_cannot_bypass_v2_completion(self):
+        from resume_claim import release
+        complete(self.backend, "agent", 1, HEAD, {"tests"}, [run(HEAD)])
+        claim(self.backend, "other", set())
+        with self.assertRaises(ValueError):
+            release(self.backend, "other", 2, {2})
+        self.assertEqual(self.snapshot()["claims"], {"2": "other"})
+
 if __name__ == "__main__":
     unittest.main()

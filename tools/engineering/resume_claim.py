@@ -88,6 +88,8 @@ def release(backend, owner, task_id, verified):
         return False
     if claims[key] != owner:
         raise ValueError("owner mismatch")
+    if data["version"] == 2:
+        raise ValueError("use finish for version 2 completion")
     del claims[key]
     backend.cas(token, _encode(data))
     return True
