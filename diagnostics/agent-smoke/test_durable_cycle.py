@@ -23,3 +23,23 @@ class DurableCycleTests(unittest.TestCase):
             self.assertEqual(third, second)
             self.assertEqual(used, 0)
             self.assertEqual(mutations, ["a", "b"])
+
+
+class ContentionTests(unittest.TestCase):
+    def test_other_process_cannot_enter_locked_cycle(self):
+        import subprocess
+        import sys
+        from durable_cycle import exclusive_checkpoint
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "state.json"
+            script = ("from durable_cycle import exclusive_checkpoint; "
+                      "import sys; "
+                      "lock=exclusive_checkpoint(sys.argv[1]); lock.__enter__()")
+            args = [sys.executable, "-c", script, str(path)]
+            cwd = str(Path(__file__).resolve().parent)
+            with exclusive_checkpoint(path):
+                blocked = subprocess.run(args, cwd=cwd, capture_output=True, timeout=10)
+                self.assertNotEqual(blocked.returncode, 0)
+                self.assertIn(b"Error", blocked.stderr)
+            released = subprocess.run(args, cwd=cwd, capture_output=True, timeout=10)
+            self.assertEqual(released.returncode, 0, released.stderr)
