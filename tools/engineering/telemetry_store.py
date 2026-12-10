@@ -8,7 +8,11 @@ class Store:
     def __init__(self,path):
         self._lock=threading.RLock()
         self.db=sqlite3.connect(path, check_same_thread=False)
-        self.db.execute("CREATE TABLE IF NOT EXISTS spans(trace TEXT, span TEXT, payload TEXT NOT NULL, PRIMARY KEY(trace,span))")
+        try:
+            self.db.execute("CREATE TABLE IF NOT EXISTS spans(trace TEXT, span TEXT, payload TEXT NOT NULL, PRIMARY KEY(trace,span))")
+        except BaseException:
+            self.db.close()
+            raise
     def put(self,record):
         validate(record)
         payload=json.dumps(record,sort_keys=True,separators=(",",":"))
