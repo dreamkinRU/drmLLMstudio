@@ -68,6 +68,10 @@ impl Session {
         }
     }
 
+    pub fn channels_drained(&self) -> bool {
+        self.control_eof && self.text_eof
+    }
+
     pub fn transport_failed(&mut self) {
         self.failed = true;
     }
