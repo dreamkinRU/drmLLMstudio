@@ -29,3 +29,12 @@ This was a sequential stale-write test, not a simultaneous race.
 ## Current recovery boundary
 
 V2 migration verified at ce30e1a6ef74986b5294a14b56d0a2d103a4fb39. Scheduler lookup returned HTTP 404 Action not found; do not infer task deletion or create duplicate schedules. Manual recovery remains available. Independent scheduled execution is not yet verified.
+
+## Live acceptance (2026-12-10)
+
+- Isolated state and target branches: engineering/resume-probe-150-state and engineering/resume-probe-150-target.
+- Target commit: a55ba4d4bb2858d9f48fa22f7e1a547ea2d64a5a.
+- Independently observed journal revision 2, one completed operation, no pending intent, one evidence record.
+- Run 48582515607: Ubuntu and Windows both passed remote verification and read-only CLI replay.
+- Temporary write-enabled workflow removed in 0043dd8961193d6e9b5884c2c0fb63259d28f597.
+- Interruption was simulated by withholding confirmation. Simultaneous CAS and independent cloud-agent restart remain unverified. CLI recovery is not a cloud-agent scheduler.
