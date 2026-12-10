@@ -420,8 +420,109 @@ impl OutgoingControl {
         }
     }
 
-    pub fn close(self) -> std::thread::JoinHandle<()> {
-        self.writer
+    pub fn close(self) -> ClosingControl {
+        ClosingControl {
+            results: self.results,
+            writer: self.writer,
+            failed: false,
+        }
+    }
+}
+
+/// Keep receiving write outcomes until the writer has actually stopped.
+pub struct ClosingControl {
+    results: std::sync::mpsc::Receiver<Result<(), ProtocolError>>,
+    writer: std::thread::JoinHandle<()>,
+    failed: bool,
+}
+
+impl ClosingControl {
+    pub fn try_join(mut self) -> Result<Result<(), ProtocolError>, Self> {
+        while let Ok(result) = self.results.try_recv() {
+            self.failed |= result.is_err();
+        }
+        if !self.writer.is_finished() {
+            return Err(self);
+        }
+        self.failed |= self.writer.join().is_err();
+        while let Ok(result) = self.results.try_recv() {
+            self.failed |= result.is_err();
+        }
+        Ok(if self.failed {
+            Err(ProtocolError::Io)
+        } else {
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod session_packet_tests {
+    use super::*;
+
+    #[test]
+    fn packet_preserves_multiline_text_and_rejects_trailing_data() {
+        let frame = Frame::Text {
+            generation_id: 1,
+            sequence: 1,
+            text: "hello\nworld".into(),
+        };
+        let mut packet = Vec::new();
+        write_frame(&mut packet, Channel::Text, &frame).unwrap();
+        assert_eq!(decode_packet(Channel::Text, &packet), Ok(frame));
+        assert_eq!(
+            decode_packet(Channel::Control, &packet),
+            Err(ProtocolError::WrongChannel)
+        );
+        packet.push(0);
+        assert_eq!(
+            decode_packet(Channel::Text, &packet),
+            Err(ProtocolError::InvalidLength)
+        );
+    }
+}
+
+#[cfg(test)]
+mod closing_control_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    struct BrokenWriter;
+
+    impl Write for BrokenWriter {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn finish(mut closing: ClosingControl) -> Result<(), ProtocolError> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match closing.try_join() {
+                Ok(result) => return result,
+                Err(pending) => closing = pending,
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn closing_preserves_late_write_failure() {
+        let outgoing = OutgoingControl::start(BrokenWriter);
+        outgoing.enqueue(Control::Shutdown).unwrap();
+        assert_eq!(finish(outgoing.close()), Err(ProtocolError::Io));
+    }
+
+    #[test]
+    fn closing_drains_successful_write() {
+        let outgoing = OutgoingControl::start(io::sink());
+        outgoing.enqueue(Control::Shutdown).unwrap();
+        assert_eq!(finish(outgoing.close()), Ok(()));
     }
 }
 
