@@ -59,7 +59,7 @@ class ExecutionHost:
         """Reject new work and request cancellation; return False if still running.
         A non-cooperative thread cannot be killed by this in-process host.
         """
-        if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout < 0:
+        if type(timeout) not in (int, float) or timeout < 0 or timeout > threading.TIMEOUT_MAX or not math.isfinite(timeout):
             raise ValueError("invalid shutdown timeout")
         with self._lock:
             if not self._closed:
