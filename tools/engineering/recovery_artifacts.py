@@ -1,5 +1,7 @@
 """Integrity evidence for trusted local task output, not authentication."""
 import hashlib
+import os
+import stat
 from pathlib import Path
 
 def manifest(root):
@@ -14,8 +16,17 @@ def manifest(root):
             continue
         if not path.is_file():
             raise ValueError("invalid artifact entry")
-        with path.open("rb") as stream:
-            files[path.relative_to(root).as_posix()]=hashlib.file_digest(stream,"sha256").hexdigest()
+        before=path.lstat()
+        flags=os.O_RDONLY | getattr(os,"O_BINARY",0) | getattr(os,"O_NOFOLLOW",0) | getattr(os,"O_NONBLOCK",0)
+        with os.fdopen(os.open(path,flags),"rb") as stream:
+            opened=os.fstat(stream.fileno())
+            if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(before,opened):
+                raise ValueError("artifact changed before hashing")
+            digest=hashlib.file_digest(stream,"sha256").hexdigest()
+            after=os.fstat(stream.fileno())
+            if (opened.st_size,opened.st_mtime_ns,opened.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns) or not os.path.samestat(after,path.lstat()):
+                raise ValueError("artifact changed during hashing")
+            files[path.relative_to(root).as_posix()]=digest
     if not files:
         raise ValueError("empty artifact set")
     return files
