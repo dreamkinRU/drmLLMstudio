@@ -1,5 +1,6 @@
 """Trusted local orchestrator; no remote requests or arbitrary commands."""
 import argparse
+import hashlib
 from dataclasses import asdict
 import json
 import os
@@ -21,6 +22,14 @@ from execution_recovery import recover
 from execution_lock import execution_lock
 from cas import BlobStore
 from task_dag import layers
+
+def tool_identity(name):
+    path=shutil.which(name)
+    if path is None:
+        return None
+    with open(path,"rb") as stream:
+        digest=hashlib.file_digest(stream,"sha256").hexdigest()
+    return {"path":path,"sha256":digest}
 
 def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=None, resume=None):
     if resume is None:
@@ -46,8 +55,8 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
     configuration={"workers":workers,"policy":asdict(policy) if policy is not None else None,
                    "cgroup_parent":str(Path(cgroup_parent).resolve()) if cgroup_parent is not None else None,
                    "platform":sys.platform,"machine":platform.machine(),
-                   "python":platform.python_version(),"node":shutil.which("node"),
-                   "cargo":shutil.which("cargo")}
+                   "python":platform.python_version(),"node":tool_identity("node"),
+                   "cargo":tool_identity("cargo")}
     if policy is not None:
         # Policy is a plan-wide workload budget, divided conservatively.
         if policy.cpu_percent<workers or policy.memory_bytes<workers or policy.max_processes<workers:

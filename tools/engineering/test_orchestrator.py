@@ -93,9 +93,10 @@ class OrchestratorTests(unittest.TestCase):
             for name in ("execution-results.jsonl","execution-evidence.jsonl"):
                 append(source/name,identity(plan,revision))
             import platform,sys,shutil
+            from orchestrator import tool_identity
             (source/"execution-config.json").write_text(json.dumps({"workers":2,"policy":None,"cgroup_parent":None,
                 "platform":sys.platform,"machine":platform.machine(),"python":platform.python_version(),
-                "node":shutil.which("node"),"cargo":shutil.which("cargo")}))
+                "node":tool_identity("node"),"cargo":tool_identity("cargo")}))
             (source/"task-61").mkdir()
             with self.assertRaisesRegex(ValueError,"uncertain prior task"):
                 run(plan,root,output,resume=source)
