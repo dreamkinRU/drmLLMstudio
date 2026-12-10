@@ -3,12 +3,12 @@ from time import monotonic_ns
 from telemetry_contract import validate
 
 def measure(record, operation):
+    validate(record)
     start = monotonic_ns()
     try:
         result = operation()
     except Exception:
         record.update(status="failure", duration_ms=(monotonic_ns()-start)//1000000)
-        validate(record)
         raise
     record.update(status="success", duration_ms=(monotonic_ns()-start)//1000000)
     validate(record)
