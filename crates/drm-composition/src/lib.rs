@@ -356,6 +356,52 @@ impl Core {
         Ok(active.scope_exited && active.transport.is_none() && active.closing_transport.is_none())
     }
 
+    /// Translate canonical DRMF frames using the host-owned generation binding.
+    /// The wire identity is never used to select another Core generation.
+    #[allow(dead_code)]
+    fn accept_drmf_frame(
+        &mut self,
+        worker: WorkerId,
+        id: &str,
+        epoch: &str,
+        wire_id: u64,
+        frame: drm_llm::protocol::Frame,
+    ) -> Result<(), CoreError> {
+        use drm_llm::protocol::{Control, Frame, TerminalState};
+        self.verify_worker_generation(worker, id)?;
+        if wire_id == 0 {
+            return Err(CoreError::Configuration);
+        }
+        match frame {
+            Frame::Text {
+                generation_id,
+                sequence,
+                text,
+            } if generation_id == wire_id => self.accept_worker_delta(
+                worker,
+                drm_contracts::dto::Delta {
+                    generation_id: id.into(),
+                    stream_epoch: epoch.into(),
+                    seq: sequence,
+                    append_utf8: text,
+                },
+            ),
+            Frame::Control(Control::Terminal {
+                generation_id,
+                through_sequence,
+                state,
+            }) if generation_id == wire_id => {
+                let state = match state {
+                    TerminalState::Completed => drm_contracts::GenerationState::Completed,
+                    TerminalState::Cancelled => drm_contracts::GenerationState::Cancelled,
+                    TerminalState::Failed => drm_contracts::GenerationState::Failed,
+                };
+                self.accept_worker_terminal(worker, id, epoch, through_sequence, state)
+            }
+            _ => Err(CoreError::Configuration),
+        }
+    }
+
     /// Internal worker protocol: tab-separated identity, epoch, sequence and
     /// payload. Delta payload is hexadecimal UTF-8, including newlines.
     #[allow(dead_code)]
@@ -1184,6 +1230,21 @@ mod tests {
             .unwrap();
         c.bind_piped_generation_worker("g", child, Instant::now())
             .unwrap();
+        let worker = c.generations.get("g").unwrap().worker.unwrap();
+        assert_eq!(
+            c.accept_drmf_frame(
+                worker,
+                "g",
+                "e",
+                7,
+                drm_llm::protocol::Frame::Text {
+                    generation_id: 8,
+                    sequence: 1,
+                    text: "foreign".into(),
+                },
+            ),
+            Err(CoreError::Configuration)
+        );
         let deadline = Instant::now() + Duration::from_secs(10);
         while c.generations.contains_key("g") {
             assert!(Instant::now() < deadline);
