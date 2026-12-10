@@ -13,8 +13,8 @@ def run_block(operations, completed, persist, budget=10):
     Callbacks must each use at most one external call.
     Verification must raise on ambiguous state, not return False.
     """
-    if not 3 <= budget <= 10:
-        raise ValueError("budget must be 3..10")
+    if not 4 <= budget <= 10:
+        raise ValueError("budget must be 4..10")
     done = set(completed)
     calls = 0
     for op in operations:
