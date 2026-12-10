@@ -13,13 +13,19 @@ pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
             return if frame.is_empty() {
                 Ok(None)
             } else {
-                Err(io::Error::new(io::ErrorKind::UnexpectedEof, "partial frame"))
+                Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "partial frame",
+                ))
             };
         }
         let end = chunk.iter().position(|&b| b == b'\n');
         let count = end.map_or(chunk.len(), |i| i + 1);
         if frame.len() + count > MAX_FRAME + 1 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "frame too large",
+            ));
         }
         frame.extend_from_slice(&chunk[..count]);
         reader.consume(count);
@@ -43,7 +49,7 @@ pub fn write_frame(writer: &mut impl Write, frame: &[u8]) -> io::Result<()> {
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
-use std::time::Duration;
+
 use std::thread::{self, JoinHandle};
 
 const QUEUE_DEPTH: usize = 8;
@@ -87,11 +93,11 @@ impl PipeTransport {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             };
-                let result = write_frame(&mut writer, &frame);
-                let failed = result.is_err();
-                if writes_tx.send(result).is_err() || failed {
-                    break;
-                }
+            let result = write_frame(&mut writer, &frame);
+            let failed = result.is_err();
+            if writes_tx.send(result).is_err() || failed {
+                break;
+            }
         });
         Self {
             outgoing,
@@ -187,7 +193,12 @@ mod tests {
             let frame = transport.incoming().recv_timeout(timeout).unwrap().unwrap();
             assert_eq!(frame.unwrap(), expected);
         }
-        assert!(transport.incoming().recv_timeout(timeout).unwrap().unwrap().is_none());
+        assert!(transport
+            .incoming()
+            .recv_timeout(timeout)
+            .unwrap()
+            .unwrap()
+            .is_none());
         transport.request_cancel();
         transport.writes().recv_timeout(timeout).unwrap().unwrap();
         let mut closing = transport.close();

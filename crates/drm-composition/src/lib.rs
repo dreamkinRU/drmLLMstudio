@@ -263,9 +263,10 @@ impl Core {
         let worker = self.bind_generation_worker(id, child, now)?;
         let active = self.generations.get_mut(id).expect("bound generation");
         active.piped = true;
-        active.transport = Some(
-            drm_runtime::transport::PipeTransport::start(std::io::BufReader::new(stdout), stdin),
-        );
+        active.transport = Some(drm_runtime::transport::PipeTransport::start(
+            std::io::BufReader::new(stdout),
+            stdin,
+        ));
         Ok(worker)
     }
 
@@ -339,7 +340,9 @@ impl Core {
             active.closing_transport = active.transport.take().map(|t| t.close());
             if !active.scope_exited {
                 let worker = active.worker.ok_or(CoreError::Lifecycle)?;
-                self.workers.request_stop(worker, now).map_err(|_| CoreError::Lifecycle)?;
+                self.workers
+                    .request_stop(worker, now)
+                    .map_err(|_| CoreError::Lifecycle)?;
             }
         }
         let active = self.generations.get_mut(id).ok_or(CoreError::Lifecycle)?;
@@ -356,27 +359,29 @@ impl Core {
     /// Internal worker protocol: tab-separated identity, epoch, sequence and
     /// payload. Delta payload is hexadecimal UTF-8, including newlines.
     #[allow(dead_code)]
-    fn decode_worker_frame(
-        &mut self,
-        worker: WorkerId,
-        frame: &[u8],
-    ) -> Result<(), CoreError> {
+    fn decode_worker_frame(&mut self, worker: WorkerId, frame: &[u8]) -> Result<(), CoreError> {
         let text = std::str::from_utf8(frame).map_err(|_| CoreError::Configuration)?;
         let text = text.strip_suffix('\r').unwrap_or(text);
         let mut fields = text.splitn(5, '\t');
         let kind = fields.next().ok_or(CoreError::Configuration)?;
         let id = fields.next().ok_or(CoreError::Configuration)?;
         let epoch = fields.next().ok_or(CoreError::Configuration)?;
-        let seq = fields.next().ok_or(CoreError::Configuration)?
-            .parse().map_err(|_| CoreError::Configuration)?;
+        let seq = fields
+            .next()
+            .ok_or(CoreError::Configuration)?
+            .parse()
+            .map_err(|_| CoreError::Configuration)?;
         let payload = fields.next().ok_or(CoreError::Configuration)?;
         match kind {
-            "delta" => self.accept_worker_delta(worker, drm_contracts::dto::Delta {
-                generation_id: id.into(),
-                stream_epoch: epoch.into(),
-                seq,
-                append_utf8: Self::decode_delta_payload(payload)?,
-            }),
+            "delta" => self.accept_worker_delta(
+                worker,
+                drm_contracts::dto::Delta {
+                    generation_id: id.into(),
+                    stream_epoch: epoch.into(),
+                    seq,
+                    append_utf8: Self::decode_delta_payload(payload)?,
+                },
+            ),
             "terminal" => {
                 let state = match payload {
                     "completed" => drm_contracts::GenerationState::Completed,
@@ -394,10 +399,14 @@ impl Core {
         if payload.len() % 2 != 0 || payload.len() > 128 * 1024 {
             return Err(CoreError::Configuration);
         }
-        let bytes = payload.as_bytes().chunks_exact(2).map(|pair| {
-            let digit = |b: u8| (b as char).to_digit(16).ok_or(CoreError::Configuration);
-            Ok((digit(pair[0])? * 16 + digit(pair[1])?) as u8)
-        }).collect::<Result<Vec<_>, CoreError>>()?;
+        let bytes = payload
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| {
+                let digit = |b: u8| (b as char).to_digit(16).ok_or(CoreError::Configuration);
+                Ok((digit(pair[0])? * 16 + digit(pair[1])?) as u8)
+            })
+            .collect::<Result<Vec<_>, CoreError>>()?;
         String::from_utf8(bytes).map_err(|_| CoreError::Configuration)
     }
 
@@ -405,9 +414,12 @@ impl Core {
     #[allow(dead_code)]
     fn tick_piped_generations(&mut self, now: Instant) -> Result<(), CoreError> {
         self.poll_generation_workers(now);
-        let ids: Vec<_> = self.generations.iter()
+        let ids: Vec<_> = self
+            .generations
+            .iter()
             .filter(|(_, active)| active.piped)
-            .map(|(id, _)| id.clone()).collect();
+            .map(|(id, _)| id.clone())
+            .collect();
         for id in ids {
             if self.pump_generation_transport(&id, now, Self::decode_worker_frame)? {
                 self.finish_generation_after_scope_exit(&id)?;
@@ -1076,7 +1088,9 @@ mod tests {
             .args(["-c", "exit 0"])
             .spawn()
             .unwrap();
-        let worker = c.bind_generation_worker("g", child, Instant::now()).unwrap();
+        let worker = c
+            .bind_generation_worker("g", child, Instant::now())
+            .unwrap();
         assert_eq!(
             c.verify_worker_generation(worker, "other"),
             Err(CoreError::Lifecycle)
@@ -1125,28 +1139,51 @@ mod tests {
         let mut c = core();
         c.start().unwrap();
         c.activate_storage(PathBuf::from(":memory:")).unwrap();
-        c.storage.as_ref().unwrap()
+        c.storage
+            .as_ref()
+            .unwrap()
             .submit(Write::CreateSession { id: "s".into() })
-            .unwrap().recv().unwrap().unwrap();
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
         c.admit_generation(
-            "g".into(), "s".into(), "e".into(), "prompt".into(), "profile".into(),
-            drm_resources::Request { ram_bytes: 512, gpu: None },
-        ).unwrap();
+            "g".into(),
+            "s".into(),
+            "e".into(),
+            "prompt".into(),
+            "profile".into(),
+            drm_resources::Request {
+                ram_bytes: 512,
+                gpu: None,
+            },
+        )
+        .unwrap();
         #[cfg(windows)]
         let mut command = {
             let mut command = std::process::Command::new("cmd");
-            command.args(["/C", "echo delta\tg\te\t1\t68690a&echo terminal\tg\te\t1\tcompleted"]);
+            command.args([
+                "/C",
+                "echo delta\tg\te\t1\t68690a&echo terminal\tg\te\t1\tcompleted",
+            ]);
             command
         };
         #[cfg(not(windows))]
         let mut command = {
             let mut command = std::process::Command::new("sh");
-            command.args(["-c", "printf 'delta\\tg\\te\\t1\\t68690a\\nterminal\\tg\\te\\t1\\tcompleted\\n'"]);
+            command.args([
+                "-c",
+                "printf 'delta\\tg\\te\\t1\\t68690a\\nterminal\\tg\\te\\t1\\tcompleted\\n'",
+            ]);
             command
         };
-        let child = command.stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped()).spawn().unwrap();
-        c.bind_piped_generation_worker("g", child, Instant::now()).unwrap();
+        let child = command
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        c.bind_piped_generation_worker("g", child, Instant::now())
+            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while c.generations.contains_key("g") {
             assert!(Instant::now() < deadline);
