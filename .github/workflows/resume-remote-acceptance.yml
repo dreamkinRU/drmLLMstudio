@@ -1,0 +1,23 @@
+name: Resume remote CLI acceptance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    if: github.repository == 'dreamkinRU/drmLLMstudio' && github.ref == 'refs/heads/engineering/resume-v1-150'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Remote acceptance on unique disposable branch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python tools/engineering/resume_remote_acceptance.py
