@@ -64,7 +64,13 @@ class OrchestratorTests(unittest.TestCase):
                     with self.assertRaises(KeyboardInterrupt):
                         run(plan,root,output,workers=1)
                 source=next(output.glob("plan-*"))
-                result,dest=run(plan,root,output,workers=1,resume=source)
+                with patch("orchestrator.execute",side_effect=KeyboardInterrupt):
+                    with self.assertRaises(KeyboardInterrupt):
+                        run(plan,root,output,workers=1,resume=source)
+                successor=output/(source/"resume-claimed").read_text().strip()
+                self.assertTrue(successor.is_dir())
+                self.assertFalse((successor/"task-62").exists())
+                result,dest=run(plan,root,output,workers=1,resume=successor)
             self.assertTrue(result["valid"])
             self.assertEqual(launched,["task-61","task-62"])
             self.assertNotEqual(source,dest)
