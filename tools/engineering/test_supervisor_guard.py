@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from supervisor_guard import guarded_execute
 from process_supervisor import UncertainExecution
 
@@ -24,6 +24,17 @@ class GuardTests(unittest.TestCase):
     def test_existing_empty_marker_blocks_execution(self):
         with tempfile.TemporaryDirectory() as root:
             (Path(root) / ".supervisor-pending").touch()
+            retry = Mock()
+            with self.assertRaises(UncertainExecution):
+                guarded_execute(root, retry)
+            retry.assert_not_called()
+
+    def test_failed_deletion_sync_restores_marker(self):
+        with tempfile.TemporaryDirectory() as root:
+            with patch("supervisor_guard.sync_directory", side_effect=[None, OSError("sync failed")]):
+                with self.assertRaises(UncertainExecution):
+                    guarded_execute(root, lambda: 7)
+            self.assertTrue((Path(root) / ".supervisor-pending").exists())
             retry = Mock()
             with self.assertRaises(UncertainExecution):
                 guarded_execute(root, retry)
