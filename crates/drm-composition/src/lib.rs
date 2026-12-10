@@ -22,6 +22,7 @@ pub enum CoreError {
     Resources,
     Policy(PolicyError),
     Unsupported,
+    Chat(durable_chat::ChatError),
 }
 
 #[derive(Debug)]
@@ -47,8 +48,13 @@ pub struct Core {
     resources: ResourceGovernor,
     workers: WorkerSupervisor<Reservation>,
     revision: u64,
-    generations: BTreeMap<String, durable_chat::DurableChat<'static>>,
+    generations: BTreeMap<String, ActiveGeneration>,
 }
+struct ActiveGeneration {
+    chat: durable_chat::DurableChat<'static>,
+    _reservation: Reservation,
+}
+
 impl Core {
     /// No disk access, GPU query, external model or process started by construction.
     pub fn new(budget: Budget) -> Result<Self, CoreError> {
@@ -114,6 +120,69 @@ impl Core {
     /// Number of retained generation coordinators, including unresolved writes.
     pub fn active_generations(&self) -> usize {
         self.generations.len()
+    }
+
+    /// Internal admission primitive; caller must already be authorized and
+    /// supply a trusted resource estimate. Not an IPC entry point.
+    #[allow(dead_code)]
+    fn admit_generation(
+        &mut self,
+        id: String,
+        session: String,
+        epoch: String,
+        prompt: String,
+        profile: String,
+        resources: drm_resources::Request,
+    ) -> Result<(), CoreError> {
+        if self.status().state != RuntimeState::Ready {
+            return Err(CoreError::Lifecycle);
+        }
+        if self.generations.contains_key(&id) {
+            return Err(CoreError::Lifecycle);
+        }
+        let storage = self.storage.as_ref().ok_or(CoreError::Storage)?;
+        let reservation = self
+            .resources
+            .reserve(resources)
+            .map_err(|_| CoreError::Resources)?;
+        let chat = durable_chat::DurableChat::start_owned(
+            Arc::clone(storage),
+            id.clone(),
+            session,
+            epoch,
+            prompt,
+            profile,
+        )
+        .map_err(CoreError::Chat)?;
+        self.generations.insert(
+            id,
+            ActiveGeneration {
+                chat,
+                _reservation: reservation,
+            },
+        );
+        Ok(())
+    }
+
+    /// Internal worker-scope exit path. Retain the reservation on uncertain
+    /// storage outcomes; only release after a durable terminal is confirmed.
+    #[allow(dead_code)]
+    fn finish_generation_after_scope_exit(&mut self, id: &str) -> Result<(), CoreError> {
+        let active = self.generations.get_mut(id).ok_or(CoreError::Lifecycle)?;
+        let snapshot = active.chat.snapshot().map_err(CoreError::Chat)?;
+        if matches!(
+            snapshot.status,
+            drm_contracts::GenerationState::Created
+                | drm_contracts::GenerationState::Streaming
+                | drm_contracts::GenerationState::Stopping
+        ) {
+            active
+                .chat
+                .interrupt_after_scope_exit()
+                .map_err(CoreError::Chat)?;
+        }
+        self.generations.remove(id);
+        Ok(())
     }
 
     /// Trusted host configuration, not an externally exposed command.
