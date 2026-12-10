@@ -35,3 +35,18 @@ class BatchTests(unittest.TestCase):
     def test_empty(self):
         self.store.put_many([])
         self.assertEqual(self.store.records(), [])
+
+    def test_reused_generator_record(self):
+        a = record()
+        def rows():
+            for span in ("one", "two"):
+                a["span_id"] = span
+                yield a
+        self.store.put_many(rows())
+        self.assertEqual([r["span_id"] for r in self.store.records()], ["one", "two"])
+
+    def test_internal_conflict(self):
+        a = record()
+        with self.assertRaises(ValueError):
+            self.store.put_many([a, dict(a, duration_ms=101)])
+        self.assertEqual(self.store.records(), [])
