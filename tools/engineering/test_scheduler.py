@@ -112,3 +112,25 @@ class SchedulerTests(unittest.TestCase):
                 execute(plan,lambda *_:self.fail("worker launched"),
                         recovered={key:{"status":"passed","exit_code":0}},
                         verify_recovered=lambda *_:verify)
+
+
+    def test_cancel_stops_pending_and_dependent_tasks(self):
+        cancel=threading.Event()
+        launched=[]
+        saved={}
+        def worker(key,request):
+            launched.append(key)
+            cancel.set()
+            return 0
+        plan={"schema":1,"tasks":[node("a"),node("b"),node("c",["a"])]}
+        result=execute(plan,worker,1,cancel=cancel,on_result=lambda k,r:saved.update({k:r}))
+        self.assertEqual(launched,["a"])
+        self.assertEqual(result["tasks"],{"a":{"status":"passed","exit_code":0},"b":{"status":"blocked"},"c":{"status":"blocked"}})
+        self.assertEqual(saved,result["tasks"])
+        self.assertFalse(result["valid"])
+
+    def test_pre_cancelled_plan_launches_nothing(self):
+        cancel=threading.Event()
+        cancel.set()
+        result=execute({"schema":1,"tasks":[node("a")]},lambda *_:self.fail("launched"),cancel=cancel)
+        self.assertEqual(result["tasks"],{"a":{"status":"blocked"}})

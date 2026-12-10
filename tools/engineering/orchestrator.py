@@ -177,7 +177,7 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
             finally:
                 Path(temporary).unlink(missing_ok=True)
             sync_directory(source)
-        result=execute(plan,worker,workers,on_result=record,
+        result=execute(plan,worker,workers,on_result=record,cancel=cancel,
                        recovered=recovered if resume is not None else None,
                        verify_recovered=lambda key,request,row: verify(
                            dest/("task-"+key.encode("ascii").hex()),evidence_old[key]))
