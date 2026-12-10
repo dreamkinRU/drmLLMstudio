@@ -302,6 +302,19 @@ impl Core {
                 break;
             };
             let worker = active.worker.ok_or(CoreError::Lifecycle)?;
+            for _ in 0..8 {
+                match transport.writes().try_recv() {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => {
+                        fault = true;
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+            if fault {
+                break;
+            }
             match transport.incoming().try_recv() {
                 Ok(Ok(Some(frame))) => {
                     if decode(self, worker, &frame).is_err() {
