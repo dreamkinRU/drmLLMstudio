@@ -1,6 +1,8 @@
 """MCP bridge; execution is available only through a trusted host adapter."""
 import json
 import sys
+import threading
+import logging
 from task_dag import layers
 
 TOOL={"name":"validate_plan","description":"Validate a local engineering plan and return dependency layers without executing it.","inputSchema":{"type":"object","properties":{"plan":{"type":"object"}},"required":["plan"],"additionalProperties":False}}
@@ -13,6 +15,8 @@ class Session:
         self.authorization=authorization
         self.principal=principal
         self.execute=execute
+        self._active={}
+        self._lock=threading.Lock()
 
     @property
     def execution_enabled(self):
@@ -20,6 +24,24 @@ class Session:
 
     def dispatch(self,message):
         return dispatch(message,self)
+
+    def cancel(self, request_id):
+        with self._lock:
+            event=self._active.get(request_id)
+            if event is not None:
+                event.set()
+
+    def run_approved(self, request_id, plan):
+        event=threading.Event()
+        with self._lock:
+            if request_id in self._active:
+                raise ValueError("duplicate active request")
+            self._active[request_id]=event
+        try:
+            return self.execute(plan, event)
+        finally:
+            with self._lock:
+                del self._active[request_id]
 
 def dispatch(message,session):
     if not isinstance(message,dict) or message.get("jsonrpc")!="2.0":
@@ -30,6 +52,10 @@ def dispatch(message,session):
         if (message["method"]=="notifications/initialized" and session.state=="initializing"
                 and isinstance(message.get("params",{}),dict)):
             session.state="ready"
+        if message["method"]=="notifications/cancelled" and session.state=="ready":
+            params=message.get("params",{})
+            if isinstance(params,dict) and type(params.get("requestId")) in (str,int):
+                session.cancel(params["requestId"])
         return None
     if type(message["id"]) not in (str,int):
         return {"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid request ID"}}
@@ -68,9 +94,10 @@ def dispatch(message,session):
             except (ValueError,KeyError,TypeError,PermissionError,RecursionError):
                 return dict(response,result={"content":[{"type":"text","text":"Execution denied"}],"isError":True})
             try:
-                outcome=session.execute(approved)
+                outcome=session.run_approved(message["id"],approved)
                 result={"content":[{"type":"text","text":json.dumps(outcome,allow_nan=False)}]}
             except Exception:
+                logging.getLogger(__name__).warning("approved execution failed")
                 result={"content":[{"type":"text","text":"Execution failed"}],"isError":True}
         else:
             return dict(response,error={"code":-32601,"message":"Method not found"})
