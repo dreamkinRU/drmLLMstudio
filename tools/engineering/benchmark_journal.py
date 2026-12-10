@@ -19,6 +19,25 @@ def measure(root, count, unified):
             append(root/"transaction.jsonl",{**result,"files":evidence["files"]})
     return time.perf_counter()-start
 
+def measure_artifacts():
+    from orchestrator import sync_artifacts
+    from recovery_artifacts import manifest
+    samples={"hash_only":[],"hash_and_sync":[]}
+    for i in range(5):
+        for durable in (bool(i%2),not bool(i%2)):
+            with tempfile.TemporaryDirectory() as d:
+                root=Path(d)/"task"
+                root.mkdir()
+                for j in range(20):
+                    (root/str(j)).write_bytes(b"x"*65536)
+                start=time.perf_counter()
+                manifest(root)
+                if durable:
+                    sync_artifacts(root)
+                samples["hash_and_sync" if durable else "hash_only"].append(time.perf_counter()-start)
+    return {"files":20,"bytes_per_file":65536,"samples_seconds":samples,
+            "median_seconds":{k:statistics.median(v) for k,v in samples.items()}}
+
 def main():
     samples={"triple":[],"unified":[]}
     for i in range(5):
@@ -27,6 +46,8 @@ def main():
                 samples["unified" if unified else "triple"].append(measure(Path(d),100,unified))
     medians={k:statistics.median(v) for k,v in samples.items()}
     print(json.dumps({"tasks_per_sample":100,"samples_seconds":samples,"median_seconds":medians,"speedup":medians["triple"]/medians["unified"]},sort_keys=True))
+
+    print(json.dumps({"artifact_sync":measure_artifacts()},sort_keys=True))
 
 if __name__=="__main__":
     main()
