@@ -41,7 +41,7 @@ pub enum WorkerEvent {
 /// entire scope it owns is finished; a root process exit alone is insufficient
 /// for a process-tree backend. Implementations are part of the trusted host.
 /// This interface is not evidence that a process is sandboxed.
-pub trait OwnedProcess {
+pub trait OwnedProcess: Send + 'static {
     fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>>;
     fn request_termination(&mut self) -> io::Result<()>;
     fn wait_for_exit(&mut self) -> io::Result<ExitStatus>;
@@ -71,7 +71,7 @@ struct OwnedWorker<R, P> {
     deadline: Option<Instant>,
 }
 
-pub struct WorkerSupervisor<R, P: OwnedProcess = Child> {
+pub struct WorkerSupervisor<R: Send + 'static, P: OwnedProcess = Child> {
     workers: BTreeMap<WorkerId, OwnedWorker<R, P>>,
     next: u64,
     startup_timeout: Duration,
@@ -79,7 +79,7 @@ pub struct WorkerSupervisor<R, P: OwnedProcess = Child> {
     grace: Duration,
 }
 
-impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
+impl<R: Send + 'static, P: OwnedProcess> WorkerSupervisor<R, P> {
     pub fn new(
         startup_timeout: Duration,
         progress_timeout: Duration,
@@ -281,7 +281,7 @@ impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
         events
     }
 }
-impl<R, P: OwnedProcess> Drop for WorkerSupervisor<R, P> {
+impl<R: Send + 'static, P: OwnedProcess> Drop for WorkerSupervisor<R, P> {
     fn drop(&mut self) {
         // Fail closed: quarantine ownership for the remaining host lifetime
         // if exit cannot be established. Explicit shutdown is preferred.
@@ -290,7 +290,26 @@ impl<R, P: OwnedProcess> Drop for WorkerSupervisor<R, P> {
                 || (worker.child.request_termination().is_ok()
                     && worker.child.wait_for_exit().is_ok());
             if !exited {
-                std::mem::forget(worker);
+                // Transfer ownership to a recovery thread. Failure to create
+                // the thread must not unwind and release an unproven scope.
+                let owned = std::sync::Arc::new(std::sync::Mutex::new(Some(worker)));
+                let recovery = owned.clone();
+                if std::thread::Builder::new()
+                    .name("drm-scope-recovery".into())
+                    .spawn(move || {
+                        let mut worker = recovery.lock().unwrap().take().unwrap();
+                        loop {
+                            if matches!(worker.child.poll_exit(), Ok(Some(_))) {
+                                break;
+                            }
+                            let _ = worker.child.request_termination();
+                            std::thread::sleep(Duration::from_secs(5));
+                        }
+                    })
+                    .is_err()
+                {
+                    std::process::abort();
+                }
             }
         }
     }
