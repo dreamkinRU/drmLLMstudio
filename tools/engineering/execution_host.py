@@ -1,5 +1,6 @@
 """Trusted in-process host for engineering clients; no network listener."""
 import threading
+import copy
 from concurrent.futures import ThreadPoolExecutor
 from execution_authorization import Authorization, Principal
 from mcp_bridge import Session, bounded_executor
@@ -14,6 +15,8 @@ class ExecutionHost:
         self._pool = ThreadPoolExecutor(max_workers=1)
         self._lock = threading.Lock()
         self._pending = None
+        self._pending_id = None
+        self._cancel = None
         self._closed = False
 
     def approve(self, plan, ttl=60):
@@ -36,12 +39,22 @@ class ExecutionHost:
                 if self._pending is not None and not self._pending.done():
                     return {"jsonrpc":"2.0","id":message.get("id"),
                             "error":{"code":-32000,"message":"Host busy"}}
-                self._pending = self._pool.submit(self._session.dispatch, message)
+                self._pending_id = message.get("id")
+                self._cancel = threading.Event()
+                self._pending = self._pool.submit(self._session.dispatch, copy.deepcopy(message), self._cancel)
                 return self._pending
+            if (isinstance(params, dict) and message.get("method") == "notifications/cancelled"
+                    and "id" not in message and self._cancel is not None
+                    and self._pending is not None and not self._pending.done()
+                    and type(params.get("requestId")) in (str, int)
+                    and params.get("requestId") == self._pending_id):
+                self._cancel.set()
             return self._session.dispatch(message)
 
     def close(self):
         with self._lock:
             self._closed = True
+            if self._cancel is not None:
+                self._cancel.set()
             self._session.close()
         self._pool.shutdown(wait=True, cancel_futures=True)
