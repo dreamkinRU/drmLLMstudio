@@ -415,9 +415,16 @@ with patch("orchestrator._run",side_effect=hold):
             self.assertEqual(result["tasks"],{"a":{"status":"cancelled"}})
             self.assertFalse(list(source.glob("task-*")))
             event.clear()
-            with patch("orchestrator.subprocess.run",return_value=subprocess.CompletedProcess([],0)) as child:
+            original=subprocess.run
+            launched=[]
+            def dispatch(command,*args,**kwargs):
+                if len(command)>1 and Path(command[1]).name=="isolated_executor.py":
+                    launched.append(command)
+                    return subprocess.CompletedProcess(command,0)
+                return original(command,*args,**kwargs)
+            with patch("orchestrator.subprocess.run",side_effect=dispatch):
                 result,dest=run(plan,root,output,1,cancel=event,resume=source)
             self.assertTrue(result["valid"])
-            self.assertEqual(child.call_count,1)
+            self.assertEqual(len(launched),1)
             self.assertTrue((dest/"task-61").is_dir())
             self.assertFalse(list(source.glob("task-*")))
