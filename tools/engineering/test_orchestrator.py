@@ -195,3 +195,32 @@ with patch("orchestrator.subprocess.run",side_effect=child),patch("orchestrator.
             self.assertTrue(result["valid"])
             self.assertFalse((source/"task-62").exists())
             self.assertTrue((dest/"task-62"/"results").is_dir())
+
+
+    def test_transaction_recovery_rejects_torn_record(self):
+        from execution_journal import append,identity
+        from execution_recovery import recover
+        with tempfile.TemporaryDirectory() as d:
+            source=Path(d)
+            plan={"schema":1,"tasks":[{"id":"a","depends_on":[],"request":{"schema":1,"task":"core-tests","runs":1,"timeout_seconds":10}}]}
+            path=source/"execution-transactions.jsonl"
+            append(path,identity(plan,"revision"))
+            self.assertEqual(recover(source,plan,"revision"),({},{}))
+            with path.open("ab") as stream:
+                stream.write(b'{"task":')
+            with self.assertRaisesRegex(ValueError,"incomplete transaction"):
+                recover(source,plan,"revision")
+
+    def test_transaction_recovery_rejects_duplicate(self):
+        from execution_journal import append,identity
+        from execution_recovery import recover
+        with tempfile.TemporaryDirectory() as d:
+            source=Path(d)
+            plan={"schema":1,"tasks":[{"id":"a"}]}
+            path=source/"execution-transactions.jsonl"
+            append(path,identity(plan,"revision"))
+            row={"task":"a","result":{"status":"blocked"},"files":None}
+            append(path,row)
+            append(path,row)
+            with self.assertRaisesRegex(ValueError,"invalid transaction task"):
+                recover(source,plan,"revision")
