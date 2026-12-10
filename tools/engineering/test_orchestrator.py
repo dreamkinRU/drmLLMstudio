@@ -87,6 +87,7 @@ class OrchestratorTests(unittest.TestCase):
             plan={"schema":1,"tasks":[{"id":"a","depends_on":[],"request":request}]}
             for name in ("execution-results.jsonl","execution-evidence.jsonl"):
                 append(source/name,identity(plan,revision))
+            (source/"execution-config.json").write_text(json.dumps({"workers":2,"policy":None,"cgroup_parent":None}))
             (source/"task-61").mkdir()
             with self.assertRaisesRegex(ValueError,"uncertain prior task"):
                 run(plan,root,output,resume=source)

@@ -1,5 +1,6 @@
 """Trusted local orchestrator; no remote requests or arbitrary commands."""
 import argparse
+from dataclasses import asdict
 import json
 import shutil
 from pathlib import Path
@@ -37,6 +38,8 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
         raise ValueError("invalid worker limit")
     repo=Path(repo).resolve()
     output=Path(output).resolve()
+    configuration={"workers":workers,"policy":asdict(policy) if policy is not None else None,
+                   "cgroup_parent":str(Path(cgroup_parent).resolve()) if cgroup_parent is not None else None}
     if policy is not None:
         # Policy is a plan-wide workload budget, divided conservatively.
         if policy.cpu_percent<workers or policy.memory_bytes<workers or policy.max_processes<workers:
@@ -50,17 +53,18 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
     recovered={}
     evidence_old={}
     if resume is not None:
-        if policy is not None:
-            raise ValueError("resource-policy recovery is not supported yet")
         source=Path(resume).resolve()
         if source.parent!=output or not source.name.startswith("plan-"):
             raise ValueError("resume source must be a previous execution in output")
+        if json.loads((source/"execution-config.json").read_text(encoding="utf-8"))!=configuration:
+            raise ValueError("execution configuration mismatch")
         recovered,evidence_old=recover(source,plan,commit)
         for row in plan["tasks"]:
             key=row["id"]
             if key not in recovered and (source/("task-"+key.encode("ascii").hex())).exists():
                 raise ValueError("uncertain prior task requires review")
     dest=Path(tempfile.mkdtemp(prefix="plan-",dir=output))
+    (dest/"execution-config.json").write_text(json.dumps(configuration,sort_keys=True),encoding="utf-8")
     for key in recovered:
         name="task-"+key.encode("ascii").hex()
         shutil.copytree(source/name,dest/name)
