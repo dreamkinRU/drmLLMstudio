@@ -12,5 +12,7 @@ def publication(report, pr, run, repository, workflow_id, comments, bot_login):
         cid=matches[0].get("id")
         if type(cid) is not int or cid<1:
             raise ValueError("invalid comment id")
+        if matches[0]["body"]==body:
+            return {"action":"noop","id":cid,"body":body}
         return {"action":"update","id":cid,"body":body}
     return {"action":"create","pr":number,"body":body}
