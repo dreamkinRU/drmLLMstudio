@@ -246,6 +246,48 @@ impl Generation {
     }
 }
 
+// One admitted generation owns its cancellation signal and wire identity.
+#[allow(dead_code)]
+#[derive(Debug)]
+struct GenerationControl {
+    id: u64,
+    cancelled: AtomicBool,
+}
+
+#[allow(dead_code)]
+impl GenerationControl {
+    fn new(id: u64) -> Result<Self, EngineError> {
+        if id == 0 {
+            return Err(EngineError::Profile);
+        }
+        Ok(Self { id, cancelled: AtomicBool::new(false) })
+    }
+
+    fn cancel(&self, id: u64) -> Result<(), EngineError> {
+        if self.id != id {
+            return Err(EngineError::Profile);
+        }
+        self.cancelled.store(true, Ordering::Release);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod generation_control_tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_is_fenced_to_admitted_identity() {
+        assert!(GenerationControl::new(0).is_err());
+        let control = GenerationControl::new(7).unwrap();
+        assert!(control.cancel(8).is_err());
+        assert!(!control.cancelled.load(Ordering::Acquire));
+        control.cancel(7).unwrap();
+        control.cancel(7).unwrap();
+        assert!(control.cancelled.load(Ordering::Acquire));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
