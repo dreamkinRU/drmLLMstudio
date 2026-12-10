@@ -427,6 +427,20 @@ mod packet_tests {
     use super::*;
 
     #[test]
+    fn packet_rejects_every_truncated_prefix() {
+        let frame = Frame::Control(Control::Cancel { generation_id: 7 });
+        let mut packet = Vec::new();
+        write_frame(&mut packet, Channel::Control, &frame).unwrap();
+        for end in 0..packet.len() {
+            assert_eq!(
+                decode_packet(Channel::Control, &packet[..end]),
+                Err(ProtocolError::Truncated)
+            );
+        }
+        assert_eq!(decode_packet(Channel::Control, &packet), Ok(frame));
+    }
+
+    #[test]
     fn packet_preserves_multiline_text_and_rejects_trailing_data() {
         let frame = Frame::Text {
             generation_id: 1,
