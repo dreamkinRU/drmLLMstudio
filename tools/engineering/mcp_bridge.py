@@ -4,6 +4,7 @@ import sys
 import threading
 import logging
 from task_dag import layers
+from process_supervisor import UncertainExecution
 
 TOOL={"name":"validate_plan","description":"Validate a local engineering plan and return dependency layers without executing it.","inputSchema":{"type":"object","properties":{"plan":{"type":"object"}},"required":["plan"],"additionalProperties":False}}
 
@@ -137,6 +138,8 @@ def dispatch(message,session,cancel=None):
                     result={"content":[{"type":"text","text":"Execution cancelled"}],"isError":True}
                 else:
                     result={"content":[{"type":"text","text":json.dumps(outcome,allow_nan=False)}]}
+            except UncertainExecution:
+                result={"content":[{"type":"text","text":json.dumps({"status":"uncertain","retry_safe":False,"recovery_required":True})}],"isError":True}
             except PermissionError:
                 result={"content":[{"type":"text","text":"Execution denied"}],"isError":True}
             except Exception:
