@@ -494,3 +494,61 @@ os._exit(73)
             self.assertEqual(BlobStore(root/"cas").get(digest),data)
             publish_bytes(dest/"artifact-index.json",json.dumps({"schema":1,"summary_sha256":digest}).encode())
             self.assertEqual(read_published_report(dest),{"valid":True})
+
+
+    def test_published_report_rejects_corrupt_cas(self):
+        from orchestrator import read_published_report, publish_bytes
+        from cas import BlobStore
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            dest=root/"plan-report"
+            dest.mkdir()
+            data=b'{"valid":true}'
+            digest=BlobStore(root/"cas").put(data)
+            publish_bytes(dest/"summary.json",data)
+            publish_bytes(dest/"artifact-index.json",json.dumps({"schema":1,"summary_sha256":digest}).encode())
+            (root/"cas"/digest).write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError,"corrupt blob"):
+                read_published_report(dest)
+
+
+    def test_restore_report_index_requires_trusted_digest(self):
+        from orchestrator import restore_report_index, publish_bytes
+        from cas import BlobStore
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            dest=root/"plan-report"
+            dest.mkdir()
+            store=BlobStore(root/"cas")
+            data=b'{"valid":true}'
+            digest=store.put(data)
+            other=store.put(b'{"valid":false}')
+            publish_bytes(dest/"summary.json",data)
+            with self.assertRaisesRegex(ValueError,"trusted digest"):
+                restore_report_index(dest,other)
+            self.assertFalse((dest/"artifact-index.json").exists())
+            self.assertEqual(restore_report_index(dest,digest),{"valid":True})
+            self.assertEqual(restore_report_index(dest,digest),{"valid":True})
+            publish_bytes(dest/"artifact-index.json",json.dumps({"schema":1,"summary_sha256":other}).encode())
+            with self.assertRaisesRegex(ValueError,"existing index conflicts"):
+                restore_report_index(dest,digest)
+
+
+    def test_restore_report_index_rejects_corrupt_blob_and_active_writer(self):
+        from orchestrator import restore_report_index, publish_bytes
+        from execution_lock import execution_lock
+        from cas import BlobStore
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            dest=root/"plan-report"
+            dest.mkdir()
+            data=b'{"valid":true}'
+            digest=BlobStore(root/"cas").put(data)
+            publish_bytes(dest/"summary.json",data)
+            with execution_lock(dest/".resume.lock"):
+                with self.assertRaises(OSError):
+                    restore_report_index(dest,digest)
+            (root/"cas"/digest).write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError,"corrupt blob"):
+                restore_report_index(dest,digest)
+            self.assertFalse((dest/"artifact-index.json").exists())

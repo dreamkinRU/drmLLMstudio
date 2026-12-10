@@ -54,6 +54,22 @@ def read_published_report(dest):
         raise ValueError("summary does not match committed artifact")
     return json.loads(data)
 
+def restore_report_index(dest, expected_digest):
+    """Repair a missing index using an independently trusted summary digest."""
+    dest=Path(dest).resolve()
+    with execution_lock(dest/".resume.lock"):
+        data=BlobStore(dest.parent/"cas").get(expected_digest)
+        if (dest/"summary.json").read_bytes()!=data:
+            raise ValueError("summary does not match trusted digest")
+        result=json.loads(data)
+        index=dest/"artifact-index.json"
+        if index.exists():
+            if json.loads(index.read_text(encoding="utf-8"))!={"schema":1,"summary_sha256":expected_digest}:
+                raise ValueError("existing index conflicts with trusted digest")
+        else:
+            publish_bytes(index,json.dumps({"schema":1,"summary_sha256":expected_digest}).encode("utf-8"))
+        return read_published_report(dest)
+
 def sync_artifacts(root):
     # Flush file contents before committing their hashes to the journal.
     for path in root.rglob("*"):
@@ -214,6 +230,8 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
         digest=BlobStore(output/"cas").put(data)
         publish_bytes(dest/"summary.json",data)
         publish_bytes(dest/"artifact-index.json",json.dumps({"schema":1,"summary_sha256":digest}).encode("utf-8"))
+        if read_published_report(dest)!=result:
+            raise ValueError("published report differs from execution result")
         return result,dest
 
 def main():
