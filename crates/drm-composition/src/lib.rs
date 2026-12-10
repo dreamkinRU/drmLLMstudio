@@ -336,6 +336,57 @@ impl Core {
         Ok(active.scope_exited && active.transport.is_none() && active.closing_transport.is_none())
     }
 
+    /// Internal worker protocol: tab-separated identity, epoch, sequence and
+    /// payload. Delta payload may contain tabs but not literal newlines.
+    #[allow(dead_code)]
+    fn decode_worker_frame(
+        &mut self,
+        worker: WorkerId,
+        frame: &[u8],
+    ) -> Result<(), CoreError> {
+        let text = std::str::from_utf8(frame).map_err(|_| CoreError::Configuration)?;
+        let mut fields = text.splitn(5, '\t');
+        let kind = fields.next().ok_or(CoreError::Configuration)?;
+        let id = fields.next().ok_or(CoreError::Configuration)?;
+        let epoch = fields.next().ok_or(CoreError::Configuration)?;
+        let seq = fields.next().ok_or(CoreError::Configuration)?
+            .parse().map_err(|_| CoreError::Configuration)?;
+        let payload = fields.next().ok_or(CoreError::Configuration)?;
+        match kind {
+            "delta" => self.accept_worker_delta(worker, drm_contracts::dto::Delta {
+                generation_id: id.into(),
+                stream_epoch: epoch.into(),
+                seq,
+                append_utf8: payload.into(),
+            }),
+            "terminal" => {
+                let state = match payload {
+                    "completed" => drm_contracts::GenerationState::Completed,
+                    "cancelled" => drm_contracts::GenerationState::Cancelled,
+                    "failed" => drm_contracts::GenerationState::Failed,
+                    _ => return Err(CoreError::Configuration),
+                };
+                self.accept_worker_terminal(worker, id, epoch, seq, state)
+            }
+            _ => Err(CoreError::Configuration),
+        }
+    }
+
+    /// Drive process observation, frame drain and durable completion together.
+    #[allow(dead_code)]
+    fn tick_piped_generations(&mut self, now: Instant) -> Result<(), CoreError> {
+        self.poll_generation_workers(now);
+        let ids: Vec<_> = self.generations.iter()
+            .filter(|(_, active)| active.transport.is_some() || active.closing_transport.is_some())
+            .map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            if self.pump_generation_transport(&id, now, Self::decode_worker_frame)? {
+                self.finish_generation_after_scope_exit(&id)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Request cancellation on the bound scope. The returned directive must
     /// be delivered by the trusted transport; it is not an acknowledgement.
     #[allow(dead_code)]
