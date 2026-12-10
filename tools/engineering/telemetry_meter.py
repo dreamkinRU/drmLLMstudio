@@ -1,5 +1,6 @@
 """Local measurement helpers; never fabricate provider usage."""
 from time import monotonic_ns
+from concurrent.futures import CancelledError
 from telemetry_contract import validate
 
 def measure(record, operation):
@@ -7,6 +8,9 @@ def measure(record, operation):
     start = monotonic_ns()
     try:
         result = operation()
+    except CancelledError:
+        record.update(status="cancelled", duration_ms=(monotonic_ns()-start)//1000000)
+        raise
     except Exception:
         record.update(status="failure", duration_ms=(monotonic_ns()-start)//1000000)
         raise
