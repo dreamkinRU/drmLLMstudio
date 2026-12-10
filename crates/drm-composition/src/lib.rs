@@ -282,6 +282,60 @@ impl Core {
         events
     }
 
+    /// Drain a bounded batch from the owned channel. The decoder is supplied
+    /// by the trusted engine adapter, not by the worker.
+    #[allow(dead_code)]
+    fn pump_generation_transport(
+        &mut self,
+        id: &str,
+        now: Instant,
+        mut decode: impl FnMut(&mut Self, WorkerId, &[u8]) -> Result<(), CoreError>,
+    ) -> Result<bool, CoreError> {
+        let mut fault = false;
+        for _ in 0..8 {
+            let active = self.generations.get(id).ok_or(CoreError::Lifecycle)?;
+            let Some(transport) = &active.transport else {
+                break;
+            };
+            let worker = active.worker.ok_or(CoreError::Lifecycle)?;
+            match transport.incoming().try_recv() {
+                Ok(Ok(Some(frame))) => {
+                    if decode(self, worker, &frame).is_err() {
+                        fault = true;
+                        break;
+                    }
+                }
+                Ok(Ok(None)) => {
+                    let active = self.generations.get_mut(id).ok_or(CoreError::Lifecycle)?;
+                    active.closing_transport = active.transport.take().map(|t| t.close());
+                    break;
+                }
+                Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    fault = true;
+                    break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+            }
+        }
+        if fault {
+            let active = self.generations.get_mut(id).ok_or(CoreError::Lifecycle)?;
+            active.closing_transport = active.transport.take().map(|t| t.close());
+            if !active.scope_exited {
+                let worker = active.worker.ok_or(CoreError::Lifecycle)?;
+                self.workers.request_stop(worker, now).map_err(|_| CoreError::Lifecycle)?;
+            }
+        }
+        let active = self.generations.get_mut(id).ok_or(CoreError::Lifecycle)?;
+        if let Some(closing) = active.closing_transport.take() {
+            match closing.try_join() {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => return Err(CoreError::Lifecycle),
+                Err(pending) => active.closing_transport = Some(pending),
+            }
+        }
+        Ok(active.scope_exited && active.transport.is_none() && active.closing_transport.is_none())
+    }
+
     /// Request cancellation on the bound scope. The returned directive must
     /// be delivered by the trusted transport; it is not an acknowledgement.
     #[allow(dead_code)]
