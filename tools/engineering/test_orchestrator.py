@@ -152,3 +152,37 @@ with patch("orchestrator.subprocess.run",side_effect=child),patch("orchestrator.
             result=subprocess.run(args,cwd=Path(__file__).resolve().parent,
                                   capture_output=True,timeout=10)
             self.assertEqual(result.returncode,0,result.stderr)
+
+
+    def test_real_gateway_executor_resume(self):
+        import shutil
+        if shutil.which("node") is None:
+            self.fail("node required for real executor regression")
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"repo"
+            target=root/"apps/web-lite/gateway/gateway.test.mjs"
+            target.parent.mkdir(parents=True)
+            target.write_text("import test from 'node:test'; test('smoke',()=>{});",encoding="utf-8")
+            subprocess.check_call(["git","-C",str(root),"init"])
+            subprocess.check_call(["git","-C",str(root),"add","."])
+            subprocess.check_call(["git","-C",str(root),"-c","user.name=Test","-c","user.email=test@example.invalid","commit","-m","fixture"])
+            request={"schema":1,"task":"web-gateway-tests","runs":1,"timeout_seconds":30}
+            plan={"schema":1,"tasks":[{"id":"a","depends_on":[],"request":request},{"id":"b","depends_on":["a"],"request":request}]}
+            output=Path(d)/"output"
+            from scheduler import execute
+            def interrupted(plan,worker,workers,**kwargs):
+                def record(key,row):
+                    kwargs["on_result"](key,row)
+                    self.assertEqual(row["status"],"passed")
+                    raise KeyboardInterrupt()
+                return execute(plan,worker,workers,on_result=record)
+            with patch("orchestrator.execute",side_effect=interrupted):
+                with self.assertRaises(KeyboardInterrupt):
+                    run(plan,root,output,workers=1)
+            source=next(output.glob("plan-*"))
+            with self.assertRaisesRegex(ValueError,"configuration mismatch"):
+                run(plan,root,output,workers=2,resume=source)
+            result,dest=run(plan,root,output,workers=1,resume=source)
+            self.assertTrue(result["valid"])
+            self.assertFalse((source/"task-62").exists())
+            self.assertTrue((dest/"task-62"/"results").is_dir())
