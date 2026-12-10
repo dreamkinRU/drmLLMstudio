@@ -29,3 +29,4 @@ jobs:
       - run: python -m unittest discover -s tools/engineering -p test_scheduler.py -v
       - run: python -m unittest discover -s tools/engineering -p test_orchestrator.py -v
       - run: python -m unittest discover -s tools/engineering -p test_execution_journal.py -v
+      - run: python -m unittest discover -s tools/engineering -p test_recovery_artifacts.py -v
