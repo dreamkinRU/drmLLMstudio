@@ -186,6 +186,31 @@ impl Core {
             .map_err(CoreError::Chat)
     }
 
+    /// Authorize a live snapshot using the same scope as historical reads.
+    #[allow(dead_code)]
+    fn authorized_generation_snapshot(
+        &mut self,
+        caller: &str,
+        request: OperationRequest,
+    ) -> Result<drm_contracts::dto::Snapshot, CoreError> {
+        let Command::ReadGeneration(params) = &request.request else {
+            return Err(CoreError::Unsupported);
+        };
+        let id = params.generation_id.clone();
+        let revision = self.revision.to_string();
+        let Decision::Allowed(auth) = self
+            .policy
+            .prepare(caller, request.clone(), &revision, Instant::now())
+            .map_err(CoreError::Policy)?
+        else {
+            return Err(CoreError::Unsupported);
+        };
+        self.policy
+            .consume(auth, caller, &request, &revision, Instant::now())
+            .map_err(CoreError::Policy)?;
+        self.generation_snapshot(&id)
+    }
+
     /// Trusted worker frame path; the coordinator checks generation and epoch.
     #[allow(dead_code)]
     fn accept_generation_delta(
