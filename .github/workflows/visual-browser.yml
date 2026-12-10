@@ -1,7 +1,7 @@
 name: Desktop browser regressions
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'integration/p0-20261210']
     paths:
       - 'apps/desktop/**'
       - 'packages/visual/**'
