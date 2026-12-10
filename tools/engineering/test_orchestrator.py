@@ -134,3 +134,20 @@ with patch("orchestrator.subprocess.run",side_effect=child),patch("orchestrator.
             recovered,_=recover(source,plan,revision)
             self.assertEqual(set(recovered),{"a"})
             self.assertFalse((source/"task-62").exists())
+
+
+    def test_resume_lock_excludes_other_process(self):
+        import sys
+        from execution_lock import execution_lock
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/".resume.lock"
+            script="from execution_lock import execution_lock; from pathlib import Path; import sys\nwith execution_lock(Path(sys.argv[1])): pass"
+            args=[sys.executable,"-c",script,str(path)]
+            with execution_lock(path):
+                result=subprocess.run(args,cwd=Path(__file__).resolve().parent,
+                                      capture_output=True,timeout=10)
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn(b"Error",result.stderr)
+            result=subprocess.run(args,cwd=Path(__file__).resolve().parent,
+                                  capture_output=True,timeout=10)
+            self.assertEqual(result.returncode,0,result.stderr)
