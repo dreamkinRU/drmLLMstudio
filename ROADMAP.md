@@ -22,3 +22,25 @@ Playwright и соответствующие тесты добавлять од�
 
 ## Общепродуктовый план (MTS 0.2, PROPOSED)
 Визуальные VIS-01…08 выше сохраняются без изменения scope. [Core + product task graph](docs/product/TASKS.md) и [acceptance](docs/quality/ACCEPTANCE.md): G0 specification/contract acceptance; G1 Core; G2 protected native smoke; G3 First Console; G4 Reference Platform; G5 measured optimization; G6 Production. Strata research parallel, no G3 dependency. Публичные 0.x только по согласованному release scope. Все implementation stages OPEN. [MTS](docs/SPECIFICATION.md).
+
+
+## Метрики агентной разработки (TEL, утверждено владельцем 2026-12-10)
+
+Цель: измерить стоимость завершённой инженерной задачи до выбора места исполнения. Все этапы OPEN; сбор метрик не разрешает делегирование или автоматический offload. Не блокирует независимую продуктовую разработку. [Регламент разработки](docs/engineering/DEVELOPMENT_REGULATION.md).
+
+| ID | Этап | Результат / критерий |
+|---|---|---|
+| TEL-01 | Контракт телеметрии | Версионированные task/attempt/trace/span ID, SHA, target, model, status, источник и качество измерения; тесты схемы |
+| TEL-02 | Token Meter | Provider usage: input, cached input, output, reasoning при доступности; разрезы исходников, истории, инструментов, логов и повторов; null для неизвестного; отсутствие двойного счёта |
+| TEL-03 | Time Meter | Монотонные интервалы queue, model, TTFT, tools, network, sync, build, test, CI, retry, recovery; p50/p95/p99, критический путь |
+| TEL-04 | Resource Meter | CPU time/peak, RAM, GPU/VRAM, диск, сеть, энергия при наличии, локальная скорость prefill/generation; привязка к задаче |
+| TEL-05 | Collector | SQLite/JSONL, совместимая с OpenTelemetry корреляция, дедупликация, устойчивость к повторам и сбоям, редактирование секретов |
+| TEL-06 | Testing Center | Разрезы по задачам, операциям, моделям, исполнителям, попыткам, холодному/прогретому окружению; видимое качество данных |
+| TEL-07 | Baseline | A: облако + GitHub API; B: облако + локальная среда; одинаковые SHA, задачи, критерии, версии и настройки; фактические usage при доступности |
+| TEL-08 | Sync benchmark | C: облако + ПК; D: облако + ПК + локальная LLM; только после отдельного разрешения; измерение передачи, восстановления, накладных расходов |
+| TEL-09 | Efficiency | Токены, время и стоимость на принятую задачу, first-pass success, retry overhead, context amplification, regression rate, cache hit rate |
+| TEL-10 | Routing research | Сравнение A–D при одинаковом качестве; рекомендации по месту исполнения, без автоматической активации |
+
+Зависимости: TEL-01 → TEL-02/03/04 → TEL-05 → TEL-06/07 → TEL-08/09 → TEL-10. TEL-08 требует готовности Sync Engine и отдельного разрешения владельца. Существующие G0–G6 не изменяются.
+
+Пилот: 20 репрезентативных задач × 3 повтора × 4 режима = 240 запусков на состояние окружения (480 для холодного и прогретого). Начать с меньшего пилота A/B для проверки инструментирования. Не считать оценочные диапазоны фактическими замерами. Для ChatGPT без provider usage точный расход токенов неизвестен; оценки хранить отдельно. Сравнивать качество и полную стоимость, включая неуспешные попытки. Не хранить содержимое промптов, секреты и исходники в телеметрии по умолчанию.
