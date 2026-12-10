@@ -69,7 +69,7 @@ class ExecutionHost:
                 self._session.close()
             pending = self._pending
             self._pool.shutdown(wait=False, cancel_futures=True)
-        if pending is None:
+        if pending is None or pending.done():
             return True
         # Wait for completion without re-raising the worker's exception.
         done, _ = wait([pending], timeout=timeout)
