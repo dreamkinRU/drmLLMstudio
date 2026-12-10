@@ -713,6 +713,65 @@ mod tests {
     }
 
     #[test]
+    fn generation_authorization_precedes_durable_admission() {
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        c.storage
+            .as_ref()
+            .unwrap()
+            .submit(Write::CreateSession { id: "s".into() })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        let revision = c.revision.to_string();
+        let generate = || {
+            request(Command::Generate(GenerateParams {
+                session_id: "s".into(),
+                instance_id: "i".into(),
+                input: "test".into(),
+                expected_revision: revision.clone(),
+                profile_id: "p".into(),
+            }))
+        };
+        let mut launch = GenerationLaunch {
+            generation_id: "g".into(),
+            epoch: "e".into(),
+            instance_id: "i".into(),
+            profile_id: "p".into(),
+            profile_snapshot: "profile".into(),
+            resources: drm_resources::Request {
+                ram_bytes: 512,
+                gpu: None,
+            },
+        };
+        assert!(matches!(
+            c.authorize_generation("a", generate(), &launch),
+            Err(CoreError::Policy(PolicyError::Denied))
+        ));
+        assert_eq!(c.active_generations(), 0);
+        c.configure_grant(
+            "a",
+            Action::Generate,
+            Scope::Resource("s".into()),
+            Some(Grant::Allow),
+        )
+        .unwrap();
+        launch.profile_id = "wrong".into();
+        assert_eq!(
+            c.authorize_generation("a", generate(), &launch),
+            Err(CoreError::Configuration)
+        );
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
+        launch.profile_id = "p".into();
+        c.authorize_generation("a", generate(), &launch).unwrap();
+        assert_eq!(c.active_generations(), 1);
+        c.finish_generation_after_scope_exit("g").unwrap();
+        c.shutdown().unwrap();
+    }
+
+    #[test]
     fn no_user_generation_before_chat_readiness() {
         let mut c = core();
         c.start().unwrap();
