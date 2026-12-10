@@ -4,7 +4,7 @@ from pathlib import Path
 
 def manifest(root):
     root=Path(root)
-    if root.is_symlink() or not root.is_dir():
+    if root.is_symlink() or getattr(root,"is_junction",lambda:False)() or not root.is_dir():
         raise ValueError("invalid artifact root")
     files={}
     for path in sorted(root.rglob("*")):
