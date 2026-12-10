@@ -27,3 +27,16 @@ class QueueTests(unittest.TestCase):
             decode_queue(raw(row(1,resources=["../core"])))
     def test_external_dependency(self):
         self.assertEqual(decode_queue(raw(row(1,[99])))[0].dependencies,frozenset({99}))
+
+
+class ReservationCompatibilityTests(unittest.TestCase):
+    def test_read_queue_after_revision_and_completion(self):
+        from test_resume_claim import Backend
+        from resume_claim import claim, finish
+        from resume_queue import read_queue
+        b = Backend()
+        claim(b, "agent", set())
+        finish(b, "agent", 1, "a" * 40, {1})
+        tasks, token = read_queue(b)
+        self.assertEqual([task.id for task in tasks], [1, 2])
+        self.assertEqual(token, 2)
