@@ -113,7 +113,7 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
             raise ValueError("resume source already claimed")
         return _run(plan,repo,output,workers,policy,cancel,cgroup_parent,resume,expected_revision=expected_revision)
 
-def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=None, resume=None):
+def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=None, resume=None, *, expected_revision=None):
     if policy is not None and not isinstance(policy,Policy):
         raise TypeError('invalid resource policy')
     cancel=threading.Event() if cancel is None else cancel
