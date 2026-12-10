@@ -15,6 +15,8 @@ def guarded_execute(output, execute):
         fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
         raise UncertainExecution("previous execution requires recovery review") from None
+    except OSError as exc:
+        raise UncertainExecution("cannot establish execution guard") from exc
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump({"schema": 1, "execution_id": execution_id}, stream)
