@@ -1572,8 +1572,8 @@ mod tests {
             7,
             "trusted".into(),
             "prompt".into(),
-            std::io::empty(),
-            std::io::empty(),
+            std::io::Cursor::new(Vec::<u8>::new()),
+            std::io::Cursor::new(Vec::<u8>::new()),
             std::io::sink(),
         )
         .unwrap();
@@ -1665,8 +1665,8 @@ mod tests {
             7,
             "trusted".into(),
             "prompt".into(),
-            std::io::empty(),
-            std::io::empty(),
+            std::io::Cursor::new(Vec::<u8>::new()),
+            std::io::Cursor::new(Vec::<u8>::new()),
             std::io::sink(),
         )
         .unwrap();
