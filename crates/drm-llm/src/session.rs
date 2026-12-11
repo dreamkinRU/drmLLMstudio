@@ -30,7 +30,12 @@ impl Session {
         expected_build: String,
         prompt: String,
     ) -> Result<Control, ProtocolError> {
-        if self.gate.is_some() || self.failed || self.control_eof || self.text_eof {
+        if self.gate.is_some()
+            || self.failed
+            || self.control_eof
+            || self.text_eof
+            || !matches!(self.transcript.state(), State::Running)
+        {
             return Err(ProtocolError::Negotiation);
         }
         let gate = GenerationGate::new(expected_build, prompt, self.generation)?;
@@ -52,7 +57,11 @@ impl Session {
         prompt: &str,
         max_new_tokens: u32,
     ) -> Result<Control, ProtocolError> {
-        if self.failed || self.control_eof || self.text_eof {
+        if self.failed
+            || self.control_eof
+            || self.text_eof
+            || !matches!(self.transcript.state(), State::Running)
+        {
             return Err(ProtocolError::Negotiation);
         }
         self.gate
@@ -351,6 +360,20 @@ mod tests {
         }))
         .unwrap();
         s.eof(crate::protocol::Channel::Control);
+        assert_eq!(
+            s.dispatch_generation("prompt", 8),
+            Err(ProtocolError::Negotiation)
+        );
+    }
+
+    #[test]
+    fn cancel_before_hello_revokes_entire_session() {
+        let mut s = Session::new(1).unwrap();
+        assert_eq!(s.cancel(), Some(Control::Cancel { generation_id: 1 }));
+        assert_eq!(
+            s.configure_generation("build".into(), "prompt".into()),
+            Err(ProtocolError::Negotiation)
+        );
         assert_eq!(
             s.dispatch_generation("prompt", 8),
             Err(ProtocolError::Negotiation)

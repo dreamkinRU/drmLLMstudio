@@ -140,6 +140,9 @@ impl NativeBackend {
             return Ok(Generation::cancelled(start.elapsed()));
         }
         let tokens = model.vocab().tokenize(prompt.as_bytes(), true, false);
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(Generation::cancelled(start.elapsed()));
+        }
         if tokens.is_empty() || tokens.len().checked_add(p.output_tokens as usize)
             .is_none_or(|n| n > p.context as usize)
         {
@@ -147,6 +150,9 @@ impl NativeBackend {
         }
         let mut ctx = model.new_context(&self.backend, p.context_params())
             .map_err(|_| EngineError::Context)?;
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(Generation::cancelled(start.elapsed()));
+        }
         if tokens.len() + p.output_tokens as usize > ctx.n_ctx() as usize {
             return Err(EngineError::Context);
         }
