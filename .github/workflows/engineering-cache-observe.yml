@@ -16,7 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         mode: [cpu, vulkan]
-        revision: [previous, candidate]
+        revision: [candidate]
+        order: [abba, baab]
     env:
       GGML_CCACHE: "OFF"
       GGML_NATIVE: "OFF"
@@ -50,13 +51,13 @@ jobs:
           @(
             '@echo off',
             ('call "' + $dev + '" -no_logo -arch=amd64 -host_arch=amd64 || exit /b 1'),
-            'python -B tools/engineering/collect_cache_identity.py ${{ matrix.revision == 'candidate' && '--benchmark-sdk' || '' }} --mode ${{ matrix.mode }} --output "%RUNNER_TEMP%\cache-observation.json"',
+            'python -B tools/engineering/collect_cache_identity.py ${{ matrix.revision == 'candidate' && '--benchmark-sdk' || '' }} ${{ matrix.order == 'baab' && '--reverse' || '' }} --mode ${{ matrix.mode }} --output "%RUNNER_TEMP%\cache-observation.json"',
             'exit /b %errorlevel%'
           ) | Set-Content -LiteralPath $script -Encoding ascii
           & cmd.exe /d /c $script
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: cache-observation-${{ matrix.mode }}-${{ matrix.revision }}
+          name: cache-observation-${{ matrix.mode }}-${{ matrix.revision }}-${{ matrix.order }}
           path: ${{ runner.temp }}/cache-observation.json
           if-no-files-found: error

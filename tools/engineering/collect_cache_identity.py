@@ -35,10 +35,10 @@ def tree_hash(root, workers=1):
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return digest(list(pool.map(entry, entries)))
 
-def sdk_ab(root):
+def sdk_ab(root, reverse=False):
     samples = []
     expected = None
-    for workers in (1, 4, 4, 1):
+    for workers in ((4, 1, 1, 4) if reverse else (1, 4, 4, 1)):
         start = time.perf_counter()
         observed = tree_hash(root, workers=workers)
         elapsed = time.perf_counter() - start
@@ -54,7 +54,13 @@ def require_clean(root):
     if status:
         raise ValueError("dirty checkout: " + status)
 
-def collect(root, mode, benchmark_sdk=False):
+def instrumentation_path(path):
+    return path.startswith("tools/engineering/") or path in (
+        ".github/workflows/engineering-cache-observe.yml",
+        ".github/workflows/engineering-cache-identity.yml",
+    )
+
+def collect(root, mode, benchmark_sdk=False, reverse=False):
     started = time.perf_counter()
     if os.name != "nt":
         raise ValueError("Windows observation required")
@@ -85,8 +91,8 @@ def collect(root, mode, benchmark_sdk=False):
     phase = time.perf_counter()
     tracked = run("git", "ls-files", cwd=root).splitlines()
     build_inputs = [(p, file_hash(root / p)) for p in tracked
-                    if p.startswith(("tools/llama-native/", ".github/ci/", ".github/workflows/", "tools/engineering/"))
-                    or Path(p).name in ("Cargo.toml", "Cargo.lock", "config", "config.toml", "rust-toolchain.toml")]
+                    if not instrumentation_path(p) and (p.startswith(("tools/llama-native/", ".github/ci/", ".github/workflows/"))
+                    or Path(p).name in ("Cargo.toml", "Cargo.lock", "config", "config.toml", "rust-toolchain.toml"))]
     phases['build_inputs'] = time.perf_counter() - phase
     phase = time.perf_counter()
     cl = Path(run("where.exe", "cl.exe").splitlines()[0])
@@ -96,13 +102,13 @@ def collect(root, mode, benchmark_sdk=False):
     phase = time.perf_counter()
     sdk_samples = []
     if benchmark_sdk:
-        sdk_digest, sdk_samples = sdk_ab(sdk)
+        sdk_digest, sdk_samples = sdk_ab(sdk, reverse=reverse)
         print('SDK A/B: ' + json.dumps(sdk_samples), flush=True)
     else:
         sdk_digest = tree_hash(sdk, workers=4)
     phases['sdk_headers'] = time.perf_counter() - phase
     phase = time.perf_counter()
-    instrumentation = digest([(p, file_hash(root / p)) for p in tracked if p.startswith(('tools/engineering/', '.github/workflows/engineering-cache-'))])
+    instrumentation = digest([(p, file_hash(root / p)) for p in tracked if instrumentation_path(p)])
     inputs = {
         "rustc":run("rustc","+1.100.1","-Vv"), "cargo":run("cargo","+1.100.1","-V"),
         "msvc":file_hash(cl), "sdk":sdk_digest,
@@ -120,15 +126,16 @@ def collect(root, mode, benchmark_sdk=False):
     print(f"Fingerprint collection seconds: {elapsed:.6f}", flush=True)
     return {"identity":identity(mode,sha,inputs),"inputs":inputs,"collection_seconds":elapsed,"phases_seconds":phases,"instrumentation_sha256":instrumentation,"sdk_ab_samples":sdk_samples,
             "run_id":env["GITHUB_RUN_ID"],"run_attempt":env["GITHUB_RUN_ATTEMPT"],
-            "runner":env["RUNNER_NAME"],"status":"OBSERVED_NOT_APPROVED"}
+            "runner":env["RUNNER_NAME"],"compatibility_scope":"experimental-v2","status":"OBSERVED_NOT_APPROVED"}
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode",choices=("cpu","vulkan"),required=True)
     parser.add_argument("--benchmark-sdk", action="store_true")
+    parser.add_argument("--reverse", action="store_true")
     parser.add_argument("--output",type=Path,required=True)
     args=parser.parse_args()
-    result=collect(Path(__file__).resolve().parents[2],args.mode, benchmark_sdk=args.benchmark_sdk)
+    result=collect(Path(__file__).resolve().parents[2],args.mode, benchmark_sdk=args.benchmark_sdk, reverse=args.reverse)
     args.output.write_text(json.dumps(result,indent=2,sort_keys=True)+"\n",encoding="utf-8")
 
 if __name__=="__main__":

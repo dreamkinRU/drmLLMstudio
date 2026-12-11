@@ -39,3 +39,19 @@ class CollectorTests(unittest.TestCase):
             self.assertEqual(expected, tree_hash(root))
             self.assertEqual([x["workers"] for x in samples], [1, 4, 4, 1])
             self.assertTrue(all(x["seconds"] >= 0 for x in samples))
+
+    def test_instrumentation_scope(self):
+        from collect_cache_identity import instrumentation_path
+        self.assertTrue(instrumentation_path("tools/engineering/collect_cache_identity.py"))
+        self.assertTrue(instrumentation_path(".github/workflows/engineering-cache-observe.yml"))
+        self.assertFalse(instrumentation_path("tools/llama-native/build.rs"))
+        self.assertFalse(instrumentation_path(".github/ci/environment.json"))
+
+    def test_reverse_ab(self):
+        from collect_cache_identity import sdk_ab
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "header.h").write_bytes(b"header")
+            expected, samples = sdk_ab(root, reverse=True)
+            self.assertEqual(expected, tree_hash(root))
+            self.assertEqual([x["workers"] for x in samples], [4, 1, 1, 4])
