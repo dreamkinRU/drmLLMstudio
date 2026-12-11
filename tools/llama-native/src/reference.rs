@@ -41,6 +41,11 @@ pub fn run() -> Result<(), String> {
     let model = LlamaModel::load_from_file(&engine.backend, &path, &params)
         .map_err(|e| format!("reference load failed: {e:?}"))?;
     let load = load_start.elapsed();
+    // The existing reference remains fixed; the DRMF mode is a separate
+    // CI-only exercise of the actual admitted decoder.
+    if std::env::args().nth(1).as_deref() == Some("--drmf") {
+        return framed_reference(&engine, &model, profile, &cwd);
+    }
     let prompt = "Once upon a time";
     let cancel_gate = NativeAdmission::new(1).map_err(|e| format!("{e:?}"))?;
     cancel_gate.cancel(1).map_err(|e| format!("{e:?}"))?;
@@ -76,4 +81,47 @@ pub fn run() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     out.sync_all().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+fn framed_reference(
+    engine: &NativeBackend,
+    model: &LlamaModel,
+    profile: Profile,
+    cwd: &std::path::Path,
+) -> Result<(), String> {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    use std::time::Duration;
+    // CI-only appendable control file: no network capability or new
+    // production transport. A bounded wait and close flag unblock the reader.
+    struct Input {
+        file: fs::File,
+        closed: Arc<AtomicBool>,
+        deadline: Instant,
+    }
+    impl Read for Input {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            loop {
+                if self.closed.load(Ordering::Acquire) { return Ok(0); }
+                let n = self.file.read(buf)?;
+                if n != 0 || buf.is_empty() { return Ok(n); }
+                if Instant::now() >= self.deadline {
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+    let closed = Arc::new(AtomicBool::new(false));
+    let reader = Input {
+        file: fs::File::open(cwd.join("drmf-input")).map_err(|e| e.to_string())?,
+        closed: closed.clone(),
+        deadline: Instant::now() + Duration::from_secs(25),
+    };
+    let mut text = OpenOptions::new().write(true).create_new(true)
+        .open(cwd.join("drmf-text")).map_err(|e| e.to_string())?;
+    let mut control = OpenOptions::new().write(true).create_new(true)
+        .open(cwd.join("drmf-control")).map_err(|e| e.to_string())?;
+    super::serve_admitted_cpu(engine, model, profile, 1, reader, "reference-ci",
+        move || closed.store(true, Ordering::Release), &mut text, &mut control)
+        .map_err(|e| format!("framed reference: {e:?}"))
 }
