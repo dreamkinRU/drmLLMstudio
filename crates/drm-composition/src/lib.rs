@@ -1656,7 +1656,12 @@ mod tests {
             c.stop_generation_worker("g", Instant::now()),
             Ok(Some(WorkerEvent::SendCancel(worker)))
         );
-        assert!(!c.generations["g"].drmf.as_ref().unwrap().gate.is_negotiated());
+        assert!(!c.generations["g"]
+            .drmf
+            .as_ref()
+            .unwrap()
+            .gate
+            .is_negotiated());
         assert_eq!(
             c.dispatch_drmf_generate("g", worker, "prompt".into(), 4),
             Err(CoreError::Lifecycle)
