@@ -218,7 +218,10 @@ fn validate_header(
 
 /// Clean EOF before a header is distinct from a truncated frame.
 /// No allocation of payload occurs before validation of kind, channel and length.
-pub fn read_frame(reader: &mut impl Read, channel: Channel) -> Result<Option<Frame>, ProtocolError> {
+pub fn read_frame(
+    reader: &mut impl Read,
+    channel: Channel,
+) -> Result<Option<Frame>, ProtocolError> {
     let mut header = [0u8; HEADER_BYTES];
     match reader.read_exact(&mut header[..1]) {
         Ok(()) => {}
