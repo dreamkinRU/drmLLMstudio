@@ -160,6 +160,12 @@ fn run_owned(root: &Path, exe: &Path, identity: &str, reference: bool) -> Result
         }
         Ok(())
     })();
+    // Emergency tests run before profile deletion. Each scenario must prove
+    // Job-wide quiescence rather than only termination of the root process.
+    let emergency = if result.is_ok() {
+        emergency_scenarios(&sandbox, &copy, &workspace)
+    } else { Ok(()) };
+    let result = result.and(emergency);
     // Child is gone on normal/failed test return. Explicit deletion is checked;
     // upstream Drop will also attempt best-effort deletion.
     let deleted = profile.delete().map_err(err);
@@ -170,6 +176,65 @@ fn run_owned(root: &Path, exe: &Path, identity: &str, reference: bool) -> Result
         (Ok(()), Err(e)) => Err(format!("profile deletion failed: {e}")),
         (Err(e), Err(d)) => Err(format!("{e}; profile deletion failed: {d}")),
     }
+}
+
+
+fn emergency_scenarios(sandbox: &Sandbox, executable: &Path, workspace: &Path) -> Result<(), String> {
+    use std::io::Write;
+    for scenario in ["cancel", "panic", "blocked-ipc", "deadline"] {
+        let mut child = spawn::spawn(sandbox, executable.into(),
+            vec!["--fixture-emergency-child".into()], true, Default::default(),
+            Vec::new(), Some(workspace.to_path_buf()), Stdio::Piped,
+            Stdio::Piped, Stdio::Null).map_err(err)?;
+        let started = Instant::now();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {
+            match scenario {
+                "cancel" => {
+                    // Simulate cancellation while a request is outstanding.
+                    std::thread::sleep(Duration::from_millis(100));
+                    Err("cancel requested".into())
+                }
+                "panic" => panic!("intentional fixture host panic"),
+                "blocked-ipc" => {
+                    // No response/EOF: the child holds both pipe endpoints open.
+                    let mut pipe = child.stdin.take().ok_or("missing IPC pipe")?;
+                    pipe.write_all(b"fixed-request").map_err(err)?;
+                    if wait_scope(&mut child, Duration::from_millis(150))?.is_some() {
+                        return Err("blocked IPC worker exited unexpectedly".into());
+                    }
+                    Err("blocked IPC deadline".into())
+                }
+                "deadline" => {
+                    if wait_scope(&mut child, Duration::from_millis(150))?.is_some() {
+                        return Err("deadline worker exited unexpectedly".into());
+                    }
+                    Err("scope deadline".into())
+                }
+                _ => Err("unsupported scenario".into()),
+            }
+        }));
+        // Keep ownership after a panic and always terminate the entire Job.
+        // On unresolved scope: fail closed on this disposable CI runner.
+        let killed = child.kill();
+        let exited = wait_scope(&mut child, Duration::from_secs(5));
+        if !matches!(exited, Ok(Some(_))) {
+            eprintln!("emergency {scenario} scope unresolved: {killed:?}; {exited:?}");
+            std::process::abort();
+        }
+        killed.map_err(err)?;
+        if started.elapsed() > Duration::from_secs(7) {
+            return Err(format!("{scenario}: termination exceeded bound"));
+        }
+        match (scenario, result) {
+            ("panic", Err(_)) => {}
+            ("panic", _) => return Err("panic scenario did not panic".into()),
+            (_, Ok(Err(_))) => {}
+            _ => return Err(format!("{scenario}: emergency did not fail as expected")),
+        }
+        println!("fixture.{scenario}=pass");
+        println!("fixture.{scenario}.scope_exit=pass");
+    }
+    Ok(())
 }
 
 fn reference_inference(sandbox: &Sandbox, workspace: &Path, readonly: &Path) -> Result<(), String> {

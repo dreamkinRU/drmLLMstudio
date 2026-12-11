@@ -28,6 +28,12 @@ fn main() {
     if args.len() == 1 && args[0] == "--fixture-child" {
         std::process::exit(child());
     }
+    if args.len() == 1 && args[0] == "--fixture-emergency-child" {
+        // Only the CI host can launch this child with a validated Job/token;
+        // it does not parse commands or access any host paths.
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        return;
+    }
     let reference = args.len() == 1 && args[0] == "--reference";
     if (!args.is_empty() && !reference) || std::env::var_os("DRM_HOST_ONLY_CANARY").is_none() {
         eprintln!("invalid fixture invocation");

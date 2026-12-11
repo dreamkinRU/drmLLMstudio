@@ -57,34 +57,48 @@ pub(crate) fn launch_verified(
     let sandbox = Sandbox::new(rw.clone(), plan, BackendKind::AppContainer,
         identity.into(), ResourceLimits { max_processes: Some(1), max_memory: Some(memory as _) },
         Some(timeout), Some(state));
+    // Retain the Job handle through panics and pipe setup failures.
+    // Never delete the profile until all processes in its scope have exited.
+    let mut live_child: Option<crate::SandboxChild> = None;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<String, String> {
-        let mut child = spawn::spawn(&sandbox, worker.into(), Vec::new(), true,
+        let child = spawn::spawn(&sandbox, worker.into(), Vec::new(), true,
             Default::default(), Vec::new(), Some(rw), Stdio::Piped,
             Stdio::Piped, Stdio::Piped).map_err(err)?;
+        live_child = Some(child);
         let deadline = Instant::now() + timeout;
+        let child = live_child.as_mut().expect("owned child set after spawn");
         let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
         let (Some(input), Some(text), Some(control)) = pipes else {
-            terminate_scope(&mut child)?;
             return Err("missing worker pipes".into());
         };
         let mut successful_exit = false;
         let output = drm_llm::pipe_transport::exchange_owned(
             input, control, text, build, prompt, generation, tokens, deadline, cancelled,
             |completed| {
-                if !completed { return terminate_scope(&mut child); }
+                if !completed { return terminate_scope(child); }
                 loop {
                     match child.try_wait_scope() {
                         Ok(Some(status)) => { successful_exit = status.success(); return Ok(()); }
                         Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-                        _ => return terminate_scope(&mut child),
+                        _ => return terminate_scope(child),
                     }
                 }
             })?;
         if !successful_exit { return Err("worker scope did not exit successfully".into()); }
         Ok(output)
     }));
-    let deleted = profile.delete().map_err(err);
+    // Covers unwinding before exchange_owned has installed its cleanup callback.
+    if let Some(child) = live_child.as_mut() {
+        if !matches!(child.try_wait_scope(), Ok(Some(_))) {
+            if let Err(e) = terminate_scope(child) {
+                eprintln!("scope cleanup failed: {e}");
+                std::process::abort();
+            }
+        }
+    }
+    drop(live_child);
     drop(sandbox);
+    let deleted = profile.delete().map_err(err);
     match result {
         Ok(result) => { deleted?; result }
         Err(panic) => {
@@ -168,10 +182,12 @@ fn sha256_known_vector_and_write_exclusion() {
 }
 
 fn terminate_scope(child: &mut crate::SandboxChild) -> Result<(), String> {
-    let _ = child.kill();
+    let killed = child.kill();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if matches!(child.try_wait_scope(), Ok(Some(_))) { return Ok(()); }
+        if matches!(child.try_wait_scope(), Ok(Some(_))) {
+            return killed.map_err(err);
+        }
         if Instant::now() >= deadline { std::process::abort(); }
         std::thread::sleep(Duration::from_millis(20));
     }
