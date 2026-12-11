@@ -181,55 +181,82 @@ fn run_owned(root: &Path, exe: &Path, identity: &str, reference: bool) -> Result
 
 fn emergency_scenarios(sandbox: &Sandbox, executable: &Path, workspace: &Path) -> Result<(), String> {
     use std::io::Write;
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
     for scenario in ["cancel", "panic", "blocked-ipc", "deadline"] {
         let mut child = spawn::spawn(sandbox, executable.into(),
             vec!["--fixture-emergency-child".into()], true, Default::default(),
             Vec::new(), Some(workspace.to_path_buf()), Stdio::Piped,
-            Stdio::Piped, Stdio::Null).map_err(err)?;
+            Stdio::Piped, Stdio::Piped).map_err(err)?;
         let started = Instant::now();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {
-            match scenario {
-                "cancel" => {
-                    // Simulate cancellation while a request is outstanding.
-                    std::thread::sleep(Duration::from_millis(100));
-                    Err("cancel requested".into())
-                }
-                "panic" => panic!("intentional fixture host panic"),
-                "blocked-ipc" => {
-                    // No response/EOF: the child holds both pipe endpoints open.
-                    let mut pipe = child.stdin.take().ok_or("missing IPC pipe")?;
-                    pipe.write_all(b"fixed-request").map_err(err)?;
-                    if wait_scope(&mut child, Duration::from_millis(150))?.is_some() {
-                        return Err("blocked IPC worker exited unexpectedly".into());
-                    }
-                    Err("blocked IPC deadline".into())
-                }
-                "deadline" => {
-                    if wait_scope(&mut child, Duration::from_millis(150))?.is_some() {
-                        return Err("deadline worker exited unexpectedly".into());
-                    }
-                    Err("scope deadline".into())
-                }
-                _ => Err("unsupported scenario".into()),
-            }
-        }));
-        // Keep ownership after a panic and always terminate the entire Job.
-        // On unresolved scope: fail closed on this disposable CI runner.
-        let killed = child.kill();
-        let exited = wait_scope(&mut child, Duration::from_secs(5));
-        if !matches!(exited, Ok(Some(_))) {
-            eprintln!("emergency {scenario} scope unresolved: {killed:?}; {exited:?}");
-            std::process::abort();
+        let entered = Arc::new(AtomicBool::new(false));
+        // The fixed child never reads stdin or writes stdout/stderr. These are
+        // real inherited OS pipes inside the owned AppContainer Job.
+        struct SaturatedInput<W> {
+            inner: W,
+            entered: Arc<AtomicBool>,
+            saturate: bool,
         }
-        killed.map_err(err)?;
-        if started.elapsed() > Duration::from_secs(7) {
+        impl<W: Write> Write for SaturatedInput<W> {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                if self.saturate {
+                    self.entered.store(true, Ordering::Release);
+                    self.inner.write_all(&[0u8; 65536])?;
+                }
+                self.inner.write(data)
+            }
+            fn flush(&mut self) -> std::io::Result<()> { self.inner.flush() }
+        }
+        let input = child.stdin.take().ok_or("missing emergency stdin")?;
+        let text = child.stdout.take().ok_or("missing emergency stdout")?;
+        let control = child.stderr.take().ok_or("missing emergency stderr")?;
+        // Never allow scope cleanup to be skipped on an exchange error, panic,
+        // or blocked OS write/read. The callback runs before scoped IO joins.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drm_llm::pipe_transport::exchange_owned(
+                SaturatedInput {
+                    inner: input,
+                    entered: Arc::clone(&entered),
+                    saturate: scenario == "blocked-ipc",
+                },
+                control, text, "trusted", "fixed-prompt", 1, 8,
+                started + Duration::from_secs(if scenario == "deadline" { 1 } else { 5 }),
+                || match scenario {
+                    "cancel" => started.elapsed() >= Duration::from_millis(150),
+                    "blocked-ipc" => entered.load(Ordering::Acquire)
+                        && started.elapsed() >= Duration::from_millis(250),
+                    "panic" => panic!("intentional exchange cancellation callback panic"),
+                    _ => false,
+                },
+                |completed| {
+                    if completed { return Err("emergency exchange unexpectedly completed".into()); }
+                    let killed = child.kill();
+                    let exited = wait_scope(&mut child, Duration::from_secs(5));
+                    if !matches!(exited, Ok(Some(_))) {
+                        eprintln!("emergency {scenario} scope unresolved: {killed:?}; {exited:?}");
+                        std::process::abort();
+                    }
+                    killed.map_err(err)?;
+                    Ok(())
+                },
+            )
+        }));
+        // Callback already confirmed Job-wide exit before pipe thread join.
+        if !matches!(wait_scope(&mut child, Duration::from_millis(250)), Ok(Some(_))) {
+            return Err(format!("{scenario}: scope still active after exchange"));
+        }
+        if started.elapsed() >= Duration::from_secs(7) {
             return Err(format!("{scenario}: termination exceeded bound"));
         }
         match (scenario, result) {
             ("panic", Err(_)) => {}
             ("panic", _) => return Err("panic scenario did not panic".into()),
-            (_, Ok(Err(_))) => {}
-            _ => return Err(format!("{scenario}: emergency did not fail as expected")),
+            ("cancel", Ok(Err(ref e))) if e == "exchange cancelled" => {}
+            ("blocked-ipc", Ok(Err(ref e)))
+                if e == "exchange cancelled" && entered.load(Ordering::Acquire) => {}
+            ("deadline", Ok(Err(ref e)))
+                if e == "pipe deadline exceeded" || e == "exchange cancelled or expired" => {}
+            (_, Ok(Err(e))) => return Err(format!("{scenario}: unexpected error: {e}")),
+            _ => return Err(format!("{scenario}: expected failure did not occur")),
         }
         println!("fixture.{scenario}=pass");
         println!("fixture.{scenario}.scope_exit=pass");
