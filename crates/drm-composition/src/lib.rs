@@ -1569,20 +1569,35 @@ mod tests {
         .unwrap();
         let governor = Arc::clone(&c.resources);
         #[cfg(windows)]
-        let child = std::process::Command::new("ping.exe")
+        let mut child = std::process::Command::new("ping.exe")
             .args(["-n", "31", "127.0.0.1"])
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
         #[cfg(not(windows))]
-        let child = std::process::Command::new("sleep")
+        let mut child = std::process::Command::new("sleep")
             .arg("30")
+            .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
+        assert!(child.try_wait().unwrap().is_none());
+        let mut stdout = child.stdout.take().unwrap();
+        let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let result = std::io::copy(&mut stdout, &mut std::io::sink());
+            let _ = closed_tx.send(result);
+        });
         c.bind_generation_worker("g", child, Instant::now())
             .unwrap();
         assert_eq!(governor.snapshot().unwrap().reservations, 1);
+        let before_drop = Instant::now();
         drop(c);
+        assert!(before_drop.elapsed() < Duration::from_secs(2));
+        closed_rx
+            .recv_timeout(Duration::from_secs(15))
+            .unwrap()
+            .unwrap();
+        reader.join().unwrap();
         let deadline = Instant::now() + Duration::from_secs(15);
         while governor.snapshot().unwrap().reservations != 0 {
             assert!(Instant::now() < deadline);
