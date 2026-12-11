@@ -63,3 +63,7 @@ with module.open("a", encoding="utf-8") as out:
 (ROOT / "src/backend/appcontainer/drm_production_launcher.rs").write_text(
     (HERE / "production_launcher.rs").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
 subprocess.run(["git", "-C", str(ROOT), "diff", "--check"], check=True)
+
+# Link the shared gated protocol implementation into the pinned backend.
+with manifest.open("a", encoding="utf-8") as out:
+    out.write('\n[dependencies.drm-llm]\npath = "../../../crates/drm-llm"\n')

@@ -33,8 +33,9 @@ fn validate_limits(memory: u64, timeout: Duration) -> Result<(), String> {
 pub(crate) fn launch_verified(
     root: &Path, identity: &str, memory: u64, timeout: Duration,
     worker_sha256: [u8; 32], model_sha256: [u8; 32],
-    exchange: impl FnOnce(&mut crate::SandboxChild, Instant) -> Result<(), String>,
-) -> Result<(), String> {
+    build: &str, prompt: &str, generation: u64, tokens: u32,
+    cancelled: impl Fn() -> bool,
+) -> Result<String, String> {
     validate_limits(memory, timeout)?;
     if !identity.starts_with("drm-worker-") || identity.len() > 80 ||
         !identity.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
@@ -61,32 +62,28 @@ pub(crate) fn launch_verified(
             Default::default(), Vec::new(), Some(rw), Stdio::Piped,
             Stdio::Piped, Stdio::Piped).map_err(err)?;
         let deadline = Instant::now() + timeout;
-        let exchanged = exchange(&mut child, deadline);
-        // A late exchange is never accepted as success. The caller still must
-        // provide interruptible IO; this is not yet a hard exchange deadline.
-        let exchanged = if Instant::now() >= deadline { Err("exchange deadline exceeded".into()) } else { exchanged };
-        loop {
-            match child.try_wait_scope() {
-                Ok(Some(status)) => return exchanged.and_then(|_| {
-                    if status.success() { Ok(()) } else { Err("worker failed".into()) }
-                }),
-                Ok(None) if exchanged.is_ok() && Instant::now() < deadline =>
-                    std::thread::sleep(Duration::from_millis(20)),
-                _ => break,
-            }
-        }
-        let _ = child.kill();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if matches!(child.try_wait_scope(), Ok(Some(_))) { break; }
-            if Instant::now() >= deadline { std::process::abort(); }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        Err("worker exchange or scope failed".into())
+        let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        let (Some(input), Some(text), Some(control)) = pipes else {
+            terminate_scope(&mut child)?;
+            return Err("missing worker pipes".into());
+        };
+        let mut successful_exit = false;
+        let output = drm_llm::pipe_transport::exchange_owned(
+            input, control, text, build, prompt, generation, tokens, deadline, cancelled,
+            || {
+                match child.try_wait_scope() {
+                    Ok(Some(status)) => { successful_exit = status.success(); Ok(()) }
+                    _ => terminate_scope(&mut child),
+                }
+            })?;
+        if !successful_exit { return Err("worker scope did not exit successfully".into()); }
+        Ok(output)
     })();
     let deleted = profile.delete().map_err(err);
     drop(sandbox);
-    result.and(deleted.map(|_| ()))
+    let output = result?;
+    deleted?;
+    Ok(output)
 }
 
 #[cfg(test)]
@@ -160,4 +157,14 @@ fn sha256_known_vector_and_write_exclusion() {
     drop(guard);
     assert!(verify_digest(&path, [0; 32]).is_err());
     fs::remove_file(path).unwrap();
+}
+
+fn terminate_scope(child: &mut crate::SandboxChild) -> Result<(), String> {
+    let _ = child.kill();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if matches!(child.try_wait_scope(), Ok(Some(_))) { return Ok(()); }
+        if Instant::now() >= deadline { std::process::abort(); }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
