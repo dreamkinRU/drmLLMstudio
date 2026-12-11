@@ -729,6 +729,41 @@ mod closing_control_tests {
     }
 
     #[test]
+    fn rejects_truncated_control_payload_without_resync() {
+        let mut bytes = Vec::new();
+        write_frame(
+            &mut bytes,
+            Channel::Control,
+            &Frame::Control(Control::Cancel { generation_id: 7 }),
+        )
+        .unwrap();
+        bytes.pop();
+        assert_eq!(
+            read_frame(&mut bytes.as_slice(), Channel::Control),
+            Err(ProtocolError::Truncated)
+        );
+    }
+
+    #[test]
+    fn rejects_wrong_stream_before_payload_allocation() {
+        let mut bytes = Vec::new();
+        write_frame(
+            &mut bytes,
+            Channel::Text,
+            &Frame::Text {
+                generation_id: 7,
+                sequence: 1,
+                text: "hello".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            read_frame(&mut bytes.as_slice(), Channel::Control),
+            Err(ProtocolError::WrongChannel)
+        );
+    }
+
+    #[test]
     fn closing_drains_successful_write() {
         let outgoing = OutgoingControl::start(io::sink());
         outgoing.enqueue(Control::Shutdown).unwrap();
