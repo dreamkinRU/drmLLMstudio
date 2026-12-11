@@ -362,6 +362,7 @@ fn accept_drmf_cancel(
 fn receive_drmf_cancellation(
     admitted: &GenerationControl,
     reader: &mut impl std::io::Read,
+    closing: &AtomicBool,
 ) -> Result<(), drm_llm::protocol::ProtocolError> {
     use drm_llm::protocol::{read_frame, Channel, Frame, ProtocolError};
     let result = (|| {
@@ -375,6 +376,12 @@ fn receive_drmf_cancellation(
     })();
     // Loss of the control connection must not leave an orphaned generation.
     admitted.cancelled.store(true, Ordering::Release);
+    // Windows may surface a local read shutdown as WSAESHUTDOWN or
+    // WSAECONNABORTED rather than EOF. Suppress only the local teardown I/O
+    // error; malformed frames and unexpected connection loss stay fail-closed.
+    if closing.load(Ordering::Acquire) && result == Err(ProtocolError::Io) {
+        return Ok(());
+    }
     result
 }
 
@@ -397,9 +404,11 @@ fn run_admitted_worker<R: std::io::Read + Send>(
         _ => return Err(ProtocolError::InvalidControl),
     };
     std::thread::scope(|scope| {
-        let receiver = scope.spawn(move || receive_drmf_cancellation(admitted, &mut reader));
+        let closing = AtomicBool::new(false);
+        let receiver = scope.spawn(|| receive_drmf_cancellation(admitted, &mut reader, &closing));
         let guard = CloseOnDrop(Some(close_reader));
         let result = run_drmf_generation(engine, model, profile, admitted, command, text, control);
+        closing.store(true, Ordering::Release);
         drop(guard);
         let received = receiver.join().map_err(|_| ProtocolError::Io)?;
         result.and(received)
@@ -451,14 +460,16 @@ mod generation_control_tests {
         reader.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
         let shutdown = reader.try_clone().unwrap();
         let admitted = GenerationControl::new(7).unwrap();
+        let closing = AtomicBool::new(false);
         std::thread::scope(|scope| {
             let (tx, rx) = std::sync::mpsc::channel();
             let admitted_ref = &admitted;
             let handle = scope.spawn(move || {
                 tx.send(()).unwrap();
-                receive_drmf_cancellation(admitted_ref, &mut reader)
+                receive_drmf_cancellation(admitted_ref, &mut reader, &closing)
             });
             rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
+            closing.store(true, Ordering::Release);
             shutdown.shutdown(Shutdown::Read).unwrap();
             assert_eq!(handle.join().unwrap(), Ok(()));
         });
@@ -488,13 +499,55 @@ mod generation_control_tests {
         let admitted = GenerationControl::new(7).unwrap();
         let mut bytes = Vec::new();
         write_frame(&mut bytes, Channel::Control, &Frame::Control(Control::Cancel { generation_id: 7 })).unwrap();
-        receive_drmf_cancellation(&admitted, &mut bytes.as_slice()).unwrap();
+        receive_drmf_cancellation(&admitted, &mut bytes.as_slice(), &AtomicBool::new(false)).unwrap();
         assert!(admitted.cancelled.load(Ordering::Acquire));
 
         let admitted = GenerationControl::new(7).unwrap();
         let mut bytes = Vec::new();
         write_frame(&mut bytes, Channel::Control, &Frame::Control(Control::Cancel { generation_id: 8 })).unwrap();
-        assert_eq!(receive_drmf_cancellation(&admitted, &mut bytes.as_slice()), Err(ProtocolError::InvalidIdentity));
+        assert_eq!(receive_drmf_cancellation(&admitted, &mut bytes.as_slice(), &AtomicBool::new(false)), Err(ProtocolError::InvalidIdentity));
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn local_shutdown_io_error_is_not_treated_as_remote_disconnect() {
+        use drm_llm::protocol::ProtocolError;
+        struct BrokenReader;
+        impl std::io::Read for BrokenReader {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("local read shutdown"))
+            }
+        }
+        let admitted = GenerationControl::new(7).unwrap();
+        assert_eq!(
+            receive_drmf_cancellation(&admitted, &mut BrokenReader, &AtomicBool::new(true)),
+            Ok(())
+        );
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+
+        let admitted = GenerationControl::new(7).unwrap();
+        assert_eq!(
+            receive_drmf_cancellation(&admitted, &mut BrokenReader, &AtomicBool::new(false)),
+            Err(ProtocolError::Io)
+        );
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn local_shutdown_does_not_mask_invalid_control_identity() {
+        use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError};
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut bytes = Vec::new();
+        write_frame(
+            &mut bytes,
+            Channel::Control,
+            &Frame::Control(Control::Cancel { generation_id: 8 }),
+        )
+        .unwrap();
+        assert_eq!(
+            receive_drmf_cancellation(&admitted, &mut bytes.as_slice(), &AtomicBool::new(true)),
+            Err(ProtocolError::InvalidIdentity)
+        );
         assert!(admitted.cancelled.load(Ordering::Acquire));
     }
 
