@@ -63,7 +63,6 @@ jobs:
       CMAKE_BUILD_PARALLEL_LEVEL: "4"
       LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
       CL: "/FS"
-      CMAKE_GENERATOR: ${{ matrix.mode == 'vulkan' && 'Ninja' || '' }}
       CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -120,6 +119,7 @@ jobs:
           Write-Host "Runner: $env:ImageOS / $env:ImageVersion"
           cmake --version
           if ('${{ matrix.mode }}' -eq 'vulkan') {
+            'CMAKE_GENERATOR=Ninja' >> $env:GITHUB_ENV
             $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
             $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
             if (-not $vs) { throw 'MSVC installation not found' }

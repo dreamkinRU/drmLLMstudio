@@ -36,6 +36,11 @@ def require_environment(env, mode):
         raise ValueError("Incompatible native build configuration")
     if mode == "vulkan" and env_value(env, "GGML_CCACHE") != "OFF":
         raise ValueError("Vulkan ccache must remain disabled")
+    generator_keys = [key for key in env if key.casefold() == "cmake_generator"]
+    if mode == "cpu" and generator_keys and not env_value(env, "CMAKE_GENERATOR"):
+        raise ValueError("CPU CMAKE_GENERATOR must be unset or non-empty")
+    if mode == "vulkan" and env_value(env, "CMAKE_GENERATOR") != "Ninja":
+        raise ValueError("Vulkan CMAKE_GENERATOR must be Ninja")
 
 
 def require_unchanged(before, after):

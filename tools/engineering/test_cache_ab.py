@@ -40,6 +40,17 @@ class CacheABSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "configuration"):
             require_environment(dict(self.env, GGML_NATIVE="ON"), "cpu")
 
+    def test_empty_cpu_cmake_generator_rejected(self):
+        with self.assertRaisesRegex(ValueError, "CPU CMAKE_GENERATOR"):
+            require_environment(dict(self.env, CMAKE_GENERATOR=""), "cpu")
+        valid = dict(self.env)
+        valid.pop("CMAKE_GENERATOR")
+        require_environment(valid, "cpu")
+
+    def test_wrong_vulkan_generator_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Vulkan CMAKE_GENERATOR"):
+            require_environment(dict(self.env, CMAKE_GENERATOR="Visual Studio"), "vulkan")
+
     def test_vulkan_ccache_rejected(self):
         with self.assertRaisesRegex(ValueError, "ccache"):
             require_environment(dict(self.env, GGML_CCACHE="ON"), "vulkan")
