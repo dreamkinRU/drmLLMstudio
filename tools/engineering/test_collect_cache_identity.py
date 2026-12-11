@@ -22,3 +22,10 @@ class CollectorTests(unittest.TestCase):
             a = tree_hash(root)
             p.write_bytes(b"b")
             self.assertNotEqual(a, tree_hash(root))
+
+    def test_parallel_hash_matches_serial(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for i in range(17):
+                (root / str(i)).write_bytes(bytes([i]) * 4096)
+            self.assertEqual(tree_hash(root), tree_hash(root, workers=4))

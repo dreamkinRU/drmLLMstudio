@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from cache_identity import identity, digest
 
 def run(*args, cwd=None):
@@ -18,16 +19,21 @@ def file_hash(path):
             h.update(chunk)
     return h.hexdigest()
 
-def tree_hash(root):
+def tree_hash(root, workers=1):
     entries = []
     for path in sorted(root.rglob("*")):
         if path.is_symlink():
             raise ValueError("unexpected symlink in dependency source")
         if path.is_file():
-            entries.append((path.relative_to(root).as_posix(), file_hash(path)))
+            entries.append(path)
     if not entries:
         raise ValueError("empty source tree")
-    return digest(entries)
+    def entry(path):
+        return (path.relative_to(root).as_posix(), file_hash(path))
+    if workers == 1:
+        return digest([entry(path) for path in entries])
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return digest(list(pool.map(entry, entries)))
 
 def require_clean(root):
     status = run("git", "status", "--porcelain", "--untracked-files=all", cwd=root)
@@ -74,9 +80,10 @@ def collect(root, mode):
     flags = {k:v for k,v in env.items() if k.upper().startswith(("CARGO_", "CMAKE_", "GGML_", "LLAMA_", "RUST", "VULKAN_")) and not any(s in k.upper() for s in ("TOKEN", "PASSWORD", "SECRET", "CREDENTIAL"))}
     flags.update({k:env.get(k,"") for k in ("CL","_CL_","CFLAGS","CXXFLAGS","LDFLAGS","INCLUDE","LIB","LIBPATH")})
     phase = time.perf_counter()
-    sdk_digest = tree_hash(sdk)
+    sdk_digest = tree_hash(sdk, workers=4)
     phases['sdk_headers'] = time.perf_counter() - phase
     phase = time.perf_counter()
+    instrumentation = digest([(p, file_hash(root / p)) for p in tracked if p.startswith(('tools/engineering/', '.github/workflows/engineering-cache-'))])
     inputs = {
         "rustc":run("rustc","+1.100.1","-Vv"), "cargo":run("cargo","+1.100.1","-V"),
         "msvc":file_hash(cl), "sdk":sdk_digest,
@@ -92,7 +99,7 @@ def collect(root, mode):
     print('Fingerprint phases: ' + json.dumps(phases, sort_keys=True), flush=True)
     elapsed = time.perf_counter() - started
     print(f"Fingerprint collection seconds: {elapsed:.6f}", flush=True)
-    return {"identity":identity(mode,sha,inputs),"inputs":inputs,"collection_seconds":elapsed,"phases_seconds":phases,
+    return {"identity":identity(mode,sha,inputs),"inputs":inputs,"collection_seconds":elapsed,"phases_seconds":phases,"instrumentation_sha256":instrumentation,
             "run_id":env["GITHUB_RUN_ID"],"run_attempt":env["GITHUB_RUN_ATTEMPT"],
             "runner":env["RUNNER_NAME"],"status":"OBSERVED_NOT_APPROVED"}
 
