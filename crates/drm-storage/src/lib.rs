@@ -35,7 +35,7 @@ impl From<rusqlite::Error> for StorageError {
 pub type StorageResult<T> = Result<T, StorageError>;
 
 fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 128
+    !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)
 }
 fn valid_text(text: &str) -> bool {
     text.len() <= MAX_FIELD
@@ -911,6 +911,24 @@ mod tests {
             Err(StorageError::InvalidInput)
         );
     }
+    #[test]
+    fn storage_rejects_control_characters_in_ids_and_history_cursors() {
+        let worker = StorageWorker::start(PathBuf::from(":memory:")).unwrap();
+        assert!(matches!(
+            worker.submit(Write::CreateSession { id: "bad\nname".into() }),
+            Err(StorageError::InvalidInput)
+        ));
+        assert!(matches!(
+            worker.query_history_after("s".into(), 10, Some("bad\nname".into())),
+            Err(StorageError::InvalidInput)
+        ));
+        assert!(matches!(
+            worker.query_generation("bad\u{0000}id".into()),
+            Err(StorageError::InvalidInput)
+        ));
+        worker.shutdown().unwrap();
+    }
+
     #[test]
     fn worker_query_history_roundtrip() {
         let worker = StorageWorker::start(PathBuf::from(":memory:")).unwrap();
