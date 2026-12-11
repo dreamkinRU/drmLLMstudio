@@ -344,7 +344,10 @@ fn windows_pipe_blocked_write_cancel_reaps_child() {
         return;
     }
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["windows_pipe_blocked_write_cancel_reaps_child", "--nocapture"])
+        .args([
+            "windows_pipe_blocked_write_cancel_reaps_child",
+            "--nocapture",
+        ])
         .env(CHILD, "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -382,14 +385,16 @@ fn windows_pipe_blocked_write_cancel_reaps_child() {
         start + Duration::from_secs(10),
         || entered.load(Ordering::Acquire) && start.elapsed() >= Duration::from_millis(500),
         |completed| {
-            child.kill().map_err(|e| e.to_string())?;
-            child.wait().map_err(|e| e.to_string())?;
+            let killed = child.kill();
+            let waited = child.wait();
+            waited.map_err(|e| e.to_string())?;
+            killed.map_err(|e| e.to_string())?;
             assert!(!completed);
             Ok(())
         },
     );
     assert_eq!(result, Err("exchange cancelled".into()));
     assert!(entered.load(Ordering::Acquire));
-    assert!(child.try_wait().unwrap().is_some());
+    assert!(!child.wait().unwrap().success());
     assert!(start.elapsed() < Duration::from_secs(5));
 }
