@@ -516,11 +516,16 @@ fn run_admitted_worker<R: std::io::Read + Send>(
         let closing_ref = &closing;
         let receiver =
             scope.spawn(move || receive_drmf_cancellation(admitted, &mut reader, closing_ref));
-        let result = run_drmf_generation(engine, model, profile, admitted, command, text, control);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_drmf_generation(engine, model, profile, admitted, command, text, control)
+        }));
         closing.store(true, Ordering::Release);
         drop(guard);
-        let received = receiver.join().map_err(|_| ProtocolError::Io)?;
-        result.and(received)
+        let received = receiver.join().map_err(|_| ProtocolError::Io);
+        match result {
+            Ok(result) => result.and(received?),
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
     })
 }
 
