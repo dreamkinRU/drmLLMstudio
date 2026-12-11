@@ -35,6 +35,20 @@ def tree_hash(root, workers=1):
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return digest(list(pool.map(entry, entries)))
 
+def sdk_ab(root):
+    samples = []
+    expected = None
+    for workers in (1, 4, 4, 1):
+        start = time.perf_counter()
+        observed = tree_hash(root, workers=workers)
+        elapsed = time.perf_counter() - start
+        if expected is None:
+            expected = observed
+        if observed != expected:
+            raise ValueError("SDK digest changed during A/B")
+        samples.append({"workers": workers, "seconds": elapsed})
+    return expected, samples
+
 def require_clean(root):
     status = run("git", "status", "--porcelain", "--untracked-files=all", cwd=root)
     if status:
@@ -80,7 +94,8 @@ def collect(root, mode):
     flags = {k:v for k,v in env.items() if k.upper().startswith(("CARGO_", "CMAKE_", "GGML_", "LLAMA_", "RUST", "VULKAN_")) and not any(s in k.upper() for s in ("TOKEN", "PASSWORD", "SECRET", "CREDENTIAL"))}
     flags.update({k:env.get(k,"") for k in ("CL","_CL_","CFLAGS","CXXFLAGS","LDFLAGS","INCLUDE","LIB","LIBPATH")})
     phase = time.perf_counter()
-    sdk_digest = tree_hash(sdk, workers=4)
+    sdk_digest, sdk_samples = sdk_ab(sdk)
+    print('SDK A/B: ' + json.dumps(sdk_samples), flush=True)
     phases['sdk_headers'] = time.perf_counter() - phase
     phase = time.perf_counter()
     instrumentation = digest([(p, file_hash(root / p)) for p in tracked if p.startswith(('tools/engineering/', '.github/workflows/engineering-cache-'))])
@@ -99,7 +114,7 @@ def collect(root, mode):
     print('Fingerprint phases: ' + json.dumps(phases, sort_keys=True), flush=True)
     elapsed = time.perf_counter() - started
     print(f"Fingerprint collection seconds: {elapsed:.6f}", flush=True)
-    return {"identity":identity(mode,sha,inputs),"inputs":inputs,"collection_seconds":elapsed,"phases_seconds":phases,"instrumentation_sha256":instrumentation,
+    return {"identity":identity(mode,sha,inputs),"inputs":inputs,"collection_seconds":elapsed,"phases_seconds":phases,"instrumentation_sha256":instrumentation,"sdk_ab_samples":sdk_samples,
             "run_id":env["GITHUB_RUN_ID"],"run_attempt":env["GITHUB_RUN_ATTEMPT"],
             "runner":env["RUNNER_NAME"],"status":"OBSERVED_NOT_APPROVED"}
 
