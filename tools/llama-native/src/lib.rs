@@ -1201,7 +1201,7 @@ fn close_callback_panic_aborts_subprocess() {
                 assert_eq!(status.signal(), Some(6));
             }
             #[cfg(windows)]
-            assert_eq!(status.code(), Some(3));
+            assert_eq!(status.code(), Some(0xC0000409u32 as i32));
             break;
         }
         if Instant::now() >= deadline {

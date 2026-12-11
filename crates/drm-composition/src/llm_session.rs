@@ -210,26 +210,24 @@ impl<R: Send + 'static, P: OwnedProcess> Drop for Coordinator<R, P> {
             .name("drm-llm-recovery".into())
             .spawn(move || {
                 let mut pending = recovery.lock().unwrap().take().unwrap();
-                let recovered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    loop {
-                        let now = Instant::now();
-                        if let Ok(Some(WorkerEvent::SendCancel(id))) =
-                            pending.workers.request_stop(pending.worker, now)
-                        {
-                            if id == pending.worker {
-                                if let (Some(session), Some(outgoing)) =
-                                    (&mut pending.session, &pending.outgoing)
-                                {
-                                    let _ = request_transport_cancel(session, outgoing);
-                                }
+                let recovered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| loop {
+                    let now = Instant::now();
+                    if let Ok(Some(WorkerEvent::SendCancel(id))) =
+                        pending.workers.request_stop(pending.worker, now)
+                    {
+                        if id == pending.worker {
+                            if let (Some(session), Some(outgoing)) =
+                                (&mut pending.session, &pending.outgoing)
+                            {
+                                let _ = request_transport_cancel(session, outgoing);
                             }
                         }
-                        let _ = pending.retry_quarantined(now);
-                        if pending.tick(now).is_some() {
-                            break;
-                        }
-                        std::thread::sleep(std::time::Duration::from_secs(5));
                     }
+                    let _ = pending.retry_quarantined(now);
+                    if pending.tick(now).is_some() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(5));
                 }));
                 if recovered.is_err() {
                     std::process::abort();
@@ -710,7 +708,7 @@ fn recovery_panic_aborts_subprocess() {
                 assert_eq!(status.signal(), Some(6));
             }
             #[cfg(windows)]
-            assert_eq!(status.code(), Some(3));
+            assert_eq!(status.code(), Some(0xC0000409u32 as i32));
             break;
         }
         if Instant::now() >= deadline {

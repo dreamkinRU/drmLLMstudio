@@ -332,3 +332,64 @@ fn blocked_write_is_released_by_owned_cleanup() {
     assert!(entered.load(Ordering::Acquire));
     assert!(start.elapsed() < Duration::from_secs(2));
 }
+
+#[cfg(all(test, windows))]
+#[test]
+fn windows_pipe_blocked_write_cancel_reaps_child() {
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const CHILD: &str = "DRM_BLOCKED_PIPE_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        thread::sleep(Duration::from_secs(30));
+        return;
+    }
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["windows_pipe_blocked_write_cancel_reaps_child", "--nocapture"])
+        .env(CHILD, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    struct SaturatedPipe {
+        pipe: std::process::ChildStdin,
+        entered: std::sync::Arc<AtomicBool>,
+    }
+    impl Write for SaturatedPipe {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.entered.store(true, Ordering::Release);
+            self.pipe.write_all(&[0; 65536])?;
+            self.pipe.write(data)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.pipe.flush()
+        }
+    }
+    let entered = std::sync::Arc::new(AtomicBool::new(false));
+    let input = SaturatedPipe {
+        pipe: child.stdin.take().unwrap(),
+        entered: entered.clone(),
+    };
+    let start = Instant::now();
+    let result = exchange_owned(
+        input,
+        std::io::empty(),
+        std::io::empty(),
+        "trusted",
+        "prompt",
+        1,
+        8,
+        start + Duration::from_secs(10),
+        || entered.load(Ordering::Acquire) && start.elapsed() >= Duration::from_millis(500),
+        |completed| {
+            child.kill().map_err(|e| e.to_string())?;
+            child.wait().map_err(|e| e.to_string())?;
+            assert!(!completed);
+            Ok(())
+        },
+    );
+    assert_eq!(result, Err("exchange cancelled".into()));
+    assert!(entered.load(Ordering::Acquire));
+    assert!(child.try_wait().unwrap().is_some());
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
