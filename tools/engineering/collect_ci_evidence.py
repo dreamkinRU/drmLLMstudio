@@ -9,7 +9,8 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from zipfile import ZipFile, BadZipFile
 from github_timing import fetch
-from ci_evidence import report
+from ci_evidence import report, REQUIRED_GATES
+from testing_report import stamp
 
 def collect(repo, run_id, attempt, token, reader=fetch, archive=None):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or min(run_id, attempt)<1:
@@ -80,6 +81,7 @@ def main():
     p.add_argument("repo")
     p.add_argument("cycle")
     p.add_argument("--discover",action="store_true")
+    p.add_argument("--require-complete",action="store_true")
     p.add_argument("--event",default="pull_request")
     p.add_argument("runs",nargs="*",help="run_id:attempt")
     a=p.parse_args()
@@ -92,9 +94,15 @@ def main():
     records=[collect(a.repo,*identity,token) for identity in identities]
     if a.discover and not cycle.get("started_at"):
         starts = [r["run"].get("created_at") for r in records if r["run"].get("run_attempt")==1]
-        if starts and all(starts):
-            cycle["started_at"] = min(starts)
-    print(json.dumps(report(records,cycle),indent=2))
+        if starts and all(stamp(s) for s in starts):
+            cycle["started_at"] = min(stamp(s) for s in starts).isoformat()
+    result = report(records,cycle)
+    print(json.dumps(result,indent=2))
+    if a.require_complete:
+        if not a.discover or set(cycle.get("required_workflows", [])) != set(REQUIRED_GATES):
+            p.error("strict verification requires discovery and the full gate profile")
+        if result["gates"]["status"] != "PASS" or result["cycle"]["status"] != "PASS":
+            raise SystemExit(1)
 
 if __name__=="__main__":
     main()

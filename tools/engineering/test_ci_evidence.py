@@ -55,3 +55,20 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(gate_coverage([first, second, failed], profile)["status"], "NOT_VERIFIED")
         pending = dict(second, identity=(9, 1), conclusion=None, completed_at=None)
         self.assertEqual(gate_coverage([first, second, pending], profile)["status"], "PARTIAL")
+
+    def test_cycle_rejects_invalid_or_precycle_completion(self):
+        from ci_evidence import cycle_metric
+        cycle = {"sha":"a","started_at":"2026-01-01T00:01:00Z","required_workflows":[1,2]}
+        a = {"sha":"a","workflow_id":1,"identity":(1,1),"conclusion":"success",
+             "completed_at":"2026-01-01T00:00:00Z"}
+        b = dict(a, workflow_id=2, identity=(2,1), completed_at="2026-01-01T00:02:00Z")
+        self.assertEqual(cycle_metric([a,b],cycle)["status"],"PARTIAL")
+        self.assertEqual(cycle_metric([dict(a,completed_at="invalid"),b],cycle)["status"],"PARTIAL")
+        self.assertEqual(cycle_metric([dict(a,completed_at=b["completed_at"]),b],cycle)["seconds"],60)
+
+    def test_cycle_pending_and_failed_gate(self):
+        from ci_evidence import cycle_metric
+        cycle = {"sha":"a","started_at":"2026-01-01T00:00:00Z","required_workflows":[1]}
+        a = {"sha":"a","workflow_id":1,"identity":(1,1),"conclusion":None,"completed_at":None}
+        self.assertEqual(cycle_metric([a],cycle)["status"],"PARTIAL")
+        self.assertEqual(cycle_metric([dict(a,conclusion="failure")],cycle)["status"],"NOT_VERIFIED")

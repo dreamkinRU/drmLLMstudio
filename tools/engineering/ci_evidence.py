@@ -68,29 +68,25 @@ def report(records, cycle=None):
             "candidate_groups":[{"key":k,"jobs":v} for k,v in groups.items() if len(v)>1]}
 
 def cycle_metric(attempts, cycle):
-    if not cycle:
-        return {"status":"PARTIAL","seconds":None}
-    required = set(cycle.get("required_workflows", []))
-    histories = {}
-    if not cycle.get("started_at"):
-        return {"status":"PARTIAL","seconds":None}
-    latest = {}
-    for a in attempts:
-        if a["sha"] != cycle["sha"] or a["workflow_id"] not in required:
-            continue
-        key = a["workflow_id"]
-        run, attempt = a["identity"]
-        histories.setdefault(run, set()).add(attempt)
-        if key not in latest or a["identity"] > latest[key]["identity"]:
-            latest[key] = a
-    if not required or set(latest) != required:
-        return {"status":"PARTIAL","seconds":None}
-    if any(v != set(range(1, max(v)+1)) for v in histories.values()):
-        return {"status":"PARTIAL","seconds":None}
-    if any(a["conclusion"] != "success" or not a["completed_at"] for a in latest.values()):
-        return {"status":"NOT_VERIFIED","seconds":None}
-    seconds = duration(cycle["started_at"], max(stamp(a["completed_at"]) for a in latest.values()).isoformat())
-    return {"status":"PASS" if seconds is not None else "PARTIAL","seconds":seconds}
+    partial = {"status":"PARTIAL","seconds":None}
+    if not cycle or not stamp(cycle.get("started_at")):
+        return partial
+    required = cycle.get("required_workflows", [])
+    if not required or len(set(required)) != len(required):
+        return partial
+    relevant = [a for a in attempts if a["sha"] == cycle["sha"]]
+    coverage = gate_coverage(relevant, {i: str(i) for i in required})
+    if coverage["status"] != "PASS":
+        return {"status":coverage["status"],"seconds":None}
+    selected = {(g["run_id"], g["attempt"]) for g in coverage["gates"]}
+    ends = [stamp(a["completed_at"]) for a in relevant if a["identity"] in selected]
+    if len(ends) != len(required) or not all(ends):
+        return partial
+    if any(end < stamp(cycle["started_at"]) for end in ends):
+        return partial
+    seconds = duration(cycle["started_at"], max(ends).isoformat())
+    return {"status":"PASS","seconds":seconds}
+
 
 
 REQUIRED_GATES = {
@@ -124,7 +120,7 @@ def gate_coverage(attempts, required=None):
         latest = max(records, key=lambda a: a["identity"]) if records else None
         if not complete or latest is None:
             status = "PARTIAL"
-        elif latest["conclusion"] == "success" and latest["completed_at"]:
+        elif latest["conclusion"] == "success" and stamp(latest["completed_at"]):
             status = "PASS"
         elif latest["conclusion"] in ("failure", "cancelled", "timed_out", "action_required"):
             status = "NOT_VERIFIED"
