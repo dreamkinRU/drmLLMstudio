@@ -61,7 +61,7 @@ def report(records, cycle=None):
     def total(rows, field):
         values = [r[field] for r in rows]
         return {"known_seconds":sum(v for v in values if v is not None),"known":sum(v is not None for v in values),"total":len(values)}
-    return {"schema":2,"cycle":cycle_metric(attempts, cycle),"attempts":attempts,"jobs":list(jobs.values()),
+    return {"schema":2,"cycle":cycle_metric(attempts, cycle),"gates":gate_coverage([a for a in attempts if cycle and a["sha"] == cycle.get("sha")]),"attempts":attempts,"jobs":list(jobs.values()),
             "workflow_time":total(attempts,"workflow_seconds"),"job_time":total(list(jobs.values()),"seconds"),
             "retries":sum(a["identity"][1]>1 for a in attempts),
             "cancelled":sum(a["conclusion"]=="cancelled" for a in attempts),
@@ -91,6 +91,52 @@ def cycle_metric(attempts, cycle):
         return {"status":"NOT_VERIFIED","seconds":None}
     seconds = duration(cycle["started_at"], max(stamp(a["completed_at"]) for a in latest.values()).isoformat())
     return {"status":"PASS" if seconds is not None else "PARTIAL","seconds":seconds}
+
+
+REQUIRED_GATES = {
+    446371515: "desktop",
+    447353115: "telemetry",
+    450190178: "ci-evidence",
+    446325631: "sandbox-compat",
+    447504076: "main-smoke",
+    446412370: "shared-environment",
+    446306503: "core",
+    446396933: "native",
+    446427159: "vulkan",
+}
+
+def gate_coverage(attempts, required=None):
+    """Report actual gate outcomes without treating partial evidence as PASS."""
+    required = REQUIRED_GATES if required is None else required
+    if not required:
+        raise ValueError("empty gate profile")
+    gates = []
+    for workflow_id, name in required.items():
+        records = [a for a in attempts if a["workflow_id"] == workflow_id]
+        histories = {}
+        for record in records:
+            run_id, attempt_number = record["identity"]
+            histories.setdefault(run_id, set()).add(attempt_number)
+        complete = bool(records) and all(
+            numbers == set(range(1, max(numbers) + 1))
+            for numbers in histories.values()
+        )
+        latest = max(records, key=lambda a: a["identity"]) if records else None
+        if not complete or latest is None:
+            status = "PARTIAL"
+        elif latest["conclusion"] == "success" and latest["completed_at"]:
+            status = "PASS"
+        elif latest["conclusion"] in ("failure", "cancelled", "timed_out", "action_required"):
+            status = "NOT_VERIFIED"
+        else:
+            status = "PARTIAL"
+        gates.append({"workflow_id": workflow_id, "name": name, "status": status,
+                      "run_id": latest["identity"][0] if latest else None,
+                      "attempt": latest["identity"][1] if latest else None})
+    return {"status": "NOT_VERIFIED" if any(g["status"] == "NOT_VERIFIED" for g in gates)
+            else "PASS" if all(g["status"] == "PASS" for g in gates) else "PARTIAL",
+            "verified": sum(g["status"] == "PASS" for g in gates),
+            "required": len(gates), "gates": gates}
 
 if __name__ == "__main__":
     p=argparse.ArgumentParser()

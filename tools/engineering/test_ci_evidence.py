@@ -36,3 +36,22 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(cycle_metric([a],cycle)["status"],"PARTIAL")
         self.assertEqual(cycle_metric([dict(a,identity=(1,1),conclusion="failure"),a],cycle)["seconds"],120)
         self.assertEqual(cycle_metric([a],dict(cycle,required_workflows=[]))["status"],"PARTIAL")
+
+    def test_explicit_gate_profile(self):
+        from ci_evidence import REQUIRED_GATES, gate_coverage
+        self.assertEqual(len(REQUIRED_GATES), 9)
+        self.assertEqual(gate_coverage([])["status"], "PARTIAL")
+        self.assertEqual(gate_coverage([])["verified"], 0)
+
+    def test_gate_requires_complete_attempts_and_latest_success(self):
+        from ci_evidence import gate_coverage
+        profile = {1: "gate"}
+        second = {"sha": "a", "workflow_id": 1, "identity": (8, 2),
+                  "conclusion": "success", "completed_at": "2026-01-01T00:02:00Z"}
+        self.assertEqual(gate_coverage([second], profile)["status"], "PARTIAL")
+        first = dict(second, identity=(8, 1), conclusion="failure")
+        self.assertEqual(gate_coverage([first, second], profile)["status"], "PASS")
+        failed = dict(second, identity=(9, 1), conclusion="failure")
+        self.assertEqual(gate_coverage([first, second, failed], profile)["status"], "NOT_VERIFIED")
+        pending = dict(second, identity=(9, 1), conclusion=None, completed_at=None)
+        self.assertEqual(gate_coverage([first, second, pending], profile)["status"], "PARTIAL")
