@@ -237,7 +237,7 @@ fn framed_inference(sandbox: &Sandbox, workspace: &Path, readonly: &Path, exe: &
     let mut child = spawn::spawn(sandbox, readonly.join("drm-llama-reference.exe").into(),
         vec!["--drmf".into()], true, Default::default(), Vec::new(), Some(workspace.to_path_buf()),
         Stdio::Piped, Stdio::Null, Stdio::Null).map_err(err)?;
-    let result = (|| {
+    let result: Result<(), String> = (|| {
         child.stdin.take().ok_or("missing control pipe")?.write_all(b"DRMREF1\n").map_err(err)?;
         let driver = exe.parent().ok_or("missing stage")?.join("drm-llama-reference.exe");
         let status = std::process::Command::new(driver).arg("--drive-drmf").arg(workspace)
