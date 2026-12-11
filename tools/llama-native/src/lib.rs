@@ -4,11 +4,12 @@
 #![forbid(unsafe_code)]
 use llama_cpp_2::{
     context::params::LlamaContextParams,
+    list_llama_ggml_backend_devices,
     llama_backend::LlamaBackend,
     llama_batch::LlamaBatch,
     model::{params::LlamaModelParams, LlamaModel},
     sampling::LlamaSampler,
-    list_llama_ggml_backend_devices, LlamaBackendDeviceType,
+    LlamaBackendDeviceType,
 };
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,7 +50,13 @@ impl Profile {
             || !(1..=256).contains(&self.threads)
             || !(1..=4096).contains(&self.output_tokens)
             || self.output_tokens >= self.context
-            || matches!(self.placement, Placement::Vulkan { layers: 0 | 1025.., .. })
+            || matches!(
+                self.placement,
+                Placement::Vulkan {
+                    layers: 0 | 1025..,
+                    ..
+                }
+            )
         {
             return Err(EngineError::Profile);
         }
@@ -88,15 +95,23 @@ impl NativeBackend {
         let p = profile.validate()?;
         match p.placement {
             Placement::Cpu => Ok(LlamaModelParams::default().with_n_gpu_layers(0)),
-            Placement::Vulkan { device_index, layers } => {
+            Placement::Vulkan {
+                device_index,
+                layers,
+            } => {
                 if !cfg!(feature = "vulkan") || !self.gpu_offload_available() {
                     return Err(EngineError::DeviceUnavailable);
                 }
                 let device = list_llama_ggml_backend_devices()
                     .into_iter()
-                    .find(|d| d.index == device_index
-                        && d.backend.eq_ignore_ascii_case("vulkan")
-                        && matches!(d.device_type, LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu))
+                    .find(|d| {
+                        d.index == device_index
+                            && d.backend.eq_ignore_ascii_case("vulkan")
+                            && matches!(
+                                d.device_type,
+                                LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu
+                            )
+                    })
                     .ok_or(EngineError::DeviceUnavailable)?;
                 LlamaModelParams::default()
                     .with_n_gpu_layers(layers)
@@ -125,12 +140,16 @@ impl NativeBackend {
             return Ok(Generation::cancelled(start.elapsed()));
         }
         let tokens = model.vocab().tokenize(prompt.as_bytes(), true, false);
-        if tokens.is_empty() || tokens.len().checked_add(p.output_tokens as usize)
-            .is_none_or(|n| n > p.context as usize)
+        if tokens.is_empty()
+            || tokens
+                .len()
+                .checked_add(p.output_tokens as usize)
+                .is_none_or(|n| n > p.context as usize)
         {
             return Err(EngineError::Prompt);
         }
-        let mut ctx = model.new_context(&self.backend, p.context_params())
+        let mut ctx = model
+            .new_context(&self.backend, p.context_params())
             .map_err(|_| EngineError::Context)?;
         if tokens.len() + p.output_tokens as usize > ctx.n_ctx() as usize {
             return Err(EngineError::Context);
@@ -144,7 +163,13 @@ impl NativeBackend {
             }
             batch.clear();
             for token in chunk {
-                batch.add(*token, position, &[0], position as usize + 1 == tokens.len())
+                batch
+                    .add(
+                        *token,
+                        position,
+                        &[0],
+                        position as usize + 1 == tokens.len(),
+                    )
                     .map_err(|_| EngineError::Decode)?;
                 position += 1;
             }
@@ -168,7 +193,11 @@ impl NativeBackend {
                 break;
             }
             let piece = model.vocab().token_to_piece(token, false, None);
-            if bytes.len().checked_add(piece.len()).is_none_or(|n| n > 1024 * 1024) {
+            if bytes
+                .len()
+                .checked_add(piece.len())
+                .is_none_or(|n| n > 1024 * 1024)
+            {
                 return Err(EngineError::OutputLimit);
             }
             bytes.extend_from_slice(&piece);
@@ -178,19 +207,32 @@ impl NativeBackend {
                 break;
             }
             batch.clear();
-            batch.add(token, position, &[0], true).map_err(|_| EngineError::Decode)?;
+            batch
+                .add(token, position, &[0], true)
+                .map_err(|_| EngineError::Decode)?;
             position += 1;
             ctx.decode(&mut batch).map_err(|_| EngineError::Decode)?;
         }
         // A terminal partial UTF-8 token is an explicit error, never replacement text.
         let text = String::from_utf8(bytes).map_err(|_| EngineError::InvalidUtf8)?;
-        Ok(Generation { text, prompt_tokens: tokens.len(), generated_tokens: generated,
-            prefill, first_token, elapsed: start.elapsed(), reason })
+        Ok(Generation {
+            text,
+            prompt_tokens: tokens.len(),
+            generated_tokens: generated,
+            prefill,
+            first_token,
+            elapsed: start.elapsed(),
+            reason,
+        })
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Finish { EndOfGeneration, TokenLimit, Cancelled }
+pub enum Finish {
+    EndOfGeneration,
+    TokenLimit,
+    Cancelled,
+}
 
 #[derive(Debug)]
 pub struct Generation {
@@ -205,8 +247,15 @@ pub struct Generation {
 
 impl Generation {
     fn cancelled(elapsed: Duration) -> Self {
-        Self { text: String::new(), prompt_tokens: 0, generated_tokens: 0,
-            prefill: Duration::ZERO, first_token: None, elapsed, reason: Finish::Cancelled }
+        Self {
+            text: String::new(),
+            prompt_tokens: 0,
+            generated_tokens: 0,
+            prefill: Duration::ZERO,
+            first_token: None,
+            elapsed,
+            reason: Finish::Cancelled,
+        }
     }
 }
 
@@ -214,19 +263,45 @@ impl Generation {
 mod tests {
     use super::*;
     fn profile() -> Profile {
-        Profile { placement: Placement::Cpu, context: 2048, batch: 256, threads: 8, output_tokens: 64 }
+        Profile {
+            placement: Placement::Cpu,
+            context: 2048,
+            batch: 256,
+            threads: 8,
+            output_tokens: 64,
+        }
     }
 
     #[test]
     fn bounds_reject_excess_and_invalid_placement() {
         assert!(profile().validate().is_ok());
         for p in [
-            Profile { context: 0, ..profile() },
-            Profile { batch: 513, ..profile() },
-            Profile { threads: 0, ..profile() },
-            Profile { output_tokens: 2048, ..profile() },
-            Profile { placement: Placement::Vulkan { device_index: 0, layers: 0 }, ..profile() },
-        ] { assert_eq!(p.validate().unwrap_err(), EngineError::Profile); }
+            Profile {
+                context: 0,
+                ..profile()
+            },
+            Profile {
+                batch: 513,
+                ..profile()
+            },
+            Profile {
+                threads: 0,
+                ..profile()
+            },
+            Profile {
+                output_tokens: 2048,
+                ..profile()
+            },
+            Profile {
+                placement: Placement::Vulkan {
+                    device_index: 0,
+                    layers: 0,
+                },
+                ..profile()
+            },
+        ] {
+            assert_eq!(p.validate().unwrap_err(), EngineError::Profile);
+        }
     }
 
     #[test]
@@ -234,10 +309,18 @@ mod tests {
     fn native_cpu_backend_and_no_gpu_fallback() {
         let engine = NativeBackend::initialize().unwrap();
         assert!(engine.model_params(profile()).is_ok());
-        assert!(matches!(engine.model_params(Profile {
-            placement: Placement::Vulkan { device_index: 0, layers: 8 }, ..profile()
-        }), Err(EngineError::DeviceUnavailable)));
-        assert!(list_llama_ggml_backend_devices().iter()
+        assert!(matches!(
+            engine.model_params(Profile {
+                placement: Placement::Vulkan {
+                    device_index: 0,
+                    layers: 8
+                },
+                ..profile()
+            }),
+            Err(EngineError::DeviceUnavailable)
+        ));
+        assert!(list_llama_ggml_backend_devices()
+            .iter()
             .any(|d| matches!(d.device_type, LlamaBackendDeviceType::Cpu)));
     }
 }

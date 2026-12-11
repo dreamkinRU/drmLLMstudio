@@ -18,12 +18,18 @@ fn main() -> std::process::ExitCode {
     let mut count = 0;
     for device in list_llama_ggml_backend_devices() {
         if !device.backend.eq_ignore_ascii_case("vulkan")
-            || !matches!(device.device_type, LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu)
+            || !matches!(
+                device.device_type,
+                LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu
+            )
         {
             continue;
         }
         let profile = Profile {
-            placement: Placement::Vulkan { device_index: device.index, layers: 1 },
+            placement: Placement::Vulkan {
+                device_index: device.index,
+                layers: 1,
+            },
             context: 256,
             batch: 64,
             threads: 2,

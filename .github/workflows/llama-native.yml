@@ -119,6 +119,9 @@ jobs:
           git -C tools/sandbox-compat/upstream checkout --detach FETCH_HEAD
           python tools/sandbox-compat/prepare_upstream.py
           python tools/sandbox-compat/prepare_native_fixture.py
+      - name: Format prepared upstream sources
+        working-directory: .
+        run: cargo +1.100.1 fmt --manifest-path tools/sandbox-compat/upstream/Cargo.toml --all
       - name: CI-PREFLIGHT isolation fixture
         working-directory: .
         run: python .github/ci/preflight.py tools/sandbox-compat/Cargo.toml 1.100.1

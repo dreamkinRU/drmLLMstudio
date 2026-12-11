@@ -50,6 +50,9 @@ jobs:
         with:
           path: ~/.rustup/toolchains/1.90.0-x86_64-pc-windows-msvc
           key: windows-x64-rust-1.90.0-minimal-v1
+      - name: Format prepared upstream sources
+        working-directory: .
+        run: cargo +1.90.0 fmt --manifest-path tools/sandbox-compat/upstream/Cargo.toml --all
       - name: CI-PREFLIGHT
         working-directory: .
         run: python .github/ci/preflight.py tools/sandbox-compat/Cargo.toml 1.90.0

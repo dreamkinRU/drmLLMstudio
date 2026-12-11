@@ -24,7 +24,9 @@ pub fn run() -> Result<(), String> {
     // The host checks independently pinned SHA-256 before staging the read-only
     // file. The child does not accept paths, settings, or prompts from stdin.
     let mut request = [0u8; 8];
-    std::io::stdin().read_exact(&mut request).map_err(|e| e.to_string())?;
+    std::io::stdin()
+        .read_exact(&mut request)
+        .map_err(|e| e.to_string())?;
     if &request != b"DRMREF1\n" {
         return Err("invalid fixture request".into());
     }
@@ -36,35 +38,54 @@ pub fn run() -> Result<(), String> {
         threads: 2,
         output_tokens: 24,
     };
-    let params = engine.model_params(profile).map_err(|e| format!("{e:?}"))?
-        .with_use_mmap(false).with_use_mlock(false);
+    let params = engine
+        .model_params(profile)
+        .map_err(|e| format!("{e:?}"))?
+        .with_use_mmap(false)
+        .with_use_mlock(false);
     let load_start = Instant::now();
     let model = LlamaModel::load_from_file(&engine.backend, &path, &params)
         .map_err(|e| format!("reference load failed: {e:?}"))?;
     let load = load_start.elapsed();
     let prompt = "Once upon a time";
-    let cancelled = engine.decode_candidate(&model, profile, prompt, &AtomicBool::new(true))
+    let cancelled = engine
+        .decode_candidate(&model, profile, prompt, &AtomicBool::new(true))
         .map_err(|e| format!("cancel control: {e:?}"))?;
     if cancelled.reason != Finish::Cancelled || cancelled.generated_tokens != 0 {
         return Err("pre-start cancellation failed".into());
     }
-    let result = engine.decode_candidate(&model, profile, prompt, &AtomicBool::new(false))
+    let result = engine
+        .decode_candidate(&model, profile, prompt, &AtomicBool::new(false))
         .map_err(|e| format!("reference decode failed: {e:?}"))?;
     let ttft = result.first_token.ok_or("no generated token")?;
-    if result.generated_tokens == 0 || result.generated_tokens > 24 ||
-        result.text.trim().is_empty() || result.text.len() > 4096 ||
-        result.reason == Finish::Cancelled {
+    if result.generated_tokens == 0
+        || result.generated_tokens > 24
+        || result.text.trim().is_empty()
+        || result.text.len() > 4096
+        || result.reason == Finish::Cancelled
+    {
         return Err("reference generated no valid text".into());
     }
     // Drop model/context before reporting success; backend teardown follows.
     drop(model);
     drop(engine);
-    let mut out = OpenOptions::new().write(true).create_new(true)
-        .open(cwd.join("reference-result.txt")).map_err(|e| e.to_string())?;
-    write!(out, "DRMREF1\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-        result.prompt_tokens, result.generated_tokens, load.as_micros(),
-        result.prefill.as_micros(), ttft.as_micros(), result.elapsed.as_micros(), result.text)
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(cwd.join("reference-result.txt"))
         .map_err(|e| e.to_string())?;
+    write!(
+        out,
+        "DRMREF1\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        result.prompt_tokens,
+        result.generated_tokens,
+        load.as_micros(),
+        result.prefill.as_micros(),
+        ttft.as_micros(),
+        result.elapsed.as_micros(),
+        result.text
+    )
+    .map_err(|e| e.to_string())?;
     out.sync_all().map_err(|e| e.to_string())?;
     Ok(())
 }
