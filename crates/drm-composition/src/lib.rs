@@ -263,6 +263,30 @@ impl Core {
         Ok(worker)
     }
 
+    /// Queue the first request only on the owned DRMF transport.
+    #[allow(dead_code)]
+    fn dispatch_drmf_generate(
+        &self,
+        id: &str,
+        worker: WorkerId,
+        prompt: String,
+        max_new_tokens: u32,
+    ) -> Result<(), CoreError> {
+        self.verify_worker_generation(worker, id)?;
+        let active = self.generations.get(id).ok_or(CoreError::Lifecycle)?;
+        let transport = active.drmf.as_ref().ok_or(CoreError::Lifecycle)?;
+        if active.scope_exited || prompt.is_empty() || prompt.len() > 128 * 1024
+            || !(1..=4096).contains(&max_new_tokens)
+        {
+            return Err(CoreError::Configuration);
+        }
+        transport.outgoing.enqueue(drm_llm::protocol::Control::Generate {
+            generation_id: transport.wire_id,
+            prompt,
+            max_new_tokens,
+        }).map_err(|_| CoreError::Lifecycle)
+    }
+
     /// Bind independent, trusted launch channels to an already owned worker.
     #[allow(dead_code)]
     fn bind_drmf_channels(
