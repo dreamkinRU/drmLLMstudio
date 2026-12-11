@@ -22,10 +22,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   link:
-    strategy:
-      fail-fast: false
-      matrix:
-        compiler-cache: [baseline, sccache]
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     env:
@@ -99,47 +95,9 @@ jobs:
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ env.CARGO_TARGET_DIR }}
-          key: drm-private-v2-vulkan-1.100.1-${{ steps.native_image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '**/Cargo.toml', '**/.cargo/config*', 'tools/llama-native/prepare_vulkan_sdk.ps1', '.github/workflows/vulkan-candidate.yml', '.github/ci/**') }}-${{ matrix.compiler-cache }}-${{ github.sha }}
+          key: drm-private-v2-vulkan-1.100.1-${{ steps.native_image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '**/Cargo.toml', '**/.cargo/config*', 'tools/llama-native/prepare_vulkan_sdk.ps1', '.github/workflows/vulkan-candidate.yml', '.github/ci/**') }}-${{ github.sha }}
           restore-keys: |
-            drm-private-v2-vulkan-1.100.1-${{ steps.native_image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '**/Cargo.toml', '**/.cargo/config*', 'tools/llama-native/prepare_vulkan_sdk.ps1', '.github/workflows/vulkan-candidate.yml', '.github/ci/**') }}-${{ matrix.compiler-cache }}-
-      - name: Restore benchmark compiler executable
-        if: matrix.compiler-cache == 'sccache' && steps.native_image.outputs.id != ''
-        id: ab_tool
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/sccache-tool
-          key: drm-private-sccache-tool-v1-0.10.0-rust1.85.0-${{ steps.native_image.outputs.id }}-${{ github.ref }}
-      - name: Enable benchmark compiler wrapper
-        if: matrix.compiler-cache == 'sccache'
-        shell: pwsh
-        run: |
-          $exe = Join-Path $env:RUNNER_TEMP 'sccache-tool/bin/sccache.exe'
-          if (-not (Test-Path -LiteralPath $exe)) {
-            rustup toolchain install 1.85.0 --profile minimal
-            if ($LASTEXITCODE -ne 0) { throw 'Toolchain installation failed' }
-            cargo +1.85.0 install sccache --version 0.10.0 --locked --root "$env:RUNNER_TEMP/sccache-tool"
-            if ($LASTEXITCODE -ne 0) { throw 'sccache installation failed' }
-          }
-          $version = & $exe --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne 'sccache 0.10.0') { throw 'Unexpected sccache version' }
-          "RUSTC_WRAPPER=$exe" >> $env:GITHUB_ENV
-          "CARGO_INCREMENTAL=0" >> $env:GITHUB_ENV
-          "SCCACHE_DIR=$env:RUNNER_TEMP/drm-sccache" >> $env:GITHUB_ENV
-      - name: Save benchmark compiler executable
-        if: matrix.compiler-cache == 'sccache' && steps.native_image.outputs.id != '' && steps.ab_tool.outputs.cache-hit != 'true'
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/sccache-tool
-          key: ${{ steps.ab_tool.outputs.cache-primary-key }}
-      - name: Restore benchmark compiler results
-        if: matrix.compiler-cache == 'sccache' && steps.native_image.outputs.id != ''
-        id: ab_results
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/drm-sccache
-          key: drm-ab-rustc-v1-vulkan-candidate-1.100.1-${{ steps.native_image.outputs.id }}-${{ github.ref }}-${{ github.sha }}
-          restore-keys: |
-            drm-ab-rustc-v1-vulkan-candidate-1.100.1-${{ steps.native_image.outputs.id }}-${{ github.ref }}-
+            drm-private-v2-vulkan-1.100.1-${{ steps.native_image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '**/Cargo.toml', '**/.cargo/config*', 'tools/llama-native/prepare_vulkan_sdk.ps1', '.github/workflows/vulkan-candidate.yml', '.github/ci/**') }}-
       - name: Link real Vulkan probe (no execution)
         working-directory: tools/llama-native
         shell: pwsh
@@ -174,18 +132,4 @@ jobs:
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ env.CARGO_TARGET_DIR }}
-          key: drm-private-v2-vulkan-1.100.1-${{ steps.native_image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '**/Cargo.toml', '**/.cargo/config*', 'tools/llama-native/prepare_vulkan_sdk.ps1', '.github/workflows/vulkan-candidate.yml', '.github/ci/**') }}-${{ matrix.compiler-cache }}-${{ github.sha }}
-      - name: Record benchmark compiler statistics
-        if: always() && matrix.compiler-cache == 'sccache'
-        shell: pwsh
-        run: |
-          if ($env:RUSTC_WRAPPER) {
-            & $env:RUSTC_WRAPPER --show-stats
-            & $env:RUSTC_WRAPPER --stop-server
-          }
-      - name: Save benchmark compiler results
-        if: success() && matrix.compiler-cache == 'sccache' && steps.native_image.outputs.id != '' && steps.ab_results.outputs.cache-hit != 'true'
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/drm-sccache
-          key: ${{ steps.ab_results.outputs.cache-primary-key }}
+          key: drm-private-v2-vulkan-1.100.1-${{ steps.native_image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '**/Cargo.toml', '**/.cargo/config*', 'tools/llama-native/prepare_vulkan_sdk.ps1', '.github/workflows/vulkan-candidate.yml', '.github/ci/**') }}-${{ github.sha }}

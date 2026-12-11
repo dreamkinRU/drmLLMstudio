@@ -20,10 +20,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native:
-    strategy:
-      fail-fast: false
-      matrix:
-        compiler-cache: [baseline, sccache]
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     env:
@@ -96,55 +92,10 @@ jobs:
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: tools/llama-native/target
-          key: drm-private-v2-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '.github/ci/**', '.github/workflows/llama-native.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ matrix.compiler-cache }}-${{ github.sha }}
+          key: drm-private-v2-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '.github/ci/**', '.github/workflows/llama-native.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ github.sha }}
           restore-keys: |
-            drm-private-v2-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '.github/ci/**', '.github/workflows/llama-native.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ matrix.compiler-cache }}-
-      - name: Inspect Rust compiler cache availability
-        shell: pwsh
-        run: |
-          $cache = Get-Command sccache -ErrorAction SilentlyContinue
-          if ($cache) { sccache --version } else { Write-Host 'sccache unavailable on runner' }
-      - name: Restore benchmark compiler executable
-        if: matrix.compiler-cache == 'sccache' && steps.image.outputs.id != ''
-        id: ab_tool
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/sccache-tool
-          key: drm-private-sccache-tool-v1-0.10.0-rust1.85.0-${{ steps.image.outputs.id }}-${{ github.ref }}
-      - name: Enable benchmark compiler wrapper
-        if: matrix.compiler-cache == 'sccache'
-        shell: pwsh
-        run: |
-          $exe = Join-Path $env:RUNNER_TEMP 'sccache-tool/bin/sccache.exe'
-          if (-not (Test-Path -LiteralPath $exe)) {
-            rustup toolchain install 1.85.0 --profile minimal
-            if ($LASTEXITCODE -ne 0) { throw 'Toolchain installation failed' }
-            cargo +1.85.0 install sccache --version 0.10.0 --locked --root "$env:RUNNER_TEMP/sccache-tool"
-            if ($LASTEXITCODE -ne 0) { throw 'sccache installation failed' }
-          }
-          $version = & $exe --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne 'sccache 0.10.0') { throw 'Unexpected sccache version' }
-          "RUSTC_WRAPPER=$exe" >> $env:GITHUB_ENV
-          "CARGO_INCREMENTAL=0" >> $env:GITHUB_ENV
-          "SCCACHE_DIR=$env:RUNNER_TEMP/drm-sccache" >> $env:GITHUB_ENV
-      - name: Save benchmark compiler executable
-        if: matrix.compiler-cache == 'sccache' && steps.image.outputs.id != '' && steps.ab_tool.outputs.cache-hit != 'true'
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/sccache-tool
-          key: ${{ steps.ab_tool.outputs.cache-primary-key }}
-      - name: Restore benchmark compiler results
-        if: matrix.compiler-cache == 'sccache' && steps.image.outputs.id != ''
-        id: ab_results
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/drm-sccache
-          key: drm-ab-rustc-v1-llama-native-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ github.sha }}
-          restore-keys: |
-            drm-ab-rustc-v1-llama-native-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-
+            drm-private-v2-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '.github/ci/**', '.github/workflows/llama-native.yml', '**/Cargo.toml', '**/.cargo/config*') }}-
       - name: Compile CPU backend and test executable (no model)
-        env:
-          CARGO_LOG: cargo::core::compiler::fingerprint=info
         id: cpu_compile
         run: cargo +1.100.1 test --release --locked --offline --no-run
       - name: Build fixed reference worker
@@ -154,7 +105,7 @@ jobs:
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: tools/llama-native/target
-          key: drm-private-v2-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '.github/ci/**', '.github/workflows/llama-native.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ matrix.compiler-cache }}-${{ github.sha }}
+          key: drm-private-v2-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '.github/ci/**', '.github/workflows/llama-native.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ github.sha }}
       - name: Test real CPU backend (no model)
         run: cargo +1.100.1 test --release --locked --offline -- --test-threads=1
       - name: Prepare pinned AppContainer source for reference fixture
@@ -173,9 +124,9 @@ jobs:
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: tools/sandbox-compat/target
-          key: drm-private-v2-sandbox-native-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml', 'tools/sandbox-compat/prepare*.py', '.github/ci/**', '.github/workflows/llama-native.yml') }}-${{ matrix.compiler-cache }}-${{ github.sha }}
+          key: drm-private-v2-sandbox-native-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml', 'tools/sandbox-compat/prepare*.py', '.github/ci/**', '.github/workflows/llama-native.yml') }}-${{ github.sha }}
           restore-keys: |
-            drm-private-v2-sandbox-native-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml', 'tools/sandbox-compat/prepare*.py', '.github/ci/**', '.github/workflows/llama-native.yml') }}-${{ matrix.compiler-cache }}-
+            drm-private-v2-sandbox-native-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml', 'tools/sandbox-compat/prepare*.py', '.github/ci/**', '.github/workflows/llama-native.yml') }}-
       - name: Build fixed isolation host
         working-directory: tools/sandbox-compat
         shell: bash
@@ -188,7 +139,7 @@ jobs:
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: tools/sandbox-compat/target
-          key: drm-private-v2-sandbox-native-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml', 'tools/sandbox-compat/prepare*.py', '.github/ci/**', '.github/workflows/llama-native.yml') }}-${{ matrix.compiler-cache }}-${{ github.sha }}
+          key: drm-private-v2-sandbox-native-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml', 'tools/sandbox-compat/prepare*.py', '.github/ci/**', '.github/workflows/llama-native.yml') }}-${{ github.sha }}
       - name: Verify and stage pinned reference bytes
         run: python prepare_reference.py
       - name: Real isolated CPU reference inference
@@ -217,17 +168,3 @@ jobs:
           if (-not $env:VULKAN_SDK -or -not (Test-Path "$env:VULKAN_SDK/Lib/vulkan-1.lib")) { throw "Vulkan SDK missing; no CPU fallback for Vulkan build" }
           cargo +1.100.1 check --release --locked --offline --features vulkan
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Record benchmark compiler statistics
-        if: always() && matrix.compiler-cache == 'sccache'
-        shell: pwsh
-        run: |
-          if ($env:RUSTC_WRAPPER) {
-            & $env:RUSTC_WRAPPER --show-stats
-            & $env:RUSTC_WRAPPER --stop-server
-          }
-      - name: Save benchmark compiler results
-        if: success() && matrix.compiler-cache == 'sccache' && steps.image.outputs.id != '' && steps.ab_results.outputs.cache-hit != 'true'
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/drm-sccache
-          key: ${{ steps.ab_results.outputs.cache-primary-key }}

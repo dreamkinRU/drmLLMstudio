@@ -18,10 +18,6 @@ concurrency:
 
 jobs:
   core:
-    strategy:
-      fail-fast: false
-      matrix:
-        compiler-cache: [baseline, sccache]
     name: Core / Windows
     runs-on: windows-2025-vs2026
     timeout-minutes: 20
@@ -121,54 +117,14 @@ jobs:
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: target
-          key: drm-private-v2-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.lock', '.github/ci/**', '.github/workflows/core-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ matrix.compiler-cache }}-${{ github.sha }}
+          key: drm-private-v2-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.lock', '.github/ci/**', '.github/workflows/core-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ github.sha }}
           restore-keys: |
-            drm-private-v2-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.lock', '.github/ci/**', '.github/workflows/core-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ matrix.compiler-cache }}-
+            drm-private-v2-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.lock', '.github/ci/**', '.github/workflows/core-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-
       - name: Core architecture fitness
         run: python scripts/check_core_architecture.py
-      - name: Restore benchmark compiler executable
-        if: matrix.compiler-cache == 'sccache' && steps.runner_image.outputs.image != ''
-        id: ab_tool
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/sccache-tool
-          key: drm-private-sccache-tool-v1-0.10.0-rust1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}
-      - name: Enable benchmark compiler wrapper
-        if: matrix.compiler-cache == 'sccache'
-        shell: pwsh
-        run: |
-          $exe = Join-Path $env:RUNNER_TEMP 'sccache-tool/bin/sccache.exe'
-          if (-not (Test-Path -LiteralPath $exe)) {
-            rustup toolchain install 1.85.0 --profile minimal
-            if ($LASTEXITCODE -ne 0) { throw 'Toolchain installation failed' }
-            cargo +1.85.0 install sccache --version 0.10.0 --locked --root "$env:RUNNER_TEMP/sccache-tool"
-            if ($LASTEXITCODE -ne 0) { throw 'sccache installation failed' }
-          }
-          $version = & $exe --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne 'sccache 0.10.0') { throw 'Unexpected sccache version' }
-          "RUSTC_WRAPPER=$exe" >> $env:GITHUB_ENV
-          "CARGO_INCREMENTAL=0" >> $env:GITHUB_ENV
-          "SCCACHE_DIR=$env:RUNNER_TEMP/drm-sccache" >> $env:GITHUB_ENV
-      - name: Save benchmark compiler executable
-        if: matrix.compiler-cache == 'sccache' && steps.runner_image.outputs.image != '' && steps.ab_tool.outputs.cache-hit != 'true'
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/sccache-tool
-          key: ${{ steps.ab_tool.outputs.cache-primary-key }}
-      - name: Restore benchmark compiler results
-        if: matrix.compiler-cache == 'sccache' && steps.runner_image.outputs.image != ''
-        id: ab_results
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/drm-sccache
-          key: drm-ab-rustc-v1-core-candidate-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
-          restore-keys: |
-            drm-ab-rustc-v1-core-candidate-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-
       - name: Workspace build
         run: cargo check --workspace --all-targets --locked
       - name: Workspace tests
-        env:
-          CARGO_LOG: cargo::core::compiler::fingerprint=info
         run: cargo test --workspace --locked
       - name: Runtime smoke
         run: cargo run --locked -p drm-runtime --bin drm-core-smoke -- self-check
@@ -188,17 +144,3 @@ jobs:
       - name: Formatting
         if: always()
         run: cargo fmt --all -- --check
-      - name: Record benchmark compiler statistics
-        if: always() && matrix.compiler-cache == 'sccache'
-        shell: pwsh
-        run: |
-          if ($env:RUSTC_WRAPPER) {
-            & $env:RUSTC_WRAPPER --show-stats
-            & $env:RUSTC_WRAPPER --stop-server
-          }
-      - name: Save benchmark compiler results
-        if: success() && matrix.compiler-cache == 'sccache' && steps.runner_image.outputs.image != '' && steps.ab_results.outputs.cache-hit != 'true'
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/drm-sccache
-          key: ${{ steps.ab_results.outputs.cache-primary-key }}
