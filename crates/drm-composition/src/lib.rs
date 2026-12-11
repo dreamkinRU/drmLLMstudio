@@ -48,7 +48,7 @@ pub struct Core {
     runtime: Runtime,
     storage: Option<Arc<StorageWorker>>,
     policy: PolicyEngine,
-    resources: ResourceGovernor,
+    resources: Arc<ResourceGovernor>,
     workers: WorkerSupervisor<Arc<Reservation>>,
     revision: u64,
     generations: BTreeMap<String, ActiveGeneration>,
@@ -91,7 +91,7 @@ impl Core {
             runtime: Runtime::new(),
             storage: None,
             policy: PolicyEngine::new(),
-            resources: ResourceGovernor::new(budget).map_err(|_| CoreError::Configuration)?,
+            resources: Arc::new(ResourceGovernor::new(budget).map_err(|_| CoreError::Configuration)?),
             workers: WorkerSupervisor::new(
                 Duration::from_secs(30),
                 Duration::from_secs(30),
@@ -1538,6 +1538,56 @@ mod tests {
         assert_eq!(stored.text, "hi\n");
         assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
         c.shutdown().unwrap();
+    }
+
+    #[test]
+    fn core_drop_reaps_worker_and_releases_real_reservation() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Reservation>();
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        c.storage
+            .as_ref()
+            .unwrap()
+            .submit(Write::CreateSession { id: "s".into() })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        c.admit_generation(
+            "g".into(),
+            "s".into(),
+            "e".into(),
+            "prompt".into(),
+            "profile".into(),
+            drm_resources::Request {
+                ram_bytes: 512,
+                gpu: None,
+            },
+        )
+        .unwrap();
+        let governor = Arc::clone(&c.resources);
+        #[cfg(windows)]
+        let child = std::process::Command::new("ping.exe")
+            .args(["-n", "31", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        #[cfg(not(windows))]
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        c.bind_generation_worker("g", child, Instant::now())
+            .unwrap();
+        assert_eq!(governor.snapshot().unwrap().reservations, 1);
+        drop(c);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while governor.snapshot().unwrap().reservations != 0 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]
