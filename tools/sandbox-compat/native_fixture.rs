@@ -117,7 +117,7 @@ fn run_owned(root: &Path, exe: &Path, identity: &str, reference: bool) -> Result
         Some(Duration::from_secs(10)), Some(state));
 
     let result = (|| {
-        let mut child = spawn::spawn(&sandbox, copy.into(), vec!["--fixture-child".into()],
+        let mut child = spawn::spawn(&sandbox, copy.clone().into(), vec!["--fixture-child".into()],
             true, Default::default(), Vec::new(), Some(workspace.clone()),
             Stdio::Null, Stdio::Null, Stdio::Null).map_err(|e| format!("fixture spawn: {e}"))?;
         // The patched spawn path independently checks token SID, zero capabilities
