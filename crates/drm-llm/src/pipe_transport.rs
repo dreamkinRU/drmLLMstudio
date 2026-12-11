@@ -6,7 +6,7 @@ use crate::{
 };
 use std::{
     io::{Read, Write},
-    sync::mpsc::{self, Receiver, SyncSender, TrySendError},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
     thread,
     time::{Duration, Instant},
 };
@@ -14,7 +14,8 @@ use std::{
 type Incoming = Result<Option<Frame>, String>;
 type Outgoing = (Frame, SyncSender<Result<(), String>>);
 
-pub struct PipeTransport {
+pub struct PipeTransport<'a> {
+    cancelled: &'a dyn Fn() -> bool,
     input: Option<SyncSender<Outgoing>>,
     control: Receiver<Incoming>,
     text: Receiver<Incoming>,
@@ -30,7 +31,7 @@ fn reader<R: Read>(mut pipe: R, channel: Channel, tx: SyncSender<Incoming>) {
     }
 }
 
-impl PipeTransport {
+impl<'a> PipeTransport<'a> {
     pub fn scoped<'scope, 'env: 'scope>(
         scope: &'scope thread::Scope<'scope, 'env>,
         mut input: impl Write + Send + 'scope,
@@ -54,6 +55,7 @@ impl PipeTransport {
         scope.spawn(move || reader(control, Channel::Control, control_tx));
         scope.spawn(move || reader(text, Channel::Text, text_tx));
         Self {
+            cancelled: &|| false,
             input: Some(input_tx),
             control: control_rx,
             text: text_rx,
@@ -68,12 +70,32 @@ fn remaining(deadline: Instant) -> Result<Duration, String> {
         .ok_or_else(|| "pipe deadline exceeded".into())
 }
 
-impl DeadlineTransport for PipeTransport {
+fn wait_cancelled<T>(
+    rx: &Receiver<T>,
+    deadline: Instant,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<T, String> {
+    loop {
+        if cancelled() {
+            return Err("exchange cancelled".into());
+        }
+        match rx.recv_timeout(remaining(deadline)?.min(Duration::from_millis(20))) {
+            Ok(value) => return Ok(value),
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+impl DeadlineTransport for PipeTransport<'_> {
     fn send(&mut self, frame: Frame, deadline: Instant) -> Result<(), String> {
         let (tx, rx) = mpsc::sync_channel(1);
         let mut item = (frame, tx);
         let input = self.input.as_ref().ok_or("input closed")?;
         loop {
+            if (self.cancelled)() {
+                return Err("exchange cancelled".into());
+            }
             let left = remaining(deadline)?;
             match input.try_send(item) {
                 Ok(()) => break,
@@ -84,16 +106,14 @@ impl DeadlineTransport for PipeTransport {
                 Err(TrySendError::Disconnected(_)) => return Err("writer disconnected".into()),
             }
         }
-        rx.recv_timeout(remaining(deadline)?)
-            .map_err(|e| e.to_string())?
+        wait_cancelled(&rx, deadline, self.cancelled)?
     }
     fn receive(&mut self, channel: Channel, deadline: Instant) -> Incoming {
         let rx = match channel {
             Channel::Control => &self.control,
             Channel::Text => &self.text,
         };
-        rx.recv_timeout(remaining(deadline)?)
-            .map_err(|e| e.to_string())?
+        wait_cancelled(rx, deadline, self.cancelled)?
     }
     fn close_input(&mut self) -> Result<(), String> {
         self.input.take();
@@ -149,6 +169,7 @@ pub fn exchange_owned(
 ) -> Result<String, String> {
     thread::scope(|scope| {
         let mut transport = PipeTransport::scoped(scope, input, control, text);
+        transport.cancelled = &cancelled;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             crate::launcher_exchange::exchange(
                 &mut transport,
@@ -157,7 +178,7 @@ pub fn exchange_owned(
                 generation,
                 tokens,
                 deadline,
-                cancelled,
+                &cancelled,
             )
         }));
         drop(transport);
@@ -237,4 +258,28 @@ fn exchange_panic_runs_cleanup_before_unwind() {
     });
     assert!(result.is_err());
     assert!(cleaned.load(Ordering::SeqCst));
+}
+
+#[cfg(test)]
+#[test]
+fn cancellation_interrupts_pending_receive_without_eof() {
+    let (_tx, rx) = mpsc::sync_channel::<Incoming>(1);
+    let start = Instant::now();
+    let result = wait_cancelled(&rx, start + Duration::from_secs(5), &|| {
+        start.elapsed() >= Duration::from_millis(50)
+    });
+    assert_eq!(result, Err("exchange cancelled".into()));
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[cfg(test)]
+#[test]
+fn cancellation_interrupts_pending_write_ack() {
+    let (_tx, rx) = mpsc::sync_channel::<Result<(), String>>(1);
+    let start = Instant::now();
+    let result = wait_cancelled(&rx, start + Duration::from_secs(5), &|| {
+        start.elapsed() >= Duration::from_millis(50)
+    });
+    assert_eq!(result, Err("exchange cancelled".into()));
+    assert!(start.elapsed() < Duration::from_secs(2));
 }
