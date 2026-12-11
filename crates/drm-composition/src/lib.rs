@@ -1758,6 +1758,14 @@ mod tests {
     }
 
     fn bind_completed_drmf_fixture(c: &mut Core, worker: WorkerId) -> DrmfTestReader {
+        bind_completed_drmf_fixture_with_count(c, worker, 1)
+    }
+
+    fn bind_completed_drmf_fixture_with_count(
+        c: &mut Core,
+        worker: WorkerId,
+        count: u64,
+    ) -> DrmfTestReader {
         use drm_llm::protocol::{read_frame, write_frame, Channel, Control, Frame, TerminalState};
         let (control_tx, control_rx) = drmf_test_pipe();
         let (text_tx, text_rx) = drmf_test_pipe();
@@ -1804,14 +1812,15 @@ mod tests {
             c.service_workers(Instant::now()).unwrap();
             std::thread::sleep(Duration::from_millis(10));
         }
-        c.dispatch_drmf_generate("g", worker, "prompt".into(), 4)
+        let max_new_tokens = u32::try_from(count.max(4)).unwrap();
+        c.dispatch_drmf_generate("g", worker, "prompt".into(), max_new_tokens)
             .unwrap();
         assert_eq!(
             read_frame(&mut out_rx, Channel::Control).unwrap(),
             Some(Frame::Control(Control::Generate {
                 generation_id: 7,
                 prompt: "prompt".into(),
-                max_new_tokens: 4,
+                max_new_tokens,
             }))
         );
         let mut control = Vec::new();
@@ -1821,21 +1830,23 @@ mod tests {
             Channel::Control,
             &Frame::Control(Control::Terminal {
                 generation_id: 7,
-                through_sequence: 1,
+                through_sequence: count,
                 state: TerminalState::Completed,
             }),
         )
         .unwrap();
-        write_frame(
-            &mut text,
-            Channel::Text,
-            &Frame::Text {
-                generation_id: 7,
-                sequence: 1,
-                text: "hi\n".into(),
-            },
-        )
-        .unwrap();
+        for sequence in 1..=count {
+            write_frame(
+                &mut text,
+                Channel::Text,
+                &Frame::Text {
+                    generation_id: 7,
+                    sequence,
+                    text: "hi\n".into(),
+                },
+            )
+            .unwrap();
+        }
         text_tx.send(text).unwrap();
         control_tx.send(control).unwrap();
         drop(text_tx);
@@ -1901,6 +1912,73 @@ mod tests {
             .unwrap();
         assert_eq!(stored.state, drm_contracts::GenerationState::Completed);
         assert_eq!(stored.text, "hi\n");
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
+        assert_eq!(
+            drm_llm::protocol::read_frame(&mut outgoing, drm_llm::protocol::Channel::Control)
+                .unwrap(),
+            None
+        );
+        c.shutdown().unwrap();
+    }
+
+    #[test]
+    fn drmf_multiple_queue_batches_preserve_completed_history() {
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        c.storage
+            .as_ref()
+            .unwrap()
+            .submit(Write::CreateSession { id: "s".into() })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        c.admit_generation(
+            "g".into(),
+            "s".into(),
+            "e".into(),
+            "prompt".into(),
+            "profile".into(),
+            drm_resources::Request {
+                ram_bytes: 512,
+                gpu: None,
+            },
+        )
+        .unwrap();
+        #[cfg(windows)]
+        let child = std::process::Command::new("ping.exe")
+            .args(["-n", "31", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        #[cfg(not(windows))]
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let worker = c
+            .bind_generation_worker("g", child, Instant::now())
+            .unwrap();
+        // Twelve frames exceed both the eight-item queue and one poll batch.
+        let mut outgoing = bind_completed_drmf_fixture_with_count(&mut c, worker, 12);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while c.generations.contains_key("g") {
+            assert!(Instant::now() < deadline);
+            c.service_workers(Instant::now()).unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let stored = c
+            .storage
+            .as_ref()
+            .unwrap()
+            .query_generation("g".into())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.state, drm_contracts::GenerationState::Completed);
+        assert_eq!(stored.text, "hi\n".repeat(12));
         assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
         assert_eq!(
             drm_llm::protocol::read_frame(&mut outgoing, drm_llm::protocol::Channel::Control)
