@@ -121,6 +121,11 @@ impl Host {
             || session_id.len() > 128
             || session_id.chars().any(char::is_control)
             || !(1..=1024).contains(&limit)
+            || after.as_ref().is_some_and(|cursor| {
+                cursor.is_empty()
+                    || cursor.len() > 128
+                    || cursor.chars().any(char::is_control)
+            })
         {
             return Err("invalid history request".into());
         }
@@ -304,6 +309,15 @@ mod tests {
     #[test]
     fn actual_core_diagnostic_path() {
         self_check().unwrap();
+    }
+    #[test]
+    fn diagnostic_history_rejects_invalid_cursors() {
+        let host = Host::new().unwrap();
+        let too_long = "a".repeat(129);
+        for cursor in ["", "bad\nname", too_long.as_str()] {
+            assert!(host.history("s".into(), 10, Some(cursor.into())).is_err());
+        }
+        host.stop().unwrap();
     }
     #[test]
     fn diagnostic_session_creation_rejects_invalid_identifiers() {
