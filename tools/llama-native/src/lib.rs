@@ -375,16 +375,44 @@ fn run_admitted_worker<R: std::io::Read + Send>(
     };
     std::thread::scope(|scope| {
         let receiver = scope.spawn(move || receive_drmf_cancellation(admitted, &mut reader));
+        let guard = CloseOnDrop(Some(close_reader));
         let result = run_drmf_generation(engine, model, profile, admitted, command, text, control);
-        close_reader();
+        drop(guard);
         let received = receiver.join().map_err(|_| ProtocolError::Io)?;
         result.and(received)
     })
 }
 
+struct CloseOnDrop<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> Drop for CloseOnDrop<F> {
+    fn drop(&mut self) {
+        if let Some(close) = self.0.take() {
+            close();
+        }
+    }
+}
+
 #[cfg(test)]
 mod generation_control_tests {
     use super::*;
+
+    #[test]
+    fn panic_closes_control_before_scoped_join() {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let result = std::panic::catch_unwind(|| {
+            std::thread::scope(|scope| {
+                let reader = scope.spawn(move || rx.recv_timeout(std::time::Duration::from_secs(2)));
+                let guard = CloseOnDrop(Some(move || { let _ = tx.send(()); }));
+                let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| panic!("decoder panic")));
+                drop(guard);
+                assert_eq!(reader.join().unwrap(), Ok(()));
+                std::panic::resume_unwind(panic.unwrap_err());
+            });
+        });
+        assert!(result.is_err());
+    }
+
 
     #[test]
     fn cancellation_reader_accepts_framed_cancel_and_fails_closed() {
