@@ -9,3 +9,5 @@ pub mod session;
 pub mod transcript;
 
 pub mod launcher_exchange;
+
+pub mod pipe_transport;
