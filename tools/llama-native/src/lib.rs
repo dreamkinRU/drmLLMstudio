@@ -248,3 +248,6 @@ pub mod reference;
 
 #[cfg(feature = "reference-fixture")]
 mod request;
+
+// Native admission remains internal until trusted worker launch is accepted.
+mod admission;

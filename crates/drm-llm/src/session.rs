@@ -39,6 +39,10 @@ impl Session {
         Ok(hello)
     }
 
+    pub fn negotiated(&self) -> bool {
+        !self.failed && self.gate.as_ref().is_some_and(GenerationGate::is_negotiated)
+    }
+
     pub fn dispatch_generation(
         &mut self,
         prompt: &str,
@@ -305,6 +309,22 @@ mod tests {
             build_id: "impostor".into(),
             capabilities: vec![Capability::Generate, Capability::Cancel],
         })), Err(TranscriptError::Terminal));
+        assert_eq!(s.dispatch_generation("prompt", 8), Err(ProtocolError::Negotiation));
+    }
+
+    #[test]
+    fn one_successful_generation_dispatch_only() {
+        use crate::protocol::{Capability, VERSION};
+        let mut s = Session::new(1).unwrap();
+        s.configure_generation("build".into(), "prompt".into()).unwrap();
+        s.accept(Frame::Control(Control::HelloAck {
+            version: VERSION,
+            build_id: "build".into(),
+            capabilities: vec![Capability::Generate, Capability::Cancel],
+        })).unwrap();
+        assert_eq!(s.dispatch_generation("prompt", 8), Ok(Control::Generate {
+            generation_id: 1, prompt: "prompt".into(), max_new_tokens: 8,
+        }));
         assert_eq!(s.dispatch_generation("prompt", 8), Err(ProtocolError::Negotiation));
     }
 

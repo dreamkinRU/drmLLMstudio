@@ -227,14 +227,9 @@ impl GenerationGate {
         self.cancelled = true;
     }
 
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled
-    }
-
     pub fn is_negotiated(&self) -> bool {
         self.negotiated
     }
-
 
     pub fn hello(&self) -> Control {
         Control::Hello {
@@ -474,7 +469,11 @@ impl OutgoingControl {
                 match queue.recv_timeout(std::time::Duration::from_millis(10)) {
                     Ok(control) => control,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        let last = pending.swap(0, std::sync::atomic::Ordering::AcqRel);
+                        if last == 0 { break; }
+                        Control::Cancel { generation_id: last }
+                    }
                 }
             };
             // A queued dispatch is never sent after the matching cancellation
@@ -645,6 +644,25 @@ mod closing_control_tests {
         ));
         assert_eq!(outgoing.request_cancel(8), Err(ProtocolError::InvalidIdentity));
         assert_eq!(finish(outgoing.close()), Ok(()));
+    }
+
+    #[test]
+    fn cancellation_survives_immediate_close() {
+        let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Sink {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(data);
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> io::Result<()> { Ok(()) }
+        }
+        let outgoing = OutgoingControl::start(Sink(output.clone()));
+        outgoing.request_cancel(7).unwrap();
+        assert_eq!(finish(outgoing.close()), Ok(()));
+        let bytes = output.lock().unwrap();
+        assert_eq!(decode_packet(Channel::Control, &bytes),
+            Ok(Frame::Control(Control::Cancel { generation_id: 7 })));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Internal candidate coordinator; launch trust remains the caller's responsibility.
-use drm_llm::protocol::{Control, IncomingChannels, OutgoingControl, ProtocolError, TerminalState};
+use drm_llm::protocol::{IncomingChannels, OutgoingControl, ProtocolError, TerminalState};
 use drm_llm::session::{poll_transport, request_transport_cancel, Session};
 use drm_llm::transcript::TranscriptError;
 use drm_runtime::worker::{OwnedProcess, WorkerEvent, WorkerId, WorkerSupervisor};
@@ -53,6 +53,14 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
             .enqueue(hello).map_err(|_| ProtocolError::Io)
     }
 
+    /// Called only after poll_transport accepted the trusted HelloAck.
+    pub fn confirm_worker_ready(&mut self) -> Result<(), drm_runtime::worker::WorkerError> {
+        if !self.session.as_ref().is_some_and(Session::negotiated) {
+            return Err(drm_runtime::worker::WorkerError::InvalidTransition);
+        }
+        self.workers.ready(self.worker)
+    }
+
     /// Dispatch only after an accepted HelloAck; admission is consumed once.
     pub fn dispatch_generation(
         &mut self,
@@ -63,8 +71,7 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
         let session = self.session.as_mut().ok_or(ProtocolError::Negotiation)?;
         let outgoing = self.outgoing.as_ref().ok_or(ProtocolError::Negotiation)?;
         let control = session.dispatch_generation(prompt, max_new_tokens)?;
-        if self.workers.ready(self.worker).is_err()
-            || self.workers.begin_work(self.worker, now).is_err()
+        if self.workers.begin_work(self.worker, now).is_err()
             || outgoing.enqueue(control).is_err()
         {
             session.transport_failed();
