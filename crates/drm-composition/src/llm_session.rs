@@ -79,9 +79,7 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
         let session = self.session.as_mut().ok_or(ProtocolError::Negotiation)?;
         let outgoing = self.outgoing.as_ref().ok_or(ProtocolError::Negotiation)?;
         // A stopped or exited worker must never receive a late dispatch.
-        if self.exited
-            || self.workers.state(self.worker) != Some(WorkerState::Ready)
-        {
+        if self.exited || self.workers.state(self.worker) != Some(WorkerState::Ready) {
             return Err(ProtocolError::Negotiation);
         }
         let control = session.dispatch_generation(prompt, max_new_tokens)?;
@@ -122,7 +120,8 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
             session.transport_failed();
         }
         if let (Some(incoming), Some(outgoing)) = (&self.incoming, &self.outgoing) {
-            let mut fault = poll_transport(session, incoming, outgoing).is_err() || worker_poll_failed;
+            let mut fault =
+                poll_transport(session, incoming, outgoing).is_err() || worker_poll_failed;
             // The matching HelloAck arrives on already trusted, adopted IPC;
             // binary trust and OS containment remain the launcher's responsibility.
             // Never revive a timed-out, exited, canceled, or drained worker.
@@ -442,11 +441,14 @@ mod tests {
         let deadline = now + Duration::from_secs(2);
         while coordinator.workers.state(worker) == Some(WorkerState::Starting) {
             assert!(Instant::now() < deadline);
-            coordinator.tick(Instant::now());
+            let _ = coordinator.tick(Instant::now());
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(coordinator.workers.state(worker), Some(WorkerState::Ready));
-        assert_eq!(coordinator.dispatch_generation("prompt", 8, Instant::now()), Ok(()));
+        assert_eq!(
+            coordinator.dispatch_generation("prompt", 8, Instant::now()),
+            Ok(())
+        );
         assert_eq!(coordinator.workers.state(worker), Some(WorkerState::Busy));
         release.store(true, Ordering::Release);
         exit.store(true, Ordering::Release);
@@ -489,9 +491,13 @@ mod tests {
             .begin_negotiation("trusted".into(), "prompt".into())
             .unwrap();
         let deadline = now + Duration::from_secs(2);
-        while coordinator.session.as_ref().is_some_and(|s| s.state().is_ok()) {
+        while coordinator
+            .session
+            .as_ref()
+            .is_some_and(|s| s.state().is_ok())
+        {
             assert!(Instant::now() < deadline);
-            coordinator.tick(Instant::now());
+            let _ = coordinator.tick(Instant::now());
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_ne!(coordinator.workers.state(worker), Some(WorkerState::Ready));
@@ -564,7 +570,7 @@ mod tests {
         coordinator
             .begin_negotiation("trusted".into(), "prompt".into())
             .unwrap();
-        coordinator.tick(now);
+        let _ = coordinator.tick(now);
         assert_ne!(coordinator.workers.state(worker), Some(WorkerState::Ready));
         assert_eq!(
             coordinator.dispatch_generation("prompt", 8, now),
