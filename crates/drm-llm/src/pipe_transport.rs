@@ -31,7 +31,7 @@ fn reader<R: Read>(mut pipe: R, channel: Channel, tx: SyncSender<Incoming>) {
     }
 }
 
-impl<'a> PipeTransport<'a> {
+impl PipeTransport<'_> {
     pub fn scoped<'scope, 'env: 'scope>(
         scope: &'scope thread::Scope<'scope, 'env>,
         mut input: impl Write + Send + 'scope,
@@ -184,7 +184,9 @@ pub fn exchange_owned(
         drop(transport);
         // Even a successful exchange must confirm process scope exit.
         if !matches!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cleanup(matches!(&result, Ok(Ok(_)))))),
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                cleanup(matches!(&result, Ok(Ok(_))))
+            })),
             Ok(Ok(()))
         ) {
             std::process::abort();
@@ -281,5 +283,52 @@ fn cancellation_interrupts_pending_write_ack() {
         start.elapsed() >= Duration::from_millis(50)
     });
     assert_eq!(result, Err("exchange cancelled".into()));
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[cfg(test)]
+#[test]
+fn blocked_write_is_released_by_owned_cleanup() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct BlockedWriter<'a> {
+        entered: &'a AtomicBool,
+        released: &'a AtomicBool,
+    }
+    impl Write for BlockedWriter<'_> {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            self.entered.store(true, Ordering::Release);
+            while !self.released.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let entered = AtomicBool::new(false);
+    let released = AtomicBool::new(false);
+    let start = Instant::now();
+    let result = exchange_owned(
+        BlockedWriter {
+            entered: &entered,
+            released: &released,
+        },
+        std::io::empty(),
+        std::io::empty(),
+        "trusted",
+        "prompt",
+        1,
+        8,
+        start + Duration::from_secs(5),
+        || entered.load(Ordering::Acquire),
+        |completed| {
+            released.store(true, Ordering::Release);
+            assert!(!completed);
+            Ok(())
+        },
+    );
+    assert_eq!(result, Err("exchange cancelled".into()));
+    assert!(entered.load(Ordering::Acquire));
     assert!(start.elapsed() < Duration::from_secs(2));
 }
