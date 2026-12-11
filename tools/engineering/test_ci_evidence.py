@@ -18,3 +18,13 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(result["job_time"]["known_seconds"],120)
         jobs[0]["completed_at"]=None
         self.assertEqual(report([row])["workflow_time"]["known"],0)
+
+    def test_cycle(self):
+        from ci_evidence import cycle_metric
+        start="2026-01-01T00:00:00Z"
+        cycle={"sha":"a","started_at":start,"required_workflows":[1,2]}
+        a={"sha":"a","workflow_id":1,"identity":(1,1),"conclusion":"success","completed_at":"2026-01-01T00:01:00Z"}
+        b=dict(a,workflow_id=2,identity=(2,1),completed_at="2026-01-01T00:02:00Z")
+        self.assertEqual(cycle_metric([a],cycle)["status"],"PARTIAL")
+        self.assertEqual(cycle_metric([a,b],cycle)["seconds"],120)
+        self.assertIsNone(cycle_metric([a,b,dict(b,identity=(2,2),conclusion="cancelled")],cycle)["seconds"])
