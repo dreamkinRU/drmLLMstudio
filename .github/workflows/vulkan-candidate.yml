@@ -59,7 +59,7 @@ jobs:
         with:
           path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
           key: windows-x64-rust-1.100.1-minimal-v1
-      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt
       - name: Restore shared Cargo download archives
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
@@ -69,6 +69,9 @@ jobs:
           key: drm-shared-v1-windows-x64-cargo-${{ hashFiles('.github/ci/environment.json', 'Cargo.lock', 'apps/desktop/src-tauri/Cargo.lock', 'tools/llama-native/Cargo.lock', 'tools/sandbox-compat/Cargo.lock') }}
           restore-keys: |
             drm-shared-v1-windows-x64-cargo-
+      - name: CI-PREFLIGHT
+        working-directory: .
+        run: python .github/ci/preflight.py tools/llama-native/Cargo.toml 1.100.1
       - name: Fetch locked archives
         working-directory: tools/llama-native
         shell: bash

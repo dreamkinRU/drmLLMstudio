@@ -46,14 +46,6 @@ jobs:
           key: drm-shared-v1-windows-x64-npm-${{ hashFiles('.github/ci/environment.json', 'apps/desktop/package-lock.json') }}
           restore-keys: |
             drm-shared-v1-windows-x64-npm-
-      - name: Build frontend
-        working-directory: apps/desktop
-        shell: bash
-        run: |
-          node --version
-          npm ci --prefer-offline
-          npm run build
-          python scripts/make_icon.py
       - name: Restore Rust 1.100.1 toolchain
         id: rust_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
@@ -65,10 +57,10 @@ jobs:
         env:
           TOOLCHAIN_CACHE_HIT: ${{ steps.rust_cache.outputs.cache-hit }}
         run: |
-          if [[ "$TOOLCHAIN_CACHE_HIT" == "true" ]] && rustc +1.100.1 --version && cargo +1.100.1 --version; then
+          if [[ "$TOOLCHAIN_CACHE_HIT" == "true" ]] && rustc +1.100.1 --version && cargo +1.100.1 --version && rustfmt +1.100.1 --version; then
             echo "Восстановлен проверенный набор инструментов Rust"
           else
-            rustup toolchain install 1.100.1 --profile minimal
+            rustup toolchain install 1.100.1 --profile minimal --component rustfmt
           fi
       - name: Save Rust toolchain
         if: steps.rust_cache.outputs.cache-hit != 'true'
@@ -76,6 +68,17 @@ jobs:
         with:
           path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
           key: windows-x64-rust-1.100.1-minimal-v1
+      - name: CI-PREFLIGHT
+        working-directory: .
+        run: python .github/ci/preflight.py apps/desktop/src-tauri/Cargo.toml 1.100.1
+      - name: Build frontend
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          node --version
+          npm ci --prefer-offline
+          npm run build
+          python scripts/make_icon.py
       - name: Resolve desktop lock
         working-directory: apps/desktop/src-tauri
         shell: bash

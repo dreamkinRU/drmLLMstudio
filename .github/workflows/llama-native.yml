@@ -52,13 +52,16 @@ jobs:
         with:
           path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
           key: windows-x64-rust-1.100.1-minimal-v1
-      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt
       - name: Save Rust toolchain
         if: steps.rust_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
           key: windows-x64-rust-1.100.1-minimal-v1
+      - name: CI-PREFLIGHT
+        working-directory: .
+        run: python .github/ci/preflight.py tools/llama-native/Cargo.toml 1.100.1
       - name: Resolve candidate lock
         shell: bash
         run: |
@@ -116,6 +119,9 @@ jobs:
           git -C tools/sandbox-compat/upstream checkout --detach FETCH_HEAD
           python tools/sandbox-compat/prepare_upstream.py
           python tools/sandbox-compat/prepare_native_fixture.py
+      - name: CI-PREFLIGHT isolation fixture
+        working-directory: .
+        run: python .github/ci/preflight.py tools/sandbox-compat/Cargo.toml 1.100.1
       - name: Build fixed isolation host
         working-directory: tools/sandbox-compat
         shell: bash
