@@ -272,11 +272,46 @@ impl<R, P: OwnedProcess> Drop for WorkerSupervisor<R, P> {
         // Explicit shutdown must reap workers before normal destruction. Last resort
         // only: request termination and wait, not bounded or proof of descendant cleanup.
         for worker in self.workers.values_mut() {
-            if matches!(worker.child.poll_exit(), Ok(None))
+            if !matches!(worker.child.poll_exit(), Ok(Some(_)))
                 && worker.child.request_termination().is_ok()
             {
                 let _ = worker.child.wait_for_exit();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    struct PollFailure(Arc<AtomicBool>);
+    impl OwnedProcess for PollFailure {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            Err(io::Error::other("poll failed"))
+        }
+        fn request_termination(&mut self) -> io::Result<()> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            Err(io::Error::other("fixture"))
+        }
+    }
+
+    #[test]
+    fn drop_attempts_termination_after_poll_failure() {
+        let terminated = Arc::new(AtomicBool::new(false));
+        let timeout = Duration::from_secs(1);
+        let mut supervisor = WorkerSupervisor::new(timeout, timeout, timeout).unwrap();
+        assert!(supervisor
+            .adopt_trusted_child(PollFailure(terminated.clone()), (), Instant::now())
+            .is_ok());
+        drop(supervisor);
+        assert!(terminated.load(Ordering::SeqCst));
     }
 }
