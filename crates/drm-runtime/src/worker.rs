@@ -248,8 +248,8 @@ impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
                         events.push(WorkerEvent::KillFailed(id));
                     }
                 }
-                WorkerState::Stopping => {
-                    w.deadline = None;
+                WorkerState::Stopping | WorkerState::EscalationFailed => {
+                    w.deadline = now.checked_add(self.grace);
                     if w.child.request_termination().is_ok() {
                         w.state = WorkerState::Terminating;
                         events.push(WorkerEvent::KillRequested(id));
@@ -301,6 +301,38 @@ mod drop_tests {
         fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
             Err(io::Error::other("fixture"))
         }
+    }
+
+    struct RetryTermination(Arc<std::sync::atomic::AtomicUsize>);
+    impl OwnedProcess for RetryTermination {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            Ok(None)
+        }
+        fn request_termination(&mut self) -> io::Result<()> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(io::Error::other("termination failed"))
+        }
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            Err(io::Error::other("fixture"))
+        }
+    }
+
+    #[test]
+    fn failed_termination_retries_without_releasing_reservation() {
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let timeout = Duration::from_secs(1);
+        let now = Instant::now();
+        let mut supervisor = WorkerSupervisor::new(timeout, timeout, timeout).unwrap();
+        let id = supervisor
+            .adopt_trusted_child(RetryTermination(attempts.clone()), (), now)
+            .ok()
+            .unwrap();
+        supervisor.request_stop(id, now).unwrap();
+        assert_eq!(supervisor.poll(now + timeout), vec![WorkerEvent::KillFailed(id)]);
+        assert!(supervisor.poll(now + timeout).is_empty());
+        assert_eq!(supervisor.poll(now + timeout * 2), vec![WorkerEvent::KillFailed(id)]);
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(supervisor.len(), 1);
     }
 
     #[test]
