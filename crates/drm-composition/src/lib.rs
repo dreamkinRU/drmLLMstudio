@@ -49,7 +49,7 @@ pub struct Core {
     storage: Option<Arc<StorageWorker>>,
     policy: PolicyEngine,
     resources: ResourceGovernor,
-    workers: WorkerSupervisor<()>,
+    workers: WorkerSupervisor<Arc<Reservation>>,
     revision: u64,
     generations: BTreeMap<String, ActiveGeneration>,
 }
@@ -73,7 +73,7 @@ struct DrmfTransport {
 
 struct ActiveGeneration {
     chat: durable_chat::DurableChat<'static>,
-    _reservation: Reservation,
+    _reservation: Arc<Reservation>,
     worker: Option<WorkerId>,
     scope_exited: bool,
     piped: bool,
@@ -226,7 +226,7 @@ impl Core {
             id,
             ActiveGeneration {
                 chat,
-                _reservation: reservation,
+                _reservation: Arc::new(reservation),
                 worker: None,
                 scope_exited: false,
                 piped: false,
@@ -257,8 +257,8 @@ impl Core {
         }
         let worker = self
             .workers
-            .adopt_trusted_child(child, (), now)
-            .map_err(|(_, child, ())| (CoreError::Lifecycle, child))?;
+            .adopt_trusted_child(child, Arc::clone(&active._reservation), now)
+            .map_err(|(_, child, _)| (CoreError::Lifecycle, child))?;
         active.worker = Some(worker);
         Ok(worker)
     }
