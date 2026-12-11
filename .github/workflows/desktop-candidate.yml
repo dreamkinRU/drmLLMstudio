@@ -103,12 +103,14 @@ jobs:
           } else {
             Write-Warning "Hosted image identity unavailable; skip compiled cache"
           }
-      - name: Cache compiled desktop outputs for this revision only
+      - name: Cache compiled desktop outputs with compatible revision fallback
         if: steps.runner_image.outputs.image != ''
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target
-          key: drm-private-v1-desktop-1.100.1-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
+          key: drm-private-v2-desktop-1.100.1-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ github.sha }}
+          restore-keys: |
+            drm-private-v2-desktop-1.100.1-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-
       - name: Native integration tests
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 test --release --locked

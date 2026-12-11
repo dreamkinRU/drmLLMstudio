@@ -4,7 +4,7 @@ on:
     branches: [main, 'integration/p0-20261210']
     paths: ['tools/llama-native/**', 'tools/sandbox-compat/**', 'crates/drm-llm/**', 'crates/drm-composition/**', '.github/workflows/llama-native.yml', '.github/ci/**']
   push:
-    branches: [main, 'integration/first-console-rc1']
+    branches: [main]
     paths: ['tools/llama-native/**', 'tools/sandbox-compat/**', 'crates/drm-llm/**', 'crates/drm-composition/**', '.github/workflows/llama-native.yml', '.github/ci/**']
   workflow_dispatch:
     inputs:
@@ -16,7 +16,7 @@ permissions:
   contents: read
 concurrency:
   group: llama-native-${{ github.ref }}
-  # A newer commit must not discard an expensive in-flight native build.
+  # Keep the running build to seed the cache; GitHub replaces older pending runs.
   cancel-in-progress: false
 jobs:
   native:
@@ -86,24 +86,26 @@ jobs:
           if (-not (Test-Path "$env:LIBCLANG_PATH/libclang.dll")) { throw "libclang unavailable" }
           if ($env:ImageOS -and $env:ImageVersion) { "id=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT }
           if ($env:VULKAN_SDK) { Write-Host "Vulkan SDK installed: $env:VULKAN_SDK" } else { Write-Host "Vulkan SDK not present" }
-      - name: Restore compiled CPU engine for this revision only
+      - name: Restore compiled CPU engine with compatible revision fallback
         id: cpu_cache
         if: steps.image.outputs.id != ''
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: tools/llama-native/target
-          key: drm-private-v1-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ github.sha }}
+          key: drm-private-v2-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '.github/ci/**', '.github/workflows/llama-native.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ github.sha }}
+          restore-keys: |
+            drm-private-v2-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '.github/ci/**', '.github/workflows/llama-native.yml', '**/Cargo.toml', '**/.cargo/config*') }}-
       - name: Compile CPU backend and test executable (no model)
         id: cpu_compile
         run: cargo +1.100.1 test --release --locked --offline --no-run
       - name: Build fixed reference worker
         run: cargo +1.100.1 build --release --locked --offline --features reference-fixture --bin drm-llama-reference
-      - name: Save compiled CPU engine for this revision only
+      - name: Save compiled CPU engine with compatible revision fallback
         if: steps.image.outputs.id != '' && steps.cpu_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: tools/llama-native/target
-          key: drm-private-v1-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ github.sha }}
+          key: drm-private-v2-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '.github/ci/**', '.github/workflows/llama-native.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ github.sha }}
       - name: Test real CPU backend (no model)
         run: cargo +1.100.1 test --release --locked --offline -- --test-threads=1
       - name: Prepare pinned AppContainer source for reference fixture
@@ -116,6 +118,15 @@ jobs:
           git -C tools/sandbox-compat/upstream checkout --detach FETCH_HEAD
           python tools/sandbox-compat/prepare_upstream.py
           python tools/sandbox-compat/prepare_native_fixture.py
+      - name: Restore compatible isolation host outputs
+        id: isolation_cache
+        if: steps.image.outputs.id != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: tools/sandbox-compat/target
+          key: drm-private-v2-sandbox-native-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml', 'tools/sandbox-compat/prepare*.py', '.github/ci/**', '.github/workflows/llama-native.yml') }}-${{ github.sha }}
+          restore-keys: |
+            drm-private-v2-sandbox-native-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml', 'tools/sandbox-compat/prepare*.py', '.github/ci/**', '.github/workflows/llama-native.yml') }}-
       - name: Build fixed isolation host
         working-directory: tools/sandbox-compat
         shell: bash
@@ -123,6 +134,12 @@ jobs:
           cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
           cargo +1.100.1 build --release --locked --offline --features native-fixture --bin drm-sandbox-fixture
+      - name: Save isolation host outputs
+        if: steps.image.outputs.id != '' && steps.isolation_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: tools/sandbox-compat/target
+          key: drm-private-v2-sandbox-native-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/sandbox-compat/Cargo.lock', 'tools/sandbox-compat/Cargo.toml', 'tools/sandbox-compat/prepare*.py', '.github/ci/**', '.github/workflows/llama-native.yml') }}-${{ github.sha }}
       - name: Verify and stage pinned reference bytes
         run: python prepare_reference.py
       - name: Real isolated CPU reference inference
