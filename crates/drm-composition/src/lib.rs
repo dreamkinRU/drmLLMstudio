@@ -275,16 +275,21 @@ impl Core {
         self.verify_worker_generation(worker, id)?;
         let active = self.generations.get(id).ok_or(CoreError::Lifecycle)?;
         let transport = active.drmf.as_ref().ok_or(CoreError::Lifecycle)?;
-        if active.scope_exited || prompt.is_empty() || prompt.len() > 128 * 1024
+        if active.scope_exited
+            || prompt.is_empty()
+            || prompt.len() > 128 * 1024
             || !(1..=4096).contains(&max_new_tokens)
         {
             return Err(CoreError::Configuration);
         }
-        transport.outgoing.enqueue(drm_llm::protocol::Control::Generate {
-            generation_id: transport.wire_id,
-            prompt,
-            max_new_tokens,
-        }).map_err(|_| CoreError::Lifecycle)
+        transport
+            .outgoing
+            .enqueue(drm_llm::protocol::Control::Generate {
+                generation_id: transport.wire_id,
+                prompt,
+                max_new_tokens,
+            })
+            .map_err(|_| CoreError::Lifecycle)
     }
 
     /// Bind independent, trusted launch channels to an already owned worker.
@@ -564,7 +569,10 @@ impl Core {
                             let worker = active.worker.ok_or(CoreError::Lifecycle)?;
                             let epoch = transport.epoch.clone();
                             let wire_id = transport.wire_id;
-                            if self.accept_drmf_frame(worker, &id, &epoch, wire_id, frame).is_err() {
+                            if self
+                                .accept_drmf_frame(worker, &id, &epoch, wire_id, frame)
+                                .is_err()
+                            {
                                 fault = true;
                                 break;
                             }
@@ -607,7 +615,11 @@ impl Core {
                     }
                 }
             }
-            if active.drmf_closing.iter().all(|handle| handle.is_finished()) {
+            if active
+                .drmf_closing
+                .iter()
+                .all(|handle| handle.is_finished())
+            {
                 for handle in active.drmf_closing.drain(..) {
                     handle.join().map_err(|_| CoreError::Lifecycle)?;
                 }
@@ -1474,7 +1486,8 @@ mod tests {
             .args(["-c", "exit 0"])
             .spawn()
             .unwrap();
-        c.bind_generation_worker("g", child, Instant::now()).unwrap();
+        c.bind_generation_worker("g", child, Instant::now())
+            .unwrap();
         let mut control = Vec::new();
         let mut text = Vec::new();
         write_frame(
@@ -1563,7 +1576,8 @@ mod tests {
             .args(["-c", "sleep 30"])
             .spawn()
             .unwrap();
-        c.bind_generation_worker("g", child, Instant::now()).unwrap();
+        c.bind_generation_worker("g", child, Instant::now())
+            .unwrap();
         let mut control = Vec::new();
         let mut text = Vec::new();
         write_frame(
@@ -1615,7 +1629,6 @@ mod tests {
         assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
         c.shutdown().unwrap();
     }
-
 
     #[test]
     fn drmf_channels_reject_unowned_generation() {
