@@ -156,6 +156,7 @@ fn run_owned(root: &Path, exe: &Path, identity: &str, reference: bool) -> Result
             // exact same profile to run the fixed same-job reference worker.
             drop(child);
             reference_inference(&sandbox, &workspace, &readonly)?;
+            framed_inference(&sandbox, &workspace, &readonly, exe)?;
         }
         Ok(())
     })();
@@ -227,5 +228,33 @@ fn reference_inference(sandbox: &Sandbox, workspace: &Path, readonly: &Path) -> 
     println!("reference.elapsed_us={}", values[5]);
     println!("reference.text={:?}", parts[7]);
     println!("reference.result=pass");
+    Ok(())
+}
+
+fn framed_inference(sandbox: &Sandbox, workspace: &Path, readonly: &Path, exe: &Path) -> Result<(), String> {
+    use std::io::Write;
+    fs::OpenOptions::new().write(true).create_new(true).open(workspace.join("drmf-input")).map_err(err)?;
+    let mut child = spawn::spawn(sandbox, readonly.join("drm-llama-reference.exe").into(),
+        vec!["--drmf".into()], true, Default::default(), Vec::new(), Some(workspace.to_path_buf()),
+        Stdio::Piped, Stdio::Null, Stdio::Null).map_err(err)?;
+    let result = (|| {
+        child.stdin.take().ok_or("missing control pipe")?.write_all(b"DRMREF1\n").map_err(err)?;
+        let driver = exe.parent().ok_or("missing stage")?.join("drm-llama-reference.exe");
+        let status = std::process::Command::new(driver).arg("--drive-drmf").arg(workspace)
+            .arg("Once upon a time, a little dog").status().map_err(err)?;
+        if !status.success() { return Err("DRMF driver failed".into()); }
+        match wait_scope(&mut child, Duration::from_secs(5))? {
+            Some(status) if status.success() => Ok(()),
+            _ => Err("DRMF worker failed".into()),
+        }
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+        if !matches!(wait_scope(&mut child, Duration::from_secs(5)), Ok(Some(_))) {
+            std::process::abort();
+        }
+    }
+    result?;
+    println!("reference.drmf.result=pass");
     Ok(())
 }

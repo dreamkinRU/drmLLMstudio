@@ -125,3 +125,60 @@ fn framed_reference(
         move || closed.store(true, Ordering::Release), &mut text, &mut control)
         .map_err(|e| format!("framed reference: {e:?}"))
 }
+
+ // Host-side CI driver. It never loads a model or launches a worker.
+pub fn drive_framed_reference(workspace: &std::path::Path, prompt: &str) -> Result<(), String> {
+    use drm_llm::protocol::{read_frame, write_frame, Channel, Control, Frame, GenerationGate, TerminalState};
+    use std::time::Duration;
+    let err = |e| format!("{e:?}");
+    let mut gate = GenerationGate::new("reference-ci".into(), prompt.into(), 1).map_err(err)?;
+    let mut input = OpenOptions::new().append(true).open(workspace.join("drmf-input")).map_err(|e| e.to_string())?;
+    write_frame(&mut input, Channel::Control, &Frame::Control(gate.hello())).map_err(err)?;
+    input.flush().map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut control = loop {
+        if let Ok(file) = fs::File::open(workspace.join("drmf-control")) {
+            if file.metadata().map_err(|e| e.to_string())?.len() >= 28 {
+                break file;
+            }
+        }
+        if Instant::now() >= deadline { return Err("HelloAck timeout".into()); }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    // Read only complete frames from the growing fixture files.
+    fn next(file: &mut fs::File, channel: Channel, deadline: Instant) -> Result<Frame, String> {
+        use std::io::{Seek, SeekFrom};
+        loop {
+            let start = file.stream_position().map_err(|e| e.to_string())?;
+            match read_frame(file, channel) {
+                Ok(Some(frame)) => return Ok(frame),
+                Ok(None) | Err(drm_llm::protocol::ProtocolError::Truncated) => {
+                    file.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
+                }
+                Err(e) => return Err(format!("{e:?}")),
+            }
+            if Instant::now() >= deadline { return Err("frame timeout".into()); }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let Frame::Control(ack) = next(&mut control, Channel::Control, deadline)? else { return Err("expected HelloAck".into()); };
+    gate.accept_ack(&ack).map_err(err)?;
+    let generate = gate.generate(prompt, 24).map_err(err)?;
+    write_frame(&mut input, Channel::Control, &Frame::Control(generate)).map_err(err)?;
+    input.flush().map_err(|e| e.to_string())?;
+    let Frame::Control(Control::Terminal { generation_id: 1, through_sequence, state: TerminalState::Completed }) =
+        next(&mut control, Channel::Control, deadline)? else { return Err("expected completed terminal".into()); };
+    if !(1..=4096).contains(&through_sequence) { return Err("invalid terminal watermark".into()); }
+    let mut text = fs::File::open(workspace.join("drmf-text")).map_err(|e| e.to_string())?;
+    let mut output = String::new();
+    for expected in 1..=through_sequence {
+        match next(&mut text, Channel::Text, deadline)? {
+            Frame::Text { generation_id: 1, sequence, text } if sequence == expected => output.push_str(&text),
+            _ => return Err("invalid text sequence".into()),
+        }
+        if output.len() > 65536 { return Err("oversized output".into()); }
+    }
+    if output.trim().is_empty() { return Err("empty output".into()); }
+    println!("reference.drmf.text={output:?}");
+    Ok(())
+}
