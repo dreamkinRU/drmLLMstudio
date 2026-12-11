@@ -29,6 +29,10 @@ def scope(parent, memory_bytes, cpu_percent, max_processes):
         deadline=time.monotonic()+10
         while True:
             try:
+                events = (group/"cgroup.events").read_text().splitlines()
+                populated = [line.split()[1:] for line in events if line.split()[:1] == ["populated"]]
+                if populated != [["0"]]:
+                    raise OSError("cgroup subtree not confirmed empty")
                 group.rmdir()
                 break
             except OSError:
