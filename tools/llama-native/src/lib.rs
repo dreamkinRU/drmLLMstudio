@@ -669,6 +669,59 @@ mod generation_control_tests {
     }
 
     #[test]
+    fn native_handshake_interoperates_with_host_generation_gate() {
+        use drm_llm::protocol::{
+            read_frame, write_frame, Channel, Control, Frame, GenerationGate, ProtocolError,
+        };
+        let mut host_gate =
+            GenerationGate::new("trusted".into(), "prompt".into(), 7).unwrap();
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut host_to_worker = Vec::new();
+        write_frame(
+            &mut host_to_worker,
+            Channel::Control,
+            &Frame::Control(host_gate.hello()),
+        )
+        .unwrap();
+        let mut initial = host_to_worker.as_slice();
+        let mut worker_to_host = Vec::new();
+        negotiate_admitted_worker(&admitted, &mut initial, &mut worker_to_host, "trusted")
+            .unwrap();
+        let Frame::Control(ack) =
+            read_frame(&mut worker_to_host.as_slice(), Channel::Control).unwrap().unwrap()
+        else {
+            panic!("expected framed HelloAck");
+        };
+        host_gate.accept_ack(&ack).unwrap();
+        assert!(host_gate.is_negotiated());
+        let generate = host_gate.generate("prompt", 4).unwrap();
+        assert!(host_gate.is_dispatched());
+        let mut command_bytes = Vec::new();
+        write_frame(
+            &mut command_bytes,
+            Channel::Control,
+            &Frame::Control(generate.clone()),
+        )
+        .unwrap();
+        assert_eq!(
+            read_admitted_generation(&admitted, &mut command_bytes.as_slice()),
+            Ok(generate)
+        );
+        assert_eq!(
+            host_gate.generate("prompt", 4),
+            Err(ProtocolError::Negotiation)
+        );
+        assert!(!admitted.cancelled.load(Ordering::Acquire));
+
+        let mut wrong_host_gate =
+            GenerationGate::new("different-build".into(), "prompt".into(), 7).unwrap();
+        assert_eq!(
+            wrong_host_gate.accept_ack(&ack),
+            Err(ProtocolError::Negotiation)
+        );
+    }
+
+    #[test]
     fn worker_hello_rejects_generate_first_and_incompatible_version() {
         use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError, VERSION};
         let admitted = GenerationControl::new(7).unwrap();
