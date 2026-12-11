@@ -74,7 +74,9 @@ impl Session {
         }
         let result = match frame {
             Frame::Control(control @ Control::HelloAck { .. }) => match self.gate.as_mut() {
-                Some(gate) => gate.accept_ack(&control).map_err(|_| TranscriptError::Terminal),
+                Some(gate) => gate
+                    .accept_ack(&control)
+                    .map_err(|_| TranscriptError::Terminal),
                 None => Err(TranscriptError::Terminal),
             },
             Frame::Control(control) => {

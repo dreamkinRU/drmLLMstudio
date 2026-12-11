@@ -226,6 +226,7 @@ mod tests {
     };
     use std::time::Duration;
 
+    #[derive(Debug)]
     struct Exited;
 
     impl OwnedProcess for Exited {
