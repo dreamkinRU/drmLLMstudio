@@ -6,7 +6,7 @@ import os
 import re
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
-from zipfile import ZipFile
+from zipfile import ZipFile, BadZipFile
 from github_timing import fetch
 from ci_evidence import report
 
@@ -43,7 +43,7 @@ def collect(repo, run_id, attempt, token, reader=fetch, archive=None):
                         if len(matches)==1 and z.getinfo(matches[0]).file_size<=8_000_000:
                             steps[str(step["number"])]=z.read(matches[0]).decode("utf-8",errors="replace")
                     logs[str(job["id"])]=steps
-        except (HTTPError, OSError, ValueError):
+        except (HTTPError, OSError, ValueError, BadZipFile):
             pass
     return {"run":run,"jobs":jobs,"logs":logs}
 

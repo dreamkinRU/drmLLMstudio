@@ -6,7 +6,12 @@ import subprocess
 
 def check(expected, manifest, version, run=subprocess.check_output):
     def command(*args):
-        return run(args, text=True).strip()
+        try:
+            return run(args, text=True).strip()
+        except subprocess.CalledProcessError as exc:
+            if "fmt" in args and exc.output:
+                print(exc.output)
+            raise
     if not expected or command("git", "rev-parse", "HEAD") != expected:
         raise ValueError("checkout SHA mismatch")
     if not command("rustc", "+"+version, "--version").startswith("rustc "+version+" "):

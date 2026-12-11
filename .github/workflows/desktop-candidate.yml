@@ -68,6 +68,8 @@ jobs:
         with:
           path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
           key: windows-x64-rust-1.100.1-minimal-v1
+      - name: Ensure formatting component on restored toolchain
+        run: rustup component add rustfmt --toolchain 1.100.1
       - name: CI-PREFLIGHT
         working-directory: .
         run: python .github/ci/preflight.py apps/desktop/src-tauri/Cargo.toml 1.100.1
