@@ -228,7 +228,7 @@ impl GenerationGate {
     }
 
     pub fn is_negotiated(&self) -> bool {
-        self.negotiated
+        self.negotiated && !self.cancelled
     }
 
     pub fn is_dispatched(&self) -> bool {
@@ -616,6 +616,21 @@ mod closing_control_tests {
         let outgoing = OutgoingControl::start(BrokenWriter);
         outgoing.enqueue(Control::Shutdown).unwrap();
         assert_eq!(finish(outgoing.close()), Err(ProtocolError::Io));
+    }
+
+    #[test]
+    fn cancellation_revokes_negotiated_readiness() {
+        let mut gate = GenerationGate::new("build".into(), "prompt".into(), 7).unwrap();
+        let ack = Control::HelloAck {
+            version: VERSION,
+            build_id: "build".into(),
+            capabilities: vec![Capability::Generate, Capability::Cancel],
+        };
+        gate.accept_ack(&ack).unwrap();
+        assert!(gate.is_negotiated());
+        gate.cancel();
+        assert!(!gate.is_negotiated());
+        assert_eq!(gate.generate("prompt", 8), Err(ProtocolError::Negotiation));
     }
 
     #[test]
