@@ -313,9 +313,7 @@ impl Core {
         self.verify_worker_generation(worker, id)?;
         let active = self.generations.get_mut(id).ok_or(CoreError::Lifecycle)?;
         let transport = active.drmf.as_mut().ok_or(CoreError::Lifecycle)?;
-        if active.scope_exited
-            || !transport.gate.is_negotiated()
-            || transport.eof != [false, false]
+        if active.scope_exited || !transport.gate.is_negotiated() || transport.eof != [false, false]
         {
             return Err(CoreError::Lifecycle);
         }
@@ -331,7 +329,7 @@ impl Core {
     }
 
     /// Bind independent, trusted launch channels to an already owned worker.
-    #[allow(dead_code)]
+    #[allow(dead_code, clippy::too_many_arguments)]
     fn bind_drmf_channels(
         &mut self,
         id: &str,
@@ -1531,7 +1529,7 @@ mod tests {
 
     #[test]
     fn drmf_generate_requires_hello_ack_and_is_one_shot() {
-        use drm_llm::protocol::{Channel, Control, Frame};
+        use drm_llm::protocol::{Control, Frame};
         let mut c = core();
         c.start().unwrap();
         c.activate_storage(PathBuf::from(":memory:")).unwrap();
@@ -1565,7 +1563,9 @@ mod tests {
             .args(["-c", "exit 0"])
             .spawn()
             .unwrap();
-        let worker = c.bind_generation_worker("g", child, Instant::now()).unwrap();
+        let worker = c
+            .bind_generation_worker("g", child, Instant::now())
+            .unwrap();
         c.bind_drmf_channels(
             "g",
             "e".into(),
@@ -1658,7 +1658,9 @@ mod tests {
             .args(["-c", "exit 0"])
             .spawn()
             .unwrap();
-        let worker = c.bind_generation_worker("g", child, Instant::now()).unwrap();
+        let worker = c
+            .bind_generation_worker("g", child, Instant::now())
+            .unwrap();
         c.bind_drmf_channels(
             "g",
             "e".into(),
