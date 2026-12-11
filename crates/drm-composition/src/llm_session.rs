@@ -145,7 +145,10 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
                     }
                 }
             }
-            if fault || session.channels_drained() {
+            // A confirmed process exit cannot produce further protocol frames.
+            // Close the endpoints even when EOF was not delivered, but retain
+            // reader handles and reservation until their actual completion.
+            if fault || session.channels_drained() || self.exited {
                 if let Some(incoming) = self.incoming.take() {
                     self.closing.extend(incoming.close());
                 }
@@ -606,6 +609,48 @@ mod tests {
         while !released.load(Ordering::SeqCst) {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn exited_worker_waits_for_stalled_readers_before_releasing_reservation() {
+        let released = Arc::new(AtomicBool::new(false));
+        let reader_release = Arc::new(AtomicBool::new(false));
+        let now = Instant::now();
+        let mut workers = WorkerSupervisor::new(
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let worker = workers.adopt_trusted_child(Exited, (), now).unwrap();
+        let mut coordinator = Coordinator::new(
+            workers,
+            worker,
+            Session::new(1).unwrap(),
+            IncomingChannels::start(
+                HoldAfterAck { data: Cursor::new(Vec::new()), release: reader_release.clone() },
+                HoldAfterAck { data: Cursor::new(Vec::new()), release: reader_release.clone() },
+            ),
+            OutgoingControl::start(io::sink()),
+            Probe(released.clone()),
+        );
+        // A dead worker must start teardown instead of retaining the open
+        // channel owners indefinitely. No session success is inferred.
+        assert_eq!(coordinator.tick(now), None);
+        assert!(coordinator.incoming.is_none());
+        assert!(coordinator.outgoing.is_none());
+        assert!(!released.load(Ordering::SeqCst));
+        reader_release.store(true, Ordering::Release);
+        let deadline = now + Duration::from_secs(5);
+        loop {
+            if let Some(result) = coordinator.tick(Instant::now()) {
+                assert!(result.is_err());
+                assert!(released.load(Ordering::SeqCst));
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
