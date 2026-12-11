@@ -70,6 +70,24 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_cannot_be_reversed_by_later_admission() {
+        let gate = NativeAdmission::new(9).unwrap();
+        gate.cancel(9).unwrap();
+        assert_eq!(gate.admit(9).err(), Some(AdmissionError::Cancelled));
+        gate.cancel(9).unwrap();
+        assert_eq!(gate.admit(9).err(), Some(AdmissionError::Cancelled));
+    }
+
+    #[test]
+    fn cancellation_rejects_reuse_after_successful_admission() {
+        let gate = NativeAdmission::new(9).unwrap();
+        let flag = gate.admit(9).unwrap();
+        gate.cancel(9).unwrap();
+        assert!(flag.load(Ordering::Acquire));
+        assert_eq!(gate.admit(9).err(), Some(AdmissionError::Cancelled));
+    }
+
+    #[test]
     fn one_shot_and_identity_enforced() {
         assert!(NativeAdmission::new(0).is_err());
         let gate = NativeAdmission::new(7).unwrap();

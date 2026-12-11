@@ -272,3 +272,21 @@ mod request;
 
 // Native admission remains internal until trusted worker launch is accepted.
 mod admission;
+
+#[cfg(test)]
+mod native_control_contract_tests {
+    use super::admission::{AdmissionError, NativeAdmission};
+    use std::sync::atomic::Ordering;
+
+    /// A HelloAck is a compatibility check, not permission to load an arbitrary model.
+    #[test]
+    fn generation_is_not_admitted_twice_after_cancel() {
+        let permit = NativeAdmission::new(27).unwrap();
+        assert_eq!(permit.admit(28).err(), Some(AdmissionError::Invalid));
+        let cancellation = permit.admit(27).unwrap();
+        assert!(!cancellation.load(Ordering::Acquire));
+        permit.cancel(27).unwrap();
+        assert!(cancellation.load(Ordering::Acquire));
+        assert_eq!(permit.admit(27).err(), Some(AdmissionError::Cancelled));
+    }
+}
