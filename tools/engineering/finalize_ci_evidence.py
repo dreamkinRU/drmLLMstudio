@@ -1,0 +1,70 @@
+"""Independent, bounded final acceptance of a PR revision."""
+import argparse
+import json
+import os
+import time
+from ci_evidence import REQUIRED_GATES, report
+from collect_ci_evidence import collect, discover
+from testing_report import stamp
+
+
+def snapshot(repo, sha, token, discovery=discover, collector=collect):
+    before = sorted(discovery(repo, sha, "pull_request", token))
+    records = [collector(repo, *identity, token) for identity in before]
+    after = sorted(discovery(repo, sha, "pull_request", token))
+    if before != after:
+        return None
+    for identity, record in zip(before, records):
+        run = record["run"]
+        if (run["id"], run["run_attempt"]) != identity or run["head_sha"] != sha or run.get("event") != "pull_request":
+            raise ValueError("unexpected run provenance")
+    starts = [stamp(r["run"].get("created_at")) for r in records
+              if r["run"]["workflow_id"] in REQUIRED_GATES and r["run"]["run_attempt"] == 1]
+    cycle = {"sha": sha, "required_workflows": list(REQUIRED_GATES)}
+    if starts and all(starts):
+        cycle["started_at"] = min(starts).isoformat()
+    result = report(records, cycle)
+    result["collection"] = {"sha": sha, "event": "pull_request", "attempts": len(before),
+                            "started_at": cycle.get("started_at"), "stable_discovery": True}
+    return result
+
+
+def accepted(result):
+    return bool(result and result["gates"]["status"] == "PASS"
+                and result["gates"]["verified"] == len(REQUIRED_GATES)
+                and result["cycle"]["status"] == "PASS"
+                and result["cycle"]["seconds"] is not None)
+
+
+def wait_for_final(repo, sha, token, timeout=3600, interval=30,
+                   reader=snapshot, clock=time.monotonic, sleep=time.sleep):
+    if timeout < 0 or interval <= 0:
+        raise ValueError("invalid waiting limits")
+    deadline = clock() + timeout
+    while True:
+        result = reader(repo, sha, token)
+        if accepted(result):
+            return result
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return result
+        sleep(min(interval, remaining))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repo")
+    parser.add_argument("sha")
+    parser.add_argument("--timeout", type=int, default=3600)
+    parser.add_argument("--interval", type=int, default=30)
+    args = parser.parse_args()
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        parser.error("token required")
+    result = wait_for_final(args.repo, args.sha, token, args.timeout, args.interval)
+    print(json.dumps(result if result is not None else {"status": "PARTIAL", "reason": "unstable discovery"}, indent=2))
+    return 0 if accepted(result) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
