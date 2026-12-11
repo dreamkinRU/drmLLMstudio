@@ -98,3 +98,43 @@ mod tests {
         });
     }
 }
+
+ /// Run the gated exchange with mandatory scope cleanup before joining I/O.
+ /// The supplied cleanup must terminate the entire OS process scope and
+ /// confirm exit, or fail closed by aborting the owning process.
+pub fn exchange_owned(
+    input: impl Write + Send, control: impl Read + Send, text: impl Read + Send,
+    build: &str, prompt: &str, generation: u64, tokens: u32,
+    deadline: Instant, cancelled: impl Fn() -> bool,
+    cleanup: impl FnOnce() -> Result<(), String>,
+) -> Result<String, String> {
+    thread::scope(|scope| {
+        let mut transport = PipeTransport::scoped(scope, input, control, text);
+        let result = crate::launcher_exchange::exchange(
+            &mut transport, build, prompt, generation, tokens, deadline, cancelled);
+        drop(transport);
+        // Even a successful exchange must confirm process scope exit.
+        if cleanup().is_err() { std::process::abort(); }
+        result
+    })
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn blocked_worker_is_terminated_before_join() {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("cmd.exe").args(["/D", "/Q", "/C", "set /p first= & set /p second="])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let input = child.stdin.take().unwrap();
+    let control = child.stdout.take().unwrap();
+    let text = child.stderr.take().unwrap();
+    let start = Instant::now();
+    let result = exchange_owned(input, control, text, "trusted", "prompt", 1, 8,
+        start + Duration::from_millis(200), || false, || {
+            child.kill().map_err(|e| e.to_string())?;
+            child.wait().map_err(|e| e.to_string())?;
+            Ok(())
+        });
+    assert!(result.is_err());
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
