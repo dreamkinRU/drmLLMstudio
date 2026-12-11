@@ -127,6 +127,63 @@ jobs:
         run: |
           $cache = Get-Command sccache -ErrorAction SilentlyContinue
           if ($cache) { sccache --version } else { Write-Host 'sccache unavailable on runner' }
+      - name: Install pinned compiler cache for isolated benchmark
+        shell: pwsh
+        run: |
+          cargo +1.85.0 install sccache --version 0.10.0 --locked --root "$env:RUNNER_TEMP/sccache-tool"
+          if ($LASTEXITCODE -ne 0) { throw 'sccache installation failed' }
+          "$env:RUNNER_TEMP/sccache-tool/bin" >> $env:GITHUB_PATH
+      - name: Restore compiler result cache
+        id: rustc_cache
+        if: steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/drm-sccache
+          key: drm-rustc-v1-core-1.85.0-sccache-0.10.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
+          restore-keys: |
+            drm-rustc-v1-core-1.85.0-sccache-0.10.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-
+      - name: Benchmark compiler cache and changed source invalidation
+        shell: pwsh
+        env:
+          SCCACHE_DIR: ${{ runner.temp }}/drm-sccache
+          CARGO_INCREMENTAL: '0'
+          RUSTC_WRAPPER: sccache
+          CARGO_TARGET_DIR: ${{ runner.temp }}/drm-rustc-probe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          sccache --version
+          if ($LASTEXITCODE -ne 0) { throw 'sccache unavailable' }
+          sccache --zero-stats
+          function Build-Probe($label) {
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            cargo +1.85.0 build -p drm-llm --lib --locked --offline
+            if ($LASTEXITCODE -ne 0) { throw "Probe failed: $label" }
+            Write-Host "$label seconds=$($timer.Elapsed.TotalSeconds)"
+            sccache --show-stats
+          }
+          Build-Probe 'initial'
+          Remove-Item -LiteralPath $env:CARGO_TARGET_DIR -Recurse -Force
+          Build-Probe 'warm fresh target'
+          $source = 'crates/drm-llm/src/lib.rs'
+          $original = [IO.File]::ReadAllBytes((Resolve-Path $source))
+          try {
+            [IO.File]::AppendAllText((Resolve-Path $source), "`ncompile_error!(`"drm cache invalidation probe`");`n")
+            cargo +1.85.0 build -p drm-llm --lib --locked --offline
+            if ($LASTEXITCODE -eq 0) { throw 'Changed invalid source unexpectedly compiled' }
+          } finally {
+            [IO.File]::WriteAllBytes((Resolve-Path $source), $original)
+          }
+          Build-Probe 'restored source'
+          git diff --exit-code -- crates/drm-llm
+          if ($LASTEXITCODE -ne 0) { throw 'Probe left source changes' }
+          sccache --stop-server
+          if ($LASTEXITCODE -ne 0) { throw 'sccache shutdown failed' }
+      - name: Save compiler result cache
+        if: steps.runner_image.outputs.image != '' && steps.rustc_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/drm-sccache
+          key: ${{ steps.rustc_cache.outputs.cache-primary-key }}
       - name: Workspace build
         run: cargo check --workspace --all-targets --locked
       - name: Workspace tests
