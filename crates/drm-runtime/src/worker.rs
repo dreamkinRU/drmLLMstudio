@@ -23,6 +23,7 @@ pub enum WorkerError {
     Missing,
     InvalidTransition,
     InvalidTimeout,
+    ReaperUnavailable,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorkerEvent {
@@ -71,7 +72,8 @@ struct OwnedWorker<R, P> {
     deadline: Option<Instant>,
 }
 
-pub struct WorkerSupervisor<R, P: OwnedProcess = Child> {
+pub struct WorkerSupervisor<R: Send + 'static, P: OwnedProcess + Send + 'static = Child> {
+    reaper: std::sync::mpsc::Sender<BTreeMap<WorkerId, OwnedWorker<R, P>>>,
     workers: BTreeMap<WorkerId, OwnedWorker<R, P>>,
     next: u64,
     startup_timeout: Duration,
@@ -79,7 +81,7 @@ pub struct WorkerSupervisor<R, P: OwnedProcess = Child> {
     grace: Duration,
 }
 
-impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
+impl<R: Send + 'static, P: OwnedProcess + Send + 'static> WorkerSupervisor<R, P> {
     pub fn new(
         startup_timeout: Duration,
         progress_timeout: Duration,
@@ -91,7 +93,28 @@ impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
         {
             return Err(WorkerError::InvalidTimeout);
         }
+        let (reaper, queue) = std::sync::mpsc::channel::<BTreeMap<WorkerId, OwnedWorker<R, P>>>();
+        std::thread::Builder::new()
+            .name("drm-worker-reaper".into())
+            .spawn(move || {
+                if let Ok(mut workers) = queue.recv() {
+                    while !workers.is_empty() {
+                        workers.retain(|_, worker| {
+                            if matches!(worker.child.poll_exit(), Ok(Some(_))) {
+                                return false;
+                            }
+                            let _ = worker.child.request_termination();
+                            true
+                        });
+                        if !workers.is_empty() {
+                            std::thread::sleep(grace);
+                        }
+                    }
+                }
+            })
+            .map_err(|_| WorkerError::ReaperUnavailable)?;
         Ok(Self {
+            reaper,
             workers: BTreeMap::new(),
             next: 0,
             startup_timeout,
@@ -267,16 +290,12 @@ impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
         events
     }
 }
-impl<R, P: OwnedProcess> Drop for WorkerSupervisor<R, P> {
+impl<R: Send + 'static, P: OwnedProcess + Send + 'static> Drop for WorkerSupervisor<R, P> {
     fn drop(&mut self) {
-        // Explicit shutdown must reap workers before normal destruction. Last resort
-        // only: request termination and wait, not bounded or proof of descendant cleanup.
-        for worker in self.workers.values_mut() {
-            if !matches!(worker.child.poll_exit(), Ok(Some(_)))
-                && worker.child.request_termination().is_ok()
-            {
-                let _ = worker.child.wait_for_exit();
-            }
+        let workers = std::mem::take(&mut self.workers);
+        if let Err(error) = self.reaper.send(workers) {
+            // Fail closed: never release reservations for unconfirmed scopes.
+            std::mem::forget(error.0);
         }
     }
 }
@@ -344,6 +363,10 @@ mod drop_tests {
             .adopt_trusted_child(PollFailure(terminated.clone()), (), Instant::now())
             .is_ok());
         drop(supervisor);
-        assert!(terminated.load(Ordering::SeqCst));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !terminated.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
