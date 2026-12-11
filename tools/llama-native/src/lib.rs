@@ -334,9 +334,46 @@ fn accept_drmf_cancel(
     }
 }
 
+// The launcher owns the reader lifetime and must close its endpoint on shutdown.
+#[allow(dead_code)]
+fn receive_drmf_cancellation(
+    admitted: &GenerationControl,
+    reader: &mut impl std::io::Read,
+) -> Result<(), drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::{read_frame, Channel, Frame, ProtocolError};
+    let result = (|| {
+        loop {
+            match read_frame(reader, Channel::Control)? {
+                Some(Frame::Control(command)) => accept_drmf_cancel(admitted, command)?,
+                Some(_) => return Err(ProtocolError::WrongChannel),
+                None => return Ok(()),
+            }
+        }
+    })();
+    // Loss of the control connection must not leave an orphaned generation.
+    admitted.cancelled.store(true, Ordering::Release);
+    result
+}
+
 #[cfg(test)]
 mod generation_control_tests {
     use super::*;
+
+    #[test]
+    fn cancellation_reader_accepts_framed_cancel_and_fails_closed() {
+        use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError};
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, Channel::Control, &Frame::Control(Control::Cancel { generation_id: 7 })).unwrap();
+        receive_drmf_cancellation(&admitted, &mut bytes.as_slice()).unwrap();
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, Channel::Control, &Frame::Control(Control::Cancel { generation_id: 8 })).unwrap();
+        assert_eq!(receive_drmf_cancellation(&admitted, &mut bytes.as_slice()), Err(ProtocolError::InvalidIdentity));
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
 
     #[test]
     fn cancellation_is_fenced_to_admitted_identity() {
