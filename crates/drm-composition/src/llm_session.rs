@@ -1,5 +1,5 @@
 //! Internal candidate coordinator; launch trust remains the caller's responsibility.
-use drm_llm::protocol::{IncomingChannels, OutgoingControl, TerminalState};
+use drm_llm::protocol::{Control, IncomingChannels, OutgoingControl, ProtocolError, TerminalState};
 use drm_llm::session::{poll_transport, request_transport_cancel, Session};
 use drm_llm::transcript::TranscriptError;
 use drm_runtime::worker::{OwnedProcess, WorkerEvent, WorkerId, WorkerSupervisor};
@@ -41,6 +41,38 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
         }
     }
 
+    /// Configure and send Hello on the trusted worker control channel.
+    pub fn begin_negotiation(
+        &mut self,
+        expected_build: String,
+        prompt: String,
+    ) -> Result<(), ProtocolError> {
+        let session = self.session.as_mut().ok_or(ProtocolError::Negotiation)?;
+        let hello = session.configure_generation(expected_build, prompt)?;
+        self.outgoing.as_ref().ok_or(ProtocolError::Negotiation)?
+            .enqueue(hello).map_err(|_| ProtocolError::Io)
+    }
+
+    /// Dispatch only after an accepted HelloAck; admission is consumed once.
+    pub fn dispatch_generation(
+        &mut self,
+        prompt: &str,
+        max_new_tokens: u32,
+        now: Instant,
+    ) -> Result<(), ProtocolError> {
+        let session = self.session.as_mut().ok_or(ProtocolError::Negotiation)?;
+        let outgoing = self.outgoing.as_ref().ok_or(ProtocolError::Negotiation)?;
+        let control = session.dispatch_generation(prompt, max_new_tokens)?;
+        if self.workers.ready(self.worker).is_err()
+            || self.workers.begin_work(self.worker, now).is_err()
+            || outgoing.enqueue(control).is_err()
+        {
+            session.transport_failed();
+            return Err(ProtocolError::Io);
+        }
+        Ok(())
+    }
+
     pub fn retry_quarantined(
         &mut self,
         now: Instant,
@@ -67,7 +99,13 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
         if let (Some(incoming), Some(outgoing)) = (&self.incoming, &self.outgoing) {
             let fault = poll_transport(session, incoming, outgoing).is_err();
             if fault && !self.exited {
-                let _ = self.workers.request_stop(self.worker, now);
+                if let Ok(Some(WorkerEvent::SendCancel(id))) = self.workers.request_stop(self.worker, now) {
+                    if id == self.worker {
+                        if let Some(outgoing) = &self.outgoing {
+                            let _ = request_transport_cancel(session, outgoing);
+                        }
+                    }
+                }
             }
             if fault || session.channels_drained() {
                 if let Some(incoming) = self.incoming.take() {
@@ -136,7 +174,13 @@ impl<R: Send + 'static, P: OwnedProcess> Drop for Coordinator<R, P> {
                 let mut pending = recovery.lock().unwrap().take().unwrap();
                 loop {
                     let now = Instant::now();
-                    let _ = pending.workers.request_stop(pending.worker, now);
+                    if let Ok(Some(WorkerEvent::SendCancel(id))) = pending.workers.request_stop(pending.worker, now) {
+                        if id == pending.worker {
+                            if let (Some(session), Some(outgoing)) = (&mut pending.session, &pending.outgoing) {
+                                let _ = request_transport_cancel(session, outgoing);
+                            }
+                        }
+                    }
                     let _ = pending.retry_quarantined(now);
                     if pending.tick(now).is_some() {
                         break;
@@ -189,6 +233,22 @@ mod tests {
         fn drop(&mut self) {
             self.0.store(true, Ordering::SeqCst);
         }
+    }
+
+    #[test]
+    fn coordinator_rejects_dispatch_before_worker_ack() {
+        let now = Instant::now();
+        let mut workers = WorkerSupervisor::new(
+            Duration::from_secs(1), Duration::from_secs(1), Duration::from_secs(1)
+        ).unwrap();
+        let worker = workers.adopt_trusted_child(Exited, (), now).unwrap();
+        let mut coordinator = Coordinator::new(
+            workers, worker, Session::new(1).unwrap(),
+            IncomingChannels::start(io::empty(), io::empty()),
+            OutgoingControl::start(io::sink()), (),
+        );
+        coordinator.begin_negotiation("build".into(), "prompt".into()).unwrap();
+        assert_eq!(coordinator.dispatch_generation("prompt", 8, now), Err(ProtocolError::Negotiation));
     }
 
     #[test]

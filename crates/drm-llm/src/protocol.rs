@@ -227,6 +227,15 @@ impl GenerationGate {
         self.cancelled = true;
     }
 
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled
+    }
+
+    pub fn is_negotiated(&self) -> bool {
+        self.negotiated
+    }
+
+
     pub fn hello(&self) -> Control {
         Control::Hello {
             min_version: VERSION,
@@ -444,6 +453,7 @@ impl IncomingChannels {
 pub struct OutgoingControl {
     sender: std::sync::mpsc::SyncSender<Control>,
     cancel: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub results: std::sync::mpsc::Receiver<Result<(), ProtocolError>>,
     writer: std::thread::JoinHandle<()>,
 }
@@ -454,6 +464,8 @@ impl OutgoingControl {
         let (tx, results) = std::sync::mpsc::sync_channel(8);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let pending = cancel.clone();
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let writer_cancelled = cancelled.clone();
         let writer = std::thread::spawn(move || loop {
             let id = pending.swap(0, std::sync::atomic::Ordering::AcqRel);
             let control = if id != 0 {
@@ -465,6 +477,13 @@ impl OutgoingControl {
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             };
+            // A queued dispatch is never sent after the matching cancellation
+            // intent was recorded. An already in-flight OS write cannot be revoked.
+            if let Control::Generate { generation_id, .. } = &control {
+                if writer_cancelled.load(std::sync::atomic::Ordering::Acquire) == *generation_id {
+                    continue;
+                }
+            }
             let result = write_frame(&mut writer, Channel::Control, &Frame::Control(control))
                 .and_then(|_| writer.flush().map_err(io_error));
             let failed = result.is_err();
@@ -475,12 +494,18 @@ impl OutgoingControl {
         Self {
             sender,
             cancel,
+            cancelled,
             results,
             writer,
         }
     }
 
     pub fn enqueue(&self, control: Control) -> Result<(), std::sync::mpsc::TrySendError<Control>> {
+        if let Control::Generate { generation_id, .. } = &control {
+            if self.cancelled.load(std::sync::atomic::Ordering::Acquire) == *generation_id {
+                return Err(std::sync::mpsc::TrySendError::Disconnected(control));
+            }
+        }
         self.sender.try_send(control)
     }
 
@@ -489,6 +514,14 @@ impl OutgoingControl {
         use std::sync::atomic::Ordering;
         if generation_id == 0 {
             return Err(ProtocolError::InvalidIdentity);
+        }
+        match self
+            .cancelled
+            .compare_exchange(0, generation_id, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => {}
+            Err(id) if id == generation_id => {}
+            Err(_) => return Err(ProtocolError::InvalidIdentity),
         }
         match self
             .cancel
@@ -596,6 +629,22 @@ mod closing_control_tests {
         let outgoing = OutgoingControl::start(BrokenWriter);
         outgoing.enqueue(Control::Shutdown).unwrap();
         assert_eq!(finish(outgoing.close()), Err(ProtocolError::Io));
+    }
+
+    #[test]
+    fn cancel_blocks_later_generation_enqueue() {
+        let outgoing = OutgoingControl::start(io::sink());
+        outgoing.request_cancel(7).unwrap();
+        assert!(matches!(
+            outgoing.enqueue(Control::Generate {
+                generation_id: 7,
+                prompt: "hello".into(),
+                max_new_tokens: 8,
+            }),
+            Err(std::sync::mpsc::TrySendError::Disconnected(_))
+        ));
+        assert_eq!(outgoing.request_cancel(8), Err(ProtocolError::InvalidIdentity));
+        assert_eq!(finish(outgoing.close()), Ok(()));
     }
 
     #[test]
