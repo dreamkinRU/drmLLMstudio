@@ -1567,13 +1567,14 @@ mod tests {
         )
         .unwrap();
         #[cfg(windows)]
-        let child = std::process::Command::new("cmd")
-            .args(["/C", "ping -n 31 127.0.0.1 >nul"])
+        let child = std::process::Command::new("ping.exe")
+            .args(["-n", "31", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
         #[cfg(not(windows))]
-        let child = std::process::Command::new("sh")
-            .args(["-c", "sleep 30"])
+        let child = std::process::Command::new("sleep")
+            .arg("30")
             .spawn()
             .unwrap();
         c.bind_generation_worker("g", child, Instant::now())
