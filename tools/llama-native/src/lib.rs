@@ -106,6 +106,22 @@ impl NativeBackend {
         }
     }
 
+  /// Execute one admitted generation against an already trusted model.
+    /// A native cancel flag remains owned by the admission state until decode ends.
+    #[allow(dead_code)]
+    fn decode_admitted(
+        &self,
+        model: &LlamaModel,
+        profile: Profile,
+        prompt: &str,
+        generation_id: u64,
+        admission: &admission::NativeAdmission,
+    ) -> Result<Generation, EngineError> {
+        let cancelled = admission.admit(generation_id)
+            .map_err(|_| EngineError::Prompt)?;
+        self.decode_candidate(model, profile, prompt, cancelled)
+    }
+
     /// Type-checked decoder for an already admitted model. Deliberately private
     /// until a protected worker supplies the trusted model. No loading entrypoint.
     #[allow(dead_code)]

@@ -48,7 +48,7 @@ impl Session {
         prompt: &str,
         max_new_tokens: u32,
     ) -> Result<Control, ProtocolError> {
-        if self.failed {
+        if self.failed || self.control_eof || self.text_eof {
             return Err(ProtocolError::Negotiation);
         }
         self.gate.as_mut().ok_or(ProtocolError::Negotiation)?
@@ -309,6 +309,20 @@ mod tests {
             build_id: "impostor".into(),
             capabilities: vec![Capability::Generate, Capability::Cancel],
         })), Err(TranscriptError::Terminal));
+        assert_eq!(s.dispatch_generation("prompt", 8), Err(ProtocolError::Negotiation));
+    }
+
+    #[test]
+    fn eof_revokes_dispatch() {
+        use crate::protocol::{Capability, VERSION};
+        let mut s = Session::new(1).unwrap();
+        s.configure_generation("build".into(), "prompt".into()).unwrap();
+        s.accept(Frame::Control(Control::HelloAck {
+            version: VERSION,
+            build_id: "build".into(),
+            capabilities: vec![Capability::Generate, Capability::Cancel],
+        })).unwrap();
+        s.eof(crate::protocol::Channel::Control);
         assert_eq!(s.dispatch_generation("prompt", 8), Err(ProtocolError::Negotiation));
     }
 

@@ -70,6 +70,8 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
     ) -> Result<(), ProtocolError> {
         let session = self.session.as_mut().ok_or(ProtocolError::Negotiation)?;
         let outgoing = self.outgoing.as_ref().ok_or(ProtocolError::Negotiation)?;
+        // A stopped or exited worker must never receive a late dispatch.
+        if self.exited { return Err(ProtocolError::Negotiation); }
         let control = session.dispatch_generation(prompt, max_new_tokens)?;
         if self.workers.begin_work(self.worker, now).is_err()
             || outgoing.enqueue(control).is_err()

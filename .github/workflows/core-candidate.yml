@@ -5,7 +5,7 @@ on:
     branches: [main, 'integration/p0-20261210', 'fix/release-p0-build-133']
     paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packages/contracts/**', 'scripts/check_core_architecture.py', '.github/workflows/core-candidate.yml', '.github/ci/**']
   push:
-    branches: [main]
+    branches: [main, 'integration/first-console-rc1']
     paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packages/contracts/**', 'scripts/check_core_architecture.py', '.github/workflows/core-candidate.yml', '.github/ci/**']
   workflow_dispatch:
 

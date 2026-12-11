@@ -26,6 +26,10 @@ impl NativeAdmission {
         })
     }
 
+    pub fn cancellation_flag(&self) -> &AtomicBool {
+        &self.cancelled
+    }
+
     pub fn cancel(&self, generation_id: u64) -> Result<(), AdmissionError> {
         if generation_id != self.generation_id { return Err(AdmissionError::Invalid); }
         self.cancelled.store(true, Ordering::Release);
@@ -54,6 +58,15 @@ mod tests {
         let gate = NativeAdmission::new(7).unwrap();
         gate.cancel(7).unwrap();
         assert_eq!(gate.admit(7).err(), Some(AdmissionError::Cancelled));
+    }
+
+    #[test]
+    fn cancel_during_decode_is_visible_to_decoder() {
+        let gate = NativeAdmission::new(7).unwrap();
+        let flag = gate.admit(7).unwrap();
+        assert!(!flag.load(Ordering::Acquire));
+        gate.cancel(7).unwrap();
+        assert!(flag.load(Ordering::Acquire));
     }
 
     #[test]
