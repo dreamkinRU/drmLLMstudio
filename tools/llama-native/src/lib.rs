@@ -403,8 +403,8 @@ fn run_admitted_worker<R: std::io::Read + Send>(
         Some(Frame::Control(command)) => command,
         _ => return Err(ProtocolError::InvalidControl),
     };
+    let closing = AtomicBool::new(false);
     std::thread::scope(|scope| {
-        let closing = AtomicBool::new(false);
         let closing_ref = &closing;
         let receiver =
             scope.spawn(move || receive_drmf_cancellation(admitted, &mut reader, closing_ref));
@@ -466,9 +466,10 @@ mod generation_control_tests {
         std::thread::scope(|scope| {
             let (tx, rx) = std::sync::mpsc::channel();
             let admitted_ref = &admitted;
+            let closing_ref = &closing;
             let handle = scope.spawn(move || {
                 tx.send(()).unwrap();
-                receive_drmf_cancellation(admitted_ref, &mut reader, &closing)
+                receive_drmf_cancellation(admitted_ref, &mut reader, closing_ref)
             });
             rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
             closing.store(true, Ordering::Release);
