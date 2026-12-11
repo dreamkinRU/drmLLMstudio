@@ -410,7 +410,7 @@ pub fn decode_packet(channel: Channel, packet: &[u8]) -> Result<Frame, ProtocolE
 pub struct IncomingChannels {
     pub control: std::sync::mpsc::Receiver<Result<Option<Frame>, ProtocolError>>,
     pub text: std::sync::mpsc::Receiver<Result<Option<Frame>, ProtocolError>>,
-    readers: [std::thread::JoinHandle<()>; 2],
+    readers: Option<[std::thread::JoinHandle<()>; 2]>,
 }
 
 impl IncomingChannels {
@@ -437,13 +437,19 @@ impl IncomingChannels {
         Self {
             control,
             text,
-            readers: [c, t],
+            readers: Some([c, t]),
         }
     }
 
+    /// Reader handles can be moved to the owner without dropping the queued
+    /// frames. Receivers must remain live until each reader is joined.
+    pub fn take_readers(&mut self) -> Option<[std::thread::JoinHandle<()>; 2]> {
+        self.readers.take()
+    }
+
     /// The owner must close the process scope and retain unfinished handles.
-    pub fn close(self) -> [std::thread::JoinHandle<()>; 2] {
-        self.readers
+    pub fn close(mut self) -> [std::thread::JoinHandle<()>; 2] {
+        self.take_readers().expect("readers already taken")
     }
 }
 

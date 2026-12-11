@@ -145,12 +145,13 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
                     }
                 }
             }
-            // A confirmed process exit cannot produce further protocol frames.
-            // Close the endpoints even when EOF was not delivered, but retain
-            // reader handles and reservation until their actual completion.
+            // Keep the receiver queues alive after process exit. They may
+            // contain terminal/EOF frames not yet seen by this polling tick.
             if fault || session.channels_drained() || self.exited {
-                if let Some(incoming) = self.incoming.take() {
-                    self.closing.extend(incoming.close());
+                if let Some(incoming) = self.incoming.as_mut() {
+                    if let Some(readers) = incoming.take_readers() {
+                        self.closing.extend(readers);
+                    }
                 }
                 if let Some(outgoing) = self.outgoing.take() {
                     self.closing_writer = Some(outgoing.close());
@@ -164,15 +165,27 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
                 Err(pending) => self.closing_writer = Some(pending),
             }
         }
-        if !self.exited
-            || self.incoming.is_some()
-            || self.outgoing.is_some()
-            || self.closing_writer.is_some()
-        {
+        // Readers may still be writing into bounded queues, so continue to
+        // drain while waiting for them rather than blocking on a full queue.
+        if self.outgoing.is_none() {
+            if let Some(incoming) = &self.incoming {
+                if drm_llm::session::poll_incoming(session, incoming).is_err() {
+                    session.transport_failed();
+                }
+            }
+        }
+        if !self.exited || self.outgoing.is_some() || self.closing_writer.is_some() {
             return None;
         }
         if self.closing.iter().any(|handle| !handle.is_finished()) {
             return None;
+        }
+        if let Some(incoming) = self.incoming.take() {
+            // The producer threads have finished: one final drain observes
+            // every frame they successfully enqueued, including EOF.
+            if drm_llm::session::poll_incoming(session, &incoming).is_err() {
+                session.transport_failed();
+            }
         }
         for handle in self.closing.drain(..) {
             if handle.join().is_err() {
@@ -629,8 +642,14 @@ mod tests {
             worker,
             Session::new(1).unwrap(),
             IncomingChannels::start(
-                HoldAfterAck { data: Cursor::new(Vec::new()), release: reader_release.clone() },
-                HoldAfterAck { data: Cursor::new(Vec::new()), release: reader_release.clone() },
+                HoldAfterAck {
+                    data: Cursor::new(Vec::new()),
+                    release: reader_release.clone(),
+                },
+                HoldAfterAck {
+                    data: Cursor::new(Vec::new()),
+                    release: reader_release.clone(),
+                },
             ),
             OutgoingControl::start(io::sink()),
             Probe(released.clone()),
@@ -638,7 +657,7 @@ mod tests {
         // A dead worker must start teardown instead of retaining the open
         // channel owners indefinitely. No session success is inferred.
         assert_eq!(coordinator.tick(now), None);
-        assert!(coordinator.incoming.is_none());
+        assert!(coordinator.incoming.is_some());
         assert!(coordinator.outgoing.is_none());
         assert!(!released.load(Ordering::SeqCst));
         reader_release.store(true, Ordering::Release);

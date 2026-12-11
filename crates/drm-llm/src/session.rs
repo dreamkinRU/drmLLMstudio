@@ -167,9 +167,29 @@ pub fn poll_transport(
     incoming: &crate::protocol::IncomingChannels,
     outgoing: &crate::protocol::OutgoingControl,
 ) -> Result<(), TranscriptError> {
+    use std::sync::mpsc::TryRecvError;
+    poll_incoming(session, incoming)?;
+    for _ in 0..8 {
+        match outgoing.results.try_recv() {
+            Ok(Ok(())) => {}
+            Err(TryRecvError::Empty) => break,
+            _ => {
+                session.transport_failed();
+                return Err(TranscriptError::Terminal);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Consume queued frames after the worker exits, preserving DRMF ordering
+/// until both reader threads have terminated and their queues are empty.
+pub fn poll_incoming(
+    session: &mut Session,
+    incoming: &crate::protocol::IncomingChannels,
+) -> Result<(), TranscriptError> {
     use crate::protocol::Channel;
     use std::sync::mpsc::TryRecvError;
-
     for (channel, receiver) in [
         (Channel::Control, &incoming.control),
         (Channel::Text, &incoming.text),
@@ -194,16 +214,6 @@ pub fn poll_transport(
                     session.transport_failed();
                     return Err(TranscriptError::Terminal);
                 }
-            }
-        }
-    }
-    for _ in 0..8 {
-        match outgoing.results.try_recv() {
-            Ok(Ok(())) => {}
-            Err(TryRecvError::Empty) => break,
-            _ => {
-                session.transport_failed();
-                return Err(TranscriptError::Terminal);
             }
         }
     }
