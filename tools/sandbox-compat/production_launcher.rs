@@ -78,7 +78,14 @@ pub(crate) fn launch_verified(
                 if !completed { return terminate_scope(child); }
                 loop {
                     match child.try_wait_scope() {
-                        Ok(Some(status)) => { successful_exit = status.success(); return Ok(()); }
+                        Ok(Some(status)) => {
+                            successful_exit = status.success();
+                            return if successful_exit {
+                                Ok(())
+                            } else {
+                                Err(format!("worker exited unsuccessfully: {:?}", status.code()))
+                            };
+                        }
                         Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
                         _ => return terminate_scope(child),
                     }
