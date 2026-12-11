@@ -594,6 +594,42 @@ mod generation_control_tests {
     }
 
     #[test]
+    fn unexpected_initial_control_type_is_rejected_and_cancels_admission() {
+        use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError};
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut bytes = Vec::new();
+        write_frame(
+            &mut bytes,
+            Channel::Control,
+            &Frame::Control(Control::Cancel { generation_id: 7 }),
+        )
+        .unwrap();
+        assert_eq!(
+            read_admitted_generation(&admitted, &mut bytes.as_slice()),
+            Err(ProtocolError::InvalidControl)
+        );
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn terminal_write_failure_never_commits_completion() {
+        use drm_llm::protocol::{ProtocolError, TerminalState};
+        struct BrokenWriter;
+        impl std::io::Write for BrokenWriter {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("terminal control channel closed"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        assert_eq!(
+            write_drmf_terminal(&mut BrokenWriter, 7, 0, TerminalState::Failed),
+            Err(ProtocolError::Io)
+        );
+    }
+
+    #[test]
     fn initial_generate_is_bound_to_admission_and_fenced_by_cancel() {
         use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError};
         let mut bytes = Vec::new();
