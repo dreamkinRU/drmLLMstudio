@@ -50,8 +50,7 @@ impl PipeTransport {
                     break;
                 }
             }
-        },
-    );
+        });
         scope.spawn(move || reader(control, Channel::Control, control_tx));
         scope.spawn(move || reader(text, Channel::Text, text_tx));
         Self {

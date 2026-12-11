@@ -57,7 +57,7 @@ pub(crate) fn launch_verified(
     let sandbox = Sandbox::new(rw.clone(), plan, BackendKind::AppContainer,
         identity.into(), ResourceLimits { max_processes: Some(1), max_memory: Some(memory as _) },
         Some(timeout), Some(state));
-    let result = (|| {
+    let result: Result<String, String> = (|| {
         let mut child = spawn::spawn(&sandbox, worker.into(), Vec::new(), true,
             Default::default(), Vec::new(), Some(rw), Stdio::Piped,
             Stdio::Piped, Stdio::Piped).map_err(err)?;
