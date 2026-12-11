@@ -1,0 +1,85 @@
+"""Observe Windows native build inputs; no compiled-cache authorization."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+from cache_identity import identity, digest
+
+def run(*args, cwd=None):
+    return subprocess.check_output(args, cwd=cwd, text=True, encoding="utf-8", errors="replace").strip()
+
+def file_hash(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024*1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def tree_hash(root):
+    entries = []
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise ValueError("unexpected symlink in dependency source")
+        if path.is_file():
+            entries.append((path.relative_to(root).as_posix(), file_hash(path)))
+    if not entries:
+        raise ValueError("empty source tree")
+    return digest(entries)
+
+def collect(root, mode):
+    if os.name != "nt":
+        raise ValueError("Windows observation required")
+    native = root / "tools/llama-native"
+    sha = run("git", "rev-parse", "HEAD", cwd=root)
+    if run("git", "status", "--porcelain", "--untracked-files=all", cwd=root):
+        raise ValueError("dirty checkout")
+    env = os.environ
+    if env.get("GGML_CCACHE") != "OFF":
+        raise ValueError("GGML_CCACHE must be OFF")
+    features = ["vulkan"] if mode == "vulkan" else []
+    command = ["cargo", "+1.100.1", "metadata", "--locked", "--offline",
+               "--format-version", "1", "--filter-platform", "x86_64-pc-windows-msvc"]
+    if features:
+        command += ["--features", ",".join(features)]
+    metadata = json.loads(run(*command, cwd=native))
+    dependencies = []
+    for package in metadata["packages"]:
+        if package["source"] is None:
+            continue
+        dependencies.append((package["id"], tree_hash(Path(package["manifest_path"]).parent)))
+    if not dependencies:
+        raise ValueError("no resolved external dependencies")
+    tracked = run("git", "ls-files", cwd=root).splitlines()
+    build_inputs = [(p, file_hash(root / p)) for p in tracked
+                    if p.startswith(("tools/llama-native/", ".github/ci/", ".github/workflows/", "tools/engineering/"))
+                    or Path(p).name in ("Cargo.toml", "Cargo.lock", "config", "config.toml", "rust-toolchain.toml")]
+    cl = Path(run("where.exe", "cl.exe").splitlines()[0])
+    sdk = Path(env["WindowsSdkDir"]) / "Include" / env["WindowsSDKVersion"].strip("\\/")
+    flags = {k:v for k,v in env.items() if k.upper().startswith(("CARGO_", "CMAKE_", "GGML_", "LLAMA_", "RUST", "VULKAN_")) and not any(s in k.upper() for s in ("TOKEN", "PASSWORD", "SECRET", "CREDENTIAL"))}
+    flags.update({k:env.get(k,"") for k in ("CL","_CL_","CFLAGS","CXXFLAGS","LDFLAGS","INCLUDE","LIB","LIBPATH")})
+    inputs = {
+        "rustc":run("rustc","+1.100.1","-Vv"), "cargo":run("cargo","+1.100.1","-V"),
+        "msvc":file_hash(cl), "sdk":tree_hash(sdk),
+        "cmake":run("cmake","--version"), "generator":env["CMAKE_GENERATOR"],
+        "libclang":file_hash(Path(env["LIBCLANG_PATH"])/"libclang.dll"),
+        "image":env["ImageOS"]+"/"+env["ImageVersion"], "target":"x86_64-pc-windows-msvc",
+        "flags":digest(flags), "features":json.dumps(features),
+        "lock_sha256":file_hash(native/"Cargo.lock"),
+        "dependency_sources_sha256":digest(sorted(dependencies)),
+        "build_inputs_sha256":digest(build_inputs)}
+    return {"identity":identity(mode,sha,inputs),"inputs":inputs,
+            "run_id":env["GITHUB_RUN_ID"],"run_attempt":env["GITHUB_RUN_ATTEMPT"],
+            "runner":env["RUNNER_NAME"],"status":"OBSERVED_NOT_APPROVED"}
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode",choices=("cpu","vulkan"),required=True)
+    parser.add_argument("--output",type=Path,required=True)
+    args=parser.parse_args()
+    result=collect(Path(__file__).resolve().parents[2],args.mode)
+    args.output.write_text(json.dumps(result,indent=2,sort_keys=True)+"\n",encoding="utf-8")
+
+if __name__=="__main__":
+    main()
