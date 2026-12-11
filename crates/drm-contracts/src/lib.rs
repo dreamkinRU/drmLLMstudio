@@ -154,6 +154,12 @@ impl Sequence {
     }
 }
 
+impl From<u64> for Sequence {
+    fn from(value: u64) -> Self {
+        Self(value)
+    }
+}
+
 impl FromStr for Sequence {
     type Err = ContractError;
 
@@ -269,5 +275,20 @@ impl<'de> serde::Deserialize<'de> for Sequence {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = <String as serde::Deserialize>::deserialize(deserializer)?;
         value.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod sequence_conversion_tests {
+    use super::Sequence;
+
+    #[test]
+    fn preserves_full_wire_range() {
+        for value in [0, 1, u64::MAX - 1, u64::MAX] {
+            let sequence = Sequence::from(value);
+            assert_eq!(sequence.get(), value);
+            assert_eq!(sequence.to_string().parse::<Sequence>().unwrap(), sequence);
+        }
+        assert_eq!(Sequence::from(u64::MAX).checked_next(), None);
     }
 }

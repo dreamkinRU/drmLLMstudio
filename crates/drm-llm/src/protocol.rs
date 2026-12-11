@@ -813,3 +813,52 @@ mod gate_cancel_tests {
         assert_eq!(gate.generate("prompt", 8), Err(ProtocolError::Negotiation));
     }
 }
+
+#[cfg(test)]
+mod generation_gate_tests {
+    use super::*;
+
+    #[test]
+    fn generation_requires_expected_build_capabilities_and_admitted_prompt() {
+        let mut gate = GenerationGate::new("build".into(), "accepted".into(), 7).unwrap();
+        assert_eq!(
+            gate.generate("accepted", 8),
+            Err(ProtocolError::Negotiation)
+        );
+        let ack = |build: &str, capabilities| Control::HelloAck {
+            version: VERSION,
+            build_id: build.into(),
+            capabilities,
+        };
+        let required = vec![Capability::Generate, Capability::Cancel];
+        assert_eq!(
+            gate.accept_ack(&ack("wrong", required.clone())),
+            Err(ProtocolError::Negotiation)
+        );
+        assert_eq!(
+            gate.accept_ack(&ack("build", vec![Capability::Generate])),
+            Err(ProtocolError::Negotiation)
+        );
+        gate.accept_ack(&ack("build", required.clone())).unwrap();
+        assert_eq!(
+            gate.accept_ack(&ack("build", required)),
+            Err(ProtocolError::Negotiation)
+        );
+        assert_eq!(
+            gate.generate("substituted", 8),
+            Err(ProtocolError::InvalidControl)
+        );
+        assert_eq!(
+            gate.generate("accepted", 8),
+            Ok(Control::Generate {
+                generation_id: 7,
+                prompt: "accepted".into(),
+                max_new_tokens: 8,
+            })
+        );
+        assert_eq!(
+            gate.generate("accepted", 8),
+            Err(ProtocolError::Negotiation)
+        );
+    }
+}

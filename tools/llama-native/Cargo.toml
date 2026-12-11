@@ -14,6 +14,7 @@ reference-fixture = []
 vulkan = ["llama-cpp-2/vulkan", "llama-cpp-sys-2/vulkan"]
 
 [dependencies]
+drm-llm = { path = "../../crates/drm-llm" }
 llama-cpp-2 = { version = "=0.1.161", default-features = false }
 llama-cpp-sys-2 = { version = "=0.1.161", default-features = false }
 
