@@ -310,6 +310,7 @@ impl Core {
             || active.worker.is_none()
             || active.scope_exited
             || active.piped
+            || active.drmf_bound
             || active.drmf.is_some()
             || !active.drmf_closing.is_empty()
         {
