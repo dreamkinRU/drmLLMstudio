@@ -91,7 +91,9 @@ impl Core {
             runtime: Runtime::new(),
             storage: None,
             policy: PolicyEngine::new(),
-            resources: Arc::new(ResourceGovernor::new(budget).map_err(|_| CoreError::Configuration)?),
+            resources: Arc::new(
+                ResourceGovernor::new(budget).map_err(|_| CoreError::Configuration)?,
+            ),
             workers: WorkerSupervisor::new(
                 Duration::from_secs(30),
                 Duration::from_secs(30),

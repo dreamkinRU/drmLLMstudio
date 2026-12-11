@@ -413,9 +413,15 @@ mod drop_tests {
             .ok()
             .unwrap();
         supervisor.request_stop(id, now).unwrap();
-        assert_eq!(supervisor.poll(now + timeout), vec![WorkerEvent::KillFailed(id)]);
+        assert_eq!(
+            supervisor.poll(now + timeout),
+            vec![WorkerEvent::KillFailed(id)]
+        );
         assert!(supervisor.poll(now + timeout).is_empty());
-        assert_eq!(supervisor.poll(now + timeout * 2), vec![WorkerEvent::KillFailed(id)]);
+        assert_eq!(
+            supervisor.poll(now + timeout * 2),
+            vec![WorkerEvent::KillFailed(id)]
+        );
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         assert_eq!(supervisor.len(), 1);
     }
