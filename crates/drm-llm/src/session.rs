@@ -80,14 +80,14 @@ impl Session {
                 None => Err(TranscriptError::Terminal),
             },
             Frame::Control(control) => {
-                if self.gate.as_ref().is_some_and(|gate| !gate.is_negotiated()) {
+                if self.gate.as_ref().is_some_and(|gate| !gate.is_dispatched()) {
                     Err(TranscriptError::Terminal)
                 } else {
                     self.transcript.accept_terminal(control)
                 }
             }
             text => {
-                if self.gate.as_ref().is_some_and(|gate| !gate.is_negotiated()) {
+                if self.gate.as_ref().is_some_and(|gate| !gate.is_dispatched()) {
                     Err(TranscriptError::Terminal)
                 } else {
                     self.transcript.append(text)
@@ -355,6 +355,40 @@ mod tests {
             s.dispatch_generation("prompt", 8),
             Err(ProtocolError::Negotiation)
         );
+    }
+
+    #[test]
+    fn worker_output_before_generate_poisoned() {
+        use crate::protocol::{Capability, VERSION};
+        let mut s = Session::new(1).unwrap();
+        s.configure_generation("build".into(), "prompt".into())
+            .unwrap();
+        s.accept(Frame::Control(Control::HelloAck {
+            version: VERSION,
+            build_id: "build".into(),
+            capabilities: vec![Capability::Generate, Capability::Cancel],
+        }))
+        .unwrap();
+        assert_eq!(s.accept(text(1, 1)), Err(TranscriptError::Terminal));
+        assert_eq!(
+            s.dispatch_generation("prompt", 8),
+            Err(ProtocolError::Negotiation)
+        );
+    }
+
+    #[test]
+    fn worker_terminal_before_generate_poisoned() {
+        use crate::protocol::{Capability, VERSION};
+        let mut s = Session::new(1).unwrap();
+        s.configure_generation("build".into(), "prompt".into())
+            .unwrap();
+        s.accept(Frame::Control(Control::HelloAck {
+            version: VERSION,
+            build_id: "build".into(),
+            capabilities: vec![Capability::Generate, Capability::Cancel],
+        }))
+        .unwrap();
+        assert_eq!(s.accept(terminal()), Err(TranscriptError::Terminal));
     }
 
     #[test]

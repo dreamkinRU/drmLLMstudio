@@ -231,6 +231,10 @@ impl GenerationGate {
         self.negotiated
     }
 
+    pub fn is_dispatched(&self) -> bool {
+        self.dispatched
+    }
+
     pub fn hello(&self) -> Control {
         Control::Hello {
             min_version: VERSION,
