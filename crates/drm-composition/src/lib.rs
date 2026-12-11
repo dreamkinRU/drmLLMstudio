@@ -353,6 +353,11 @@ impl Core {
         {
             return Err(CoreError::Lifecycle);
         }
+        // Reject a substituted stream epoch before spawning readers or sending Hello.
+        let admitted = active.chat.snapshot().map_err(CoreError::Chat)?;
+        if admitted.stream_epoch != epoch {
+            return Err(CoreError::Configuration);
+        }
         let gate = drm_llm::protocol::GenerationGate::new(expected_build, prompt, wire_id)
             .map_err(|_| CoreError::Configuration)?;
         let outgoing = drm_llm::protocol::OutgoingControl::start(writer);
@@ -1577,6 +1582,22 @@ mod tests {
         let worker = c
             .bind_generation_worker("g", child, Instant::now())
             .unwrap();
+        // An admitted generation cannot borrow channels for another epoch,
+        // even if the worker identity and build are otherwise trusted.
+        assert_eq!(
+            c.bind_drmf_channels(
+                "g",
+                "wrong-epoch".into(),
+                7,
+                "trusted".into(),
+                "prompt".into(),
+                std::io::empty(),
+                std::io::empty(),
+                std::io::sink(),
+            ),
+            Err(CoreError::Configuration)
+        );
+        assert!(!c.generations["g"].drmf_bound);
         c.bind_drmf_channels(
             "g",
             "e".into(),
