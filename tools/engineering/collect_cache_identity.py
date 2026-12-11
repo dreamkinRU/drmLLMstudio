@@ -73,9 +73,13 @@ def collect(root, mode):
     sdk = Path(env["WindowsSdkDir"]) / "Include" / env["WindowsSDKVersion"].strip("\\/")
     flags = {k:v for k,v in env.items() if k.upper().startswith(("CARGO_", "CMAKE_", "GGML_", "LLAMA_", "RUST", "VULKAN_")) and not any(s in k.upper() for s in ("TOKEN", "PASSWORD", "SECRET", "CREDENTIAL"))}
     flags.update({k:env.get(k,"") for k in ("CL","_CL_","CFLAGS","CXXFLAGS","LDFLAGS","INCLUDE","LIB","LIBPATH")})
+    phase = time.perf_counter()
+    sdk_digest = tree_hash(sdk)
+    phases['sdk_headers'] = time.perf_counter() - phase
+    phase = time.perf_counter()
     inputs = {
         "rustc":run("rustc","+1.100.1","-Vv"), "cargo":run("cargo","+1.100.1","-V"),
-        "msvc":file_hash(cl), "sdk":tree_hash(sdk),
+        "msvc":file_hash(cl), "sdk":sdk_digest,
         "cmake":run("cmake","--version"), "generator":env["CMAKE_GENERATOR"],
         "libclang":file_hash(Path(env["LIBCLANG_PATH"])/"libclang.dll"),
         "image":env["ImageOS"]+"/"+env["ImageVersion"], "target":"x86_64-pc-windows-msvc",
@@ -83,7 +87,7 @@ def collect(root, mode):
         "lock_sha256":file_hash(native/"Cargo.lock"),
         "dependency_sources_sha256":digest(sorted(dependencies)),
         "build_inputs_sha256":digest(build_inputs)}
-    phases['tools_and_sdk'] = time.perf_counter() - phase
+    phases['remaining_tools'] = time.perf_counter() - phase
     require_clean(root)
     print('Fingerprint phases: ' + json.dumps(phases, sort_keys=True), flush=True)
     elapsed = time.perf_counter() - started
