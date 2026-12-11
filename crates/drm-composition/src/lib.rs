@@ -1422,6 +1422,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(c.resource_snapshot().unwrap().reservations, 1);
+        // An exited scope can still have buffered, authenticated frames.
+        // Late cancellation must not seal them or invent a terminal outcome.
+        assert_eq!(c.stop_generation_worker("g", Instant::now()), Ok(None));
         c.accept_worker_delta(
             worker,
             drm_contracts::dto::Delta {
