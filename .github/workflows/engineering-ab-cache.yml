@@ -1,9 +1,11 @@
 name: Engineering A-B cache benchmark
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'tools/llama-native/**', 'tools/engineering/cache_ab.py', 'tools/engineering/test_cache_ab.py', '.github/ci/preflight.py', '.github/workflows/engineering-ab-cache.yml']
+    inputs:
+      candidate_sha:
+        description: Exact lowercase 40-hex commit SHA
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -13,8 +15,15 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.candidate_sha }}
           persist-credentials: false
+      - name: Verify explicit checkout
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          if ($env:EXPECTED_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid requested commit SHA' }
+          if ((git rev-parse HEAD).Trim() -cne $env:EXPECTED_SHA) { throw 'Checkout SHA mismatch' }
       - name: Pin Rust toolchain
         run: rustup toolchain install 1.85.0 --profile minimal
       - name: Restore dependency downloads
@@ -49,7 +58,7 @@ jobs:
 
   native_cache_ab:
     name: Native A/B (${{ matrix.mode }})
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-2025-vs2026
     timeout-minutes: 60
     strategy:
@@ -63,12 +72,19 @@ jobs:
       CMAKE_BUILD_PARALLEL_LEVEL: "4"
       LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
       CL: "/FS"
-      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.candidate_sha }}
           persist-credentials: false
+      - name: Verify explicit checkout
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          if ($env:EXPECTED_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid requested commit SHA' }
+          if ((git rev-parse HEAD).Trim() -cne $env:EXPECTED_SHA) { throw 'Checkout SHA mismatch' }
       - name: Restore pinned Vulkan SDK archive
         if: matrix.mode == 'vulkan'
         id: sdk
@@ -105,7 +121,7 @@ jobs:
           restore-keys: |
             drm-shared-v1-windows-x64-cargo-
       - name: CI-PREFLIGHT (explicit candidate SHA)
-        run: python .github/ci/preflight.py tools/llama-native/Cargo.toml 1.100.1 --expected-sha "${{ github.event.pull_request.head.sha || github.sha }}"
+        run: python .github/ci/preflight.py tools/llama-native/Cargo.toml 1.100.1 --expected-sha "${{ inputs.candidate_sha }}"
       - name: Fetch locked dependencies
         working-directory: tools/llama-native
         shell: bash

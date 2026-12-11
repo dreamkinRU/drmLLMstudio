@@ -67,6 +67,31 @@ class CacheABSafetyTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 require_unchanged(state, dict(state, **{key: value}))
 
+    def test_explicit_ab_opt_in_contract(self):
+        """Reject accidental PR-triggered expensive benchmarks and mutable refs."""
+        from pathlib import Path
+        workflow = (Path(__file__).resolve().parents[2] /
+                    ".github/workflows/engineering-ab-cache.yml").read_text(encoding="utf-8")
+        header, jobs = workflow.split("\njobs:\n", 1)
+        self.assertIn("workflow_dispatch:", header)
+        self.assertNotIn("pull_request:", header)
+        self.assertNotIn("push:", header)
+        self.assertIn("candidate_sha:", header)
+        self.assertIn("required: true", header)
+        self.assertIn("permissions:\n  contents: read", header)
+        self.assertEqual(jobs.count("Verify explicit checkout"), 2)
+        self.assertEqual(jobs.count("git rev-parse HEAD"), 3)
+        self.assertEqual(jobs.count("^[0-9a-f]{40}$"), 2)
+        self.assertNotIn("github.event.pull_request.head.sha", jobs)
+        self.assertNotIn("github.sha", jobs)
+        self.assertIn("ref: ${{ inputs.candidate_sha }}", jobs)
+        self.assertIn("name: Native A/B (${{ matrix.mode }})", jobs)
+        self.assertIn("Baseline - fresh target", jobs)
+        self.assertIn("Optimized - reuse target", jobs)
+        self.assertIn("CI-PREFLIGHT (explicit candidate SHA)", jobs)
+        self.assertIn("--expected-sha", jobs)
+        self.assertIn("if: github.event_name == 'workflow_dispatch'", jobs)
+
 
 if __name__ == "__main__":
     unittest.main()
