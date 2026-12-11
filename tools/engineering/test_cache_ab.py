@@ -1,0 +1,49 @@
+import unittest
+from cache_ab import require_environment, require_identity, require_unchanged
+
+
+class CacheABSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self.sha = "a" * 40
+        self.env = {"ImageOS": "Windows", "ImageVersion": "20261207.335.1", "RUNNER_ARCH": "X64",
+                    "RUNNER_TEMP": "C:/Temp", "GGML_NATIVE": "OFF", "LLAMA_BUILD_SHARED_LIBS": "0",
+                    "CMAKE_BUILD_PARALLEL_LEVEL": "4", "LIBCLANG_PATH": "C:/LLVM", "GGML_CCACHE": "OFF",
+                    "CMAKE_GENERATOR": "Ninja", "CL": "/FS", "VULKAN_SDK": "C:/Vulkan"}
+
+    def test_exact_sha_required(self):
+        require_identity(self.sha, self.sha)
+        for bad in ("b" * 40, self.sha[:12], "", "x" * 40):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                require_identity(self.sha, bad)
+
+    def test_missing_image_rejected(self):
+        with self.assertRaisesRegex(ValueError, "ImageVersion"):
+            require_environment(dict(self.env, ImageVersion=""), "cpu")
+
+    def test_unexpected_architecture_rejected(self):
+        with self.assertRaisesRegex(ValueError, "configuration"):
+            require_environment(dict(self.env, RUNNER_ARCH="ARM64"), "cpu")
+
+    def test_native_fallback_rejected(self):
+        with self.assertRaisesRegex(ValueError, "configuration"):
+            require_environment(dict(self.env, GGML_NATIVE="ON"), "cpu")
+
+    def test_vulkan_ccache_rejected(self):
+        with self.assertRaisesRegex(ValueError, "ccache"):
+            require_environment(dict(self.env, GGML_CCACHE="ON"), "vulkan")
+
+    def test_incomplete_vulkan_configuration_rejected(self):
+        with self.assertRaisesRegex(ValueError, "VULKAN_SDK"):
+            require_environment(dict(self.env, VULKAN_SDK=""), "vulkan")
+
+    def test_unchanged_identity_only(self):
+        state = {"sha": self.sha, "sources_sha256": "1", "environment": self.env}
+        require_unchanged(state, dict(state))
+        for key, value in (("sha", "b" * 40), ("sources_sha256", "2"),
+                           ("environment", dict(self.env, ImageVersion="tampered"))):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                require_unchanged(state, dict(state, **{key: value}))
+
+
+if __name__ == "__main__":
+    unittest.main()
