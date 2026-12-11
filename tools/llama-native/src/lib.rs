@@ -405,7 +405,9 @@ fn run_admitted_worker<R: std::io::Read + Send>(
     };
     std::thread::scope(|scope| {
         let closing = AtomicBool::new(false);
-        let receiver = scope.spawn(|| receive_drmf_cancellation(admitted, &mut reader, &closing));
+        let closing_ref = &closing;
+        let receiver =
+            scope.spawn(move || receive_drmf_cancellation(admitted, &mut reader, closing_ref));
         let guard = CloseOnDrop(Some(close_reader));
         let result = run_drmf_generation(engine, model, profile, admitted, command, text, control);
         closing.store(true, Ordering::Release);
