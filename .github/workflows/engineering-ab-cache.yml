@@ -105,10 +105,8 @@ jobs:
           key: drm-shared-v1-windows-x64-cargo-${{ hashFiles('.github/ci/environment.json', 'Cargo.lock', 'apps/desktop/src-tauri/Cargo.lock', 'tools/llama-native/Cargo.lock', 'tools/sandbox-compat/Cargo.lock') }}
           restore-keys: |
             drm-shared-v1-windows-x64-cargo-
-      - name: CI-PREFLIGHT (candidate checkout SHA)
-        env:
-          GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python .github/ci/preflight.py tools/llama-native/Cargo.toml 1.100.1
+      - name: CI-PREFLIGHT (explicit candidate SHA)
+        run: python .github/ci/preflight.py tools/llama-native/Cargo.toml 1.100.1 --expected-sha "${{ github.event.pull_request.head.sha || github.sha }}"
       - name: Fetch locked dependencies
         working-directory: tools/llama-native
         shell: bash

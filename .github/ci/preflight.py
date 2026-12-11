@@ -30,5 +30,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("manifest")
     p.add_argument("version")
+    p.add_argument("--expected-sha", default=None, help="Pinned checkout SHA for explicit-HEAD benchmark jobs")
     a = p.parse_args()
-    check(os.environ.get("GITHUB_SHA"), a.manifest, a.version)
+    check(a.expected_sha if a.expected_sha is not None else os.environ.get("GITHUB_SHA"), a.manifest, a.version)
