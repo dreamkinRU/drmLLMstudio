@@ -13,6 +13,15 @@ import time
 REQUIRED = ("ImageOS", "ImageVersion", "RUNNER_ARCH", "RUNNER_TEMP", "GGML_NATIVE", "LLAMA_BUILD_SHARED_LIBS", "CMAKE_BUILD_PARALLEL_LEVEL", "LIBCLANG_PATH")
 
 
+def env_value(env, name):
+    # Windows normalizes os.environ keys to uppercase; dict(os.environ) loses its
+    # case-insensitive lookup behavior. Reject ambiguous aliases, never guess.
+    values = {value for key, value in env.items() if key.casefold() == name.casefold()}
+    if len(values) > 1:
+        raise ValueError("Conflicting environment identity: " + name)
+    return next(iter(values), "")
+
+
 def require_identity(actual, expected):
     if not re.fullmatch(r"[a-f0-9]{40}", expected or "") or actual != expected:
         raise ValueError("Candidate checkout SHA mismatch")
@@ -20,12 +29,12 @@ def require_identity(actual, expected):
 
 def require_environment(env, mode):
     required = REQUIRED + (("GGML_CCACHE", "CMAKE_GENERATOR", "CL", "VULKAN_SDK") if mode == "vulkan" else ())
-    missing = [key for key in required if not env.get(key)]
+    missing = [key for key in required if not env_value(env, key)]
     if missing:
         raise ValueError("Missing environment identity: " + ", ".join(missing))
-    if env["RUNNER_ARCH"] != "X64" or env["GGML_NATIVE"] != "OFF" or env["LLAMA_BUILD_SHARED_LIBS"] != "0":
+    if env_value(env, "RUNNER_ARCH") != "X64" or env_value(env, "GGML_NATIVE") != "OFF" or env_value(env, "LLAMA_BUILD_SHARED_LIBS") != "0":
         raise ValueError("Incompatible native build configuration")
-    if mode == "vulkan" and env["GGML_CCACHE"] != "OFF":
+    if mode == "vulkan" and env_value(env, "GGML_CCACHE") != "OFF":
         raise ValueError("Vulkan ccache must remain disabled")
 
 
@@ -54,7 +63,7 @@ def fingerprint(root, sha, mode, env, launcher):
                                   ("cmake", ["cmake", "--version"]))}
     names = sorted(set(REQUIRED) | {"GGML_CCACHE", "CMAKE_GENERATOR", "CL", "VULKAN_SDK", "WindowsSDKVersion", "CARGO_TARGET_DIR"})
     result = {"sha": actual, "sources_sha256": digest.hexdigest(), "files": len(paths), "tools": versions,
-              "environment": {key: env.get(key, "") for key in names}}
+              "environment": {key: env_value(env, key) for key in names}}
     if mode == "vulkan":
         if not launcher or not launcher.is_file():
             raise ValueError("Vulkan launcher missing")

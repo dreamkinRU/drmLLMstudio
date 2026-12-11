@@ -16,6 +16,18 @@ class CacheABSafetyTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 require_identity(self.sha, bad)
 
+    def test_windows_uppercase_environment(self):
+        # os.environ is case-insensitive on Windows, but dict(os.environ) is not.
+        upper = {key.upper(): value for key, value in self.env.items()}
+        require_environment(upper, "cpu")
+        require_environment(upper, "vulkan")
+
+    def test_conflicting_image_alias_fails_closed(self):
+        from cache_ab import env_value
+        both = dict(self.env, IMAGEOS="tampered")
+        with self.assertRaisesRegex(ValueError, "Conflicting environment identity"):
+            env_value(both, "ImageOS")
+
     def test_missing_image_rejected(self):
         with self.assertRaisesRegex(ValueError, "ImageVersion"):
             require_environment(dict(self.env, ImageVersion=""), "cpu")
