@@ -32,7 +32,7 @@ fn validate_limits(memory: u64, timeout: Duration) -> Result<(), String> {
 #[allow(dead_code)]
 pub(crate) fn launch_verified(
     root: &Path, identity: &str, memory: u64, timeout: Duration,
-    exchange: impl FnOnce(&mut crate::SandboxChild) -> Result<(), String>,
+    exchange: impl FnOnce(&mut crate::SandboxChild, Instant) -> Result<(), String>,
 ) -> Result<(), String> {
     validate_limits(memory, timeout)?;
     if !identity.starts_with("drm-worker-") || identity.len() > 80 ||
@@ -58,7 +58,7 @@ pub(crate) fn launch_verified(
             Default::default(), Vec::new(), Some(rw), Stdio::Piped,
             Stdio::Piped, Stdio::Piped).map_err(err)?;
         let deadline = Instant::now() + timeout;
-        let exchanged = exchange(&mut child);
+        let exchanged = exchange(&mut child, deadline);
         // A late exchange is never accepted as success. The caller still must
         // provide interruptible IO; this is not yet a hard exchange deadline.
         let exchanged = if Instant::now() >= deadline { Err("exchange deadline exceeded".into()) } else { exchanged };

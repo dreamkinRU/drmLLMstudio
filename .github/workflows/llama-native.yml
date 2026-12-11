@@ -134,6 +134,9 @@ jobs:
           cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
           cargo +1.100.1 build --release --locked --offline --features native-fixture --bin drm-sandbox-fixture
+      - name: Test component digest verification
+        working-directory: tools/sandbox-compat
+        run: python -m unittest test_verify_components
       - name: Test production launcher validation against pinned backend
         working-directory: tools/sandbox-compat
         shell: bash
