@@ -1,0 +1,26 @@
+name: Experimental cross-revision compiled cache protocol
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tools/engineering/compiled_cache_experiment.py'
+      - 'tools/engineering/test_compiled_cache_experiment.py'
+      - '.github/workflows/engineering-compiled-cache-protocol.yml'
+permissions:
+  contents: read
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate fail-closed cross-revision protocol
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 -B -m unittest discover -s tools/engineering -p test_compiled_cache_experiment.py -v
+      - name: Compile-target restore stays forbidden
+        run: |
+          echo 'Experimental protocol tests only; no compiled-cache restore or execution.'
+          echo 'cache_authorized=false; GGML_CCACHE=OFF'
