@@ -471,8 +471,12 @@ impl OutgoingControl {
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                         let last = pending.swap(0, std::sync::atomic::Ordering::AcqRel);
-                        if last == 0 { break; }
-                        Control::Cancel { generation_id: last }
+                        if last == 0 {
+                            break;
+                        }
+                        Control::Cancel {
+                            generation_id: last,
+                        }
                     }
                 }
             };
@@ -642,7 +646,10 @@ mod closing_control_tests {
             }),
             Err(std::sync::mpsc::TrySendError::Disconnected(_))
         ));
-        assert_eq!(outgoing.request_cancel(8), Err(ProtocolError::InvalidIdentity));
+        assert_eq!(
+            outgoing.request_cancel(8),
+            Err(ProtocolError::InvalidIdentity)
+        );
         assert_eq!(finish(outgoing.close()), Ok(()));
     }
 
@@ -655,14 +662,18 @@ mod closing_control_tests {
                 self.0.lock().unwrap().extend_from_slice(data);
                 Ok(data.len())
             }
-            fn flush(&mut self) -> io::Result<()> { Ok(()) }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
         }
         let outgoing = OutgoingControl::start(Sink(output.clone()));
         outgoing.request_cancel(7).unwrap();
         assert_eq!(finish(outgoing.close()), Ok(()));
         let bytes = output.lock().unwrap();
-        assert_eq!(decode_packet(Channel::Control, &bytes),
-            Ok(Frame::Control(Control::Cancel { generation_id: 7 })));
+        assert_eq!(
+            decode_packet(Channel::Control, &bytes),
+            Ok(Frame::Control(Control::Cancel { generation_id: 7 }))
+        );
     }
 
     #[test]
@@ -709,7 +720,8 @@ mod gate_cancel_tests {
             version: VERSION,
             build_id: "build".into(),
             capabilities: vec![Capability::Generate, Capability::Cancel],
-        }).unwrap();
+        })
+        .unwrap();
         gate.cancel();
         assert_eq!(gate.generate("prompt", 8), Err(ProtocolError::Negotiation));
     }

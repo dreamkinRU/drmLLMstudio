@@ -40,7 +40,11 @@ impl Session {
     }
 
     pub fn negotiated(&self) -> bool {
-        !self.failed && self.gate.as_ref().is_some_and(GenerationGate::is_negotiated)
+        !self.failed
+            && self
+                .gate
+                .as_ref()
+                .is_some_and(GenerationGate::is_negotiated)
     }
 
     pub fn dispatch_generation(
@@ -51,7 +55,9 @@ impl Session {
         if self.failed || self.control_eof || self.text_eof {
             return Err(ProtocolError::Negotiation);
         }
-        self.gate.as_mut().ok_or(ProtocolError::Negotiation)?
+        self.gate
+            .as_mut()
+            .ok_or(ProtocolError::Negotiation)?
             .generate(prompt, max_new_tokens)
     }
 
@@ -285,59 +291,94 @@ mod tests {
     fn negotiated_generation_cancel_revokes_dispatch() {
         use crate::protocol::{Capability, VERSION};
         let mut s = Session::new(1).unwrap();
-        assert_eq!(s.configure_generation("build".into(), "prompt".into()).unwrap(),
-            Control::Hello { min_version: VERSION, max_version: VERSION });
-        assert_eq!(s.dispatch_generation("prompt", 8), Err(ProtocolError::Negotiation));
+        assert_eq!(
+            s.configure_generation("build".into(), "prompt".into())
+                .unwrap(),
+            Control::Hello {
+                min_version: VERSION,
+                max_version: VERSION
+            }
+        );
+        assert_eq!(
+            s.dispatch_generation("prompt", 8),
+            Err(ProtocolError::Negotiation)
+        );
         s.accept(Frame::Control(Control::HelloAck {
             version: VERSION,
             build_id: "build".into(),
             capabilities: vec![Capability::Generate, Capability::Cancel],
-        })).unwrap();
+        }))
+        .unwrap();
         s.cancel();
-        assert_eq!(s.dispatch_generation("prompt", 8), Err(ProtocolError::Negotiation));
+        assert_eq!(
+            s.dispatch_generation("prompt", 8),
+            Err(ProtocolError::Negotiation)
+        );
     }
 
     #[test]
     fn wrong_build_poisoned_before_generation() {
         use crate::protocol::{Capability, VERSION};
         let mut s = Session::new(1).unwrap();
-        s.configure_generation("trusted".into(), "prompt".into()).unwrap();
-        assert_eq!(s.accept(Frame::Control(Control::HelloAck {
-            version: VERSION,
-            build_id: "impostor".into(),
-            capabilities: vec![Capability::Generate, Capability::Cancel],
-        })), Err(TranscriptError::Terminal));
-        assert_eq!(s.dispatch_generation("prompt", 8), Err(ProtocolError::Negotiation));
+        s.configure_generation("trusted".into(), "prompt".into())
+            .unwrap();
+        assert_eq!(
+            s.accept(Frame::Control(Control::HelloAck {
+                version: VERSION,
+                build_id: "impostor".into(),
+                capabilities: vec![Capability::Generate, Capability::Cancel],
+            })),
+            Err(TranscriptError::Terminal)
+        );
+        assert_eq!(
+            s.dispatch_generation("prompt", 8),
+            Err(ProtocolError::Negotiation)
+        );
     }
 
     #[test]
     fn eof_revokes_dispatch() {
         use crate::protocol::{Capability, VERSION};
         let mut s = Session::new(1).unwrap();
-        s.configure_generation("build".into(), "prompt".into()).unwrap();
+        s.configure_generation("build".into(), "prompt".into())
+            .unwrap();
         s.accept(Frame::Control(Control::HelloAck {
             version: VERSION,
             build_id: "build".into(),
             capabilities: vec![Capability::Generate, Capability::Cancel],
-        })).unwrap();
+        }))
+        .unwrap();
         s.eof(crate::protocol::Channel::Control);
-        assert_eq!(s.dispatch_generation("prompt", 8), Err(ProtocolError::Negotiation));
+        assert_eq!(
+            s.dispatch_generation("prompt", 8),
+            Err(ProtocolError::Negotiation)
+        );
     }
 
     #[test]
     fn one_successful_generation_dispatch_only() {
         use crate::protocol::{Capability, VERSION};
         let mut s = Session::new(1).unwrap();
-        s.configure_generation("build".into(), "prompt".into()).unwrap();
+        s.configure_generation("build".into(), "prompt".into())
+            .unwrap();
         s.accept(Frame::Control(Control::HelloAck {
             version: VERSION,
             build_id: "build".into(),
             capabilities: vec![Capability::Generate, Capability::Cancel],
-        })).unwrap();
-        assert_eq!(s.dispatch_generation("prompt", 8), Ok(Control::Generate {
-            generation_id: 1, prompt: "prompt".into(), max_new_tokens: 8,
-        }));
-        assert_eq!(s.dispatch_generation("prompt", 8), Err(ProtocolError::Negotiation));
+        }))
+        .unwrap();
+        assert_eq!(
+            s.dispatch_generation("prompt", 8),
+            Ok(Control::Generate {
+                generation_id: 1,
+                prompt: "prompt".into(),
+                max_new_tokens: 8,
+            })
+        );
+        assert_eq!(
+            s.dispatch_generation("prompt", 8),
+            Err(ProtocolError::Negotiation)
+        );
     }
 
     #[test]

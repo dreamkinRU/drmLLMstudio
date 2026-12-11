@@ -49,8 +49,11 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
     ) -> Result<(), ProtocolError> {
         let session = self.session.as_mut().ok_or(ProtocolError::Negotiation)?;
         let hello = session.configure_generation(expected_build, prompt)?;
-        self.outgoing.as_ref().ok_or(ProtocolError::Negotiation)?
-            .enqueue(hello).map_err(|_| ProtocolError::Io)
+        self.outgoing
+            .as_ref()
+            .ok_or(ProtocolError::Negotiation)?
+            .enqueue(hello)
+            .map_err(|_| ProtocolError::Io)
     }
 
     /// Called only after poll_transport accepted the trusted HelloAck.
@@ -71,10 +74,11 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
         let session = self.session.as_mut().ok_or(ProtocolError::Negotiation)?;
         let outgoing = self.outgoing.as_ref().ok_or(ProtocolError::Negotiation)?;
         // A stopped or exited worker must never receive a late dispatch.
-        if self.exited { return Err(ProtocolError::Negotiation); }
+        if self.exited {
+            return Err(ProtocolError::Negotiation);
+        }
         let control = session.dispatch_generation(prompt, max_new_tokens)?;
-        if self.workers.begin_work(self.worker, now).is_err()
-            || outgoing.enqueue(control).is_err()
+        if self.workers.begin_work(self.worker, now).is_err() || outgoing.enqueue(control).is_err()
         {
             session.transport_failed();
             return Err(ProtocolError::Io);
@@ -108,7 +112,9 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
         if let (Some(incoming), Some(outgoing)) = (&self.incoming, &self.outgoing) {
             let fault = poll_transport(session, incoming, outgoing).is_err();
             if fault && !self.exited {
-                if let Ok(Some(WorkerEvent::SendCancel(id))) = self.workers.request_stop(self.worker, now) {
+                if let Ok(Some(WorkerEvent::SendCancel(id))) =
+                    self.workers.request_stop(self.worker, now)
+                {
                     if id == self.worker {
                         if let Some(outgoing) = &self.outgoing {
                             let _ = request_transport_cancel(session, outgoing);
@@ -183,9 +189,13 @@ impl<R: Send + 'static, P: OwnedProcess> Drop for Coordinator<R, P> {
                 let mut pending = recovery.lock().unwrap().take().unwrap();
                 loop {
                     let now = Instant::now();
-                    if let Ok(Some(WorkerEvent::SendCancel(id))) = pending.workers.request_stop(pending.worker, now) {
+                    if let Ok(Some(WorkerEvent::SendCancel(id))) =
+                        pending.workers.request_stop(pending.worker, now)
+                    {
                         if id == pending.worker {
-                            if let (Some(session), Some(outgoing)) = (&mut pending.session, &pending.outgoing) {
+                            if let (Some(session), Some(outgoing)) =
+                                (&mut pending.session, &pending.outgoing)
+                            {
                                 let _ = request_transport_cancel(session, outgoing);
                             }
                         }
@@ -248,16 +258,27 @@ mod tests {
     fn coordinator_rejects_dispatch_before_worker_ack() {
         let now = Instant::now();
         let mut workers = WorkerSupervisor::new(
-            Duration::from_secs(1), Duration::from_secs(1), Duration::from_secs(1)
-        ).unwrap();
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .unwrap();
         let worker = workers.adopt_trusted_child(Exited, (), now).unwrap();
         let mut coordinator = Coordinator::new(
-            workers, worker, Session::new(1).unwrap(),
+            workers,
+            worker,
+            Session::new(1).unwrap(),
             IncomingChannels::start(io::empty(), io::empty()),
-            OutgoingControl::start(io::sink()), (),
+            OutgoingControl::start(io::sink()),
+            (),
         );
-        coordinator.begin_negotiation("build".into(), "prompt".into()).unwrap();
-        assert_eq!(coordinator.dispatch_generation("prompt", 8, now), Err(ProtocolError::Negotiation));
+        coordinator
+            .begin_negotiation("build".into(), "prompt".into())
+            .unwrap();
+        assert_eq!(
+            coordinator.dispatch_generation("prompt", 8, now),
+            Err(ProtocolError::Negotiation)
+        );
     }
 
     #[test]
