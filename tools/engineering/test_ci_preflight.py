@@ -16,7 +16,8 @@ class PreflightTests(unittest.TestCase):
             manifest.with_name("Cargo.lock").touch()
             for failure in ("sha", "fmt", "metadata", None):
                 calls = []
-                def run(args, text):
+                def run(args, encoding):
+                    self.assertEqual(encoding, "utf-8")
                     calls.append(args)
                     if args[0] == "git":
                         return "wrong" if failure == "sha" else "expected"

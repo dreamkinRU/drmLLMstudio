@@ -28,3 +28,11 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(cycle_metric([a],cycle)["status"],"PARTIAL")
         self.assertEqual(cycle_metric([a,b],cycle)["seconds"],120)
         self.assertIsNone(cycle_metric([a,b,dict(b,identity=(2,2),conclusion="cancelled")],cycle)["seconds"])
+
+    def test_incomplete_attempt_history(self):
+        from ci_evidence import cycle_metric
+        cycle={"sha":"a","started_at":"2026-01-01T00:00:00Z","required_workflows":[1]}
+        a={"sha":"a","workflow_id":1,"identity":(1,2),"conclusion":"success","completed_at":"2026-01-01T00:02:00Z"}
+        self.assertEqual(cycle_metric([a],cycle)["status"],"PARTIAL")
+        self.assertEqual(cycle_metric([dict(a,identity=(1,1),conclusion="failure"),a],cycle)["seconds"],120)
+        self.assertEqual(cycle_metric([a],dict(cycle,required_workflows=[]))["status"],"PARTIAL")

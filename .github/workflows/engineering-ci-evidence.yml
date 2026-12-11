@@ -14,12 +14,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Collect previous PR revision evidence
+      - name: Collect current PR revision evidence
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          python -c 'import json,os; print(json.dumps({"sha":os.environ["CANDIDATE_SHA"],"required_workflows":[]}))' > cycle.json
+          python -c 'import json,os; print(json.dumps({"sha":os.environ["CANDIDATE_SHA"],"required_workflows":[446371515,447353115,450190178,446325631,447504076,446412370,446306503,446396933,446427159]}))' > cycle.json
           python tools/engineering/collect_ci_evidence.py "${{ github.repository }}" cycle.json --discover > evidence.json
           python -c 'import json; r=json.load(open("evidence.json")); assert r["schema"]==2'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

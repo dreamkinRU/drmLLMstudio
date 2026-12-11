@@ -90,6 +90,10 @@ def main():
         cycle=json.load(f)
     identities = discover(a.repo,cycle["sha"],a.event,token) if a.discover else [tuple(map(int,r.split(":"))) for r in a.runs]
     records=[collect(a.repo,*identity,token) for identity in identities]
+    if a.discover and not cycle.get("started_at"):
+        starts = [r["run"].get("created_at") for r in records if r["run"].get("run_attempt")==1]
+        if starts and all(starts):
+            cycle["started_at"] = min(starts)
     print(json.dumps(report(records,cycle),indent=2))
 
 if __name__=="__main__":

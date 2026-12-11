@@ -70,15 +70,22 @@ def report(records, cycle=None):
 def cycle_metric(attempts, cycle):
     if not cycle:
         return {"status":"PARTIAL","seconds":None}
-    required = set(cycle["required_workflows"])
+    required = set(cycle.get("required_workflows", []))
+    histories = {}
+    if not cycle.get("started_at"):
+        return {"status":"PARTIAL","seconds":None}
     latest = {}
     for a in attempts:
         if a["sha"] != cycle["sha"] or a["workflow_id"] not in required:
             continue
         key = a["workflow_id"]
+        run, attempt = a["identity"]
+        histories.setdefault(run, set()).add(attempt)
         if key not in latest or a["identity"] > latest[key]["identity"]:
             latest[key] = a
     if not required or set(latest) != required:
+        return {"status":"PARTIAL","seconds":None}
+    if any(v != set(range(1, max(v)+1)) for v in histories.values()):
         return {"status":"PARTIAL","seconds":None}
     if any(a["conclusion"] != "success" or not a["completed_at"] for a in latest.values()):
         return {"status":"NOT_VERIFIED","seconds":None}
