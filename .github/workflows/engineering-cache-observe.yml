@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'tools/engineering/collect_cache_identity.py'
+      - 'tools/engineering/test_collect_cache_identity.py'
       - '.github/workflows/engineering-cache-observe.yml'
 permissions:
   contents: read
@@ -23,6 +24,7 @@ jobs:
       CMAKE_GENERATOR: Ninja
       LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
       CL: /FS
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -34,6 +36,8 @@ jobs:
         run: ./tools/llama-native/prepare_vulkan_sdk.ps1
       - working-directory: tools/llama-native
         run: cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+      - name: Collector regressions
+        run: python -B -m unittest discover -s tools/engineering -p test_collect_cache_identity.py -v
       - name: Observe actual tools and resolved sources
         shell: pwsh
         run: |
@@ -45,7 +49,7 @@ jobs:
           @(
             '@echo off',
             ('call "' + $dev + '" -no_logo -arch=amd64 -host_arch=amd64 || exit /b 1'),
-            'python tools/engineering/collect_cache_identity.py --mode ${{ matrix.mode }} --output "%RUNNER_TEMP%\cache-observation.json"',
+            'python -B tools/engineering/collect_cache_identity.py --mode ${{ matrix.mode }} --output "%RUNNER_TEMP%\cache-observation.json"',
             'exit /b %errorlevel%'
           ) | Set-Content -LiteralPath $script -Encoding ascii
           & cmd.exe /d /c $script

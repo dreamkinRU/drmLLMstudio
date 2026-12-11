@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 from cache_identity import identity, digest
 
 def run(*args, cwd=None):
@@ -28,13 +29,18 @@ def tree_hash(root):
         raise ValueError("empty source tree")
     return digest(entries)
 
+def require_clean(root):
+    status = run("git", "status", "--porcelain", "--untracked-files=all", cwd=root)
+    if status:
+        raise ValueError("dirty checkout: " + status)
+
 def collect(root, mode):
+    started = time.perf_counter()
     if os.name != "nt":
         raise ValueError("Windows observation required")
     native = root / "tools/llama-native"
     sha = run("git", "rev-parse", "HEAD", cwd=root)
-    if run("git", "status", "--porcelain", "--untracked-files=all", cwd=root):
-        raise ValueError("dirty checkout")
+    require_clean(root)
     env = os.environ
     if env.get("GGML_CCACHE") != "OFF":
         raise ValueError("GGML_CCACHE must be OFF")
@@ -69,7 +75,10 @@ def collect(root, mode):
         "lock_sha256":file_hash(native/"Cargo.lock"),
         "dependency_sources_sha256":digest(sorted(dependencies)),
         "build_inputs_sha256":digest(build_inputs)}
-    return {"identity":identity(mode,sha,inputs),"inputs":inputs,
+    require_clean(root)
+    elapsed = time.perf_counter() - started
+    print(f"Fingerprint collection seconds: {elapsed:.6f}", flush=True)
+    return {"identity":identity(mode,sha,inputs),"inputs":inputs,"collection_seconds":elapsed,
             "run_id":env["GITHUB_RUN_ID"],"run_attempt":env["GITHUB_RUN_ATTEMPT"],
             "runner":env["RUNNER_NAME"],"status":"OBSERVED_NOT_APPROVED"}
 
