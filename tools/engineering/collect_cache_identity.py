@@ -49,7 +49,11 @@ def collect(root, mode):
                "--format-version", "1", "--filter-platform", "x86_64-pc-windows-msvc"]
     if features:
         command += ["--features", ",".join(features)]
+    phases = {}
+    phase = time.perf_counter()
     metadata = json.loads(run(*command, cwd=native))
+    phases['metadata'] = time.perf_counter() - phase
+    phase = time.perf_counter()
     dependencies = []
     for package in metadata["packages"]:
         if package["source"] is None:
@@ -57,10 +61,14 @@ def collect(root, mode):
         dependencies.append((package["id"], tree_hash(Path(package["manifest_path"]).parent)))
     if not dependencies:
         raise ValueError("no resolved external dependencies")
+    phases['dependency_hashes'] = time.perf_counter() - phase
+    phase = time.perf_counter()
     tracked = run("git", "ls-files", cwd=root).splitlines()
     build_inputs = [(p, file_hash(root / p)) for p in tracked
                     if p.startswith(("tools/llama-native/", ".github/ci/", ".github/workflows/", "tools/engineering/"))
                     or Path(p).name in ("Cargo.toml", "Cargo.lock", "config", "config.toml", "rust-toolchain.toml")]
+    phases['build_inputs'] = time.perf_counter() - phase
+    phase = time.perf_counter()
     cl = Path(run("where.exe", "cl.exe").splitlines()[0])
     sdk = Path(env["WindowsSdkDir"]) / "Include" / env["WindowsSDKVersion"].strip("\\/")
     flags = {k:v for k,v in env.items() if k.upper().startswith(("CARGO_", "CMAKE_", "GGML_", "LLAMA_", "RUST", "VULKAN_")) and not any(s in k.upper() for s in ("TOKEN", "PASSWORD", "SECRET", "CREDENTIAL"))}
@@ -75,10 +83,12 @@ def collect(root, mode):
         "lock_sha256":file_hash(native/"Cargo.lock"),
         "dependency_sources_sha256":digest(sorted(dependencies)),
         "build_inputs_sha256":digest(build_inputs)}
+    phases['tools_and_sdk'] = time.perf_counter() - phase
     require_clean(root)
+    print('Fingerprint phases: ' + json.dumps(phases, sort_keys=True), flush=True)
     elapsed = time.perf_counter() - started
     print(f"Fingerprint collection seconds: {elapsed:.6f}", flush=True)
-    return {"identity":identity(mode,sha,inputs),"inputs":inputs,"collection_seconds":elapsed,
+    return {"identity":identity(mode,sha,inputs),"inputs":inputs,"collection_seconds":elapsed,"phases_seconds":phases,
             "run_id":env["GITHUB_RUN_ID"],"run_attempt":env["GITHUB_RUN_ATTEMPT"],
             "runner":env["RUNNER_NAME"],"status":"OBSERVED_NOT_APPROVED"}
 
