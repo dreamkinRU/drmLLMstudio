@@ -588,7 +588,9 @@ struct CloseOnDrop<F: FnOnce()>(Option<F>);
 impl<F: FnOnce()> Drop for CloseOnDrop<F> {
     fn drop(&mut self) {
         if let Some(close) = self.0.take() {
-            close();
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(close)).is_err() {
+                std::process::abort();
+            }
         }
     }
 }
