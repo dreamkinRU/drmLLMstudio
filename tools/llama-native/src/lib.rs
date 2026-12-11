@@ -383,6 +383,28 @@ fn run_admitted_worker<R: std::io::Read + Send>(
     })
 }
 
+// Only a connected endpoint supplied by the trusted launcher is accepted.
+// No listener or address is exposed by this adapter.
+#[allow(dead_code)]
+fn run_socket_worker(
+    engine: &NativeBackend,
+    model: &LlamaModel,
+    profile: Profile,
+    admitted: &GenerationControl,
+    reader: std::net::TcpStream,
+    text: &mut impl std::io::Write,
+    control: &mut impl std::io::Write,
+) -> Result<(), drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::ProtocolError;
+    if !reader.peer_addr().map_err(|_| ProtocolError::Io)?.ip().is_loopback() {
+        return Err(ProtocolError::InvalidIdentity);
+    }
+    let shutdown = reader.try_clone().map_err(|_| ProtocolError::Io)?;
+    run_admitted_worker(engine, model, profile, admitted, reader, move || {
+        let _ = shutdown.shutdown(std::net::Shutdown::Read);
+    }, text, control)
+}
+
 struct CloseOnDrop<F: FnOnce()>(Option<F>);
 
 impl<F: FnOnce()> Drop for CloseOnDrop<F> {
@@ -396,6 +418,28 @@ impl<F: FnOnce()> Drop for CloseOnDrop<F> {
 #[cfg(test)]
 mod generation_control_tests {
     use super::*;
+
+    #[test]
+    fn socket_shutdown_unblocks_framed_control_reader() {
+        use std::net::{TcpListener, TcpStream, Shutdown};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let _peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut reader, _) = listener.accept().unwrap();
+        reader.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+        let shutdown = reader.try_clone().unwrap();
+        let admitted = GenerationControl::new(7).unwrap();
+        std::thread::scope(|scope| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let handle = scope.spawn(|| {
+                tx.send(()).unwrap();
+                receive_drmf_cancellation(&admitted, &mut reader)
+            });
+            rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
+            shutdown.shutdown(Shutdown::Read).unwrap();
+            assert_eq!(handle.join().unwrap(), Ok(()));
+        });
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
 
     #[test]
     fn panic_closes_control_before_scoped_join() {
