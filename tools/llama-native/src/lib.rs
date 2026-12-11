@@ -409,6 +409,60 @@ fn receive_drmf_cancellation(
     result
 }
 
+// Worker-side handshake only. The caller must supply a preverified build ID,
+// model and isolated process. A self-reported HelloAck is NOT executable trust.
+#[allow(dead_code)]
+fn negotiate_admitted_worker(
+    admitted: &GenerationControl,
+    reader: &mut impl std::io::Read,
+    control: &mut impl std::io::Write,
+    build_id: &str,
+) -> Result<(), drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::{
+        read_frame, write_frame, Capability, Channel, Control, Frame, ProtocolError, VERSION,
+    };
+    let result = (|| {
+        if admitted.cancelled.load(Ordering::Acquire) {
+            return Err(ProtocolError::Negotiation);
+        }
+        if build_id.is_empty()
+            || build_id.len() > 128
+            || build_id.chars().any(char::is_control)
+        {
+            return Err(ProtocolError::InvalidIdentity);
+        }
+        match read_frame(reader, Channel::Control)? {
+            Some(Frame::Control(Control::Hello {
+                min_version,
+                max_version,
+            })) if min_version <= VERSION && VERSION <= max_version => {}
+            Some(Frame::Control(Control::Hello { .. })) => {
+                return Err(ProtocolError::Negotiation);
+            }
+            Some(Frame::Control(_)) => return Err(ProtocolError::InvalidControl),
+            Some(_) => return Err(ProtocolError::WrongChannel),
+            None => return Err(ProtocolError::Io),
+        }
+        if admitted.cancelled.load(Ordering::Acquire) {
+            return Err(ProtocolError::Negotiation);
+        }
+        write_frame(
+            control,
+            Channel::Control,
+            &Frame::Control(Control::HelloAck {
+                version: VERSION,
+                build_id: build_id.to_owned(),
+                capabilities: vec![Capability::Generate, Capability::Cancel],
+            }),
+        )?;
+        control.flush().map_err(|_| ProtocolError::Io)
+    })();
+    if result.is_err() {
+        admitted.cancelled.store(true, Ordering::Release);
+    }
+    result
+}
+
 // Reject an untrusted, missing, or cancelled initial Generate before entering
 // the decoder. A failed initial control read revokes the native generation.
 #[allow(dead_code)]
@@ -447,6 +501,7 @@ fn run_admitted_worker<R: std::io::Read + Send>(
     profile: Profile,
     admitted: &GenerationControl,
     mut reader: R,
+    build_id: &str,
     close_reader: impl FnOnce(),
     text: &mut impl std::io::Write,
     control: &mut impl std::io::Write,
@@ -454,6 +509,7 @@ fn run_admitted_worker<R: std::io::Read + Send>(
     use drm_llm::protocol::ProtocolError;
     // The control endpoint is closed even if initial frame validation fails.
     let guard = CloseOnDrop(Some(close_reader));
+    negotiate_admitted_worker(admitted, &mut reader, control, build_id)?;
     let command = read_admitted_generation(admitted, &mut reader)?;
     let closing = AtomicBool::new(false);
     std::thread::scope(|scope| {
@@ -477,6 +533,7 @@ fn run_socket_worker(
     profile: Profile,
     admitted: &GenerationControl,
     reader: std::net::TcpStream,
+    build_id: &str,
     text: &mut impl std::io::Write,
     control: &mut impl std::io::Write,
 ) -> Result<(), drm_llm::protocol::ProtocolError> {
@@ -485,7 +542,7 @@ fn run_socket_worker(
         return Err(ProtocolError::InvalidIdentity);
     }
     let shutdown = reader.try_clone().map_err(|_| ProtocolError::Io)?;
-    run_admitted_worker(engine, model, profile, admitted, reader, move || {
+    run_admitted_worker(engine, model, profile, admitted, reader, build_id, move || {
         let _ = shutdown.shutdown(std::net::Shutdown::Read);
     }, text, control)
 }
@@ -560,6 +617,147 @@ mod generation_control_tests {
         let mut bytes = Vec::new();
         write_frame(&mut bytes, Channel::Control, &Frame::Control(Control::Cancel { generation_id: 8 })).unwrap();
         assert_eq!(receive_drmf_cancellation(&admitted, &mut bytes.as_slice(), &AtomicBool::new(false)), Err(ProtocolError::InvalidIdentity));
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn worker_hello_ack_precedes_generate_on_control_stream() {
+        use drm_llm::protocol::{
+            read_frame, write_frame, Capability, Channel, Control, Frame, VERSION,
+        };
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut requests = Vec::new();
+        write_frame(
+            &mut requests,
+            Channel::Control,
+            &Frame::Control(Control::Hello {
+                min_version: VERSION,
+                max_version: VERSION,
+            }),
+        )
+        .unwrap();
+        write_frame(
+            &mut requests,
+            Channel::Control,
+            &Frame::Control(Control::Generate {
+                generation_id: 7,
+                prompt: "prompt".into(),
+                max_new_tokens: 4,
+            }),
+        )
+        .unwrap();
+        let mut input = requests.as_slice();
+        let mut replies = Vec::new();
+        negotiate_admitted_worker(&admitted, &mut input, &mut replies, "trusted").unwrap();
+        assert_eq!(
+            read_frame(&mut replies.as_slice(), Channel::Control),
+            Ok(Some(Frame::Control(Control::HelloAck {
+                version: VERSION,
+                build_id: "trusted".into(),
+                capabilities: vec![Capability::Generate, Capability::Cancel],
+            })))
+        );
+        assert_eq!(
+            read_admitted_generation(&admitted, &mut input),
+            Ok(Control::Generate {
+                generation_id: 7,
+                prompt: "prompt".into(),
+                max_new_tokens: 4,
+            })
+        );
+        assert!(!admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn worker_hello_rejects_generate_first_and_incompatible_version() {
+        use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError, VERSION};
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut requests = Vec::new();
+        write_frame(
+            &mut requests,
+            Channel::Control,
+            &Frame::Control(Control::Generate {
+                generation_id: 7,
+                prompt: "prompt".into(),
+                max_new_tokens: 4,
+            }),
+        )
+        .unwrap();
+        let mut replies = Vec::new();
+        assert_eq!(
+            negotiate_admitted_worker(&admitted, &mut requests.as_slice(), &mut replies, "trusted"),
+            Err(ProtocolError::InvalidControl)
+        );
+        assert!(replies.is_empty());
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+
+        let admitted = GenerationControl::new(7).unwrap();
+        requests.clear();
+        write_frame(
+            &mut requests,
+            Channel::Control,
+            &Frame::Control(Control::Hello {
+                min_version: VERSION - 1,
+                max_version: VERSION - 1,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            negotiate_admitted_worker(&admitted, &mut requests.as_slice(), &mut replies, "trusted"),
+            Err(ProtocolError::Negotiation)
+        );
+        assert!(replies.is_empty());
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn worker_hello_eof_invalid_build_and_ack_flush_fail_closed() {
+        use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError, VERSION};
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut replies = Vec::new();
+        assert_eq!(
+            negotiate_admitted_worker(&admitted, &mut std::io::empty(), &mut replies, "trusted"),
+            Err(ProtocolError::Io)
+        );
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+        assert!(replies.is_empty());
+
+        let mut hello = Vec::new();
+        write_frame(
+            &mut hello,
+            Channel::Control,
+            &Frame::Control(Control::Hello {
+                min_version: VERSION,
+                max_version: VERSION,
+            }),
+        )
+        .unwrap();
+        let admitted = GenerationControl::new(7).unwrap();
+        assert_eq!(
+            negotiate_admitted_worker(&admitted, &mut hello.as_slice(), &mut replies, ""),
+            Err(ProtocolError::InvalidIdentity)
+        );
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+
+        struct RejectFlush;
+        impl std::io::Write for RejectFlush {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::other("HelloAck not flushed"))
+            }
+        }
+        let admitted = GenerationControl::new(7).unwrap();
+        assert_eq!(
+            negotiate_admitted_worker(
+                &admitted,
+                &mut hello.as_slice(),
+                &mut RejectFlush,
+                "trusted",
+            ),
+            Err(ProtocolError::Io)
+        );
         assert!(admitted.cancelled.load(Ordering::Acquire));
     }
 
