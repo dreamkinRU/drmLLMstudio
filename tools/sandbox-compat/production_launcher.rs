@@ -48,8 +48,8 @@ pub(crate) fn launch_verified(
     if !rw.is_dir() || !ro.is_dir() || !worker.is_file() || !model.is_file() {
         return Err("invalid staging layout".into());
     }
-    verify_digest(&worker, worker_sha256)?;
-    verify_digest(&model, model_sha256)?;
+    let _worker_guard = verify_digest(&worker, worker_sha256)?;
+    let _model_guard = verify_digest(&model, model_sha256)?;
     let plan = FilesystemPlan::compile(&rw, &[ro], &[]).map_err(err)?;
     let state = build_state(identity, &plan).map_err(err)?;
     let profile = state.profile.clone();
@@ -106,11 +106,11 @@ mod tests {
 }
 
  // Windows CNG SHA-256; no external executable or new Cargo dependency.
-fn verify_digest(path: &Path, expected: [u8; 32]) -> Result<(), String> {
+fn verify_digest(path: &Path, expected: [u8; 32]) -> Result<fs::File, String> {
     use std::{ffi::c_void, io::Read, ptr::null_mut};
     type Handle = *mut c_void;
     #[link(name = "bcrypt")]
-    extern "system" {
+    unsafe extern "system" {
         fn BCryptOpenAlgorithmProvider(h: *mut Handle, alg: *const u16, implementation: *const u16, flags: u32) -> i32;
         fn BCryptCreateHash(alg: Handle, hash: *mut Handle, object: *mut u8, object_len: u32, secret: *mut u8, secret_len: u32, flags: u32) -> i32;
         fn BCryptHashData(hash: Handle, input: *mut u8, len: u32, flags: u32) -> i32;
@@ -125,7 +125,9 @@ fn verify_digest(path: &Path, expected: [u8; 32]) -> Result<(), String> {
     fn check(status: i32) -> Result<(), String> {
         if status < 0 { Err(format!("CNG status {status:#x}")) } else { Ok(()) }
     }
-    let mut file = fs::File::open(path).map_err(err)?;
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_SHARE_READ only: retain the verified file handle until scope exit.
+    let mut file = fs::OpenOptions::new().read(true).share_mode(1).open(path).map_err(err)?;
     let name: Vec<u16> = "SHA256".encode_utf16().chain(Some(0)).collect();
     let mut alg = null_mut();
     unsafe { check(BCryptOpenAlgorithmProvider(&mut alg, name.as_ptr(), std::ptr::null(), 0))?; }
@@ -142,5 +144,20 @@ fn verify_digest(path: &Path, expected: [u8; 32]) -> Result<(), String> {
     let mut actual = [0u8; 32];
     unsafe { check(BCryptFinishHash(hash.0, actual.as_mut_ptr(), 32, 0))?; }
     if actual != expected { return Err("component SHA-256 mismatch".into()); }
-    Ok(())
+    Ok(file)
+}
+
+#[cfg(test)]
+#[test]
+fn sha256_known_vector_and_write_exclusion() {
+    let path = std::env::temp_dir().join(format!("drm-hash-{}-{:?}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    fs::OpenOptions::new().create_new(true).write(true).open(&path).unwrap();
+    fs::write(&path, b"abc").unwrap();
+    let expected = [0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad];
+    let guard = verify_digest(&path, expected).unwrap();
+    assert!(fs::OpenOptions::new().write(true).open(&path).is_err());
+    assert!(fs::remove_file(&path).is_err());
+    drop(guard);
+    assert!(verify_digest(&path, [0; 32]).is_err());
+    fs::remove_file(path).unwrap();
 }
