@@ -14,13 +14,14 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Collect known failed attempts
+      - name: Collect previous PR revision evidence
         env:
           GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          python -c 'import json; print(json.dumps({"sha":"e82113d94deb88ad4999ee6057ecbe864d5eaba0","started_at":"2026-12-11T18:16:00Z","required_workflows":[446371515]}))' > cycle.json
-          python tools/engineering/collect_ci_evidence.py "${{ github.repository }}" cycle.json 48845354769:1 48845354837:1 > evidence.json
-          python -c 'import json; r=json.load(open("evidence.json")); assert len(r["attempts"])==2; assert any(j["evidence"].get("signature") for j in r["jobs"]), "No classified real log evidence"'
+          python -c 'import json,os; print(json.dumps({"sha":os.environ["CANDIDATE_SHA"],"required_workflows":[]}))' > cycle.json
+          python tools/engineering/collect_ci_evidence.py "${{ github.repository }}" cycle.json --discover > evidence.json
+          python -c 'import json; r=json.load(open("evidence.json")); assert r["schema"]==2'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ci-evidence

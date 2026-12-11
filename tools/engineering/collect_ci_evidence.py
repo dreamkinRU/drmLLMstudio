@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from zipfile import ZipFile, BadZipFile
@@ -55,18 +56,40 @@ def download(path,token):
         raise ValueError("archive limit")
     return data
 
+def discover(repo, sha, event, token, reader=fetch):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("invalid repository or SHA")
+    runs = {}
+    page = 1
+    while True:
+        query = urlencode({"head_sha":sha,"event":event,"per_page":100,"page":page})
+        batch = reader(f"/repos/{repo}/actions/runs?{query}", token)
+        for run in batch["workflow_runs"]:
+            if run["head_sha"] != sha or run["event"] != event or run["id"] in runs:
+                raise ValueError("inconsistent run discovery")
+            runs[run["id"]] = run
+        if len(runs) == batch["total_count"]:
+            break
+        if not batch["workflow_runs"] or len(runs) > batch["total_count"]:
+            raise ValueError("incomplete run discovery")
+        page += 1
+    return [(r["id"], a) for r in runs.values() for a in range(1, r["run_attempt"]+1)]
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("repo")
     p.add_argument("cycle")
-    p.add_argument("runs",nargs="+",help="run_id:attempt")
+    p.add_argument("--discover",action="store_true")
+    p.add_argument("--event",default="pull_request")
+    p.add_argument("runs",nargs="*",help="run_id:attempt")
     a=p.parse_args()
     token=os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
         p.error("token required")
     with open(a.cycle,encoding="utf-8") as f:
         cycle=json.load(f)
-    records=[collect(a.repo,*map(int,r.split(":")),token) for r in a.runs]
+    identities = discover(a.repo,cycle["sha"],a.event,token) if a.discover else [tuple(map(int,r.split(":"))) for r in a.runs]
+    records=[collect(a.repo,*identity,token) for identity in identities]
     print(json.dumps(report(records,cycle),indent=2))
 
 if __name__=="__main__":

@@ -16,3 +16,12 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(result["logs"]["2"]["3"],"test result: FAILED")
         result=collect("a/b",1,1,"token",reader,lambda *_:b"invalid")
         self.assertEqual(result["logs"],{})
+
+    def test_discovery(self):
+        from collect_ci_evidence import discover
+        sha = "a"*40
+        def reader(path, token):
+            return {"total_count":1,"workflow_runs":[{"id":7,"head_sha":sha,"event":"pull_request","run_attempt":2}]}
+        self.assertEqual(discover("a/b",sha,"pull_request","token",reader),[(7,1),(7,2)])
+        with self.assertRaises(ValueError):
+            discover("a/b","b"*40,"pull_request","token",reader)

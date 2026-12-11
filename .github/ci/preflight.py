@@ -7,7 +7,7 @@ import subprocess
 def check(expected, manifest, version, run=subprocess.check_output):
     def command(*args):
         try:
-            return run(args, text=True).strip()
+            return run(args, encoding="utf-8").strip()
         except subprocess.CalledProcessError as exc:
             if "fmt" in args and exc.output:
                 print(exc.output)
