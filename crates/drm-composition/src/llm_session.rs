@@ -654,3 +654,70 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn recovery_panic_aborts_subprocess() {
+    use std::io;
+    use std::process::{Command, ExitStatus, Stdio};
+    const CHILD: &str = "DRM_RECOVERY_PANIC_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        #[derive(Debug)]
+        struct PanicProcess;
+        impl OwnedProcess for PanicProcess {
+            fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+                panic!("recovery poll panic");
+            }
+            fn request_termination(&mut self) -> io::Result<()> {
+                panic!("recovery termination panic");
+            }
+            fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+                panic!("recovery wait panic");
+            }
+        }
+        let now = Instant::now();
+        let mut workers = WorkerSupervisor::new(
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        let worker = workers.adopt_trusted_child(PanicProcess, (), now).unwrap();
+        drop(Coordinator::new(
+            workers,
+            worker,
+            Session::new(1).unwrap(),
+            IncomingChannels::start(io::empty(), io::empty()),
+            OutgoingControl::start(io::sink()),
+            (),
+        ));
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        return;
+    }
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["recovery_panic_aborts_subprocess", "--nocapture"])
+        .env(CHILD, "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                assert_eq!(status.signal(), Some(6));
+            }
+            #[cfg(windows)]
+            assert_eq!(status.code(), Some(3));
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("recovery subprocess did not abort");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}

@@ -1175,3 +1175,40 @@ mod native_control_contract_tests {
         assert_eq!(permit.admit(27).err(), Some(AdmissionError::Cancelled));
     }
 }
+
+#[cfg(test)]
+#[test]
+fn close_callback_panic_aborts_subprocess() {
+    use std::process::{Command, Stdio};
+    const CHILD: &str = "DRM_CLOSE_PANIC_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        drop(CloseOnDrop(Some(|| panic!("close callback panic"))));
+        return;
+    }
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["close_callback_panic_aborts_subprocess", "--nocapture"])
+        .env(CHILD, "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                assert_eq!(status.signal(), Some(6));
+            }
+            #[cfg(windows)]
+            assert_eq!(status.code(), Some(3));
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("close callback subprocess did not abort");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
