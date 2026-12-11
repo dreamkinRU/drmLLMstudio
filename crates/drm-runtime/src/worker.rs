@@ -100,11 +100,14 @@ impl<R: Send + 'static, P: OwnedProcess + Send + 'static> WorkerSupervisor<R, P>
                 if let Ok(mut workers) = queue.recv() {
                     while !workers.is_empty() {
                         workers.retain(|_, worker| {
-                            if matches!(worker.child.poll_exit(), Ok(Some(_))) {
-                                return false;
-                            }
-                            let _ = worker.child.request_termination();
-                            true
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                if matches!(worker.child.poll_exit(), Ok(Some(_))) {
+                                    return false;
+                                }
+                                let _ = worker.child.request_termination();
+                                true
+                            }))
+                            .unwrap_or(true)
                         });
                         if !workers.is_empty() {
                             std::thread::sleep(grace);
@@ -319,6 +322,69 @@ mod drop_tests {
         }
         fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
             Err(io::Error::other("fixture"))
+        }
+    }
+
+    struct Reservation(Arc<AtomicBool>);
+    impl Drop for Reservation {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    struct ControlledExit {
+        exited: Arc<AtomicBool>,
+        attempted: Arc<AtomicBool>,
+    }
+    impl OwnedProcess for ControlledExit {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            if self.exited.load(Ordering::SeqCst) {
+                #[cfg(unix)]
+                use std::os::unix::process::ExitStatusExt;
+                #[cfg(windows)]
+                use std::os::windows::process::ExitStatusExt;
+                Ok(Some(ExitStatus::from_raw(0)))
+            } else {
+                Ok(None)
+            }
+        }
+        fn request_termination(&mut self) -> io::Result<()> {
+            self.attempted.store(true, Ordering::SeqCst);
+            panic!("injected backend panic");
+        }
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            panic!("blocking wait must not be used");
+        }
+    }
+
+    #[test]
+    fn reaper_retains_reservation_after_backend_panic_until_exit() {
+        let released = Arc::new(AtomicBool::new(false));
+        let exited = Arc::new(AtomicBool::new(false));
+        let attempted = Arc::new(AtomicBool::new(false));
+        let timeout = Duration::from_millis(10);
+        let mut supervisor = WorkerSupervisor::new(timeout, timeout, timeout).unwrap();
+        assert!(supervisor
+            .adopt_trusted_child(
+                ControlledExit {
+                    exited: exited.clone(),
+                    attempted: attempted.clone(),
+                },
+                Reservation(released.clone()),
+                Instant::now(),
+            )
+            .is_ok());
+        drop(supervisor);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !attempted.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(timeout);
+        }
+        assert!(!released.load(Ordering::SeqCst));
+        exited.store(true, Ordering::SeqCst);
+        while !released.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(timeout);
         }
     }
 
