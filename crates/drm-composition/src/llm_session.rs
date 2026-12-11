@@ -106,7 +106,12 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
         let mut worker_poll_failed = false;
         for event in self.workers.poll(now) {
             match event {
-                WorkerEvent::Exited { id, .. } if id == self.worker => self.exited = true,
+                WorkerEvent::Exited { id, success, .. } if id == self.worker => {
+                    self.exited = true;
+                    if !success {
+                        session.transport_failed();
+                    }
+                }
                 WorkerEvent::PollFailed(id) if id == self.worker => worker_poll_failed = true,
                 WorkerEvent::SendCancel(id) if id == self.worker => {
                     if let Some(outgoing) = &self.outgoing {
@@ -665,6 +670,72 @@ mod tests {
         loop {
             if let Some(result) = coordinator.tick(Instant::now()) {
                 assert!(result.is_err());
+                assert!(released.load(Ordering::SeqCst));
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[derive(Debug)]
+    struct FailedExit;
+
+    impl OwnedProcess for FailedExit {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            self.wait_for_exit().map(Some)
+        }
+
+        fn request_termination(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            #[cfg(unix)]
+            use std::os::unix::process::ExitStatusExt;
+            #[cfg(windows)]
+            use std::os::windows::process::ExitStatusExt;
+            #[cfg(unix)]
+            return Ok(ExitStatus::from_raw(1 << 8));
+            #[cfg(windows)]
+            return Ok(ExitStatus::from_raw(1));
+        }
+    }
+
+    #[test]
+    fn nonzero_worker_exit_cannot_commit_completed_terminal() {
+        let released = Arc::new(AtomicBool::new(false));
+        let now = Instant::now();
+        let mut workers = WorkerSupervisor::new(
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let worker = workers.adopt_trusted_child(FailedExit, (), now).unwrap();
+        let mut control = Vec::new();
+        write_frame(
+            &mut control,
+            Channel::Control,
+            &Frame::Control(Control::Terminal {
+                generation_id: 1,
+                through_sequence: 0,
+                state: TerminalState::Completed,
+            }),
+        )
+        .unwrap();
+        let mut coordinator = Coordinator::new(
+            workers,
+            worker,
+            Session::new(1).unwrap(),
+            IncomingChannels::start(Cursor::new(control), io::empty()),
+            OutgoingControl::start(io::sink()),
+            Probe(released.clone()),
+        );
+        let deadline = now + Duration::from_secs(5);
+        loop {
+            if let Some(result) = coordinator.tick(Instant::now()) {
+                assert_eq!(result, Err(TranscriptError::Terminal));
                 assert!(released.load(Ordering::SeqCst));
                 break;
             }
