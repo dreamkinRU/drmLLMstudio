@@ -50,7 +50,7 @@ pub fn exchange(
                 generation_id,
                 sequence: next,
                 text,
-            }) if generation_id == generation && next == sequence + 1 => {
+            }) if generation_id == generation && sequence.checked_add(1) == Some(next) => {
                 sequence = next;
                 if sequence > 4096 || output.len().saturating_add(text.len()) > 1024 * 1024 {
                     return Err("output limit exceeded".into());
@@ -158,6 +158,35 @@ mod tests {
             Frame::Control(Control::Generate { .. })
         ));
     }
+    #[test]
+    fn text_sequence_overflow_fails_closed_without_panic() {
+        let mut m = Mock::default();
+        m.control.push_back(ack());
+        m.text.push_back(Frame::Text {
+            generation_id: 1,
+            sequence: 1,
+            text: "prefix".into(),
+        });
+        // A forged maximum sequence must be rejected, never wrapped.
+        m.text.push_back(Frame::Text {
+            generation_id: 1,
+            sequence: u64::MAX,
+            text: "invalid".into(),
+        });
+        assert_eq!(
+            exchange(
+                &mut m,
+                "trusted",
+                "prompt",
+                1,
+                8,
+                Instant::now() + Duration::from_secs(1),
+                || false,
+            ),
+            Err("invalid text sequence".into())
+        );
+    }
+
     #[test]
     fn cancellation_before_hello() {
         let mut m = Mock::default();
