@@ -32,6 +32,7 @@ fn validate_limits(memory: u64, timeout: Duration) -> Result<(), String> {
 #[allow(dead_code)]
 pub(crate) fn launch_verified(
     root: &Path, identity: &str, memory: u64, timeout: Duration,
+    worker_sha256: [u8; 32], model_sha256: [u8; 32],
     exchange: impl FnOnce(&mut crate::SandboxChild, Instant) -> Result<(), String>,
 ) -> Result<(), String> {
     validate_limits(memory, timeout)?;
@@ -47,6 +48,8 @@ pub(crate) fn launch_verified(
     if !rw.is_dir() || !ro.is_dir() || !worker.is_file() || !model.is_file() {
         return Err("invalid staging layout".into());
     }
+    verify_digest(&worker, worker_sha256)?;
+    verify_digest(&model, model_sha256)?;
     let plan = FilesystemPlan::compile(&rw, &[ro], &[]).map_err(err)?;
     let state = build_state(identity, &plan).map_err(err)?;
     let profile = state.profile.clone();
@@ -100,4 +103,44 @@ mod tests {
     fn rejects_relative_paths() {
         assert!(validate_path(Path::new("rw")).is_err());
     }
+}
+
+ // Windows CNG SHA-256; no external executable or new Cargo dependency.
+fn verify_digest(path: &Path, expected: [u8; 32]) -> Result<(), String> {
+    use std::{ffi::c_void, io::Read, ptr::null_mut};
+    type Handle = *mut c_void;
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptOpenAlgorithmProvider(h: *mut Handle, alg: *const u16, implementation: *const u16, flags: u32) -> i32;
+        fn BCryptCreateHash(alg: Handle, hash: *mut Handle, object: *mut u8, object_len: u32, secret: *mut u8, secret_len: u32, flags: u32) -> i32;
+        fn BCryptHashData(hash: Handle, input: *mut u8, len: u32, flags: u32) -> i32;
+        fn BCryptFinishHash(hash: Handle, output: *mut u8, len: u32, flags: u32) -> i32;
+        fn BCryptDestroyHash(hash: Handle) -> i32;
+        fn BCryptCloseAlgorithmProvider(alg: Handle, flags: u32) -> i32;
+    }
+    struct Algorithm(Handle);
+    impl Drop for Algorithm { fn drop(&mut self) { unsafe { BCryptCloseAlgorithmProvider(self.0, 0); } } }
+    struct Hash(Handle);
+    impl Drop for Hash { fn drop(&mut self) { unsafe { BCryptDestroyHash(self.0); } } }
+    fn check(status: i32) -> Result<(), String> {
+        if status < 0 { Err(format!("CNG status {status:#x}")) } else { Ok(()) }
+    }
+    let mut file = fs::File::open(path).map_err(err)?;
+    let name: Vec<u16> = "SHA256".encode_utf16().chain(Some(0)).collect();
+    let mut alg = null_mut();
+    unsafe { check(BCryptOpenAlgorithmProvider(&mut alg, name.as_ptr(), std::ptr::null(), 0))?; }
+    let alg = Algorithm(alg);
+    let mut hash = null_mut();
+    unsafe { check(BCryptCreateHash(alg.0, &mut hash, null_mut(), 0, null_mut(), 0, 0))?; }
+    let hash = Hash(hash);
+    let mut buffer = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buffer).map_err(err)?;
+        if n == 0 { break; }
+        unsafe { check(BCryptHashData(hash.0, buffer.as_mut_ptr(), n as u32, 0))?; }
+    }
+    let mut actual = [0u8; 32];
+    unsafe { check(BCryptFinishHash(hash.0, actual.as_mut_ptr(), 32, 0))?; }
+    if actual != expected { return Err("component SHA-256 mismatch".into()); }
+    Ok(())
 }
