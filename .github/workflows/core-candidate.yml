@@ -18,6 +18,10 @@ concurrency:
 
 jobs:
   core:
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler-cache: [baseline, sccache]
     name: Core / Windows
     runs-on: windows-2025-vs2026
     timeout-minutes: 20
@@ -117,91 +121,49 @@ jobs:
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: target
-          key: drm-private-v2-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.lock', '.github/ci/**', '.github/workflows/core-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ github.sha }}
+          key: drm-private-v2-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.lock', '.github/ci/**', '.github/workflows/core-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ matrix.compiler-cache }}-${{ github.sha }}
           restore-keys: |
-            drm-private-v2-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.lock', '.github/ci/**', '.github/workflows/core-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-
+            drm-private-v2-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.lock', '.github/ci/**', '.github/workflows/core-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ matrix.compiler-cache }}-
       - name: Core architecture fitness
         run: python scripts/check_core_architecture.py
-      - name: Inspect Rust compiler cache availability
-        shell: pwsh
-        run: |
-          $cache = Get-Command sccache -ErrorAction SilentlyContinue
-          if ($cache) { sccache --version } else { Write-Host 'sccache unavailable on runner' }
-      - name: Restore pinned sccache executable
-        id: sccache_tool
-        if: steps.runner_image.outputs.image != ''
+      - name: Restore benchmark compiler executable
+        if: matrix.compiler-cache == 'sccache' && steps.runner_image.outputs.image != ''
+        id: ab_tool
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/sccache-tool
           key: drm-private-sccache-tool-v1-0.10.0-rust1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}
-      - name: Install pinned compiler cache for isolated benchmark
+      - name: Enable benchmark compiler wrapper
+        if: matrix.compiler-cache == 'sccache'
         shell: pwsh
         run: |
           $exe = Join-Path $env:RUNNER_TEMP 'sccache-tool/bin/sccache.exe'
           if (-not (Test-Path -LiteralPath $exe)) {
+            rustup toolchain install 1.85.0 --profile minimal
+            if ($LASTEXITCODE -ne 0) { throw 'Toolchain installation failed' }
             cargo +1.85.0 install sccache --version 0.10.0 --locked --root "$env:RUNNER_TEMP/sccache-tool"
             if ($LASTEXITCODE -ne 0) { throw 'sccache installation failed' }
           }
           $version = & $exe --version
           if ($LASTEXITCODE -ne 0 -or $version -ne 'sccache 0.10.0') { throw 'Unexpected sccache version' }
-          "$env:RUNNER_TEMP/sccache-tool/bin" >> $env:GITHUB_PATH
-      - name: Save pinned sccache executable
-        if: steps.runner_image.outputs.image != '' && steps.sccache_tool.outputs.cache-hit != 'true'
+          "RUSTC_WRAPPER=$exe" >> $env:GITHUB_ENV
+          "CARGO_INCREMENTAL=0" >> $env:GITHUB_ENV
+          "SCCACHE_DIR=$env:RUNNER_TEMP/drm-sccache" >> $env:GITHUB_ENV
+      - name: Save benchmark compiler executable
+        if: matrix.compiler-cache == 'sccache' && steps.runner_image.outputs.image != '' && steps.ab_tool.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/sccache-tool
-          key: ${{ steps.sccache_tool.outputs.cache-primary-key }}
-      - name: Restore compiler result cache
-        id: rustc_cache
-        if: steps.runner_image.outputs.image != ''
+          key: ${{ steps.ab_tool.outputs.cache-primary-key }}
+      - name: Restore benchmark compiler results
+        if: matrix.compiler-cache == 'sccache' && steps.runner_image.outputs.image != ''
+        id: ab_results
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/drm-sccache
-          key: drm-rustc-v1-core-1.85.0-sccache-0.10.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
+          key: drm-ab-rustc-v1-core-candidate-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
           restore-keys: |
-            drm-rustc-v1-core-1.85.0-sccache-0.10.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-
-      - name: Benchmark compiler cache and changed source invalidation
-        shell: pwsh
-        env:
-          SCCACHE_DIR: ${{ runner.temp }}/drm-sccache
-          CARGO_INCREMENTAL: '0'
-          RUSTC_WRAPPER: sccache
-          CARGO_TARGET_DIR: ${{ runner.temp }}/drm-rustc-probe
-        run: |
-          $ErrorActionPreference = 'Stop'
-          sccache --version
-          if ($LASTEXITCODE -ne 0) { throw 'sccache unavailable' }
-          sccache --zero-stats
-          function Build-Probe($label) {
-            $timer = [Diagnostics.Stopwatch]::StartNew()
-            cargo +1.85.0 build -p drm-llm --lib --locked --offline
-            if ($LASTEXITCODE -ne 0) { throw "Probe failed: $label" }
-            Write-Host "$label seconds=$($timer.Elapsed.TotalSeconds)"
-            sccache --show-stats
-          }
-          Build-Probe 'initial'
-          Remove-Item -LiteralPath $env:CARGO_TARGET_DIR -Recurse -Force
-          Build-Probe 'warm fresh target'
-          $source = 'crates/drm-llm/src/lib.rs'
-          $original = [IO.File]::ReadAllBytes((Resolve-Path $source))
-          try {
-            [IO.File]::AppendAllText((Resolve-Path $source), "`ncompile_error!(`"drm cache invalidation probe`");`n")
-            cargo +1.85.0 build -p drm-llm --lib --locked --offline
-            if ($LASTEXITCODE -eq 0) { throw 'Changed invalid source unexpectedly compiled' }
-          } finally {
-            [IO.File]::WriteAllBytes((Resolve-Path $source), $original)
-          }
-          Build-Probe 'restored source'
-          git diff --exit-code -- crates/drm-llm
-          if ($LASTEXITCODE -ne 0) { throw 'Probe left source changes' }
-          sccache --stop-server
-          if ($LASTEXITCODE -ne 0) { throw 'sccache shutdown failed' }
-      - name: Save compiler result cache
-        if: steps.runner_image.outputs.image != '' && steps.rustc_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/drm-sccache
-          key: ${{ steps.rustc_cache.outputs.cache-primary-key }}
+            drm-ab-rustc-v1-core-candidate-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-
       - name: Workspace build
         run: cargo check --workspace --all-targets --locked
       - name: Workspace tests
@@ -226,3 +188,17 @@ jobs:
       - name: Formatting
         if: always()
         run: cargo fmt --all -- --check
+      - name: Record benchmark compiler statistics
+        if: always() && matrix.compiler-cache == 'sccache'
+        shell: pwsh
+        run: |
+          if ($env:RUSTC_WRAPPER) {
+            & $env:RUSTC_WRAPPER --show-stats
+            & $env:RUSTC_WRAPPER --stop-server
+          }
+      - name: Save benchmark compiler results
+        if: success() && matrix.compiler-cache == 'sccache' && steps.runner_image.outputs.image != '' && steps.ab_results.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/drm-sccache
+          key: ${{ steps.ab_results.outputs.cache-primary-key }}
