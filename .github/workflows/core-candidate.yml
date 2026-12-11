@@ -122,9 +122,16 @@ jobs:
             drm-private-v2-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.lock', '.github/ci/**', '.github/workflows/core-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-
       - name: Core architecture fitness
         run: python scripts/check_core_architecture.py
+      - name: Inspect Rust compiler cache availability
+        shell: pwsh
+        run: |
+          $cache = Get-Command sccache -ErrorAction SilentlyContinue
+          if ($cache) { sccache --version } else { Write-Host 'sccache unavailable on runner' }
       - name: Workspace build
         run: cargo check --workspace --all-targets --locked
       - name: Workspace tests
+        env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
         run: cargo test --workspace --locked
       - name: Runtime smoke
         run: cargo run --locked -p drm-runtime --bin drm-core-smoke -- self-check

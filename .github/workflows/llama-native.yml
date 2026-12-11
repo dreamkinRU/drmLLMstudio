@@ -95,7 +95,14 @@ jobs:
           key: drm-private-v2-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '.github/ci/**', '.github/workflows/llama-native.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ github.sha }}
           restore-keys: |
             drm-private-v2-llama-cpu-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ hashFiles('tools/llama-native/Cargo.lock', '.github/ci/**', '.github/workflows/llama-native.yml', '**/Cargo.toml', '**/.cargo/config*') }}-
+      - name: Inspect Rust compiler cache availability
+        shell: pwsh
+        run: |
+          $cache = Get-Command sccache -ErrorAction SilentlyContinue
+          if ($cache) { sccache --version } else { Write-Host 'sccache unavailable on runner' }
       - name: Compile CPU backend and test executable (no model)
+        env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
         id: cpu_compile
         run: cargo +1.100.1 test --release --locked --offline --no-run
       - name: Build fixed reference worker

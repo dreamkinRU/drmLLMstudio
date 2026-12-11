@@ -111,7 +111,14 @@ jobs:
           key: drm-private-v2-desktop-1.100.1-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ github.sha }}
           restore-keys: |
             drm-private-v2-desktop-1.100.1-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-
+      - name: Inspect Rust compiler cache availability
+        shell: pwsh
+        run: |
+          $cache = Get-Command sccache -ErrorAction SilentlyContinue
+          if ($cache) { sccache --version } else { Write-Host 'sccache unavailable on runner' }
       - name: Native integration tests
+        env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 test --release --locked
       - name: Build executable
