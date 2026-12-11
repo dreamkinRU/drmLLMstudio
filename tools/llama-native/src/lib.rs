@@ -355,6 +355,33 @@ fn receive_drmf_cancellation(
     result
 }
 
+// The protected launcher supplies a pre-admitted model and a control endpoint
+// whose close operation interrupts a blocked read. Never detach the reader.
+#[allow(dead_code)]
+fn run_admitted_worker<R: std::io::Read + Send>(
+    engine: &NativeBackend,
+    model: &LlamaModel,
+    profile: Profile,
+    admitted: &GenerationControl,
+    mut reader: R,
+    close_reader: impl FnOnce(),
+    text: &mut impl std::io::Write,
+    control: &mut impl std::io::Write,
+) -> Result<(), drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::{read_frame, Channel, Frame, ProtocolError};
+    let command = match read_frame(&mut reader, Channel::Control)? {
+        Some(Frame::Control(command)) => command,
+        _ => return Err(ProtocolError::InvalidControl),
+    };
+    std::thread::scope(|scope| {
+        let receiver = scope.spawn(move || receive_drmf_cancellation(admitted, &mut reader));
+        let result = run_drmf_generation(engine, model, profile, admitted, command, text, control);
+        close_reader();
+        let received = receiver.join().map_err(|_| ProtocolError::Io)?;
+        result.and(received)
+    })
+}
+
 #[cfg(test)]
 mod generation_control_tests {
     use super::*;
