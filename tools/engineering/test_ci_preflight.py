@@ -27,8 +27,12 @@ class PreflightTests(unittest.TestCase):
                         raise subprocess.CalledProcessError(1, args)
                     return ""
                 if failure:
-                    with self.assertRaises((ValueError, subprocess.CalledProcessError)):
-                        preflight.check("expected", str(manifest), "1.85.0", run)
+                    if failure == "sha":
+                        with self.assertRaisesRegex(ValueError, "actual='wrong'"):
+                            preflight.check("expected", str(manifest), "1.85.0", run)
+                    else:
+                        with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                            preflight.check("expected", str(manifest), "1.85.0", run)
                     if failure in ("sha", "fmt"):
                         self.assertFalse(any("metadata" in c for c in calls))
                 else:

@@ -12,8 +12,10 @@ def check(expected, manifest, version, run=subprocess.check_output):
             if "fmt" in args and exc.output:
                 print(exc.output)
             raise
-    if not expected or command("git", "rev-parse", "HEAD") != expected:
-        raise ValueError("checkout SHA mismatch")
+    actual = command("git", "rev-parse", "HEAD")
+    if not expected or actual != expected:
+        # Both values are public commit IDs, never credentials. Keep this gate fail-closed.
+        raise ValueError(f"checkout SHA mismatch: expected={expected!r}, actual={actual!r}, cwd={os.getcwd()!r}")
     if not command("rustc", "+"+version, "--version").startswith("rustc "+version+" "):
         raise ValueError("Rust version mismatch")
     if not command("cargo", "+"+version, "--version").startswith("cargo "+version+" "):
