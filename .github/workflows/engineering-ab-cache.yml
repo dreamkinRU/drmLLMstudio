@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [main]
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/engineering-ab-cache.yml']
+    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'tools/llama-native/**', 'tools/engineering/cache_ab.py', 'tools/engineering/test_cache_ab.py', '.github/ci/preflight.py', '.github/workflows/engineering-ab-cache.yml']
 permissions:
   contents: read
 jobs:
