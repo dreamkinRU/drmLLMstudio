@@ -166,10 +166,10 @@ fn run_owned(root: &Path, exe: &Path, identity: &str, reference: bool) -> Result
         emergency_scenarios(&sandbox, &copy, &workspace)
     } else { Ok(()) };
     let result = result.and(emergency);
-    // Child is gone on normal/failed test return. Explicit deletion is checked;
-    // upstream Drop will also attempt best-effort deletion.
-    let deleted = profile.delete().map_err(err);
+    // Release the sandbox's profile ownership before attempting explicit
+    // deletion. The test still checks the deletion result independently.
     drop(sandbox);
+    let deleted = profile.delete().map_err(err);
     match (result, deleted) {
         (Ok(()), Ok(_)) => { println!("fixture.profile_delete=pass"); Ok(()) }
         (Err(e), Ok(_)) => Err(e),
