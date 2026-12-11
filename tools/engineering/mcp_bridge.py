@@ -4,12 +4,13 @@ import sys
 import threading
 import logging
 from task_dag import layers
+from process_supervisor import UncertainExecution
 
 TOOL={"name":"validate_plan","description":"Validate a local engineering plan and return dependency layers without executing it.","inputSchema":{"type":"object","properties":{"plan":{"type":"object"}},"required":["plan"],"additionalProperties":False}}
 
 EXECUTE_TOOL={"name":"execute_plan","description":"Execute a host-approved engineering plan once.","inputSchema":{"type":"object","properties":{"plan":{"type":"object"},"approval":{"type":"string"}},"required":["plan","approval"],"additionalProperties":False}}
 
-def bounded_executor(repo, output, policy, workers=2, cgroup_parent=None):
+def bounded_executor(repo, output, policy, workers=2, cgroup_parent=None, *, isolated=False):
     """Build a trusted host adapter; never take resource settings from MCP."""
     from resource_policy import Policy
     from orchestrator import run
@@ -19,6 +20,31 @@ def bounded_executor(repo, output, policy, workers=2, cgroup_parent=None):
     def execute(plan, cancel):
         if cancel.is_set():
             return {"valid":False,"status":"cancelled"}
+        if isolated:
+            from process_supervisor import supervise, run_pinned_plan
+            import subprocess
+            revision = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True, timeout=10).strip()
+            from supervisor_guard import guarded_execute
+            def launch(execution_id):
+                from pathlib import Path
+                execution_output = Path(output) / ("execution-" + execution_id)
+                execution_output.mkdir(exist_ok=False)
+                import sys
+                if sys.platform == "linux":
+                    from supervisor_cgroup import execution_scope
+                    with execution_scope(cgroup_parent, execution_id) as group:
+                        return supervise(run_pinned_plan, (repo, execution_output, policy, workers, group, plan, revision), cancel)
+                return supervise(run_pinned_plan, (repo, execution_output, policy, workers, cgroup_parent, plan, revision), cancel)
+            def verified_launch(execution_id):
+                result = launch(execution_id)
+                if "recovery_directory" in result:
+                    from supervisor_evidence import verify_terminal
+                    if result.get('commit') != revision:
+                        raise UncertainExecution('terminal revision mismatch')
+                    verify_terminal(plan, result)
+                return result
+            from execution_journal import identity
+            return guarded_execute(output, verified_launch, bind_id=True, evidence=identity(plan, revision))
         result, _ = run(plan, repo, output, workers=workers, policy=policy,
                         cancel=cancel, cgroup_parent=cgroup_parent)
         return result
@@ -32,6 +58,7 @@ class Session:
         self.execute=execute
         self._active={}
         self._closed=False
+        self._recovery_required=False
         self._lock=threading.Lock()
 
     @property
@@ -58,6 +85,8 @@ class Session:
     def run_approved(self, request_id, plan, cancel=None, *, redeem=None):
         event=cancel if cancel is not None else threading.Event()
         with self._lock:
+            if self._recovery_required:
+                raise UncertainExecution("session quarantined; recovery required")
             if self._closed:
                 return {"status":"cancelled"}, True
             if request_id in self._active:
@@ -72,6 +101,12 @@ class Session:
                 return {"status":"cancelled"}, True
             outcome=self.execute(plan, event)
             return outcome, event.is_set()
+        except UncertainExecution:
+            with self._lock:
+                self._recovery_required=True
+                for active in self._active.values():
+                    active.set()
+            raise
         finally:
             with self._lock:
                 del self._active[request_id]
@@ -134,6 +169,8 @@ def dispatch(message,session,cancel=None):
                     result={"content":[{"type":"text","text":"Execution cancelled"}],"isError":True}
                 else:
                     result={"content":[{"type":"text","text":json.dumps(outcome,allow_nan=False)}]}
+            except UncertainExecution:
+                result={"content":[{"type":"text","text":json.dumps({"status":"uncertain","retry_safe":False,"recovery_required":True})}],"isError":True}
             except PermissionError:
                 result={"content":[{"type":"text","text":"Execution denied"}],"isError":True}
             except Exception:

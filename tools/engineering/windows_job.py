@@ -4,10 +4,11 @@ import time
 from contextlib import contextmanager
 
 @contextmanager
-def job(memory_bytes, cpu_percent, max_processes):
+def job(memory_bytes=None, cpu_percent=None, max_processes=None):
     if os.name!="nt":
         raise NotImplementedError("Windows only")
-    if any(type(v) is not int or v<=0 for v in (memory_bytes,cpu_percent,max_processes)) or cpu_percent>100 or max_processes>0xffffffff:
+    containment_only = (memory_bytes, cpu_percent, max_processes) == (None, None, None)
+    if not containment_only and (any(type(v) is not int or v<=0 for v in (memory_bytes,cpu_percent,max_processes)) or cpu_percent>100 or max_processes>0xffffffff):
         raise ValueError("invalid limits")
     import ctypes as c
     from ctypes import wintypes as w
@@ -42,12 +43,15 @@ def job(memory_bytes, cpu_percent, max_processes):
             raise c.WinError(c.get_last_error())
     try:
         limits=Extended()
-        limits.basic.flags=0x2000|0x200|0x8
-        limits.basic.active=max_processes
-        limits.job_memory=memory_bytes
+        limits.basic.flags=0x2000
+        if not containment_only:
+            limits.basic.flags |= 0x200|0x8
+            limits.basic.active=max_processes
+            limits.job_memory=memory_bytes
         check(k.SetInformationJobObject(handle,9,c.byref(limits),c.sizeof(limits)))
-        cpu=CPU(0x1|0x4,cpu_percent*100)
-        check(k.SetInformationJobObject(handle,15,c.byref(cpu),c.sizeof(cpu)))
+        if not containment_only:
+            cpu=CPU(0x1|0x4,cpu_percent*100)
+            check(k.SetInformationJobObject(handle,15,c.byref(cpu),c.sizeof(cpu)))
         def assign(process_handle):
             check(k.AssignProcessToJobObject(handle,process_handle))
         try:

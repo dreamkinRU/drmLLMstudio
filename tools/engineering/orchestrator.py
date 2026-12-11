@@ -93,9 +93,9 @@ def tool_identity(name):
         digest=hashlib.file_digest(stream,"sha256").hexdigest()
     return {"path":path,"sha256":digest}
 
-def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=None, resume=None):
+def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=None, resume=None, *, expected_revision=None):
     if resume is None:
-        return _run(plan,repo,output,workers,policy,cancel,cgroup_parent,resume)
+        return _run(plan,repo,output,workers,policy,cancel,cgroup_parent,resume,expected_revision=expected_revision)
     source=Path(resume).resolve()
     if source.parent!=Path(output).resolve() or not source.name.startswith("plan-") or not source.is_dir():
         raise ValueError("invalid resume source")
@@ -111,9 +111,9 @@ def run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=N
         marker=source/"resume-claimed"
         if marker.exists():
             raise ValueError("resume source already claimed")
-        return _run(plan,repo,output,workers,policy,cancel,cgroup_parent,resume)
+        return _run(plan,repo,output,workers,policy,cancel,cgroup_parent,resume,expected_revision=expected_revision)
 
-def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=None, resume=None):
+def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=None, resume=None, *, expected_revision=None):
     if policy is not None and not isinstance(policy,Policy):
         raise TypeError('invalid resource policy')
     cancel=threading.Event() if cancel is None else cancel
@@ -136,6 +136,8 @@ def _run(plan, repo, output, workers=2, policy=None, cancel=None, cgroup_parent=
     if output.is_relative_to(root):
         raise ValueError("output must be outside repository")
     commit=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
+    if expected_revision is not None and commit != expected_revision:
+        raise ValueError("repository revision changed before execution")
     output.mkdir(parents=True,exist_ok=True)
     recovered={}
     evidence_old={}

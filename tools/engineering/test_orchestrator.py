@@ -365,7 +365,7 @@ from pathlib import Path
 from unittest.mock import patch
 import orchestrator
 source=Path(sys.argv[1])
-def hold(*args):
+def hold(*args, **kwargs):
     (source/"entered").touch()
     deadline=time.monotonic()+15
     while not (source/"release").exists():
