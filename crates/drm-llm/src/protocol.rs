@@ -681,6 +681,54 @@ mod closing_control_tests {
     }
 
     #[test]
+    fn control_writer_roundtrip_hello_generate() {
+        let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Sink {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(data);
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let outgoing = OutgoingControl::start(Sink(output.clone()));
+        outgoing
+            .enqueue(Control::Hello {
+                min_version: VERSION,
+                max_version: VERSION,
+            })
+            .unwrap();
+        outgoing
+            .enqueue(Control::Generate {
+                generation_id: 7,
+                prompt: "hello".into(),
+                max_new_tokens: 8,
+            })
+            .unwrap();
+        assert_eq!(finish(outgoing.close()), Ok(()));
+        let bytes = output.lock().unwrap();
+        let mut reader = bytes.as_slice();
+        assert_eq!(
+            read_frame(&mut reader, Channel::Control),
+            Ok(Some(Frame::Control(Control::Hello {
+                min_version: VERSION,
+                max_version: VERSION,
+            })))
+        );
+        assert_eq!(
+            read_frame(&mut reader, Channel::Control),
+            Ok(Some(Frame::Control(Control::Generate {
+                generation_id: 7,
+                prompt: "hello".into(),
+                max_new_tokens: 8,
+            })))
+        );
+        assert_eq!(read_frame(&mut reader, Channel::Control), Ok(None));
+    }
+
+    #[test]
     fn closing_drains_successful_write() {
         let outgoing = OutgoingControl::start(io::sink());
         outgoing.enqueue(Control::Shutdown).unwrap();

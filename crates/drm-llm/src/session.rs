@@ -418,6 +418,32 @@ mod tests {
     }
 
     #[test]
+    fn terminal_then_text_requires_both_eofs_for_completion() {
+        use crate::protocol::{Capability, Channel, VERSION};
+        let mut s = Session::new(1).unwrap();
+        s.configure_generation("trusted".into(), "prompt".into())
+            .unwrap();
+        s.accept(Frame::Control(Control::HelloAck {
+            version: VERSION,
+            build_id: "trusted".into(),
+            capabilities: vec![Capability::Generate, Capability::Cancel],
+        }))
+        .unwrap();
+        assert!(matches!(
+            s.dispatch_generation("prompt", 8),
+            Ok(Control::Generate { generation_id: 1, .. })
+        ));
+        s.accept(terminal()).unwrap();
+        assert_eq!(s.state(), Ok(State::Draining));
+        s.accept(text(1, 1)).unwrap();
+        assert_eq!(s.state(), Ok(State::Finished(TerminalState::Completed)));
+        s.eof(Channel::Control);
+        assert!(!s.channels_drained());
+        s.eof(Channel::Text);
+        assert_eq!(s.finish(), Ok((TerminalState::Completed, "hello".into())));
+    }
+
+    #[test]
     fn one_successful_generation_dispatch_only() {
         use crate::protocol::{Capability, VERSION};
         let mut s = Session::new(1).unwrap();
