@@ -430,9 +430,10 @@ mod generation_control_tests {
         let admitted = GenerationControl::new(7).unwrap();
         std::thread::scope(|scope| {
             let (tx, rx) = std::sync::mpsc::channel();
-            let handle = scope.spawn(|| {
+            let admitted_ref = &admitted;
+            let handle = scope.spawn(move || {
                 tx.send(()).unwrap();
-                receive_drmf_cancellation(&admitted, &mut reader)
+                receive_drmf_cancellation(admitted_ref, &mut reader)
             });
             rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
             shutdown.shutdown(Shutdown::Read).unwrap();
