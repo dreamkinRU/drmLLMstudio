@@ -496,7 +496,9 @@ impl Core {
             return Err(CoreError::Configuration);
         }
         let active = self.generations.get_mut(id).ok_or(CoreError::Lifecycle)?;
-        let transport = active.drmf.as_mut().ok_or(CoreError::Lifecycle)?;
+        let Some(transport) = active.drmf.as_mut() else {
+            return Err(CoreError::Configuration);
+        };
         if matches!(&frame, Frame::Control(Control::HelloAck { .. })) {
             if let Frame::Control(ack) = &frame {
                 return transport
