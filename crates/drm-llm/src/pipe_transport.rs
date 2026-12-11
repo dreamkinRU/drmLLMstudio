@@ -149,21 +149,29 @@ pub fn exchange_owned(
 ) -> Result<String, String> {
     thread::scope(|scope| {
         let mut transport = PipeTransport::scoped(scope, input, control, text);
-        let result = crate::launcher_exchange::exchange(
-            &mut transport,
-            build,
-            prompt,
-            generation,
-            tokens,
-            deadline,
-            cancelled,
-        );
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::launcher_exchange::exchange(
+                &mut transport,
+                build,
+                prompt,
+                generation,
+                tokens,
+                deadline,
+                cancelled,
+            )
+        }));
         drop(transport);
         // Even a successful exchange must confirm process scope exit.
-        if cleanup().is_err() {
+        if !matches!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(cleanup)),
+            Ok(Ok(()))
+        ) {
             std::process::abort();
         }
-        result
+        match result {
+            Ok(result) => result,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
     })
 }
 
@@ -203,4 +211,30 @@ fn blocked_worker_is_terminated_before_join() {
     );
     assert!(result.is_err());
     assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[cfg(test)]
+#[test]
+fn exchange_panic_runs_cleanup_before_unwind() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let cleaned = AtomicBool::new(false);
+    let result = std::panic::catch_unwind(|| {
+        let _ = exchange_owned(
+            Vec::new(),
+            std::io::empty(),
+            std::io::empty(),
+            "trusted",
+            "prompt",
+            1,
+            8,
+            Instant::now() + Duration::from_secs(1),
+            || panic!("cancel callback panic"),
+            || {
+                cleaned.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        );
+    });
+    assert!(result.is_err());
+    assert!(cleaned.load(Ordering::SeqCst));
 }
