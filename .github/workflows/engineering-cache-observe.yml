@@ -50,7 +50,7 @@ jobs:
           @(
             '@echo off',
             ('call "' + $dev + '" -no_logo -arch=amd64 -host_arch=amd64 || exit /b 1'),
-            'python -B tools/engineering/collect_cache_identity.py --mode ${{ matrix.mode }} --output "%RUNNER_TEMP%\cache-observation.json"',
+            'python -B tools/engineering/collect_cache_identity.py ${{ matrix.revision == 'candidate' && '--benchmark-sdk' || '' }} --mode ${{ matrix.mode }} --output "%RUNNER_TEMP%\cache-observation.json"',
             'exit /b %errorlevel%'
           ) | Set-Content -LiteralPath $script -Encoding ascii
           & cmd.exe /d /c $script

@@ -54,7 +54,7 @@ def require_clean(root):
     if status:
         raise ValueError("dirty checkout: " + status)
 
-def collect(root, mode):
+def collect(root, mode, benchmark_sdk=False):
     started = time.perf_counter()
     if os.name != "nt":
         raise ValueError("Windows observation required")
@@ -94,8 +94,12 @@ def collect(root, mode):
     flags = {k:v for k,v in env.items() if k.upper().startswith(("CARGO_", "CMAKE_", "GGML_", "LLAMA_", "RUST", "VULKAN_")) and not any(s in k.upper() for s in ("TOKEN", "PASSWORD", "SECRET", "CREDENTIAL"))}
     flags.update({k:env.get(k,"") for k in ("CL","_CL_","CFLAGS","CXXFLAGS","LDFLAGS","INCLUDE","LIB","LIBPATH")})
     phase = time.perf_counter()
-    sdk_digest, sdk_samples = sdk_ab(sdk)
-    print('SDK A/B: ' + json.dumps(sdk_samples), flush=True)
+    sdk_samples = []
+    if benchmark_sdk:
+        sdk_digest, sdk_samples = sdk_ab(sdk)
+        print('SDK A/B: ' + json.dumps(sdk_samples), flush=True)
+    else:
+        sdk_digest = tree_hash(sdk, workers=4)
     phases['sdk_headers'] = time.perf_counter() - phase
     phase = time.perf_counter()
     instrumentation = digest([(p, file_hash(root / p)) for p in tracked if p.startswith(('tools/engineering/', '.github/workflows/engineering-cache-'))])
@@ -121,9 +125,10 @@ def collect(root, mode):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode",choices=("cpu","vulkan"),required=True)
+    parser.add_argument("--benchmark-sdk", action="store_true")
     parser.add_argument("--output",type=Path,required=True)
     args=parser.parse_args()
-    result=collect(Path(__file__).resolve().parents[2],args.mode)
+    result=collect(Path(__file__).resolve().parents[2],args.mode, benchmark_sdk=args.benchmark_sdk)
     args.output.write_text(json.dumps(result,indent=2,sort_keys=True)+"\n",encoding="utf-8")
 
 if __name__=="__main__":
