@@ -134,6 +134,10 @@ jobs:
           cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
           cargo +1.100.1 build --release --locked --offline --features native-fixture --bin drm-sandbox-fixture
+      - name: Test production launcher validation against pinned backend
+        working-directory: tools/sandbox-compat
+        shell: bash
+        run: cargo +1.100.1 test --release --locked --offline -p sandboxrs-windows --lib drm_production_launcher
       - name: Save isolation host outputs
         if: steps.image.outputs.id != '' && steps.isolation_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684

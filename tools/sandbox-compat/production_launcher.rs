@@ -51,14 +51,17 @@ pub(crate) fn launch_verified(
     let state = build_state(identity, &plan).map_err(err)?;
     let profile = state.profile.clone();
     let sandbox = Sandbox::new(rw.clone(), plan, BackendKind::AppContainer,
-        identity.into(), ResourceLimits { max_processes: Some(1), max_memory: Some(memory) },
+        identity.into(), ResourceLimits { max_processes: Some(1), max_memory: Some(memory as _) },
         Some(timeout), Some(state));
     let result = (|| {
         let mut child = spawn::spawn(&sandbox, worker.into(), Vec::new(), true,
             Default::default(), Vec::new(), Some(rw), Stdio::Piped,
             Stdio::Piped, Stdio::Piped).map_err(err)?;
-        let exchanged = exchange(&mut child);
         let deadline = Instant::now() + timeout;
+        let exchanged = exchange(&mut child);
+        // A late exchange is never accepted as success. The caller still must
+        // provide interruptible IO; this is not yet a hard exchange deadline.
+        let exchanged = if Instant::now() >= deadline { Err("exchange deadline exceeded".into()) } else { exchanged };
         loop {
             match child.try_wait_scope() {
                 Ok(Some(status)) => return exchanged.and_then(|_| {
