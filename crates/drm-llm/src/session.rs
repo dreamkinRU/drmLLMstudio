@@ -67,12 +67,10 @@ impl Session {
             return Err(TranscriptError::Terminal);
         }
         let result = match frame {
-            Frame::Control(control @ Control::HelloAck { .. }) => {
-                match self.gate.as_mut() {
-                    Some(gate) if gate.accept_ack(&control).is_ok() => Ok(()),
-                    _ => Err(TranscriptError::Terminal),
-                }
-            }
+            Frame::Control(control @ Control::HelloAck { .. }) => match self.gate.as_mut() {
+                Some(gate) => gate.accept_ack(&control).map_err(|_| TranscriptError::Terminal),
+                None => Err(TranscriptError::Terminal),
+            },
             Frame::Control(control) => {
                 if self.gate.as_ref().is_some_and(|gate| !gate.is_negotiated()) {
                     Err(TranscriptError::Terminal)
