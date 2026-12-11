@@ -1713,7 +1713,34 @@ mod tests {
             c.dispatch_drmf_generate("g", worker, "prompt".into(), 4),
             Err(CoreError::Lifecycle)
         );
-        let _ = c.workers.request_stop(worker, Instant::now());
+        // Even a late, otherwise valid HelloAck must not unlock an already
+        // cancelled generation. Retain the resource reservation until exit.
+        assert_eq!(
+            c.stop_generation_worker("g", Instant::now()),
+            Ok(Some(WorkerEvent::SendCancel(worker)))
+        );
+        assert_eq!(
+            c.accept_drmf_frame(
+                worker,
+                "g",
+                "e",
+                7,
+                Frame::Control(Control::HelloAck {
+                    version: drm_llm::protocol::VERSION,
+                    build_id: "trusted".into(),
+                    capabilities: vec![
+                        drm_llm::protocol::Capability::Generate,
+                        drm_llm::protocol::Capability::Cancel,
+                    ],
+                }),
+            ),
+            Err(CoreError::Configuration)
+        );
+        assert_eq!(
+            c.dispatch_drmf_generate("g", worker, "prompt".into(), 4),
+            Err(CoreError::Lifecycle)
+        );
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 1);
     }
 
     // In-memory IPC endpoints keep EOF and worker responses under test control.
