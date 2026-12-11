@@ -547,6 +547,37 @@ fn run_socket_worker(
     }, text, control)
 }
 
+/// Entry point for a protected launcher that already verified the executable,
+/// admitted the model and established dedicated IPC endpoints.
+/// This does not establish OS isolation or verify artifact provenance.
+pub fn serve_admitted_cpu<R: std::io::Read + Send>(
+    engine: &NativeBackend,
+    model: &LlamaModel,
+    profile: Profile,
+    generation_id: u64,
+    reader: R,
+    build_id: &str,
+    close_reader: impl FnOnce(),
+    text: &mut impl std::io::Write,
+    control: &mut impl std::io::Write,
+) -> Result<(), drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::ProtocolError;
+    if !matches!(profile.placement, Placement::Cpu) {
+        close_reader();
+        return Err(ProtocolError::Negotiation);
+    }
+    let admitted = match GenerationControl::new(generation_id) {
+        Ok(admitted) => admitted,
+        Err(_) => {
+            close_reader();
+            return Err(ProtocolError::InvalidIdentity);
+        }
+    };
+    run_admitted_worker(
+        engine, model, profile, &admitted, reader, build_id, close_reader, text, control,
+    )
+}
+
 struct CloseOnDrop<F: FnOnce()>(Option<F>);
 
 impl<F: FnOnce()> Drop for CloseOnDrop<F> {
