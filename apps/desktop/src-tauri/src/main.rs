@@ -161,6 +161,12 @@ impl Host {
 
     /// Idempotent local session creation for the diagnostic self-check.
     fn touch_session(&self, session_id: &str) -> Result<(), String> {
+        if session_id.is_empty()
+            || session_id.len() > 128
+            || session_id.chars().any(char::is_control)
+        {
+            return Err("invalid session id".into());
+        }
         let mut core = self.0.lock().map_err(|_| "core unavailable")?;
         core.configure_grant(
             CALLER,
@@ -298,6 +304,15 @@ mod tests {
     #[test]
     fn actual_core_diagnostic_path() {
         self_check().unwrap();
+    }
+    #[test]
+    fn diagnostic_session_creation_rejects_invalid_identifiers() {
+        let host = Host::new().unwrap();
+        let too_long = "a".repeat(129);
+        for session in ["", "bad\nname", too_long.as_str()] {
+            assert!(host.touch_session(session).is_err());
+        }
+        host.stop().unwrap();
     }
     #[test]
     fn diagnostic_host_has_no_write_commands() {
