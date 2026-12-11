@@ -431,7 +431,10 @@ mod tests {
         .unwrap();
         assert!(matches!(
             s.dispatch_generation("prompt", 8),
-            Ok(Control::Generate { generation_id: 1, .. })
+            Ok(Control::Generate {
+                generation_id: 1,
+                ..
+            })
         ));
         s.accept(terminal()).unwrap();
         assert_eq!(s.state(), Ok(State::Draining));
