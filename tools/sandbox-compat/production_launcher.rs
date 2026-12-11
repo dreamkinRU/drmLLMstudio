@@ -57,7 +57,7 @@ pub(crate) fn launch_verified(
     let sandbox = Sandbox::new(rw.clone(), plan, BackendKind::AppContainer,
         identity.into(), ResourceLimits { max_processes: Some(1), max_memory: Some(memory as _) },
         Some(timeout), Some(state));
-    let result: Result<String, String> = (|| {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<String, String> {
         let mut child = spawn::spawn(&sandbox, worker.into(), Vec::new(), true,
             Default::default(), Vec::new(), Some(rw), Stdio::Piped,
             Stdio::Piped, Stdio::Piped).map_err(err)?;
@@ -70,7 +70,8 @@ pub(crate) fn launch_verified(
         let mut successful_exit = false;
         let output = drm_llm::pipe_transport::exchange_owned(
             input, control, text, build, prompt, generation, tokens, deadline, cancelled,
-            || {
+            |completed| {
+                if !completed { return terminate_scope(&mut child); }
                 loop {
                     match child.try_wait_scope() {
                         Ok(Some(status)) => { successful_exit = status.success(); return Ok(()); }
@@ -81,12 +82,16 @@ pub(crate) fn launch_verified(
             })?;
         if !successful_exit { return Err("worker scope did not exit successfully".into()); }
         Ok(output)
-    })();
+    }));
     let deleted = profile.delete().map_err(err);
     drop(sandbox);
-    let output = result?;
-    deleted?;
-    Ok(output)
+    match result {
+        Ok(result) => { deleted?; result }
+        Err(panic) => {
+            if deleted.is_err() { std::process::abort(); }
+            std::panic::resume_unwind(panic)
+        }
+    }
 }
 
 #[cfg(test)]

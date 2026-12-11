@@ -165,7 +165,7 @@ pub fn exchange_owned(
     tokens: u32,
     deadline: Instant,
     cancelled: impl Fn() -> bool,
-    cleanup: impl FnOnce() -> Result<(), String>,
+    cleanup: impl FnOnce(bool) -> Result<(), String>,
 ) -> Result<String, String> {
     thread::scope(|scope| {
         let mut transport = PipeTransport::scoped(scope, input, control, text);
@@ -184,7 +184,7 @@ pub fn exchange_owned(
         drop(transport);
         // Even a successful exchange must confirm process scope exit.
         if !matches!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(cleanup)),
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cleanup(matches!(&result, Ok(Ok(_)))))),
             Ok(Ok(()))
         ) {
             std::process::abort();
@@ -219,9 +219,9 @@ fn blocked_worker_is_terminated_before_join() {
         "prompt",
         1,
         8,
-        start + Duration::from_millis(200),
-        || false,
-        || {
+        start + Duration::from_secs(30),
+        || start.elapsed() >= Duration::from_millis(200),
+        |_| {
             // Reap the child even if terminating it fails.
             let killed = child.kill();
             let waited = child.wait();
@@ -230,7 +230,7 @@ fn blocked_worker_is_terminated_before_join() {
             Ok(())
         },
     );
-    assert!(result.is_err());
+    assert_eq!(result, Err("exchange cancelled".into()));
     assert!(start.elapsed() < Duration::from_secs(5));
 }
 
@@ -250,7 +250,7 @@ fn exchange_panic_runs_cleanup_before_unwind() {
             8,
             Instant::now() + Duration::from_secs(1),
             || panic!("cancel callback panic"),
-            || {
+            |_| {
                 cleaned.store(true, Ordering::SeqCst);
                 Ok(())
             },
