@@ -915,7 +915,9 @@ mod tests {
     fn storage_rejects_control_characters_in_ids_and_history_cursors() {
         let worker = StorageWorker::start(PathBuf::from(":memory:")).unwrap();
         assert!(matches!(
-            worker.submit(Write::CreateSession { id: "bad\nname".into() }),
+            worker.submit(Write::CreateSession {
+                id: "bad\nname".into()
+            }),
             Err(StorageError::InvalidInput)
         ));
         assert!(matches!(
