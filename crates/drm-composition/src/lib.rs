@@ -2005,7 +2005,9 @@ mod tests {
             .arg("30")
             .spawn()
             .unwrap();
-        let worker = c.bind_generation_worker("g", child, Instant::now()).unwrap();
+        let worker = c
+            .bind_generation_worker("g", child, Instant::now())
+            .unwrap();
         let mut outgoing = bind_completed_drmf_fixture(&mut c, worker);
         assert_eq!(c.resource_snapshot().unwrap().reservations, 1);
         let deadline = Instant::now() + Duration::from_secs(10);
