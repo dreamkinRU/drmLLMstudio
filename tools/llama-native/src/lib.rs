@@ -106,7 +106,7 @@ impl NativeBackend {
         }
     }
 
-  /// Execute one admitted generation against an already trusted model.
+    /// Execute one admitted generation against an already trusted model.
     /// A native cancel flag remains owned by the admission state until decode ends.
     #[allow(dead_code)]
     fn decode_admitted(
@@ -124,7 +124,6 @@ impl NativeBackend {
 
     /// Type-checked decoder for an already admitted model. Deliberately private
     /// until a protected worker supplies the trusted model. No loading entrypoint.
-    #[allow(dead_code)]
     fn decode_candidate(
         &self,
         model: &LlamaModel,

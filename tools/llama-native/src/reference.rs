@@ -1,10 +1,9 @@
 //! One pinned engineering model, one prompt, one request. Never ship this fixture.
-use super::{Finish, NativeBackend, Placement, Profile};
+use super::{admission::NativeAdmission, Finish, NativeBackend, Placement, Profile};
 use llama_cpp_2::model::LlamaModel;
 use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
-    sync::atomic::AtomicBool,
     time::Instant,
 };
 
@@ -43,13 +42,23 @@ pub fn run() -> Result<(), String> {
         .map_err(|e| format!("reference load failed: {e:?}"))?;
     let load = load_start.elapsed();
     let prompt = "Once upon a time";
-    let cancelled = engine.decode_candidate(&model, profile, prompt, &AtomicBool::new(true))
+    let cancel_gate = NativeAdmission::new(1).map_err(|e| format!("{e:?}"))?;
+    cancel_gate.cancel(1).map_err(|e| format!("{e:?}"))?;
+    // A canceled one-shot admission must reject dispatch before llama.cpp.
+    if cancel_gate.admit(1).is_ok() {
+        return Err("pre-start cancellation permitted dispatch".into());
+    }
+    let cancelled = engine.decode_candidate(&model, profile, prompt, cancel_gate.cancellation_flag())
         .map_err(|e| format!("cancel control: {e:?}"))?;
     if cancelled.reason != Finish::Cancelled || cancelled.generated_tokens != 0 {
         return Err("pre-start cancellation failed".into());
     }
-    let result = engine.decode_candidate(&model, profile, prompt, &AtomicBool::new(false))
+    let generation_gate = NativeAdmission::new(2).map_err(|e| format!("{e:?}"))?;
+    let result = engine.decode_admitted(&model, profile, prompt, 2, &generation_gate)
         .map_err(|e| format!("reference decode failed: {e:?}"))?;
+    if generation_gate.admit(2).is_ok() {
+        return Err("duplicate native dispatch permitted".into());
+    }
     let ttft = result.first_token.ok_or("no generated token")?;
     if result.generated_tokens == 0 || result.generated_tokens > 24 ||
         result.text.trim().is_empty() || result.text.len() > 4096 ||
