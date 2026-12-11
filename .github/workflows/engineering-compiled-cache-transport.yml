@@ -1,0 +1,147 @@
+name: Experimental native cross-revision artifact transport
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tools/engineering/compiled_cache_transport.py'
+      - 'tools/engineering/test_compiled_cache_transport.py'
+      - '.github/workflows/engineering-compiled-cache-transport.yml'
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 50
+    env:
+      LLAMA_BUILD_SHARED_LIBS: "0"
+      GGML_NATIVE: "OFF"
+      GGML_CCACHE: "OFF"
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Checkout experiment, no credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Checkout exact previous source, isolated directory
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e0d148e26cb444a3e1ff91983ea51551cfcb9297
+          path: _baseline
+          persist-credentials: false
+      - name: Verify both revisions
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne '${{ github.event.pull_request.head.sha }}') { throw 'Experiment checkout mismatch' }
+          if ((git -C _baseline rev-parse HEAD).Trim() -cne 'e0d148e26cb444a3e1ff91983ea51551cfcb9297') { throw 'Previous checkout mismatch' }
+          if ($env:GGML_CCACHE -cne 'OFF') { throw 'GGML_CCACHE must remain OFF' }
+      - name: Check archive transport regressions
+        shell: pwsh
+        run: python -B -m unittest discover -s tools/engineering -p test_compiled_cache_transport.py -v
+      - name: Install pinned Rust
+        shell: pwsh
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Verify baseline source preflight
+        working-directory: _baseline
+        shell: pwsh
+        run: python .github/ci/preflight.py tools/llama-native/Cargo.toml 1.100.1 --expected-sha e0d148e26cb444a3e1ff91983ea51551cfcb9297
+      - name: Fetch baseline dependencies
+        working-directory: _baseline/tools/llama-native
+        shell: pwsh
+        run: |
+          cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile previous CPU target without executing test results
+        working-directory: _baseline/tools/llama-native
+        shell: pwsh
+        run: |
+          cargo +1.100.1 test --release --locked --offline --no-run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Create quarantined ZIP and provenance, no executable reuse
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'native-quarantine'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          python -B tools/engineering/compiled_cache_transport.py --mode cpu --source-sha e0d148e26cb444a3e1ff91983ea51551cfcb9297 --run-id $env:GITHUB_RUN_ID --pack-target '_baseline/tools/llama-native/target' --archive "$out/native-target.zip" --manifest "$out/manifest.json" --provenance "$out/provenance.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Transfer archive only as short-lived workflow artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: quarantined-native-cpu-target
+          path: ${{ runner.temp }}/native-quarantine/
+          if-no-files-found: error
+          retention-days: 1
+
+  candidate-tests:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 50
+    env:
+      LLAMA_BUILD_SHARED_LIBS: "0"
+      GGML_NATIVE: "OFF"
+      GGML_CCACHE: "OFF"
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+    steps:
+      - name: Checkout candidate independently
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify candidate checkout
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne '${{ github.event.pull_request.head.sha }}') { throw 'Candidate source mismatch' }
+          if ($env:GGML_CCACHE -cne 'OFF') { throw 'GGML_CCACHE must remain OFF' }
+      - name: Install pinned Rust
+        shell: pwsh
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Candidate preflight
+        shell: pwsh
+        run: python .github/ci/preflight.py tools/llama-native/Cargo.toml 1.100.1 --expected-sha '${{ github.event.pull_request.head.sha }}'
+      - name: Fetch candidate dependencies
+        working-directory: tools/llama-native
+        shell: pwsh
+        run: |
+          cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Independent CPU compilation and tests, fresh target
+        working-directory: tools/llama-native
+        shell: pwsh
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/native-candidate-fresh
+        run: |
+          if (Test-Path $env:CARGO_TARGET_DIR) { throw 'Candidate target must be fresh' }
+          cargo +1.100.1 test --release --locked --offline -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  inspect-transfer:
+    needs: [source, candidate-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Checkout candidate code for independent inspection
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify candidate revision
+        run: test "$(git rev-parse HEAD)" = '${{ github.event.pull_request.head.sha }}'
+      - name: Download only from the current workflow run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: quarantined-native-cpu-target
+          path: ${{ runner.temp }}/native-quarantine
+      - name: Check origin, same-run evidence, digest and archive entries without extraction
+        run: |
+          python3 -B tools/engineering/compiled_cache_transport.py --mode cpu --source-sha e0d148e26cb444a3e1ff91983ea51551cfcb9297 --run-id "$GITHUB_RUN_ID" --inspect --archive "$RUNNER_TEMP/native-quarantine/native-target.zip" --manifest "$RUNNER_TEMP/native-quarantine/manifest.json" --provenance "$RUNNER_TEMP/native-quarantine/provenance.json" --output "$RUNNER_TEMP/native-transfer-evidence.json"
+      - name: Preserve integrity observation only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-transport-integrity-only
+          path: ${{ runner.temp }}/native-transfer-evidence.json
+          if-no-files-found: error
+          retention-days: 7
