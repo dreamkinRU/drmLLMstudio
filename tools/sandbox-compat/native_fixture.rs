@@ -255,6 +255,13 @@ fn framed_inference(sandbox: &Sandbox, workspace: &Path, readonly: &Path, exe: &
         }
     }
     result?;
+    let output = workspace.join("drmf-result");
+    let metadata = fs::symlink_metadata(&output).map_err(err)?;
+    if !metadata.is_file() || metadata.file_attributes() & 0x400 != 0 || metadata.len() == 0 || metadata.len() > 65536 {
+        return Err("invalid isolated DRMF result artifact".into());
+    }
+    let text = fs::read_to_string(&output).map_err(err)?;
+    if text.trim().is_empty() { return Err("empty isolated DRMF result".into()); }
     println!("reference.drmf.result=pass");
     Ok(())
 }

@@ -11,14 +11,21 @@ pub trait DeadlineTransport {
 
 pub fn exchange(
     transport: &mut impl DeadlineTransport,
-    build: &str, prompt: &str, generation: u64, tokens: u32,
-    deadline: Instant, cancelled: impl Fn() -> bool,
+    build: &str,
+    prompt: &str,
+    generation: u64,
+    tokens: u32,
+    deadline: Instant,
+    cancelled: impl Fn() -> bool,
 ) -> Result<String, String> {
     let err = |e| format!("{e:?}");
     let mut gate = GenerationGate::new(build.into(), prompt.into(), generation).map_err(err)?;
     let check = || {
-        if cancelled() || Instant::now() >= deadline { Err("exchange cancelled or expired".to_owned()) }
-        else { Ok(()) }
+        if cancelled() || Instant::now() >= deadline {
+            Err("exchange cancelled or expired".to_owned())
+        } else {
+            Ok(())
+        }
     };
     check()?;
     transport.send(Frame::Control(gate.hello()), deadline)?;
@@ -26,7 +33,10 @@ pub fn exchange(
         return Err("missing HelloAck".into());
     };
     gate.accept_ack(&ack).map_err(err)?;
-    if let Err(e) = check() { gate.cancel(); return Err(e); }
+    if let Err(e) = check() {
+        gate.cancel();
+        return Err(e);
+    }
     let generate = gate.generate(prompt, tokens).map_err(err)?;
     transport.send(Frame::Control(generate), deadline)?;
     // The native worker closes its cancellation reader after terminal.
@@ -36,8 +46,11 @@ pub fn exchange(
     loop {
         check()?;
         match transport.receive(Channel::Text, deadline)? {
-            Some(Frame::Text { generation_id, sequence: next, text })
-                if generation_id == generation && next == sequence + 1 => {
+            Some(Frame::Text {
+                generation_id,
+                sequence: next,
+                text,
+            }) if generation_id == generation && next == sequence + 1 => {
                 sequence = next;
                 if sequence > 4096 || output.len().saturating_add(text.len()) > 1024 * 1024 {
                     return Err("output limit exceeded".into());
@@ -50,8 +63,11 @@ pub fn exchange(
     }
     check()?;
     match transport.receive(Channel::Control, deadline)? {
-        Some(Frame::Control(Control::Terminal { generation_id, through_sequence, state: TerminalState::Completed }))
-            if generation_id == generation && through_sequence == sequence => {}
+        Some(Frame::Control(Control::Terminal {
+            generation_id,
+            through_sequence,
+            state: TerminalState::Completed,
+        })) if generation_id == generation && through_sequence == sequence => {}
         _ => return Err("invalid terminal".into()),
     }
     transport.close_input()?;
@@ -68,34 +84,93 @@ mod tests {
     use crate::protocol::{Capability, VERSION};
     use std::{collections::VecDeque, time::Duration};
     #[derive(Default)]
-    struct Mock { sent: Vec<Frame>, control: VecDeque<Frame>, text: VecDeque<Frame> }
-    impl DeadlineTransport for Mock {
-        fn send(&mut self, f: Frame, _: Instant) -> Result<(), String> { self.sent.push(f); Ok(()) }
-        fn receive(&mut self, c: Channel, _: Instant) -> Result<Option<Frame>, String> {
-            Ok(match c { Channel::Control => self.control.pop_front(), Channel::Text => self.text.pop_front() })
-        }
-        fn close_input(&mut self) -> Result<(), String> { Ok(()) }
+    struct Mock {
+        sent: Vec<Frame>,
+        control: VecDeque<Frame>,
+        text: VecDeque<Frame>,
     }
-    fn ack() -> Frame { Frame::Control(Control::HelloAck { version: VERSION, build_id: "trusted".into(), capabilities: vec![Capability::Generate, Capability::Cancel] }) }
+    impl DeadlineTransport for Mock {
+        fn send(&mut self, f: Frame, _: Instant) -> Result<(), String> {
+            self.sent.push(f);
+            Ok(())
+        }
+        fn receive(&mut self, c: Channel, _: Instant) -> Result<Option<Frame>, String> {
+            Ok(match c {
+                Channel::Control => self.control.pop_front(),
+                Channel::Text => self.text.pop_front(),
+            })
+        }
+        fn close_input(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    fn ack() -> Frame {
+        Frame::Control(Control::HelloAck {
+            version: VERSION,
+            build_id: "trusted".into(),
+            capabilities: vec![Capability::Generate, Capability::Cancel],
+        })
+    }
     #[test]
     fn rejects_missing_ack_without_generate() {
         let mut m = Mock::default();
-        assert!(exchange(&mut m,"trusted","prompt",1,8,Instant::now()+Duration::from_secs(1),||false).is_err());
-        assert_eq!(m.sent.len(),1);
+        assert!(exchange(
+            &mut m,
+            "trusted",
+            "prompt",
+            1,
+            8,
+            Instant::now() + Duration::from_secs(1),
+            || false
+        )
+        .is_err());
+        assert_eq!(m.sent.len(), 1);
     }
     #[test]
     fn validates_terminal_and_text() {
         let mut m = Mock::default();
         m.control.push_back(ack());
-        m.control.push_back(Frame::Control(Control::Terminal { generation_id:1, through_sequence:1, state:TerminalState::Completed }));
-        m.text.push_back(Frame::Text { generation_id:1, sequence:1, text:"answer".into() });
-        assert_eq!(exchange(&mut m,"trusted","prompt",1,8,Instant::now()+Duration::from_secs(1),||false).unwrap(),"answer");
-        assert!(matches!(m.sent[1],Frame::Control(Control::Generate { .. })));
+        m.control.push_back(Frame::Control(Control::Terminal {
+            generation_id: 1,
+            through_sequence: 1,
+            state: TerminalState::Completed,
+        }));
+        m.text.push_back(Frame::Text {
+            generation_id: 1,
+            sequence: 1,
+            text: "answer".into(),
+        });
+        assert_eq!(
+            exchange(
+                &mut m,
+                "trusted",
+                "prompt",
+                1,
+                8,
+                Instant::now() + Duration::from_secs(1),
+                || false
+            )
+            .unwrap(),
+            "answer"
+        );
+        assert!(matches!(
+            m.sent[1],
+            Frame::Control(Control::Generate { .. })
+        ));
     }
     #[test]
     fn cancellation_before_hello() {
         let mut m = Mock::default();
-        assert!(exchange(&mut m,"trusted","prompt",1,8,Instant::now()+Duration::from_secs(1),||true).is_err());
+        assert!(exchange(
+            &mut m,
+            "trusted",
+            "prompt",
+            1,
+            8,
+            Instant::now() + Duration::from_secs(1),
+            || true
+        )
+        .is_err());
         assert!(m.sent.is_empty());
     }
 }

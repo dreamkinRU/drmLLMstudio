@@ -180,5 +180,10 @@ pub fn drive_framed_reference(workspace: &std::path::Path, prompt: &str) -> Resu
     }
     if output.trim().is_empty() { return Err("empty output".into()); }
     println!("reference.drmf.text={output:?}");
+    // The host checks a concrete bounded artifact, not only a driver exit code.
+    let mut result = OpenOptions::new().write(true).create_new(true)
+        .open(workspace.join("drmf-result")).map_err(|e| e.to_string())?;
+    result.write_all(output.as_bytes()).map_err(|e| e.to_string())?;
+    result.sync_all().map_err(|e| e.to_string())?;
     Ok(())
 }
