@@ -534,6 +534,43 @@ mod generation_control_tests {
     }
 
     #[test]
+    fn local_shutdown_does_not_mask_truncated_control_frame() {
+        use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError};
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut bytes = Vec::new();
+        write_frame(
+            &mut bytes,
+            Channel::Control,
+            &Frame::Control(Control::Cancel { generation_id: 7 }),
+        )
+        .unwrap();
+        bytes.pop();
+        assert_eq!(
+            receive_drmf_cancellation(&admitted, &mut bytes.as_slice(), &AtomicBool::new(true)),
+            Err(ProtocolError::Truncated)
+        );
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn unexpected_control_io_error_revokes_generation_without_local_shutdown() {
+        use drm_llm::protocol::ProtocolError;
+        struct BrokenReader;
+        impl std::io::Read for BrokenReader {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("remote control transport failed"))
+            }
+        }
+        let admitted = GenerationControl::new(7).unwrap();
+        let closing = AtomicBool::new(false);
+        assert_eq!(
+            receive_drmf_cancellation(&admitted, &mut BrokenReader, &closing),
+            Err(ProtocolError::Io)
+        );
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
     fn local_shutdown_does_not_mask_invalid_control_identity() {
         use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError};
         let admitted = GenerationControl::new(7).unwrap();
