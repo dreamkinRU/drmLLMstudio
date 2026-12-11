@@ -1,1 +1,0 @@
-export function createRenderScheduler<T>(options:{request:(fn:()=>void)=>number;cancel:(id:number)=>void;apply:(id:string,value:T)=>void}):{push(id:string,value:T):void;flush():void;stats():{received:number;coalesced:number;applied:number;pending:number};dispose():void};

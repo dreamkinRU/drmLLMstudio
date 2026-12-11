@@ -1,2 +1,0 @@
-# CORE-07 — Resource Governor candidate
-[prepatch #1](https://github.com/dreamkinRU/drmLLMstudio/pull/3). PARTIAL, NOT ACCEPTED. Atomic logical RAM and per-GPU reservations under single mutex, checked arithmetic, bounded handles, RAII release, unknown GPU rejection, lowered limits block new admission. Four tests authored incl concurrency. Limits supplied by trusted planner; no physical VRAM cap, no OS memory enforcement or foreign process kill, no measured admission/pressure/OOM calibration yet. Rust tests NOT RUN locally.

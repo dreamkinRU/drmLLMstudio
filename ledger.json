@@ -1,1 +1,1 @@
-{"schema":1,"leases":{},"publications":{}}
+{"schema":1,"leases":{"probe":{"owner":"probe-a","fence":1,"expires":100}},"publications":{}}
