@@ -2164,39 +2164,67 @@ mod tests {
         let (text_tx, text_rx) = drmf_test_pipe();
         let (out_tx, mut outgoing) = drmf_test_pipe();
         c.bind_drmf_channels(
-            "g", "e".into(), 7, "trusted".into(), "prompt".into(),
-            control_rx, text_rx, DrmfTestWriter(out_tx),
-        ).unwrap();
+            "g",
+            "e".into(),
+            7,
+            "trusted".into(),
+            "prompt".into(),
+            control_rx,
+            text_rx,
+            DrmfTestWriter(out_tx),
+        )
+        .unwrap();
         assert!(matches!(
             read_frame(&mut outgoing, Channel::Control).unwrap(),
             Some(Frame::Control(Control::Hello { .. }))
         ));
         let mut ack = Vec::new();
         write_frame(
-            &mut ack, Channel::Control,
+            &mut ack,
+            Channel::Control,
             &Frame::Control(Control::HelloAck {
                 version: drm_llm::protocol::VERSION,
                 build_id: "trusted".into(),
-                capabilities: vec![drm_llm::protocol::Capability::Generate, drm_llm::protocol::Capability::Cancel],
+                capabilities: vec![
+                    drm_llm::protocol::Capability::Generate,
+                    drm_llm::protocol::Capability::Cancel,
+                ],
             }),
-        ).unwrap();
+        )
+        .unwrap();
         control_tx.send(ack).unwrap();
         let ready_deadline = Instant::now() + Duration::from_secs(10);
-        while !c.generations["g"].drmf.as_ref().unwrap().gate.is_negotiated() {
+        while !c.generations["g"]
+            .drmf
+            .as_ref()
+            .unwrap()
+            .gate
+            .is_negotiated()
+        {
             assert!(Instant::now() < ready_deadline);
             c.service_workers(Instant::now()).unwrap();
             std::thread::sleep(Duration::from_millis(10));
         }
-        c.dispatch_drmf_generate("g", worker, "prompt".into(), 4).unwrap();
+        c.dispatch_drmf_generate("g", worker, "prompt".into(), 4)
+            .unwrap();
         assert!(matches!(
             read_frame(&mut outgoing, Channel::Control).unwrap(),
-            Some(Frame::Control(Control::Generate { generation_id: 7, .. }))
+            Some(Frame::Control(Control::Generate {
+                generation_id: 7,
+                ..
+            }))
         ));
         let mut fragment = Vec::new();
         write_frame(
-            &mut fragment, Channel::Text,
-            &Frame::Text { generation_id: 7, sequence: 1, text: "partial".into() },
-        ).unwrap();
+            &mut fragment,
+            Channel::Text,
+            &Frame::Text {
+                generation_id: 7,
+                sequence: 1,
+                text: "partial".into(),
+            },
+        )
+        .unwrap();
         text_tx.send(fragment).unwrap();
         drop(text_tx);
         drop(control_tx);
