@@ -127,12 +127,30 @@ jobs:
         run: |
           $cache = Get-Command sccache -ErrorAction SilentlyContinue
           if ($cache) { sccache --version } else { Write-Host 'sccache unavailable on runner' }
+      - name: Restore pinned sccache executable
+        id: sccache_tool
+        if: steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/sccache-tool
+          key: drm-private-sccache-tool-v1-0.10.0-rust1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}
       - name: Install pinned compiler cache for isolated benchmark
         shell: pwsh
         run: |
-          cargo +1.85.0 install sccache --version 0.10.0 --locked --root "$env:RUNNER_TEMP/sccache-tool"
-          if ($LASTEXITCODE -ne 0) { throw 'sccache installation failed' }
+          $exe = Join-Path $env:RUNNER_TEMP 'sccache-tool/bin/sccache.exe'
+          if (-not (Test-Path -LiteralPath $exe)) {
+            cargo +1.85.0 install sccache --version 0.10.0 --locked --root "$env:RUNNER_TEMP/sccache-tool"
+            if ($LASTEXITCODE -ne 0) { throw 'sccache installation failed' }
+          }
+          $version = & $exe --version
+          if ($LASTEXITCODE -ne 0 -or $version -ne 'sccache 0.10.0') { throw 'Unexpected sccache version' }
           "$env:RUNNER_TEMP/sccache-tool/bin" >> $env:GITHUB_PATH
+      - name: Save pinned sccache executable
+        if: steps.runner_image.outputs.image != '' && steps.sccache_tool.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/sccache-tool
+          key: ${{ steps.sccache_tool.outputs.cache-primary-key }}
       - name: Restore compiler result cache
         id: rustc_cache
         if: steps.runner_image.outputs.image != ''
