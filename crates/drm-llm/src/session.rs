@@ -46,6 +46,9 @@ impl Session {
 
     pub fn negotiated(&self) -> bool {
         !self.failed
+            && !self.control_eof
+            && !self.text_eof
+            && matches!(self.transcript.state(), State::Running)
             && self
                 .gate
                 .as_ref()

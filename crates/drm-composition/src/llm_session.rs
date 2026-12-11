@@ -2,7 +2,7 @@
 use drm_llm::protocol::{IncomingChannels, OutgoingControl, ProtocolError, TerminalState};
 use drm_llm::session::{poll_transport, request_transport_cancel, Session};
 use drm_llm::transcript::TranscriptError;
-use drm_runtime::worker::{OwnedProcess, WorkerEvent, WorkerId, WorkerSupervisor};
+use drm_runtime::worker::{OwnedProcess, WorkerEvent, WorkerId, WorkerState, WorkerSupervisor};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -49,11 +49,16 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
     ) -> Result<(), ProtocolError> {
         let session = self.session.as_mut().ok_or(ProtocolError::Negotiation)?;
         let hello = session.configure_generation(expected_build, prompt)?;
-        self.outgoing
+        let result = self
+            .outgoing
             .as_ref()
             .ok_or(ProtocolError::Negotiation)?
             .enqueue(hello)
-            .map_err(|_| ProtocolError::Io)
+            .map_err(|_| ProtocolError::Io);
+        if result.is_err() {
+            session.transport_failed();
+        }
+        result
     }
 
     /// Called only after poll_transport accepted the trusted HelloAck.
@@ -75,7 +80,7 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
         let outgoing = self.outgoing.as_ref().ok_or(ProtocolError::Negotiation)?;
         // A stopped or exited worker must never receive a late dispatch.
         if self.exited
-            || self.workers.state(self.worker) != Some(drm_runtime::worker::WorkerState::Ready)
+            || self.workers.state(self.worker) != Some(WorkerState::Ready)
         {
             return Err(ProtocolError::Negotiation);
         }
@@ -100,9 +105,11 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
         now: Instant,
     ) -> Option<Result<(TerminalState, String), TranscriptError>> {
         let session = self.session.as_mut()?;
+        let mut worker_poll_failed = false;
         for event in self.workers.poll(now) {
             match event {
                 WorkerEvent::Exited { id, .. } if id == self.worker => self.exited = true,
+                WorkerEvent::PollFailed(id) if id == self.worker => worker_poll_failed = true,
                 WorkerEvent::SendCancel(id) if id == self.worker => {
                     if let Some(outgoing) = &self.outgoing {
                         let _ = request_transport_cancel(session, outgoing);
@@ -111,8 +118,23 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
                 _ => {}
             }
         }
+        if worker_poll_failed {
+            session.transport_failed();
+        }
         if let (Some(incoming), Some(outgoing)) = (&self.incoming, &self.outgoing) {
-            let fault = poll_transport(session, incoming, outgoing).is_err();
+            let mut fault = poll_transport(session, incoming, outgoing).is_err() || worker_poll_failed;
+            // The matching HelloAck arrives on already trusted, adopted IPC;
+            // binary trust and OS containment remain the launcher's responsibility.
+            // Never revive a timed-out, exited, canceled, or drained worker.
+            if !fault
+                && !self.exited
+                && session.negotiated()
+                && self.workers.state(self.worker) == Some(WorkerState::Starting)
+                && self.workers.ready(self.worker).is_err()
+            {
+                session.transport_failed();
+                fault = true;
+            }
             if fault && !self.exited {
                 if let Ok(Some(WorkerEvent::SendCancel(id))) =
                     self.workers.request_stop(self.worker, now)
@@ -322,6 +344,233 @@ mod tests {
         );
         coordinator.confirm_worker_ready().unwrap();
         assert_eq!(coordinator.dispatch_generation("prompt", 8, now), Ok(()));
+    }
+
+    /// Reader retains the control pipe after HelloAck so EOF is not
+    /// mistaken for an active negotiated worker.
+    struct HoldAfterAck {
+        data: Cursor<Vec<u8>>,
+        release: Arc<AtomicBool>,
+    }
+
+    impl io::Read for HoldAfterAck {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let count = io::Read::read(&mut self.data, buf)?;
+            if count > 0 {
+                return Ok(count);
+            }
+            while !self.release.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Ok(0)
+        }
+    }
+
+    #[derive(Debug)]
+    struct Live(Arc<AtomicBool>);
+
+    impl OwnedProcess for Live {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            if self.0.load(Ordering::Acquire) {
+                self.wait_for_exit().map(Some)
+            } else {
+                Ok(None)
+            }
+        }
+
+        fn request_termination(&mut self) -> io::Result<()> {
+            self.0.store(true, Ordering::Release);
+            Ok(())
+        }
+
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            #[cfg(unix)]
+            use std::os::unix::process::ExitStatusExt;
+            #[cfg(windows)]
+            use std::os::windows::process::ExitStatusExt;
+            Ok(ExitStatus::from_raw(0))
+        }
+    }
+
+    #[test]
+    fn hello_ack_from_ipc_automatically_readies_worker() {
+        use drm_llm::protocol::{Capability, VERSION};
+        let now = Instant::now();
+        let exit = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(AtomicBool::new(false));
+        let mut workers = WorkerSupervisor::new(
+            Duration::from_secs(3),
+            Duration::from_secs(3),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let worker = workers
+            .adopt_trusted_child(Live(exit.clone()), (), now)
+            .unwrap();
+        let mut control = Vec::new();
+        write_frame(
+            &mut control,
+            Channel::Control,
+            &Frame::Control(Control::HelloAck {
+                version: VERSION,
+                build_id: "trusted".into(),
+                capabilities: vec![Capability::Generate, Capability::Cancel],
+            }),
+        )
+        .unwrap();
+        let incoming = IncomingChannels::start(
+            HoldAfterAck {
+                data: Cursor::new(control),
+                release: release.clone(),
+            },
+            HoldAfterAck {
+                data: Cursor::new(Vec::new()),
+                release: release.clone(),
+            },
+        );
+        let mut coordinator = Coordinator::new(
+            workers,
+            worker,
+            Session::new(1).unwrap(),
+            incoming,
+            OutgoingControl::start(io::sink()),
+            (),
+        );
+        coordinator
+            .begin_negotiation("trusted".into(), "prompt".into())
+            .unwrap();
+        let deadline = now + Duration::from_secs(2);
+        while coordinator.workers.state(worker) == Some(WorkerState::Starting) {
+            assert!(Instant::now() < deadline);
+            coordinator.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(coordinator.workers.state(worker), Some(WorkerState::Ready));
+        assert_eq!(coordinator.dispatch_generation("prompt", 8, Instant::now()), Ok(()));
+        assert_eq!(coordinator.workers.state(worker), Some(WorkerState::Busy));
+        release.store(true, Ordering::Release);
+        exit.store(true, Ordering::Release);
+    }
+
+    #[test]
+    fn wrong_build_does_not_promote_worker() {
+        use drm_llm::protocol::{Capability, VERSION};
+        let now = Instant::now();
+        let exit = Arc::new(AtomicBool::new(false));
+        let mut workers = WorkerSupervisor::new(
+            Duration::from_secs(3),
+            Duration::from_secs(3),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let worker = workers
+            .adopt_trusted_child(Live(exit.clone()), (), now)
+            .unwrap();
+        let mut control = Vec::new();
+        write_frame(
+            &mut control,
+            Channel::Control,
+            &Frame::Control(Control::HelloAck {
+                version: VERSION,
+                build_id: "impostor".into(),
+                capabilities: vec![Capability::Generate, Capability::Cancel],
+            }),
+        )
+        .unwrap();
+        let mut coordinator = Coordinator::new(
+            workers,
+            worker,
+            Session::new(1).unwrap(),
+            IncomingChannels::start(Cursor::new(control), io::empty()),
+            OutgoingControl::start(io::sink()),
+            (),
+        );
+        coordinator
+            .begin_negotiation("trusted".into(), "prompt".into())
+            .unwrap();
+        let deadline = now + Duration::from_secs(2);
+        while coordinator.session.as_ref().is_some_and(|s| s.state().is_ok()) {
+            assert!(Instant::now() < deadline);
+            coordinator.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_ne!(coordinator.workers.state(worker), Some(WorkerState::Ready));
+        assert_eq!(
+            coordinator.dispatch_generation("prompt", 8, Instant::now()),
+            Err(ProtocolError::Negotiation)
+        );
+        exit.store(true, Ordering::Release);
+    }
+
+    #[derive(Debug)]
+    struct PollBroken(Arc<AtomicBool>);
+
+    impl OwnedProcess for PollBroken {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            if self.0.load(Ordering::Acquire) {
+                self.wait_for_exit().map(Some)
+            } else {
+                Err(io::Error::other("process scope polling unavailable"))
+            }
+        }
+
+        fn request_termination(&mut self) -> io::Result<()> {
+            self.0.store(true, Ordering::Release);
+            Ok(())
+        }
+
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            #[cfg(unix)]
+            use std::os::unix::process::ExitStatusExt;
+            #[cfg(windows)]
+            use std::os::windows::process::ExitStatusExt;
+            Ok(ExitStatus::from_raw(0))
+        }
+    }
+
+    #[test]
+    fn supervisor_poll_failure_blocks_hello_ack_promotion() {
+        use drm_llm::protocol::{Capability, VERSION};
+        let now = Instant::now();
+        let exited = Arc::new(AtomicBool::new(false));
+        let mut workers = WorkerSupervisor::new(
+            Duration::from_secs(3),
+            Duration::from_secs(3),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let worker = workers
+            .adopt_trusted_child(PollBroken(exited.clone()), (), now)
+            .unwrap();
+        let mut control = Vec::new();
+        write_frame(
+            &mut control,
+            Channel::Control,
+            &Frame::Control(Control::HelloAck {
+                version: VERSION,
+                build_id: "trusted".into(),
+                capabilities: vec![Capability::Generate, Capability::Cancel],
+            }),
+        )
+        .unwrap();
+        let mut coordinator = Coordinator::new(
+            workers,
+            worker,
+            Session::new(1).unwrap(),
+            IncomingChannels::start(Cursor::new(control), io::empty()),
+            OutgoingControl::start(io::sink()),
+            (),
+        );
+        coordinator
+            .begin_negotiation("trusted".into(), "prompt".into())
+            .unwrap();
+        coordinator.tick(now);
+        assert_ne!(coordinator.workers.state(worker), Some(WorkerState::Ready));
+        assert_eq!(
+            coordinator.dispatch_generation("prompt", 8, now),
+            Err(ProtocolError::Negotiation)
+        );
+        exited.store(true, Ordering::Release);
     }
 
     #[test]
