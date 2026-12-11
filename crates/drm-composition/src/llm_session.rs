@@ -74,7 +74,9 @@ impl<R: Send + 'static, P: OwnedProcess> Coordinator<R, P> {
         let session = self.session.as_mut().ok_or(ProtocolError::Negotiation)?;
         let outgoing = self.outgoing.as_ref().ok_or(ProtocolError::Negotiation)?;
         // A stopped or exited worker must never receive a late dispatch.
-        if self.exited {
+        if self.exited
+            || self.workers.state(self.worker) != Some(drm_runtime::worker::WorkerState::Ready)
+        {
             return Err(ProtocolError::Negotiation);
         }
         let control = session.dispatch_generation(prompt, max_new_tokens)?;
@@ -280,6 +282,46 @@ mod tests {
             coordinator.dispatch_generation("prompt", 8, now),
             Err(ProtocolError::Negotiation)
         );
+    }
+
+    #[test]
+    fn dispatch_before_supervisor_ready_does_not_consume_permit() {
+        use drm_llm::protocol::{Capability, VERSION};
+        let now = Instant::now();
+        let mut workers = WorkerSupervisor::new(
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let worker = workers.adopt_trusted_child(Exited, (), now).unwrap();
+        let mut coordinator = Coordinator::new(
+            workers,
+            worker,
+            Session::new(1).unwrap(),
+            IncomingChannels::start(io::empty(), io::empty()),
+            OutgoingControl::start(io::sink()),
+            (),
+        );
+        coordinator
+            .begin_negotiation("build".into(), "prompt".into())
+            .unwrap();
+        coordinator
+            .session
+            .as_mut()
+            .unwrap()
+            .accept(Frame::Control(Control::HelloAck {
+                version: VERSION,
+                build_id: "build".into(),
+                capabilities: vec![Capability::Generate, Capability::Cancel],
+            }))
+            .unwrap();
+        assert_eq!(
+            coordinator.dispatch_generation("prompt", 8, now),
+            Err(ProtocolError::Negotiation)
+        );
+        coordinator.confirm_worker_ready().unwrap();
+        assert_eq!(coordinator.dispatch_generation("prompt", 8, now), Ok(()));
     }
 
     #[test]
