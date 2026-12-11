@@ -828,7 +828,10 @@ mod generation_gate_tests {
         let mut before = GenerationGate::new("build".into(), "prompt".into(), 7).unwrap();
         before.cancel();
         assert_eq!(before.accept_ack(&ack), Err(ProtocolError::Negotiation));
-        assert_eq!(before.generate("prompt", 4), Err(ProtocolError::Negotiation));
+        assert_eq!(
+            before.generate("prompt", 4),
+            Err(ProtocolError::Negotiation)
+        );
         assert!(!before.is_dispatched());
 
         let mut after = GenerationGate::new("build".into(), "prompt".into(), 7).unwrap();

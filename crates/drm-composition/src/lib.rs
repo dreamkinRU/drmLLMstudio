@@ -612,6 +612,7 @@ impl Core {
             .filter(|(_, active)| active.drmf_bound)
             .map(|(id, _)| id.clone())
             .collect();
+        let mut join_failed = false;
         for id in ids {
             let mut fault = false;
             for channel in 0..2 {
@@ -682,7 +683,7 @@ impl Core {
             if let Some(writer) = active.drmf_closing_writer.take() {
                 match writer.try_join() {
                     Ok(Ok(())) => {}
-                    Ok(Err(_)) => return Err(CoreError::Lifecycle),
+                    Ok(Err(_)) => join_failed = true,
                     Err(pending) => active.drmf_closing_writer = Some(pending),
                 }
             }
@@ -692,7 +693,7 @@ impl Core {
                 .all(|handle| handle.is_finished())
             {
                 for handle in active.drmf_closing.drain(..) {
-                    handle.join().map_err(|_| CoreError::Lifecycle)?;
+                    join_failed |= handle.join().is_err();
                 }
             }
             if active.scope_exited
@@ -703,7 +704,11 @@ impl Core {
                 self.finish_generation_after_scope_exit(&id)?;
             }
         }
-        Ok(())
+        if join_failed {
+            Err(CoreError::Lifecycle)
+        } else {
+            Ok(())
+        }
     }
 
     /// Drive process observation, frame drain and durable completion together.
