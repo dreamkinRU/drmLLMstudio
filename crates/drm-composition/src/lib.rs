@@ -740,7 +740,8 @@ impl Core {
         if let Some(transport) = &active.transport {
             transport.request_cancel();
         }
-        if let Some(transport) = &active.drmf {
+        if let Some(transport) = &mut active.drmf {
+            transport.gate.cancel();
             transport
                 .outgoing
                 .request_cancel(transport.wire_id)

@@ -819,6 +819,26 @@ mod generation_gate_tests {
     use super::*;
 
     #[test]
+    fn cancellation_revokes_dispatch_before_and_after_ack() {
+        let ack = Control::HelloAck {
+            version: VERSION,
+            build_id: "build".into(),
+            capabilities: vec![Capability::Generate, Capability::Cancel],
+        };
+        let mut before = GenerationGate::new("build".into(), "prompt".into(), 7).unwrap();
+        before.cancel();
+        assert_eq!(before.accept_ack(&ack), Err(ProtocolError::Negotiation));
+        assert_eq!(before.generate("prompt", 4), Err(ProtocolError::Negotiation));
+        assert!(!before.is_dispatched());
+
+        let mut after = GenerationGate::new("build".into(), "prompt".into(), 7).unwrap();
+        after.accept_ack(&ack).unwrap();
+        after.cancel();
+        assert_eq!(after.generate("prompt", 4), Err(ProtocolError::Negotiation));
+        assert!(!after.is_dispatched());
+    }
+
+    #[test]
     fn generation_requires_expected_build_capabilities_and_admitted_prompt() {
         let mut gate = GenerationGate::new("build".into(), "accepted".into(), 7).unwrap();
         assert_eq!(
