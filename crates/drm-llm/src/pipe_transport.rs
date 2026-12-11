@@ -102,6 +102,7 @@ mod tests {
  /// Run the gated exchange with mandatory scope cleanup before joining I/O.
  /// The supplied cleanup must terminate the entire OS process scope and
  /// confirm exit, or fail closed by aborting the owning process.
+#[allow(clippy::too_many_arguments)]
 pub fn exchange_owned(
     input: impl Write + Send, control: impl Read + Send, text: impl Read + Send,
     build: &str, prompt: &str, generation: u64, tokens: u32,

@@ -71,9 +71,12 @@ pub(crate) fn launch_verified(
         let output = drm_llm::pipe_transport::exchange_owned(
             input, control, text, build, prompt, generation, tokens, deadline, cancelled,
             || {
-                match child.try_wait_scope() {
-                    Ok(Some(status)) => { successful_exit = status.success(); Ok(()) }
-                    _ => terminate_scope(&mut child),
+                loop {
+                    match child.try_wait_scope() {
+                        Ok(Some(status)) => { successful_exit = status.success(); return Ok(()); }
+                        Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                        _ => return terminate_scope(&mut child),
+                    }
                 }
             })?;
         if !successful_exit { return Err("worker scope did not exit successfully".into()); }
