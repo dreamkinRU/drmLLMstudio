@@ -295,6 +295,28 @@ impl GenerationControl {
     }
 }
 
+// The last successfully flushed text sequence is committed on the
+// independent control stream; a failed write or flush is not a terminal.
+#[allow(dead_code)]
+fn write_drmf_terminal(
+    control: &mut impl std::io::Write,
+    generation_id: u64,
+    through_sequence: u64,
+    state: drm_llm::protocol::TerminalState,
+) -> Result<(), drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError};
+    write_frame(
+        control,
+        Channel::Control,
+        &Frame::Control(Control::Terminal {
+            generation_id,
+            through_sequence,
+            state,
+        }),
+    )?;
+    control.flush().map_err(|_| ProtocolError::Io)
+}
+
 // The protected launcher must supply the admitted model and identity.
 #[allow(dead_code)]
 fn run_drmf_generation(
@@ -334,14 +356,16 @@ fn run_drmf_generation(
     });
     if transport_failed { return Err(ProtocolError::Io); }
     let state = match result {
-        Ok(generation) if generation.reason == Finish::Cancelled => TerminalState::Cancelled,
-        Ok(_) => TerminalState::Completed,
         Err(_) => TerminalState::Failed,
+        Ok(generation)
+            if generation.reason == Finish::Cancelled
+                || admitted.cancelled.load(Ordering::Acquire) =>
+        {
+            TerminalState::Cancelled
+        }
+        Ok(_) => TerminalState::Completed,
     };
-    write_frame(control, Channel::Control, &Frame::Control(Control::Terminal {
-        generation_id, through_sequence: sequence, state,
-    }))?;
-    control.flush().map_err(|_| ProtocolError::Io)
+    write_drmf_terminal(control, generation_id, sequence, state)
 }
 
 #[allow(dead_code)]
@@ -385,6 +409,35 @@ fn receive_drmf_cancellation(
     result
 }
 
+// Reject an untrusted, missing, or cancelled initial Generate before entering
+// the decoder. A failed initial control read revokes the native generation.
+#[allow(dead_code)]
+fn read_admitted_generation(
+    admitted: &GenerationControl,
+    reader: &mut impl std::io::Read,
+) -> Result<drm_llm::protocol::Control, drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::{read_frame, Channel, Control, Frame, ProtocolError};
+    if admitted.cancelled.load(Ordering::Acquire) {
+        return Err(ProtocolError::Negotiation);
+    }
+    let result = match read_frame(reader, Channel::Control) {
+        Ok(Some(Frame::Control(command))) => match &command {
+            Control::Generate { generation_id, .. } if *generation_id == admitted.id => {
+                Ok(command)
+            }
+            Control::Generate { .. } => Err(ProtocolError::InvalidIdentity),
+            _ => Err(ProtocolError::InvalidControl),
+        },
+        Ok(Some(_)) => Err(ProtocolError::WrongChannel),
+        Ok(None) => Err(ProtocolError::Io),
+        Err(error) => Err(error),
+    };
+    if result.is_err() {
+        admitted.cancelled.store(true, Ordering::Release);
+    }
+    result
+}
+
 // The protected launcher supplies a pre-admitted model and a control endpoint
 // whose close operation interrupts a blocked read. Never detach the reader.
 #[allow(dead_code)]
@@ -398,17 +451,15 @@ fn run_admitted_worker<R: std::io::Read + Send>(
     text: &mut impl std::io::Write,
     control: &mut impl std::io::Write,
 ) -> Result<(), drm_llm::protocol::ProtocolError> {
-    use drm_llm::protocol::{read_frame, Channel, Frame, ProtocolError};
-    let command = match read_frame(&mut reader, Channel::Control)? {
-        Some(Frame::Control(command)) => command,
-        _ => return Err(ProtocolError::InvalidControl),
-    };
+    use drm_llm::protocol::ProtocolError;
+    // The control endpoint is closed even if initial frame validation fails.
+    let guard = CloseOnDrop(Some(close_reader));
+    let command = read_admitted_generation(admitted, &mut reader)?;
     let closing = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let closing_ref = &closing;
         let receiver =
             scope.spawn(move || receive_drmf_cancellation(admitted, &mut reader, closing_ref));
-        let guard = CloseOnDrop(Some(close_reader));
         let result = run_drmf_generation(engine, model, profile, admitted, command, text, control);
         closing.store(true, Ordering::Release);
         drop(guard);
@@ -510,6 +561,107 @@ mod generation_control_tests {
         write_frame(&mut bytes, Channel::Control, &Frame::Control(Control::Cancel { generation_id: 8 })).unwrap();
         assert_eq!(receive_drmf_cancellation(&admitted, &mut bytes.as_slice(), &AtomicBool::new(false)), Err(ProtocolError::InvalidIdentity));
         assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn initial_control_eof_and_truncation_revoke_native_generation() {
+        use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError};
+        let admitted = GenerationControl::new(7).unwrap();
+        assert_eq!(
+            read_admitted_generation(&admitted, &mut std::io::empty()),
+            Err(ProtocolError::Io)
+        );
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut bytes = Vec::new();
+        write_frame(
+            &mut bytes,
+            Channel::Control,
+            &Frame::Control(Control::Generate {
+                generation_id: 7,
+                prompt: "prompt".into(),
+                max_new_tokens: 4,
+            }),
+        )
+        .unwrap();
+        bytes.pop();
+        assert_eq!(
+            read_admitted_generation(&admitted, &mut bytes.as_slice()),
+            Err(ProtocolError::Truncated)
+        );
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn initial_generate_is_bound_to_admission_and_fenced_by_cancel() {
+        use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError};
+        let mut bytes = Vec::new();
+        write_frame(
+            &mut bytes,
+            Channel::Control,
+            &Frame::Control(Control::Generate {
+                generation_id: 8,
+                prompt: "prompt".into(),
+                max_new_tokens: 4,
+            }),
+        )
+        .unwrap();
+        let admitted = GenerationControl::new(7).unwrap();
+        assert_eq!(
+            read_admitted_generation(&admitted, &mut bytes.as_slice()),
+            Err(ProtocolError::InvalidIdentity)
+        );
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+
+        let admitted = GenerationControl::new(8).unwrap();
+        admitted.cancel(8).unwrap();
+        assert_eq!(
+            read_admitted_generation(&admitted, &mut bytes.as_slice()),
+            Err(ProtocolError::Negotiation)
+        );
+
+        let admitted = GenerationControl::new(8).unwrap();
+        assert_eq!(
+            read_admitted_generation(&admitted, &mut bytes.as_slice()),
+            Ok(Control::Generate {
+                generation_id: 8,
+                prompt: "prompt".into(),
+                max_new_tokens: 4,
+            })
+        );
+        assert!(!admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn terminal_contains_last_text_watermark_and_flush_is_required() {
+        use drm_llm::protocol::{read_frame, Channel, Control, Frame, ProtocolError, TerminalState};
+        let mut bytes = Vec::new();
+        write_drmf_terminal(&mut bytes, 7, 3, TerminalState::Cancelled).unwrap();
+        let mut input = bytes.as_slice();
+        assert_eq!(
+            read_frame(&mut input, Channel::Control),
+            Ok(Some(Frame::Control(Control::Terminal {
+                generation_id: 7,
+                through_sequence: 3,
+                state: TerminalState::Cancelled,
+            })))
+        );
+        assert_eq!(read_frame(&mut input, Channel::Control), Ok(None));
+
+        struct RejectFlush;
+        impl std::io::Write for RejectFlush {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::other("terminal flush failed"))
+            }
+        }
+        assert_eq!(
+            write_drmf_terminal(&mut RejectFlush, 7, 3, TerminalState::Completed),
+            Err(ProtocolError::Io)
+        );
     }
 
     #[test]
