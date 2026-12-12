@@ -19,6 +19,7 @@ import urllib.request
 import zipfile
 
 from compiled_cache_experiment import plan
+from github_http_diagnostics import fail_closed_fetch
 
 REPO = "dreamkinRU/drmLLMstudio"
 BRANCH = "engineering/ci-regulation-automation"
@@ -229,7 +230,7 @@ def get_json(path, token):
         "Authorization": "Bearer " + token,
         "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "drm-native-quarantine-observer"})
-    with urllib.request.urlopen(request, timeout=30) as resp:
+    with fail_closed_fetch(request, urllib.request.urlopen, 30) as resp:
         payload = resp.read(2_000_001)
     require(len(payload) <= 2_000_000, "GitHub JSON response too large")
     return json.loads(payload)
@@ -242,7 +243,7 @@ def download_zip(artifact_id, token):
         "User-Agent": "drm-native-quarantine-observer"})
     opener = urllib.request.build_opener(StopRedirect())
     try:
-        opener.open(req, timeout=30)
+        fail_closed_fetch(req, opener.open, 30)
         raise ValueError("GitHub artifact endpoint did not redirect")
     except urllib.error.HTTPError as error:
         require(error.code in (301, 302, 303, 307, 308), "GitHub artifact download failed")
@@ -251,8 +252,8 @@ def download_zip(artifact_id, token):
     require(u.scheme == "https" and u.hostname and not u.username and not u.password,
             "unsafe signed artifact location")
     # Never carry Authorization onto a redirect host. GH supplies short-lived URL.
-    with urllib.request.urlopen(urllib.request.Request(signed, headers={
-            "User-Agent": "drm-native-quarantine-observer"}), timeout=45) as resp:
+    with fail_closed_fetch(urllib.request.Request(signed, headers={
+            "User-Agent": "drm-native-quarantine-observer"}), urllib.request.urlopen, 45) as resp:
         payload = resp.read(1_048_577)
     require(0 < len(payload) <= 1_048_576, "artifact exceeds JSON-only limit")
     return payload

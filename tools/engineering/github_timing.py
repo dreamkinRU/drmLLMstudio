@@ -5,13 +5,14 @@ import os
 import re
 from urllib.request import Request, urlopen
 from testing_report import normalize
+from github_http_diagnostics import fail_closed_fetch
 
 def fetch(path, token):
     request = Request("https://api.github.com" + path, headers={
         "Authorization": "Bearer " + token,
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28"})
-    with urlopen(request, timeout=30) as response:
+    with fail_closed_fetch(request, urlopen, 30) as response:
         return json.load(response)
 
 def collect(repo, run_id, attempt, token, environment, mode, workload, reader=fetch):
