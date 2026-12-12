@@ -81,7 +81,10 @@ class CacheABSafetyTests(unittest.TestCase):
         self.assertIn("permissions:\n  contents: read", header)
         self.assertEqual(jobs.count("Verify explicit checkout"), 2)
         self.assertEqual(jobs.count("git rev-parse HEAD"), 3)
-        self.assertEqual(jobs.count("^[0-9a-f]{40}$"), 2)
+        self.assertEqual(jobs.count("^[0-9a-f]{40}$"), 3)
+        self.assertIn("default: probe", header)
+        self.assertIn("  dispatch_probe:", jobs)
+        self.assertIn("Refuse unsafe dispatch BEFORE checkout", jobs)
         self.assertNotIn("github.event.pull_request.head.sha", jobs)
         self.assertNotIn("github.sha", jobs)
         self.assertIn("ref: ${{ inputs.candidate_sha }}", jobs)
@@ -90,7 +93,10 @@ class CacheABSafetyTests(unittest.TestCase):
         self.assertIn("Optimized - reuse target", jobs)
         self.assertIn("CI-PREFLIGHT (explicit candidate SHA)", jobs)
         self.assertIn("--expected-sha", jobs)
-        self.assertIn("if: github.event_name == 'workflow_dispatch'", jobs)
+        self.assertEqual(jobs.count("needs.dispatch_probe.outputs.authorized == 'true'"), 4)
+        self.assertIn("inputs.experiment == 'ab-cache'", jobs)
+        self.assertIn("inputs.experiment == 'cold-warm'", jobs)
+        self.assertIn("inputs.experiment == 'abi'", jobs)
 
 
 if __name__ == "__main__":
