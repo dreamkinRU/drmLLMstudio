@@ -124,6 +124,11 @@ impl LockedExecutable {
             return Err(VerifyError::NotRegularFile);
         }
         let content = verify_open_file(&mut file, expected)?;
+        // A matching digest alone is insufficient for a trusted executable.
+        // Reject untrusted file or ancestor ACLs before returning a locked handle.
+        for handle in ancestors.iter().chain(std::iter::once(&file)) {
+            acl::verify(handle)?;
+        }
         Ok(Self {
             file,
             content,

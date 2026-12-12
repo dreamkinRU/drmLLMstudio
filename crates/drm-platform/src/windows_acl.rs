@@ -1,7 +1,7 @@
 //! Narrow Windows security descriptor adapter; no execution authority.
 use super::VerifyError;
-use std::fs::File;
 use std::ffi::c_void;
+use std::fs::File;
 use std::os::windows::io::AsRawHandle;
 use std::ptr;
 
@@ -38,9 +38,10 @@ impl Drop for Descriptor {
 
 fn privileged(sid: *mut c_void) -> bool {
     // SAFETY: caller supplies a SID within a validated security descriptor.
-    !sid.is_null() && unsafe {
-        IsValidSid(sid) != 0 && (IsWellKnownSid(sid, 22) != 0 || IsWellKnownSid(sid, 26) != 0)
-    }
+    !sid.is_null()
+        && unsafe {
+            IsValidSid(sid) != 0 && (IsWellKnownSid(sid, 22) != 0 || IsWellKnownSid(sid, 26) != 0)
+        }
 }
 
 // Only read/execute, synchronize and READ_CONTROL are accepted for other
