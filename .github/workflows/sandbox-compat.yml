@@ -2,7 +2,7 @@ name: Sandbox compatibility and native fixture
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, integration/p0-20261210]
     paths:
       - 'tools/sandbox-compat/**'
       - '.github/workflows/sandbox-compat.yml'
