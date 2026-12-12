@@ -167,16 +167,21 @@ class PreparedUpstreamInjection(unittest.TestCase):
             self.assertIn('pub(super) fn verify_digest(', launcher)
             self.assertLess(launcher.index('NativeAclTransaction::capture'), launcher.index('build_state(identity, &plan)'))
             # Path inventory can change with unchanged parent File IDs.
-            self.assertEqual(launcher.count('_acl_snapshot.check_inventory()?;'), 1)
+            self.assertEqual(launcher.count('_acl_snapshot.verify_profile_grants(&_acl_sid)?;'), 1)
             self.assertEqual(launcher.count('_acl_snapshot.arm()?;'), 1)
+            self.assertLess(launcher.index('_acl_snapshot.bind_profile(identity)?;'), launcher.index('_acl_snapshot.arm()?;'))
             self.assertLess(launcher.index('_acl_snapshot.arm()?;'), launcher.index('build_state(identity, &plan)'))
-            self.assertLess(launcher.index('_acl_snapshot.check_inventory()?;', launcher.index('build_state(identity, &plan)')),
+            build_failure = launcher[launcher.index('Err(error) => {'):launcher.index('spawn::spawn(&sandbox')]
+            self.assertLess(build_failure.index('_acl_snapshot.restore_or_abort();'), build_failure.index('return Err(err(error));'))
+            self.assertLess(launcher.index('_acl_snapshot.verify_profile_grants(&_acl_sid)?;'),
                             launcher.index('spawn::spawn(&sandbox'))
-            self.assertLess(launcher.index('drop(live_child);'), launcher.index('_acl_snapshot.restore()'))
-            self.assertLess(launcher.index('_acl_snapshot.restore()'), launcher.index('drop(sandbox);'))
-            self.assertLess(launcher.index('let pin_status = _file_pin.check();'), launcher.index('_acl_snapshot.restore()'))
-            self.assertLess(launcher.index('_acl_snapshot.restore()'), launcher.index('pin_status.and_then(|_| _file_pin.check())'))
-            self.assertLess(launcher.index('_acl_snapshot.restore()'), launcher.index('profile.delete()'))
+            self.assertEqual(launcher.count('_acl_snapshot.restore_or_abort();'), 2)
+            restore = launcher.rindex('_acl_snapshot.restore_or_abort();')
+            self.assertLess(launcher.index('drop(live_child);'), restore)
+            self.assertLess(restore, launcher.index('drop(sandbox);'))
+            self.assertLess(launcher.index('let pin_status = _file_pin.check();'), restore)
+            self.assertLess(restore, launcher.index('pin_status.and_then(|_| _file_pin.check())'))
+            self.assertLess(restore, launcher.index('profile.delete()'))
             mod = (root/'src/backend/appcontainer/mod.rs').read_text()
             self.assertIn('pub(crate) mod drm_production_stdio_acceptance;', mod)
             self.assertEqual((root/'src/backend/appcontainer/mod.rs').read_bytes()[-2:], b';\n')
@@ -425,6 +430,8 @@ class ProductionStagingTests(unittest.TestCase):
                 root = Path(output['stage'])
                 self.assertEqual((root/'ro/drm-llama-worker.exe').read_bytes(), b'CI-ONLY-WORKER')
                 self.assertTrue((root/'rw').is_dir())
+                self.assertEqual((root/'rw/nested/baseline.txt').read_bytes(),
+                                 b'R1 pre-existing RW descendant')
 
     @staticmethod
     def _verified_components():
@@ -524,7 +531,7 @@ class RustAclSourceReview(unittest.TestCase):
     def test_snapshot_is_taken_before_grant_and_restored_before_profile_delete(self):
         script = (HERE / 'prepare_production_stdio_fixture.py').read_text()
         self.assertIn('NativeAclTransaction::capture', script)
-        self.assertIn('_acl_snapshot.restore()', script)
+        self.assertIn('_acl_snapshot.restore_or_abort()', script)
         self.assertIn('std::process::abort();', script)
         self.assertIn('mod drm_native_acl_transaction;', script)
 

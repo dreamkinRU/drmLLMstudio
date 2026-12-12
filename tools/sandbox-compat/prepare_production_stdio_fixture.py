@@ -162,8 +162,15 @@ def prepare(root: Path, source: Path = HERE, *, expected_launcher_blob=PRODUCTIO
         "    if cancelled() { return Err(\"exchange cancelled or expired\".into()); }\n"
         "    let mut _acl_snapshot = super::drm_native_acl_transaction::NativeAclTransaction::capture(\n"
         "        root, &_file_pin)?;\n"
+        "    let _acl_sid = _acl_snapshot.bind_profile(identity)?;\n"
         "    _acl_snapshot.arm()?;\n"
-        "    let state = build_state(identity, &plan).map_err(err)?;",
+        "    let state = match build_state(identity, &plan) {\n"
+        "        Ok(state) => state,\n"
+        "        Err(error) => {\n"
+        "            _acl_snapshot.restore_or_abort();\n"
+        "            return Err(err(error));\n"
+        "        }\n"
+        "    };",
         checked,
     )
     launcher_pinned = _text_replace_once(
@@ -171,10 +178,7 @@ def prepare(root: Path, source: Path = HERE, *, expected_launcher_blob=PRODUCTIO
         "    drop(live_child);\n    drop(sandbox);\n    let deleted = profile.delete().map_err(err);",
         "    drop(live_child);\n"
         "    let pin_status = _file_pin.check();\n"
-        "    if let Err(error) = _acl_snapshot.restore() {\n"
-        "        eprintln!(\"DACL rollback unresolved: {error}\");\n"
-        "        std::process::abort();\n"
-        "    }\n"
+        "    _acl_snapshot.restore_or_abort();\n"
         "    if let Err(error) = pin_status.and_then(|_| _file_pin.check()) {\n"
         "        eprintln!(\"RO/staging identity changed after scope: {error}\");\n"
         "        std::process::abort();\n"
@@ -187,7 +191,7 @@ def prepare(root: Path, source: Path = HERE, *, expected_launcher_blob=PRODUCTIO
         launcher_pinned,
         "        let child = spawn::spawn(&sandbox, worker.into(), Vec::new(), true,",
         "        _file_pin.check()?;\n"
-        "        _acl_snapshot.check_inventory()?;\n"
+        "        _acl_snapshot.verify_profile_grants(&_acl_sid)?;\n"
         "        let child = spawn::spawn(&sandbox, worker.into(), Vec::new(), true,",
         checked,
     )

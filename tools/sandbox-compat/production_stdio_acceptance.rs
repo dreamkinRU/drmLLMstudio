@@ -94,8 +94,8 @@ pub(crate) fn run(root: &Path, worker_sha: [u8; 32], model_sha: [u8; 32]) -> Res
     if !partial.contains("R1 injected failure after real grant") {
         return Err(format!("unexpected partial grant failure: {partial}"));
     }
-    // Armed transaction Drop must restore and verify all known objects,
-    // otherwise the process aborts before this marker.
+    // The launcher restores and verifies all captured objects before returning
+    // this error. Unresolved restoration aborts before this marker.
     println!("production_stdio.partial_grant_rollback=pass");
 
     let mut wrong_worker = worker_sha;

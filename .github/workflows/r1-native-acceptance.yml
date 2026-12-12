@@ -72,6 +72,7 @@ jobs:
         shell: bash
         run: |
           cargo +1.100.1 test --manifest-path tools/sandbox-compat/Cargo.toml --locked --offline -p sandboxrs-windows --lib drm_native_file_identity::tests::normalizes_windows_slashes
+          cargo +1.100.1 test --manifest-path tools/sandbox-compat/Cargo.toml --locked --offline -p sandboxrs-windows --lib drm_native_acl_transaction::tests::attributes_only_the_exact_package_allow_ace
       - name: Compile DRMF stdio fixture worker (no execution)
         shell: bash
         run: |

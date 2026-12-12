@@ -27,7 +27,7 @@ foreach ($pair in $copyPairs) {
     }
 }
 $launcher = Get-Content -LiteralPath (Join-Path $repo 'tools/sandbox-compat/upstream/src/backend/appcontainer/drm_production_launcher.rs') -Raw
-foreach ($marker in @('PinnedLaunchFiles::verify', 'NativeAclTransaction::capture', '_acl_snapshot.restore()')) {
+foreach ($marker in @('PinnedLaunchFiles::verify', 'NativeAclTransaction::capture', '_acl_snapshot.restore_or_abort()', '_acl_snapshot.verify_profile_grants(&_acl_sid)')) {
     if (-not $launcher.Contains($marker)) { throw 'Production launcher native source was not prepared' }
 }
 
@@ -60,13 +60,14 @@ $record = (python tools/sandbox-compat/stage_production_stdio.py | ConvertFrom-J
 if ($LASTEXITCODE -ne 0 -or -not $record.stage) { throw 'Test staging failed' }
 $env:DRM_STDIO_STAGE = $record.stage
 $env:DRM_STDIO_WORKER_SHA256 = $record.worker_sha256
-# Independent OS readback of *known* staging objects. This does not prove
-# inheritance coverage or recovery of objects created after the snapshot.
-$aclObjects = @('ro', 'rw', 'ro\drm-llama-worker.exe', 'ro\model.gguf')
+# Independent OS readback includes the pre-existing RW descendants and stage
+# root in addition to the known RO paths.
+$aclObjects = @($record.stage)
+$aclObjects += @(Get-ChildItem -LiteralPath $record.stage -Force -Recurse -ErrorAction Stop |
+    ForEach-Object { $_.FullName } | Sort-Object -CaseSensitive)
 $aclBefore = @{}
-foreach ($object in $aclObjects) {
-    $path = Join-Path $record.stage $object
-    $aclBefore[$object] = (Get-Acl -LiteralPath $path -ErrorAction Stop).Sddl
+foreach ($path in $aclObjects) {
+    $aclBefore[$path] = (Get-Acl -LiteralPath $path -ErrorAction Stop).Sddl
 }
 $hostExe = Join-Path $repo 'tools/sandbox-compat/target/debug/drm-production-stdio-acceptance.exe'
 $exited = $false
@@ -75,17 +76,23 @@ try {
     $exited = $proc.WaitForExit(60000)
     if (-not $exited) { throw 'Production host did not exit; Job-wide teardown unknown; quarantine stage' }
     if ($proc.ExitCode -ne 0) { throw "Production acceptance failed with code $($proc.ExitCode); quarantine stage" }
-    foreach ($object in $aclObjects) {
-        $path = Join-Path $record.stage $object
+    $currentObjects = @($record.stage)
+    $currentObjects += @(Get-ChildItem -LiteralPath $record.stage -Force -Recurse -ErrorAction Stop |
+        ForEach-Object { $_.FullName } | Sort-Object -CaseSensitive)
+    if (($aclObjects -join "`n") -cne ($currentObjects -join "`n")) {
+        throw 'Independent ACL inventory changed; quarantine stage'
+    }
+    foreach ($path in $aclObjects) {
         $after = (Get-Acl -LiteralPath $path -ErrorAction Stop).Sddl
-        if ($after -cne $aclBefore[$object]) {
-            $beforeFlags = ([System.Security.AccessControl.RawSecurityDescriptor]::new($aclBefore[$object])).ControlFlags
+        if ($after -cne $aclBefore[$path]) {
+            $beforeFlags = ([System.Security.AccessControl.RawSecurityDescriptor]::new($aclBefore[$path])).ControlFlags
             $afterFlags = ([System.Security.AccessControl.RawSecurityDescriptor]::new($after)).ControlFlags
-            Write-Output "ACL control mismatch diagnostic: $object before=$beforeFlags after=$afterFlags"
-            throw "Independent ACL readback mismatch for $object; quarantine stage"
+            Write-Output "ACL control mismatch diagnostic: $path before=$beforeFlags after=$afterFlags"
+            throw "Independent ACL readback mismatch for $path; quarantine stage"
         }
     }
     Write-Output "production_stdio.acl_known_target_readback=pass"
+    Write-Output "production_stdio.acl_recursive_inventory_readback=pass"
     # Scope exit does not prove ACL restoration. Retain the stage even on success.
     Write-Warning "Transport passed; ACL restoration NOT VERIFIED. Retained stage: $($record.stage)"
     Write-Output "production_stdio.acl_rollback=not_run"

@@ -161,3 +161,10 @@ Scope of negatives: external same-volume hardlink was pre-existing during captur
 | Independent R1 release acceptance | BLOCKED | Full gates on same source, independent reviewer and owner decision |
 
 Evidence source: direct GitHub run metadata, job listings/steps and both actual raw job logs. Not a release decision. PR #154 and PR #160 remain Draft, main/base unchanged at observation.
+
+## B01 / B02 candidate — required evidence
+
+- B01 derives the binary package SID independently from the validated AppContainer profile name. The pre-grant snapshot rejects an existing effective allow ACE for that SID. Immediately before spawn, every captured target must contain an effective allow ACE for the exact SID. The suspended-token SID and zero-capabilities checks still apply. The Windows unit covers a different package SID, All Application Packages, deny and inherit-only ACEs, zero masks and truncated input. Per-target rights and ancestor ACL review remain separate SEC-01 requirements.
+- B02 explicitly restores after a partial grant error and after Job quiescence. It restores changed descriptors on retained handles, avoids writing unchanged descriptors, checks DACL bytes and all tracked DACL control flags, and aborts on unresolved inventory, identity or readback. The disposable acceptance stage includes a nested RW directory and file. Independent PowerShell readback compares the complete staged inventory and SDDL, including the stage root, before and after the acceptance host runs.
+- Require Windows evidence for the SID unit and `r1.acl.exact_profile_sid=pass`, `production_stdio.partial_grant_rollback=pass`, `production_stdio.acl_recursive_inventory_readback=pass`, and the protected synthetic exchange. Post-grant new objects, restore-time faults, concurrent mutators and full rollback are outside this run's coverage. **SEC-01 PARTIAL, full rollback NOT RUN, Release BLOCKED.**
+

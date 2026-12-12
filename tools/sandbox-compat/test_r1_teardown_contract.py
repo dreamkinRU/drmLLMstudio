@@ -18,11 +18,16 @@ class TeardownContract(unittest.TestCase):
 
     def test_independent_os_acl_readback_covers_staged_objects(self):
         source = Path(__file__).with_name('run_production_stdio_acceptance.ps1').read_text()
-        for name in ("'ro'", "'rw'", "'ro\\drm-llama-worker.exe'", "'ro\\model.gguf'"):
-            self.assertIn(name, source)
-        self.assertIn('Get-Acl -LiteralPath', source)
+        launch = source.index('Start-Process')
+        enumerate_stage = 'Get-ChildItem -LiteralPath $record.stage -Force -Recurse'
+        self.assertIn(enumerate_stage, source[:launch])
+        self.assertIn(enumerate_stage, source[launch:])
+        self.assertIn('$aclObjects = @($record.stage)', source[:launch])
+        self.assertIn('$aclBefore[$path] = (Get-Acl -LiteralPath $path', source[:launch])
+        self.assertIn('$after -cne $aclBefore[$path]', source[launch:])
+        self.assertIn('Independent ACL inventory changed', source[launch:])
         self.assertIn('production_stdio.acl_known_target_readback=pass', source)
-        self.assertLess(source.index('Get-Acl -LiteralPath'), source.index('Start-Process'))
+        self.assertIn('production_stdio.acl_recursive_inventory_readback=pass', source)
 
     def test_runtime_requires_one_time_source_injection_and_hash_binding(self):
         source = Path(__file__).with_name('run_production_stdio_acceptance.ps1').read_text()

@@ -50,6 +50,9 @@ def stage_for_ci(repo: Path, reference_stage: Path, runner_temp: Path,
     try:
         (root/'ro').mkdir()
         (root/'rw').mkdir()
+        nested = root/'rw/nested'
+        nested.mkdir()
+        (nested/'baseline.txt').write_bytes(b'R1 pre-existing RW descendant')
         shutil.copyfile(worker, root/'ro/drm-llama-worker.exe')
         shutil.copyfile(model, root/'ro/model.gguf')
         from verify_components import verify_stage

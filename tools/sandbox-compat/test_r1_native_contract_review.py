@@ -69,10 +69,10 @@ class NativeIdentitySourceReview(unittest.TestCase):
     def test_checked_before_spawn_and_restored_after_job(self):
         self.assertIn('NativeAclTransaction::capture(', INJECT)
         self.assertIn('_file_pin.check()?;', INJECT)
-        self.assertIn('_acl_snapshot.restore()', INJECT)
+        self.assertIn('_acl_snapshot.restore_or_abort()', INJECT)
         # Ordering of the rendered injection is tested by the existing
         # PreparedUpstreamInjection.test_exact_source_injection fixture.
-        self.assertIn('let state = build_state(identity, &plan)', INJECT)
+        self.assertIn('let state = match build_state(identity, &plan)', INJECT)
 
 
  
