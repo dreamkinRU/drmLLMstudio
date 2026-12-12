@@ -98,15 +98,14 @@ pub fn verify_open_file(
 pub struct LockedExecutable {
     file: File,
     content: ContentMatch,
+    _ancestors: Vec<File>,
 }
 
 #[cfg(windows)]
 impl LockedExecutable {
     pub fn open(path: &std::path::Path, expected: ExpectedContent) -> Result<Self, VerifyError> {
         use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-        if !path.is_absolute() {
-            return Err(VerifyError::InvalidExpectation);
-        }
+        let ancestors = lock_ancestors(path)?;
         // FILE_SHARE_READ; FILE_FLAG_OPEN_REPARSE_POINT.
         let mut file = std::fs::OpenOptions::new()
             .read(true)
@@ -124,7 +123,11 @@ impl LockedExecutable {
             return Err(VerifyError::NotRegularFile);
         }
         let content = verify_open_file(&mut file, expected)?;
-        Ok(Self { file, content })
+        Ok(Self {
+            file,
+            content,
+            _ancestors: ancestors,
+        })
     }
 
     pub fn content(&self) -> ContentMatch {
@@ -134,6 +137,55 @@ impl LockedExecutable {
     pub fn handle(&self) -> &File {
         &self.file
     }
+}
+
+/// Walk from the local drive root downward, retaining directory handles.
+/// Reject device/UNC paths, alternate streams, ambiguous components and
+/// reparse points. This does not establish trusted directory ACLs.
+#[cfg(windows)]
+fn lock_ancestors(path: &std::path::Path) -> Result<Vec<File>, VerifyError> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::path::{Component, Prefix};
+
+    let mut components = path.components();
+    if !matches!(
+        components.next(),
+        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))
+    ) || components.next() != Some(Component::RootDir)
+    {
+        return Err(VerifyError::InvalidExpectation);
+    }
+    for component in components {
+        let Component::Normal(name) = component else {
+            return Err(VerifyError::InvalidExpectation);
+        };
+        let name = name.to_str().ok_or(VerifyError::InvalidExpectation)?;
+        if name.contains(':') || name.ends_with(['.', ' ']) {
+            return Err(VerifyError::InvalidExpectation);
+        }
+    }
+    let mut parents: Vec<_> = path.ancestors().skip(1).collect();
+    if parents.is_empty() || parents.len() > 128 {
+        return Err(VerifyError::InvalidExpectation);
+    }
+    parents.reverse();
+    let mut handles = Vec::with_capacity(parents.len());
+    for parent in parents {
+        // FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        // FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT.
+        let handle = std::fs::OpenOptions::new()
+            .access_mode(0x80)
+            .share_mode(3)
+            .custom_flags(0x0220_0000)
+            .open(parent)
+            .map_err(|_| VerifyError::Io)?;
+        let metadata = handle.metadata().map_err(|_| VerifyError::Io)?;
+        if !metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
+            return Err(VerifyError::NotRegularFile);
+        }
+        handles.push(handle);
+    }
+    Ok(handles)
 }
 
 #[cfg(test)]
@@ -157,6 +209,22 @@ mod tests {
             LockedExecutable::open(std::path::Path::new("worker.exe"), ABC),
             Err(VerifyError::InvalidExpectation)
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ambiguous_executable_paths_denied() {
+        for path in [
+            r"C:\folder\..\worker.exe",
+            r"C:\folder\worker.exe:stream",
+            r"C:\folder\worker.exe.",
+            r"\\server\share\worker.exe",
+        ] {
+            assert!(matches!(
+                LockedExecutable::open(std::path::Path::new(path), ABC),
+                Err(VerifyError::InvalidExpectation)
+            ));
+        }
     }
 
     #[test]
