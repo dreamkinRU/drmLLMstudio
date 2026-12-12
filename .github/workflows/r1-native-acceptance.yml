@@ -68,6 +68,10 @@ jobs:
         shell: bash
         run: |
           cargo +1.100.1 check --manifest-path tools/sandbox-compat/Cargo.toml --locked --offline -p sandboxrs-windows --features drm-native-fixture --all-targets
+      - name: Windows File ID path normalization unit (not security E2E)
+        shell: bash
+        run: |
+          cargo +1.100.1 test --manifest-path tools/sandbox-compat/Cargo.toml --locked --offline -p sandboxrs-windows --lib drm_native_file_identity::tests::normalizes_windows_slashes
       - name: Compile DRMF stdio fixture worker (no execution)
         shell: bash
         run: |

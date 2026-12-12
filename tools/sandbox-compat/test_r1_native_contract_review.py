@@ -27,6 +27,12 @@ class NativeIdentitySourceReview(unittest.TestCase):
         self.assertIn('identity(&worker_by_path, &self.worker_path, false)? != self.worker_id', check)
         self.assertIn('identity(&model_by_path, &self.model_path, false)? != self.model_id', check)
 
+    def test_final_win32_path_spelling_normalizes_slashes(self):
+        self.assertIn('fn normalized_expected_path(path:', PIN)
+        self.assertIn('normalized_expected_path(path)?', PIN)
+        self.assertIn('fn normalizes_windows_slashes()', PIN)
+        self.assertIn('opened final path differs from staging path', PIN)
+
     def test_acl_capture_rejects_identical_file_ids(self):
         start = ACL.index('pub(crate) fn capture(')
         end = ACL.index('pub(crate) fn check_inventory(', start)

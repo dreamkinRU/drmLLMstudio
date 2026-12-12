@@ -47,6 +47,12 @@ fn final_path(file: &File) -> Result<String, String> {
     String::from_utf16(&buffer[..size as usize]).map_err(|_| "non-UTF16 final path".into())
 }
 
+fn normalized_expected_path(path: &Path) -> Result<String, String> {
+    // Win32 accepts '/' and '\\' as separators, but GetFinalPathNameByHandleW
+    // returns only backslashes. This normalizes spelling, not object identity.
+    Ok(path.to_str().ok_or("non-Unicode expected path")?.replace('/', "\\"))
+}
+
 fn identity(file: &File, path: &Path, directory: bool) -> Result<FileIdInfo, String> {
     let mut basic = FileBasicInfo::default();
     query(file, FILE_BASIC_INFO_CLASS, &mut basic)?;
@@ -57,9 +63,9 @@ fn identity(file: &File, path: &Path, directory: bool) -> Result<FileIdInfo, Str
         return Err("opened object type mismatch".into());
     }
     let final_name = final_path(file)?;
-    let expected = path.to_str().ok_or("non-Unicode expected path")?;
+    let expected = normalized_expected_path(path)?;
     let normalized = final_name.strip_prefix(r"\\?\").ok_or("nonlocal final path")?;
-    if normalized.starts_with(r"UNC\") || !normalized.eq_ignore_ascii_case(expected) {
+    if normalized.starts_with(r"UNC\") || !normalized.eq_ignore_ascii_case(&expected) {
         return Err("opened final path differs from staging path".into());
     }
     let mut result = FileIdInfo { volume: 0, id: [0;16] };
@@ -222,5 +228,15 @@ impl<'a> PinnedLaunchFiles<'a> {
             return Err("pinned component pathname identity changed".into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn normalizes_windows_slashes() {
+        let path = Path::new(r"C:\stage/ro\model.gguf");
+        assert_eq!(normalized_expected_path(path).unwrap(), r"C:\stage\ro\model.gguf");
     }
 }
