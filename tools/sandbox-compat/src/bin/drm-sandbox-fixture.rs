@@ -9,17 +9,35 @@ fn denied<T>(result: io::Result<T>) -> bool {
 }
 fn child() -> i32 {
     // All paths are fixed within the exclusively created fixture directory.
-    let Ok(cwd) = std::env::current_dir() else { return 10; };
-    if cwd.file_name().and_then(|n| n.to_str()) != Some("rw") { return 11; }
-    let Some(root) = cwd.parent() else { return 12; };
+    let Ok(cwd) = std::env::current_dir() else {
+        return 10;
+    };
+    if cwd.file_name().and_then(|n| n.to_str()) != Some("rw") {
+        return 11;
+    }
+    let Some(root) = cwd.parent() else {
+        return 12;
+    };
     let ro = root.join("ro").join("marker.txt");
     let outside = root.join("outside").join("marker.txt");
-    if fs::read(&ro).ok().as_deref() != Some(MARKER) { return 21; }
-    if fs::write(cwd.join("written.txt"), MARKER).is_err() { return 22; }
-    if !denied(fs::OpenOptions::new().write(true).open(&ro)) { return 23; }
-    if !denied(fs::File::open(&outside)) { return 24; }
-    if !denied(fs::OpenOptions::new().write(true).open(&outside)) { return 25; }
-    if std::env::var_os("DRM_HOST_ONLY_CANARY").is_some() { return 26; }
+    if fs::read(&ro).ok().as_deref() != Some(MARKER) {
+        return 21;
+    }
+    if fs::write(cwd.join("written.txt"), MARKER).is_err() {
+        return 22;
+    }
+    if !denied(fs::OpenOptions::new().write(true).open(&ro)) {
+        return 23;
+    }
+    if !denied(fs::File::open(&outside)) {
+        return 24;
+    }
+    if !denied(fs::OpenOptions::new().write(true).open(&outside)) {
+        return 25;
+    }
+    if std::env::var_os("DRM_HOST_ONLY_CANARY").is_some() {
+        return 26;
+    }
     0
 }
 
@@ -33,10 +51,16 @@ fn main() {
         eprintln!("invalid fixture invocation");
         std::process::exit(2);
     }
-    let result = if reference { sandboxrs_windows::drm_reference_fixture() }
-        else { sandboxrs_windows::drm_native_fixture() };
+    let result = if reference {
+        sandboxrs_windows::drm_reference_fixture()
+    } else {
+        sandboxrs_windows::drm_native_fixture()
+    };
     match result {
         Ok(()) => println!("fixture.result=pass"),
-        Err(e) => { eprintln!("fixture.result=fail: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("fixture.result=fail: {e}");
+            std::process::exit(1);
+        }
     }
 }

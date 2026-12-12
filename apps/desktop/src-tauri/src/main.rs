@@ -2,7 +2,10 @@
 #![forbid(unsafe_code)]
 
 use drm_composition::{Core, CoreReply, CoreResult};
-use drm_contracts::{dto::{Command, OperationRequest, ReadHistoryParams}, CONTRACT_VERSION};
+use drm_contracts::{
+    dto::{Command, OperationRequest, ReadHistoryParams},
+    CONTRACT_VERSION,
+};
 use drm_policy::{Action, Grant, Scope};
 use drm_resources::Budget;
 use serde::Serialize;
@@ -55,8 +58,11 @@ struct Hardware {
 impl Host {
     fn new() -> Result<Self, String> {
         // Deny resource admission until the later measured planner is available.
-        let mut core = Core::new(Budget { ram_bytes: 0, vram_bytes: BTreeMap::new() })
-            .map_err(|e| format!("{e:?}"))?;
+        let mut core = Core::new(Budget {
+            ram_bytes: 0,
+            vram_bytes: BTreeMap::new(),
+        })
+        .map_err(|e| format!("{e:?}"))?;
         core.start().map_err(|e| format!("{e:?}"))?;
         for action in [Action::ReadStatus, Action::ReadHardware] {
             core.configure_grant(CALLER, action, Scope::Global, Some(Grant::Allow))
@@ -102,11 +108,16 @@ impl Host {
                 logical_cpus: value.logical_cpus,
                 ram_total_bytes: value.ram_total_bytes.map(|n| n.to_string()),
                 ram_available_bytes: value.ram_available_bytes.map(|n| n.to_string()),
-                gpus: value.gpus.map(|adapters| adapters.into_iter().map(|gpu| Gpu {
-                    name: gpu.name,
-                    dedicated_bytes: gpu.dedicated_bytes.map(|n| n.to_string()),
-                    software: gpu.software,
-                }).collect()),
+                gpus: value.gpus.map(|adapters| {
+                    adapters
+                        .into_iter()
+                        .map(|gpu| Gpu {
+                            name: gpu.name,
+                            dedicated_bytes: gpu.dedicated_bytes.map(|n| n.to_string()),
+                            software: gpu.software,
+                        })
+                        .collect()
+                }),
                 os: value.os,
                 architecture: value.architecture.into(),
             }),
@@ -116,7 +127,12 @@ impl Host {
 
     /// Local durable history read. Storage activates lazily on first use under
     /// the OS app-data directory; the diagnostic window never starts inference.
-    fn history(&self, session_id: String, limit: u32, after: Option<String>) -> Result<Vec<HistoryItem>, String> {
+    fn history(
+        &self,
+        session_id: String,
+        limit: u32,
+        after: Option<String>,
+    ) -> Result<Vec<HistoryItem>, String> {
         if session_id.is_empty()
             || session_id.len() > 128
             || session_id.chars().any(char::is_control)
@@ -144,7 +160,11 @@ impl Host {
         let request = OperationRequest {
             contract_version: CONTRACT_VERSION.into(),
             operation_id: "desktop-history".into(),
-            request: Command::ReadHistory(ReadHistoryParams { session_id, limit, after }),
+            request: Command::ReadHistory(ReadHistoryParams {
+                session_id,
+                limit,
+                after,
+            }),
         };
         match core.submit(CALLER, request).map_err(|e| format!("{e:?}"))? {
             CoreReply::Completed(CoreResult::History(entries)) => Ok(entries
@@ -183,8 +203,11 @@ impl Host {
     }
 
     fn stop(&self) -> Result<(), String> {
-        self.0.lock().map_err(|_| "core unavailable")?
-            .shutdown().map_err(|e| format!("{e:?}"))
+        self.0
+            .lock()
+            .map_err(|_| "core unavailable")?
+            .shutdown()
+            .map_err(|e| format!("{e:?}"))
     }
 }
 
@@ -192,14 +215,16 @@ impl Host {
 async fn read_status(state: State<'_, Host>) -> Result<Status, String> {
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || host.status())
-        .await.map_err(|_| "diagnostic task failed".to_owned())?
+        .await
+        .map_err(|_| "diagnostic task failed".to_owned())?
 }
 
 #[tauri::command]
 async fn read_hardware(state: State<'_, Host>) -> Result<Hardware, String> {
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || host.hardware())
-        .await.map_err(|_| "diagnostic task failed".to_owned())?
+        .await
+        .map_err(|_| "diagnostic task failed".to_owned())?
 }
 
 #[tauri::command]
@@ -211,18 +236,22 @@ async fn read_history(
 ) -> Result<Vec<HistoryItem>, String> {
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || host.history(session_id, limit, after))
-        .await.map_err(|_| "diagnostic task failed".to_owned())?
+        .await
+        .map_err(|_| "diagnostic task failed".to_owned())?
 }
 
 fn self_check() -> Result<(), String> {
     // Atomically claim a private directory, including across simultaneous checks.
     let mut index = 0u32;
     let dir = loop {
-        let path = std::env::temp_dir().join(format!("drm-self-check-{}-{index}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("drm-self-check-{}-{index}", std::process::id()));
         match std::fs::create_dir(&path) {
             Ok(()) => break path,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                index = index.checked_add(1).ok_or("self-check directories exhausted")?;
+                index = index
+                    .checked_add(1)
+                    .ok_or("self-check directories exhausted")?;
             }
             Err(e) => return Err(e.to_string()),
         }
@@ -234,7 +263,10 @@ fn self_check() -> Result<(), String> {
 
 fn check_history_database(path: PathBuf) -> Result<(), String> {
     let host = Host::new()?;
-    host.0.lock().map_err(|_| "core unavailable")?.activate_storage(path)
+    host.0
+        .lock()
+        .map_err(|_| "core unavailable")?
+        .activate_storage(path)
         .map_err(|e| format!("{e:?}"))?;
     let status = host.status()?;
     if status.state != "ready" || status.model_required || status.inference_available {
@@ -264,7 +296,11 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware, read_history])
+        .invoke_handler(tauri::generate_handler![
+            read_status,
+            read_hardware,
+            read_history
+        ])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {
@@ -284,7 +320,13 @@ mod tests {
     #[test]
     fn diagnostic_host_has_no_write_commands() {
         let host = Host::new().unwrap();
-        assert!(host.query(Command::CreateSession(drm_contracts::dto::CreateSessionParams { session_id: "blocked".into() })).is_err());
+        assert!(host
+            .query(Command::CreateSession(
+                drm_contracts::dto::CreateSessionParams {
+                    session_id: "blocked".into()
+                }
+            ))
+            .is_err());
         host.stop().unwrap();
     }
 }

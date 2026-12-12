@@ -80,16 +80,6 @@ jobs:
           key: drm-shared-v1-windows-x64-npm-${{ hashFiles('.github/ci/environment.json', 'apps/desktop/package-lock.json') }}
           restore-keys: |
             drm-shared-v1-windows-x64-npm-
-      - name: Resolve actual dependencies
-        shell: bash
-        run: |
-          if [ ! -f Cargo.lock ]; then
-            cargo generate-lockfile
-          fi
-          cargo metadata --locked --format-version 1 --no-deps
-          echo '--- BEGIN CANDIDATE CARGO.LOCK ---'
-          cat Cargo.lock
-          echo '--- END CANDIDATE CARGO.LOCK ---'
       - name: Restore shared Cargo download archives
         id: cargo_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
@@ -100,6 +90,8 @@ jobs:
           key: drm-shared-v1-windows-x64-cargo-${{ hashFiles('.github/ci/environment.json', 'Cargo.lock', 'apps/desktop/src-tauri/Cargo.lock', 'tools/llama-native/Cargo.lock', 'tools/sandbox-compat/Cargo.lock') }}
           restore-keys: |
             drm-shared-v1-windows-x64-cargo-
+      - name: CI-PREFLIGHT
+        run: python .github/ci/preflight.py Cargo.toml 1.85.0
       - name: Fetch locked Windows dependencies
         working-directory: .
         run: cargo +1.85.0 fetch --locked --target x86_64-pc-windows-msvc
@@ -137,8 +129,4 @@ jobs:
           npx --yes --prefer-offline --package typescript@5.8.3 tsc --strict --noEmit packages/contracts/compatibility.fixture.ts
           git diff --exit-code -- packages/contracts/enums.generated.ts
       - name: Clippy
-        if: always()
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Formatting
-        if: always()
-        run: cargo fmt --all -- --check

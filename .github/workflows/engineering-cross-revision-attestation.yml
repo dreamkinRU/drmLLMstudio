@@ -1,0 +1,55 @@
+name: Experimental independent cross-revision provenance
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tools/engineering/cross_revision_attestation.py'
+      - 'tools/engineering/test_cross_revision_attestation.py'
+      - '.github/workflows/engineering-cross-revision-attestation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  independently-verify:
+    name: GitHub run/job/artifact SHA and evidence-only quarantine
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify checkout, scope and exact PR commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$GITHUB_REPOSITORY" = "dreamkinRU/drmLLMstudio"
+          echo 'No native binary restore, no execution, no cache authorization.'
+      - name: Install Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Independent negative regression suite
+        run: python -B -m unittest discover -s tools/engineering -p 'test_cross_revision_attestation.py' -v
+      - name: Verify two real revisions against GitHub REST and ZIP SHA256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B tools/engineering/cross_revision_attestation.py \
+            --output "$RUNNER_TEMP/crossrev-evidence.json"
+      - name: Upload JSON observation only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-cross-revision-provenance
+          path: ${{ runner.temp }}/crossrev-evidence.json
+          if-no-files-found: warn
+          retention-days: 7

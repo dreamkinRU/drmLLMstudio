@@ -1,20 +1,103 @@
 name: Engineering A-B cache benchmark
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/engineering-ab-cache.yml']
+    inputs:
+      candidate_sha:
+        description: Exact lowercase 40-hex commit SHA
+        required: true
+        type: string
+      experiment:
+        description: 'Probe first; native experiments are separate explicit opt-ins'
+        required: true
+        type: choice
+        default: probe
+        options:
+          - probe
+          - cold-warm
+          - abi
+          - ab-cache
 permissions:
   contents: read
 jobs:
+  dispatch_probe:
+    name: Cheap branch and source identity probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      authorized: ${{ steps.verify.outputs.authorized }}
+    env:
+      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      EXPERIMENT: ${{ inputs.experiment }}
+      GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+      GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      GGML_CCACHE: 'OFF'
+    steps:
+      - name: Refuse unsafe dispatch BEFORE checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]
+          [[ "$GITHUB_REPOSITORY" == "dreamkinRU/drmLLMstudio" ]]
+          [[ "$GITHUB_REF" == "refs/heads/engineering/ci-regulation-automation" ]]
+          [[ "$GITHUB_WORKFLOW_REF" == "dreamkinRU/drmLLMstudio/.github/workflows/engineering-ab-cache.yml@refs/heads/engineering/ci-regulation-automation" ]]
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_SHA" == "$CANDIDATE_SHA" ]]
+          [[ "$GITHUB_WORKFLOW_SHA" == "$CANDIDATE_SHA" ]]
+          [[ "$GGML_CCACHE" == 'OFF' ]]
+          case "$EXPERIMENT" in probe|cold-warm|abi|ab-cache) ;; *) exit 1 ;; esac
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - name: Verify provenance and exact checkout
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tools/engineering/native_dispatch_probe.py --output "$RUNNER_TEMP/native-dispatch-probe.json"
+          echo "authorized=true" >> "$GITHUB_OUTPUT"
+      - name: Upload JSON-only diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-dispatch-probe
+          path: ${{ runner.temp }}/native-dispatch-probe.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  native_cold_warm:
+    name: Isolated CPU/Vulkan same-SHA cold/warm
+    needs: dispatch_probe
+    if: needs.dispatch_probe.outputs.authorized == 'true' && inputs.experiment == 'cold-warm'
+    uses: ./.github/workflows/engineering-native-dependency-experiment.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+
+  native_abi:
+    name: Isolated CPU/Vulkan ABI metadata
+    needs: dispatch_probe
+    if: needs.dispatch_probe.outputs.authorized == 'true' && inputs.experiment == 'abi'
+    uses: ./.github/workflows/engineering-native-abi-manifest.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+
   benchmark:
+    needs: dispatch_probe
+    if: needs.dispatch_probe.outputs.authorized == 'true' && inputs.experiment == 'ab-cache'
     runs-on: windows-2025-vs2026
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.candidate_sha }}
           persist-credentials: false
+      - name: Verify explicit checkout
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          if ($env:EXPECTED_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid requested commit SHA' }
+          if ((git rev-parse HEAD).Trim() -cne $env:EXPECTED_SHA) { throw 'Checkout SHA mismatch' }
       - name: Pin Rust toolchain
         run: rustup toolchain install 1.85.0 --profile minimal
       - name: Restore dependency downloads
@@ -46,3 +129,122 @@ jobs:
           $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP "ab-target"
           cargo +1.85.0 test --workspace --locked --offline
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  native_cache_ab:
+    needs: dispatch_probe
+    name: Native A/B (${{ matrix.mode }})
+    if: needs.dispatch_probe.outputs.authorized == 'true' && inputs.experiment == 'ab-cache'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [cpu, vulkan]
+    env:
+      LLAMA_BUILD_SHARED_LIBS: "0"
+      GGML_NATIVE: "OFF"
+      GGML_CCACHE: "OFF"
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+      CL: "/FS"
+      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - name: Verify explicit checkout
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          if ($env:EXPECTED_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid requested commit SHA' }
+          if ((git rev-parse HEAD).Trim() -cne $env:EXPECTED_SHA) { throw 'Checkout SHA mismatch' }
+      - name: Restore pinned Vulkan SDK archive
+        if: matrix.mode == 'vulkan'
+        id: sdk
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/drm-sdk-download
+          key: drm-vulkan-sdk-windows-x64-1.4.363.1-c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a-${{ github.ref }}
+          restore-keys: |
+            drm-vulkan-sdk-windows-x64-1.4.363.1-c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a-refs/heads/main
+      - name: Verify Vulkan SDK before compilation
+        if: matrix.mode == 'vulkan'
+        shell: pwsh
+        run: ./tools/llama-native/prepare_vulkan_sdk.ps1
+      - name: Save verified SDK archive
+        if: matrix.mode == 'vulkan' && steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/drm-sdk-download
+          key: drm-vulkan-sdk-windows-x64-1.4.363.1-c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a-${{ github.ref }}
+      - name: Restore pinned Rust toolchain
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
+          key: windows-x64-rust-1.100.1-minimal-v1
+      - name: Ensure Rust 1.100.1
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+      - name: Restore download-only Cargo cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: drm-shared-v1-windows-x64-cargo-${{ hashFiles('.github/ci/environment.json', 'Cargo.lock', 'apps/desktop/src-tauri/Cargo.lock', 'tools/llama-native/Cargo.lock', 'tools/sandbox-compat/Cargo.lock') }}
+          restore-keys: |
+            drm-shared-v1-windows-x64-cargo-
+      - name: CI-PREFLIGHT (explicit candidate SHA)
+        run: python .github/ci/preflight.py tools/llama-native/Cargo.toml 1.100.1 --expected-sha "${{ inputs.candidate_sha }}"
+      - name: Fetch locked dependencies
+        working-directory: tools/llama-native
+        shell: bash
+        run: |
+          cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
+            cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+      - name: Verify build tools and prepare Vulkan launcher
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:LIBCLANG_PATH/libclang.dll")) { throw "libclang unavailable" }
+          Write-Host "Runner: $env:ImageOS / $env:ImageVersion"
+          cmake --version
+          if ('${{ matrix.mode }}' -eq 'vulkan') {
+            'CMAKE_GENERATOR=Ninja' >> $env:GITHUB_ENV
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            if (-not $vs) { throw 'MSVC installation not found' }
+            $dev = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
+            if (-not (Test-Path $dev)) { throw 'VsDevCmd unavailable' }
+            $script = Join-Path $env:RUNNER_TEMP 'drm-ab-vulkan.cmd'
+            $cwd = (Resolve-Path tools/llama-native).Path
+            @(
+              '@echo off',
+              ('call "' + $dev + '" -no_logo -arch=amd64 -host_arch=amd64 || exit /b 1'),
+              ('cd /d "' + $cwd + '" || exit /b 1'),
+              'where cl || exit /b 1',
+              'where ninja || exit /b 1',
+              'ninja --version || exit /b 1',
+              'cargo +1.100.1 build --release --locked --offline --features vulkan --example vulkan_probe',
+              'exit /b %errorlevel%'
+            ) | Set-Content -LiteralPath $script -Encoding ascii
+            "DRM_AB_VULKAN_LAUNCHER=$script" >> $env:GITHUB_ENV
+          }
+      - name: Cold then warm (same SHA, runner, source and isolated target)
+        shell: pwsh
+        run: |
+          $arguments = @('tools/engineering/cache_ab.py', '--mode', '${{ matrix.mode }}',
+            '--expected-sha', $env:CANDIDATE_SHA, '--output',
+            (Join-Path $env:RUNNER_TEMP 'drm-cache-ab-${{ matrix.mode }}.json'))
+          if ('${{ matrix.mode }}' -eq 'vulkan') {
+            $arguments += @('--vulkan-launcher', $env:DRM_AB_VULKAN_LAUNCHER)
+          }
+          & python @arguments
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve A/B evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-cache-ab-${{ matrix.mode }}
+          path: ${{ runner.temp }}/drm-cache-ab-${{ matrix.mode }}.json
+          if-no-files-found: warn
