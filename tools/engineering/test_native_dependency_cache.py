@@ -1,8 +1,9 @@
 import tempfile
+import os
 import unittest
 from pathlib import Path
 from native_dependency_cache import (cargo_command, differential, quarantine,
-                                     validate_bundle, resolve_windows_sdk)
+                                     validate_bundle, resolve_windows_sdk, live_environment)
 from compiled_cache_transport import make_archive, provenance
 
 class NativeDependencyTests(unittest.TestCase):
@@ -89,3 +90,7 @@ class NativeDependencyTests(unittest.TestCase):
             env["WindowsSDKVersion"] = "10.0.99999.0"
             with self.assertRaisesRegex(ValueError, "complete Windows SDK"):
                 resolve_windows_sdk(env)
+
+    def test_windows_case_insensitive_environment_is_preserved(self):
+        # A plain dict(os.environ) discards Windows os._Environ case-folding.
+        self.assertIs(live_environment(), os.environ)

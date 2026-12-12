@@ -197,6 +197,10 @@ def timed_build(mode, native, target, env, log):
         outcome = {"binary_sha256": file_hash(binary), "gpu_executed": False}
     return seconds, outcome
 
+def live_environment():
+    return os.environ
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("cpu", "vulkan"), required=True)
@@ -205,7 +209,8 @@ def main():
     root = Path(__file__).resolve().parents[2]
     sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root,
                                   encoding="utf-8").strip()
-    env = dict(os.environ)
+    # os._Environ preserves case-insensitive lookup on Windows; dict() does not.
+    env = live_environment()
     target = Path(env["RUNNER_TEMP"]) / ("ndc-cold-" + args.mode)
     quarantine_dir = Path(env["RUNNER_TEMP"]) / ("ndc-quarantine-" + args.mode)
     if target.exists() or quarantine_dir.exists():
