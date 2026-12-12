@@ -163,6 +163,19 @@ pub(super) fn verify(file: &File) -> Result<(), VerifyError> {
 
 #[cfg(test)]
 #[test]
+fn well_known_sid_owner_allowlist_is_exact() {
+    // S-1-5-18 (SYSTEM) and S-1-5-32-544 (Administrators).
+    let mut system = [1u8, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0];
+    let mut administrators = [1u8, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0];
+    // S-1-1-0 (Everyone) must not be accepted as a privileged owner.
+    let mut everyone = [1u8, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+    assert!(privileged(system.as_mut_ptr().cast()));
+    assert!(privileged(administrators.as_mut_ptr().cast()));
+    assert!(!privileged(everyone.as_mut_ptr().cast()));
+}
+
+#[cfg(test)]
+#[test]
 fn unprivileged_mutating_masks_denied() {
     assert!(safe_mask(0x0012_00a9));
     for mask in [2, 4, 0x10, 0x100, 0x10000, 0x40000, 0x80000, 0x40000000] {
