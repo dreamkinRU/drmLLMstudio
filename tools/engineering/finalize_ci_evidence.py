@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import time
+import sys
 from ci_evidence import REQUIRED_GATES, report
 from collect_ci_evidence import collect, discover, discover_runs
 from testing_report import stamp
@@ -31,7 +32,7 @@ def snapshot(repo, sha, token, discovery=discover, collector=collect):
 
 
 def accepted(result):
-    return bool(result and result["gates"]["status"] == "PASS"
+    return bool(result and result.get("gates", {}).get("status") == "PASS"
                 and result["gates"]["verified"] == len(REQUIRED_GATES)
                 and result["cycle"]["status"] == "PASS"
                 and result["cycle"]["seconds"] is not None)
@@ -52,7 +53,7 @@ def wait_for_final(repo, sha, token, timeout=3600, interval=30,
         sleep(min(interval, remaining))
 
 
-def readiness(runs):
+def latest_required(runs):
     """A hint only; never substitutes for the independent full snapshot."""
     latest = {}
     for run in runs:
@@ -62,18 +63,37 @@ def readiness(runs):
             if previous is None or (run["id"], run["run_attempt"]) > (
                     previous["id"], previous["run_attempt"]):
                 latest[workflow] = run
+    return latest
+
+
+def readiness(runs):
     return sum(r.get("status") == "completed" and r.get("conclusion") == "success"
-               for r in latest.values())
+               for r in latest_required(runs).values())
 
 
 def wait_two_phase(repo, sha, token, timeout=3600, interval=60,
                    listing=discover_runs, reader=snapshot,
-                   clock=time.monotonic, sleep=time.sleep):
-    if timeout < 0 or interval <= 0:
+                   clock=time.monotonic, sleep=time.sleep, discovery_grace=120):
+    if timeout < 0 or interval <= 0 or discovery_grace < 0:
         raise ValueError("invalid waiting limits")
-    deadline = clock() + timeout
+    started = clock()
+    deadline = started + timeout
     while True:
-        ready = readiness(listing(repo, sha, "pull_request", token))
+        runs = listing(repo, sha, "pull_request", token)
+        latest = latest_required(runs)
+        ready = readiness(runs)
+        missing = [name for w, name in REQUIRED_GATES.items() if w not in latest]
+        failed = [REQUIRED_GATES[w] for w, r in latest.items()
+                  if r.get('status') == 'completed' and r.get('conclusion') != 'success']
+        print(f'Final: {ready}/{len(REQUIRED_GATES)} PASS; missing={missing}; failed={failed}', file=sys.stderr, flush=True)
+        if failed or (missing and clock() - started >= discovery_grace):
+            result = reader(repo, sha, token)
+            if accepted(result):
+                return result
+            if result is None:
+                result = {'status': 'PARTIAL', 'reason': 'unstable discovery'}
+            result['early_exit'] = {'missing': missing, 'failed': failed}
+            return result
         if ready == len(REQUIRED_GATES) or clock() >= deadline:
             result = reader(repo, sha, token)
             if accepted(result) or clock() >= deadline:
@@ -83,7 +103,7 @@ def wait_two_phase(repo, sha, token, timeout=3600, interval=60,
             return reader(repo, sha, token)
         # Cheap listing only while gates are pending; shorten the final tail.
         delay = interval / 4 if ready >= len(REQUIRED_GATES) - 1 else interval
-        sleep(min(delay, remaining))
+        sleep(min(delay, remaining, max(0, discovery_grace - (clock() - started))) if missing and clock() - started < discovery_grace else min(delay, remaining))
 
 
 def main():

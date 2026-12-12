@@ -65,3 +65,23 @@ class FinalEvidenceTests(unittest.TestCase):
         self.assertEqual(readiness(runs), 0)
         self.assertIsNone(wait_two_phase("o/r", "a", "t", 0, 60,
                           lambda *a: runs, lambda *a: None))
+
+    def test_missing_gate_exits_after_grace(self):
+        now = [0]
+        runs = [{"workflow_id": w, "id": w, "run_attempt": 1,
+                 "status": "completed", "conclusion": "success"} for w in list(REQUIRED_GATES)[:-1]]
+        result = wait_two_phase("o/r", "a", "t", 3500, 60,
+                                lambda *a: runs, lambda *a: None,
+                                lambda: now[0], lambda d: now.__setitem__(0, now[0]+d))
+        self.assertEqual(now[0], 120)
+        self.assertFalse(accepted(result))
+        self.assertEqual(result["early_exit"]["missing"], ["vulkan"])
+
+    def test_failed_gate_exits_immediately(self):
+        w = next(iter(REQUIRED_GATES))
+        runs = [{"workflow_id": w, "id": w, "run_attempt": 1,
+                 "status": "completed", "conclusion": "failure"}]
+        result = wait_two_phase("o/r", "a", "t", listing=lambda *a: runs,
+                                reader=lambda *a: None, sleep=lambda d: self.fail("unexpected wait"))
+        self.assertFalse(accepted(result))
+        self.assertEqual(result["early_exit"]["failed"], [REQUIRED_GATES[w]])
