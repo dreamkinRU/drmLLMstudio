@@ -1,10 +1,14 @@
 name: Engineering CI final acceptance
 on:
   pull_request:
+    branches: [main]
     paths:
       - 'tools/engineering/**'
       - '.github/workflows/engineering-ci-evidence.yml'
       - '.github/workflows/engineering-ci-final.yml'
+concurrency:
+  group: engineering-ci-final-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read

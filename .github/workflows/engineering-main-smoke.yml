@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths: ['tools/engineering/**', '.github/workflows/engineering-main-smoke.yml']
   pull_request:
-    paths: ['tools/engineering/**', '.github/workflows/engineering-main-smoke.yml']
+    paths: ['tools/engineering/**', '.github/workflows/engineering-main-smoke.yml', '.github/workflows/engineering-ci-evidence.yml', '.github/workflows/engineering-ci-final.yml']
 permissions:
   contents: read
 jobs:

@@ -3,7 +3,7 @@ name: Core candidate checks
 on:
   pull_request:
     branches: [main]
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packages/contracts/**', 'scripts/check_core_architecture.py', '.github/workflows/core-candidate.yml', '.github/ci/**']
+    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packages/contracts/**', 'scripts/check_core_architecture.py', '.github/workflows/core-candidate.yml', '.github/ci/**', 'tools/engineering/**', '.github/workflows/engineering-ci-evidence.yml', '.github/workflows/engineering-ci-final.yml']
   push:
     branches: [main]
     paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packages/contracts/**', 'scripts/check_core_architecture.py', '.github/workflows/core-candidate.yml', '.github/ci/**']

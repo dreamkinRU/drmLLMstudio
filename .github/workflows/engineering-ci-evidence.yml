@@ -4,6 +4,7 @@ on:
     paths:
       - 'tools/engineering/**'
       - '.github/workflows/engineering-ci-evidence.yml'
+      - '.github/workflows/engineering-ci-final.yml'
 permissions:
   contents: read
   actions: read
