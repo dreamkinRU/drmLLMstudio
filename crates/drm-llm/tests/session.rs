@@ -26,8 +26,13 @@ fn positive_cancel_requires_terminal_and_both_real_eofs() {
         Some(Control::Cancel { generation_id: 17 })
     );
     session.accept(delta(1, "kept")).unwrap();
-    session.accept(terminal(TerminalState::Cancelled, 1)).unwrap();
-    assert_eq!(session.state(), Ok(State::Finished(TerminalState::Cancelled)));
+    session
+        .accept(terminal(TerminalState::Cancelled, 1))
+        .unwrap();
+    assert_eq!(
+        session.state(),
+        Ok(State::Finished(TerminalState::Cancelled))
+    );
     session.eof(Channel::Control);
     assert!(!session.channels_drained());
     session.eof(Channel::Text);
@@ -39,10 +44,12 @@ fn positive_cancel_requires_terminal_and_both_real_eofs() {
 }
 
 #[test]
-fn cancel_race_keeps_authenticated_completion() {
+fn cancel_race_keeps_protocol_completion() {
     let mut session = Session::new(17).unwrap();
     assert!(session.cancel().is_some());
-    session.accept(terminal(TerminalState::Completed, 0)).unwrap();
+    session
+        .accept(terminal(TerminalState::Completed, 0))
+        .unwrap();
     session.eof(Channel::Text);
     session.eof(Channel::Control);
     assert_eq!(
@@ -54,7 +61,9 @@ fn cancel_race_keeps_authenticated_completion() {
 #[test]
 fn terminal_without_data_eof_fails_closed() {
     let mut session = Session::new(17).unwrap();
-    session.accept(terminal(TerminalState::Cancelled, 0)).unwrap();
+    session
+        .accept(terminal(TerminalState::Cancelled, 0))
+        .unwrap();
     session.eof(Channel::Control);
     assert_eq!(session.finish(), Err(TranscriptError::Terminal));
 }
@@ -70,7 +79,9 @@ fn wrong_generation_is_fatal_despite_subsequent_valid_terminal() {
         }),
         Err(TranscriptError::Identity)
     );
-    assert!(session.accept(terminal(TerminalState::Cancelled, 0)).is_err());
+    assert!(session
+        .accept(terminal(TerminalState::Cancelled, 0))
+        .is_err());
     session.eof(Channel::Control);
     session.eof(Channel::Text);
     assert!(session.finish().is_err());
@@ -79,7 +90,9 @@ fn wrong_generation_is_fatal_despite_subsequent_valid_terminal() {
 #[test]
 fn writer_failure_invalidates_cancelled_outcome() {
     let mut session = Session::new(17).unwrap();
-    session.accept(terminal(TerminalState::Cancelled, 0)).unwrap();
+    session
+        .accept(terminal(TerminalState::Cancelled, 0))
+        .unwrap();
     session.eof(Channel::Control);
     session.eof(Channel::Text);
     session.transport_failed();
