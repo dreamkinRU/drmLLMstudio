@@ -34,9 +34,10 @@
 | ID | Суть | Задействованы | Диспозиция до интеграции |
 |---|---|---|---|
 | OWN-01 | P0 `drm-worker-reaper` (#133) и `drm-scope-recovery` (#153, импортировано в #158) — два разных lifetime/recovery-подхода | #133, #153, #154, #158 | Выбрать один механизм по exit/job-scope/resource retention тестам, не спаивать без ревью |
-| OWN-02 | `Generate`/priority `Cancel`: #133 вводит `take_ready_cancel` и `GenerationGate`, #153/#158 writer queue + `ClosingControl`; race и причинный порядок требуют общей модели | #133, #153, #154, #158 | Согласовать wire order, capacity, epoch, acknowledge и late errors |
+| OWN-02 | `Generate`/priority `Cancel`: #133 вводит `take_ready_cancel` и `GenerationGate`, #153/#158 writer queue + `ClosingControl`; race и причинный порядок требуют общей модели | #133, #153, #154, #158 | Согласовать wire order, capacity, epoch, acknowledge и late errors; четыре варианта описаны в CROSS_BRANCH_CONTRACTS.md |
 | OWN-03 | #153 `Coordinator` + отдельные pipe joins, #154 развивает его, #158 имеет independent durable terminal, #133 — checkpoint/retry | #133, #153, #154, #158 | Одна финальная точка Reader/Writer/Scope exit → terminal SQLite |
 | OWN-04 | #158 Windows ACL/locked handle и #160 native ACL transaction / FileIdInfo / staging — нет общего файла, но два candidate пути доверия | #158, #160 | Зафиксировать единый источник разрешения запуска. Сейчас ни один кандидат не считается автоматически production accepted |
+| OWN-06 | Production admission: несовместимые предпосылки readiness и не назначенный владелец | #133, #154, #158, #160 | Разделить авторизацию, резервирование, native permit и lifecycle; назначение требует решения Owner/PM |
 | OWN-05 | `apps/desktop/src-tauri/src/main.rs` пересекается с #133/#154/#157/#158; `build.rs` с #157/#158 | #133, #154, #157, #158 | Один интеграционный пакет с обязательными проверками UI/TS/native и provenance |
 
 ## Шаг 0 — обязательная последовательность для внешних агентов
@@ -48,3 +49,7 @@
 ## Проверка и статус
 
 Проверка документального пакета: JSON parse, ссылки, отсутствие расширения полномочий, неизменность main и других refs. Автоматический блокирующий CI ownership guard — **NOT IMPLEMENTED**, это отдельный этап. Документальный ownership-пакет не закрывает G0–G6, CHAT-06, SEC-01, TRUST-01.
+
+## Повторное ревью 2026-12-12
+
+Все шесть head/base пар повторно подтверждены. SHA базы PR не следует считать текущей вершиной base ref или merge-base: #133 сообщает base SHA `2549308f`, тогда как main `4a66e87c`. Перед интеграцией проверять ancestry отдельно. Идентификаторы OWN-01–OWN-06 едины для обоих документов и JSON. Это ревью автора регламента по исходникам, не независимое acceptance другого исполнителя.

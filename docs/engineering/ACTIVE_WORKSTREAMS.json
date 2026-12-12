@@ -107,7 +107,7 @@
         154,
         158
       ],
-      "key": "cancel priority, Generate ordering, writer joins",
+      "key": "four writer variants: flush-gated priority, atomic priority, readiness revocation, FIFO",
       "status": "unresolved"
     },
     {
@@ -144,6 +144,18 @@
       ],
       "key": "Tauri main/build integration and CI evidence",
       "status": "unresolved"
+    },
+    {
+      "id": "OWN-06",
+      "severity": "critical",
+      "prs": [
+        133,
+        154,
+        158,
+        160
+      ],
+      "key": "production admission authority and readiness",
+      "status": "unresolved"
     }
   ],
   "unassigned": [
@@ -152,6 +164,8 @@
   "notes": [
     "Each PR patch is relative to that PR's own base, not an across-main merge test.",
     "No proposed type names are claimed as already implemented production APIs.",
-    "This registry is not a mutex, and stale HEADs must never authorize publication."
+    "This registry is not a mutex, and stale HEADs must never authorize publication.",
+    "Revalidated all six PR head/base pairs on 2026-12-12; no changes. PR base SHA is not necessarily the current base branch tip or merge-base. Resolve those separately before integration.",
+    "OWN IDs are canonical across documents. OWN-06 is separate from Tauri integration OWN-05."
   ]
 }
