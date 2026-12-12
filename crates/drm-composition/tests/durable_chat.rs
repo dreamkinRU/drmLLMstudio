@@ -112,18 +112,31 @@ fn cancellation_waits_for_worker_terminal_before_durable_cancelled() {
     assert!(chat.request_cancel().unwrap());
     assert!(!chat.request_cancel().unwrap());
     assert_eq!(chat.snapshot().unwrap().status, GenerationState::Stopping);
-    let before = db.query_generation("g".into()).unwrap().recv().unwrap().unwrap();
+    let before = db
+        .query_generation("g".into())
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
     assert_eq!(before.state, GenerationState::Streaming);
     assert_eq!(before.persisted_seq, seq(1));
 
     // This terminal must originate from the authenticated owned worker.
     chat.accept_terminal("g", "epoch", seq(1), GenerationState::Cancelled)
         .unwrap();
-    let after = db.query_generation("g".into()).unwrap().recv().unwrap().unwrap();
+    let after = db
+        .query_generation("g".into())
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
     assert_eq!(after.state, GenerationState::Cancelled);
     assert_eq!(after.persisted_seq, seq(1));
     assert_eq!(after.text, "committed prefix");
-    assert_eq!(chat.accept_delta(delta(2, "late")), Err(ChatError::Terminal));
+    assert_eq!(
+        chat.accept_delta(delta(2, "late")),
+        Err(ChatError::Terminal)
+    );
 }
 
 #[test]
@@ -135,13 +148,23 @@ fn cancellation_never_trusts_foreign_epoch_terminal() {
         chat.accept_terminal("g", "foreign", seq(0), GenerationState::Cancelled),
         Err(ChatError::Identity)
     );
-    let record = db.query_generation("g".into()).unwrap().recv().unwrap().unwrap();
+    let record = db
+        .query_generation("g".into())
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
     assert_eq!(record.state, GenerationState::Created);
     assert_eq!(record.persisted_seq, seq(0));
     // An authenticated terminal is still needed for a cancellation.
     chat.accept_terminal("g", "epoch", seq(0), GenerationState::Cancelled)
         .unwrap();
-    let record = db.query_generation("g".into()).unwrap().recv().unwrap().unwrap();
+    let record = db
+        .query_generation("g".into())
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
     assert_eq!(record.state, GenerationState::Cancelled);
 }
 

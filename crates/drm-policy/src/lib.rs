@@ -85,15 +85,13 @@ fn valid(request: &OperationRequest) -> bool {
                 && id(&p.profile_id)
                 && id(&p.plan_revision)
         }
-        Command::CancelGeneration(p) => {
-            [
-                p.session_id.as_str(),
-                p.generation_id.as_str(),
-                p.stream_epoch.as_str(),
-            ]
-            .into_iter()
-            .all(|value| id(value) && !value.chars().any(char::is_control))
-        }
+        Command::CancelGeneration(p) => [
+            p.session_id.as_str(),
+            p.generation_id.as_str(),
+            p.stream_epoch.as_str(),
+        ]
+        .into_iter()
+        .all(|value| id(value) && !value.chars().any(char::is_control)),
         Command::Generate(p) => {
             id(&p.session_id)
                 && id(&p.instance_id)
