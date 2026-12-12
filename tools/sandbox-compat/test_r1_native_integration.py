@@ -181,6 +181,17 @@ class PreparedUpstreamInjection(unittest.TestCase):
             self.assertIn('pub fn drm_production_stdio_acceptance(', (root/'src/lib.rs').read_text())
             self.assertIn('required-features = ["drm-native-fixture"]', (root/'Cargo.toml').read_text())
 
+    def test_crlf_upstream_end_cannot_leave_trailing_blank_line(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp); self.template(root)
+            module = root/'src/backend/appcontainer/mod.rs'
+            module.write_bytes(module.read_bytes().rstrip(b'\r\n') + b'\r\n\r\n')
+            prepare(root, expected_launcher_blob=_git_blob_sha(MOCK_LAUNCHER))
+            result = module.read_bytes()
+            self.assertTrue(result.endswith(b';\n'))
+            self.assertFalse(result.endswith(b'\n\n'))
+            self.assertFalse(result.endswith(b'\r\n\r\n'))
+
     def test_second_injection_refused(self):
         with TemporaryDirectory() as temp:
             root = Path(temp); self.template(root)

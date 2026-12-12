@@ -142,7 +142,7 @@ def prepare(root: Path, source: Path = HERE, *, expected_launcher_blob=PRODUCTIO
     replacement_module = _text_replace_once(orig_module, MARKER,
                                             MARKER + EXTENSION, module)
     # Keep one final LF: injected text precedes the upstream trailing LF.
-    replacement_module = replacement_module.rstrip(b'\n') + b'\n'
+    replacement_module = replacement_module.rstrip(b'\r\n') + b'\n'
     if PUBLIC.encode() in orig_lib or BIN.encode() in orig_cargo:
         raise ValueError('duplicate fixture injection')
     # Hash-locked Rust source transform: retain verified component handles, pin
