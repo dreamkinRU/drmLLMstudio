@@ -1,0 +1,80 @@
+name: Windows cancellation deny-default WebView evidence
+on:
+  pull_request:
+    branches: [main]
+    paths: ['crates/**', 'apps/desktop/**', 'tests/cancel-webview-probe.tsx', '.github/workflows/cancel-webview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cancellation-denied:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact candidate revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify candidate identity
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $sha = (git rev-parse HEAD).Trim()
+          if ($sha -ne $env:EXPECTED_SHA) { throw 'source commit mismatch' }
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          Write-Host "CANCEL_SOURCE_VERIFIED $sha $tree"
+      - name: Set pinned Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .github/ci/node-version
+      - name: Instrument isolated checkout only
+        shell: pwsh
+        run: |
+          Copy-Item tests/cancel-webview-probe.tsx apps/desktop/src/main.tsx -Force
+          $path = 'apps/desktop/src-tauri/capabilities/diagnostics.json'
+          $json = Get-Content $path -Raw | ConvertFrom-Json
+          $json.permissions += 'core:window:allow-set-title'
+          $json | ConvertTo-Json -Depth 20 | Set-Content $path -Encoding utf8
+          Write-Host 'CANCEL_PROBE_INSTRUMENTED test-only ephemeral checkout'
+      - name: Build actual frontend
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+          python scripts/make_icon.py
+      - name: Build actual native Tauri host
+        working-directory: apps/desktop/src-tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 build --release --locked
+      - name: Observe actual Windows WebView cancellation denial
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'drm-cancel-deny-data'
+          New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
+          $p = Start-Process 'apps/desktop/src-tauri/target/release/drmLLMstudio.exe' -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(90)
+            do {
+              Start-Sleep -Seconds 1
+              $p.Refresh()
+              if ($p.HasExited) { throw 'Native host exited before result' }
+              if ($p.MainWindowTitle -like 'DRM_CANCEL_PROBE_FAIL*') {
+                throw "Cancellation probe failed at stage: $($p.MainWindowTitle)"
+              }
+              if ($p.MainWindowTitle -eq 'DRM_CANCEL_DENIED_PASS') {
+                Write-Host 'CANCEL_WEBVIEW_DENY_PASS unowned session, foreign session, invalid identity; generation unavailable; terminal cancellation unverified'
+                exit 0
+              }
+            } while ((Get-Date) -lt $deadline)
+            throw 'Cancellation denial probe timed out'
+          } finally {
+            if (!$p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
