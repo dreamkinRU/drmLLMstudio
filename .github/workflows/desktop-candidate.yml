@@ -93,7 +93,10 @@ jobs:
             drm-shared-v1-windows-x64-cargo-
       - name: Fetch locked Windows dependencies
         working-directory: apps/desktop/src-tauri
-        run: cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+        shell: bash
+        run: |
+          cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
+            cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
       - name: Identify runner image
         id: runner_image
         shell: pwsh
@@ -129,6 +132,13 @@ jobs:
           $hash = (Get-FileHash desktop-artifact/drmLLMstudio.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  drmLLMstudio.exe" | Set-Content -Encoding ascii desktop-artifact/SHA256SUMS.txt
           Write-Host "SHA256: $hash"
+      - name: Observe executable PE metadata
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tools/engineering -p test_pe_observation.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/engineering/pe_observation.py desktop-artifact/drmLLMstudio.exe desktop-artifact/pe-observation.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: drmLLMstudio-windows-diagnostic
