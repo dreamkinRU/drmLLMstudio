@@ -6,10 +6,17 @@ on:
         description: 'Exact lowercase 40-hex commit SHA; experiment only, no native restore'
         required: true
         type: string
+  workflow_call:
+    inputs:
+      candidate_sha:
+        description: Exact lowercase 40-hex commit SHA
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
   abi-unit-regression:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/engineering/ci-regulation-automation' && github.sha == inputs.candidate_sha
     name: Reject ABI provenance tampering
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -29,6 +36,7 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
       - run: python3 -B -m unittest discover -s tools/engineering -p 'test_native_abi_manifest.py' -v
   native-metadata:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/engineering/ci-regulation-automation' && github.sha == inputs.candidate_sha
     name: Native ABI introspection (${{ matrix.mode }})
     runs-on: windows-2025-vs2026
     timeout-minutes: 55

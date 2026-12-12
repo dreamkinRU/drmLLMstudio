@@ -6,10 +6,84 @@ on:
         description: Exact lowercase 40-hex commit SHA
         required: true
         type: string
+      experiment:
+        description: 'Probe first; native experiments are separate explicit opt-ins'
+        required: true
+        type: choice
+        default: probe
+        options:
+          - probe
+          - cold-warm
+          - abi
+          - ab-cache
 permissions:
   contents: read
 jobs:
+  dispatch_probe:
+    name: Cheap branch and source identity probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      authorized: ${{ steps.verify.outputs.authorized }}
+    env:
+      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      EXPERIMENT: ${{ inputs.experiment }}
+      GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+      GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      GGML_CCACHE: 'OFF'
+    steps:
+      - name: Refuse unsafe dispatch BEFORE checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]
+          [[ "$GITHUB_REPOSITORY" == "dreamkinRU/drmLLMstudio" ]]
+          [[ "$GITHUB_REF" == "refs/heads/engineering/ci-regulation-automation" ]]
+          [[ "$GITHUB_WORKFLOW_REF" == "dreamkinRU/drmLLMstudio/.github/workflows/engineering-ab-cache.yml@refs/heads/engineering/ci-regulation-automation" ]]
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_SHA" == "$CANDIDATE_SHA" ]]
+          [[ "$GITHUB_WORKFLOW_SHA" == "$CANDIDATE_SHA" ]]
+          [[ "$GGML_CCACHE" == 'OFF' ]]
+          case "$EXPERIMENT" in probe|cold-warm|abi|ab-cache) ;; *) exit 1 ;; esac
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - name: Verify provenance and exact checkout
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tools/engineering/native_dispatch_probe.py --output "$RUNNER_TEMP/native-dispatch-probe.json"
+          echo "authorized=true" >> "$GITHUB_OUTPUT"
+      - name: Upload JSON-only diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-dispatch-probe
+          path: ${{ runner.temp }}/native-dispatch-probe.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  native_cold_warm:
+    name: Isolated CPU/Vulkan same-SHA cold/warm
+    needs: dispatch_probe
+    if: needs.dispatch_probe.outputs.authorized == 'true' && inputs.experiment == 'cold-warm'
+    uses: ./.github/workflows/engineering-native-dependency-experiment.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+
+  native_abi:
+    name: Isolated CPU/Vulkan ABI metadata
+    needs: dispatch_probe
+    if: needs.dispatch_probe.outputs.authorized == 'true' && inputs.experiment == 'abi'
+    uses: ./.github/workflows/engineering-native-abi-manifest.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+
   benchmark:
+    needs: dispatch_probe
+    if: needs.dispatch_probe.outputs.authorized == 'true' && inputs.experiment == 'ab-cache'
     runs-on: windows-2025-vs2026
     timeout-minutes: 60
     steps:
@@ -57,8 +131,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   native_cache_ab:
+    needs: dispatch_probe
     name: Native A/B (${{ matrix.mode }})
-    if: github.event_name == 'workflow_dispatch'
+    if: needs.dispatch_probe.outputs.authorized == 'true' && inputs.experiment == 'ab-cache'
     runs-on: windows-2025-vs2026
     timeout-minutes: 60
     strategy:

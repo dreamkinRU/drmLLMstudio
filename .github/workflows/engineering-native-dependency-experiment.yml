@@ -6,10 +6,17 @@ on:
         description: 'Exact lowercase 40-hex commit SHA; experiment only, no native restore'
         required: true
         type: string
+  workflow_call:
+    inputs:
+      candidate_sha:
+        description: Exact lowercase 40-hex commit SHA
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
   experiment:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/engineering/ci-regulation-automation' && github.sha == inputs.candidate_sha
     name: Native cold/warm (${{ matrix.mode }})
     runs-on: windows-2025-vs2026
     timeout-minutes: 55

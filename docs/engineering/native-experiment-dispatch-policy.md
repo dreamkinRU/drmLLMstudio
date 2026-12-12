@@ -56,3 +56,42 @@ The experimental test logic and standalone artifacts remain available
 when a verified manual run is supported. Stage 7.1 ABI equivalence and
 independent signed native builder remain unproven. Do not waive
 TRUST-01, SEC-01, CHAT-06 or promote PR #157 from Draft.
+
+## Stage 9 — branch-only reusable dispatch (candidate; no live dispatch yet)
+
+The two costly native workflows remain **non-automatic**. Their only
+triggers are now `workflow_dispatch` and `workflow_call`; the latter is
+invoked only from the branch-local `engineering-ab-cache.yml` dispatcher.
+Its existing file path is present on `main`, whereas the two native workflow
+paths are not. This does **not** prove GitHub will honor the branch version
+of the dispatcher: the old `main` copy has a different input contract.
+
+The dispatcher requires a 40-hex `candidate_sha` and an explicit
+`experiment` choice, defaulting to `probe`. The cheap Linux
+`dispatch_probe` checks event, repository, branch, exact source SHA,
+workflow reference and workflow SHA **before checkout**, repeats the validation
+after a pinned, credential-free checkout, then emits JSON evidence.
+All expensive jobs depend on its successful `authorized` output. The
+reusable native jobs independently require `workflow_dispatch`, branch and
+matching SHA; their existing cache prohibition and JSON-only evidence remain.
+The `ab-cache` mode preserves the preexisting A/B benchmark only by explicit
+selection; it is not part of mandatory CI.
+
+**Fail closed until independent proof:** do not manually run the default
+branch's older `engineering-ab-cache.yml`: it does not have the same guarded
+contract and could start expensive jobs. Before approving a native run,
+observe a *probe-only* execution on the intended PR ref and independently
+verify its job steps, exact SHA, workflow identity, input selection and JSON
+artifact. A successful unit test or workflow registration is not such proof.
+The available ChatGPT GitHub connector cannot initiate workflow dispatch;
+no live probe was run in this stage. If GitHub cannot execute the branch
+definition, the operational path remains BLOCKED; do **not** alter `main`
+or route to another privileged workflow. Never run experimental native jobs
+through a PR event. No production compiled restore is authorized:
+`GGML_CCACHE=OFF`, `production_cache_authorized=false`, and full ABI trust
+remain unchanged. Gate count remains nine.
+
+To revert this stage without affecting Stage 8, restore the previous
+`engineering-ab-cache.yml` and remove `workflow_call` from the two
+native experiment workflows, reverting the corresponding policy tests and
+probe helper in a new reviewed PR commit. Nothing was changed in `main`.

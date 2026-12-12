@@ -36,13 +36,16 @@ def validate_dispatch_only(source, path):
         match = re.fullmatch(r"  ([A-Za-z_]+):(?:\s*#.*)?", line)
         if match:
             events.append(match.group(1))
-    if events != ["workflow_dispatch"]:
+    if events != ["workflow_dispatch", "workflow_call"]:
         raise ValueError(f"{path}: unsafe automatic native workflow triggers: {events}")
     content = "\n".join(section)
     for required in ("    inputs:", "      candidate_sha:", "        required: true",
                      "        type: string"):
-        if required not in content:
-            raise ValueError(f"{path}: dispatch must demand an explicit SHA: {required}")
+        if content.count(required) != 2:
+            raise ValueError(f"{path}: both dispatch and reusable call must demand SHA: {required}")
+    if source.count("if: github.event_name == 'workflow_dispatch'") != (
+            2 if path.endswith("engineering-native-abi-manifest.yml") else 1):
+        raise ValueError(f"{path}: expensive jobs must reject automatic callers")
     if "github.event.pull_request.head.sha" in source:
         raise ValueError(f"{path}: unbound pull_request SHA in manual workflow")
     checkouts = source.count("uses: actions/checkout@")
@@ -88,6 +91,36 @@ class NativeExperimentSchedulerPolicyTests(unittest.TestCase):
                     ValueError, "unsafe automatic"):
                 validate_dispatch_only(source.replace(
                     "  workflow_dispatch:\n", extra + "  workflow_dispatch:\n", 1), PATHS[0])
+
+    def test_bridge_has_cheap_fail_closed_provenance_gate(self):
+        source = (ROOT / ".github/workflows/engineering-ab-cache.yml").read_text(
+            encoding="utf-8")
+        for marker in (
+            "default: probe",
+            "  dispatch_probe:",
+            "Refuse unsafe dispatch BEFORE checkout",
+            "GITHUB_WORKFLOW_SHA",
+            "GITHUB_WORKFLOW_REF",
+            "GITHUB_SHA",
+            "native_dispatch_probe.py",
+            "needs: dispatch_probe",
+            "needs.dispatch_probe.outputs.authorized == 'true'",
+            "inputs.experiment == 'cold-warm'",
+            "inputs.experiment == 'abi'",
+            "inputs.experiment == 'ab-cache'",
+            "uses: ./.github/workflows/engineering-native-dependency-experiment.yml",
+            "uses: ./.github/workflows/engineering-native-abi-manifest.yml",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, source)
+        self.assertNotIn("secrets: inherit", source)
+        self.assertNotIn("pull_request:", source)
+
+    def test_reject_removed_reusable_provenance_guard(self):
+        source = (ROOT / PATHS[0]).read_text(encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "expensive jobs"):
+            validate_dispatch_only(source.replace(
+                "if: github.event_name == 'workflow_dispatch'", "if: true"), PATHS[0])
 
     def test_reject_missing_sha_and_cache_guard(self):
         source = (ROOT / PATHS[1]).read_text(encoding="utf-8")
