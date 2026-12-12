@@ -40,6 +40,52 @@ pub(crate) fn run(root: &Path, worker_sha: [u8; 32], model_sha: [u8; 32]) -> Res
     }
     println!("production_stdio.hardlink_rejection=pass");
 
+    // Same-volume external hardlink: never mutate a file outside owned staging.
+    // The test file is independent of the pinned model, whose handle denies delete sharing.
+    let outside = root.parent().ok_or("missing staging parent")?
+        .join(format!("drm-r1-external-link-{}", std::process::id()));
+    std::fs::create_dir(&outside).map_err(|e| e.to_string())?;
+    let target = outside.join("outside-target.bin");
+    std::fs::write(&target, b"external link fault").map_err(|e| e.to_string())?;
+    let external = root.join("rw/external-link-fault.bin");
+    std::fs::hard_link(&target, &external).map_err(|e| e.to_string())?;
+    let outside_result = super::drm_production_launcher::launch_verified(
+        root, identity, memory, timeout, worker_sha, model_sha,
+        BUILD, PROMPT, 1, 1, || false,
+    );
+    std::fs::remove_file(&external).map_err(|e| e.to_string())?;
+    std::fs::remove_file(&target).map_err(|e| e.to_string())?;
+    std::fs::remove_dir(&outside).map_err(|e| e.to_string())?;
+    match outside_result {
+        Err(error) if error.contains("hardlink or delete-pending ACL target denied") => (),
+        other => return Err(format!("external hardlink fault not rejected: {other:?}")),
+    }
+    println!("production_stdio.external_hardlink_rejection=pass");
+
+    // Inventory fault occurs after native snapshot but before any ACL grant.
+    // Retained source handles remain alive across the test.
+    let ro = root.join("ro");
+    let worker_path = ro.join("drm-llama-worker.exe");
+    let model_path = ro.join("model.gguf");
+    let worker_guard = super::drm_production_launcher::verify_digest(&worker_path, worker_sha)?;
+    let model_guard = super::drm_production_launcher::verify_digest(&model_path, model_sha)?;
+    let pin = super::drm_native_file_identity::PinnedLaunchFiles::verify(
+        root, &worker_path, &model_path, &worker_guard, &model_guard)?;
+    let mut snapshot = super::drm_native_acl_transaction::NativeAclTransaction::capture(root, &pin)?;
+    let unexpected = root.join("rw/new-after-snapshot.marker");
+    std::fs::write(&unexpected, b"late inventory").map_err(|e| e.to_string())?;
+    let rejected_inventory = snapshot.arm();
+    std::fs::remove_file(&unexpected).map_err(|e| e.to_string())?;
+    match rejected_inventory {
+        Err(error) if error.contains("RW inventory changed after ACL snapshot") => (),
+        other => return Err(format!("unexpected RW child not rejected: {other:?}")),
+    }
+    drop(snapshot);
+    drop(pin);
+    drop(model_guard);
+    drop(worker_guard);
+    println!("production_stdio.new_rw_inventory_rejection=pass");
+
     super::compile::arm_grant_fault();
     let partial = super::drm_production_launcher::launch_verified(
         root, identity, memory, timeout, worker_sha, model_sha,

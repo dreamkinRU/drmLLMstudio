@@ -47,6 +47,14 @@ class NativeIdentitySourceReview(unittest.TestCase):
         self.assertIn('control != self.control', ACL)
         self.assertIn('bytes != self.bytes', ACL)
 
+    def test_native_external_alias_and_late_inventory_negative_scenarios(self):
+        suite = (HERE / 'production_stdio_acceptance.rs').read_text(encoding='utf-8')
+        self.assertIn('production_stdio.external_hardlink_rejection=pass', suite)
+        self.assertIn('production_stdio.new_rw_inventory_rejection=pass', suite)
+        self.assertIn('std::fs::hard_link(&target, &external)', suite)
+        self.assertIn('let rejected_inventory = snapshot.arm();', suite)
+        self.assertIn('std::fs::remove_file(&unexpected)', suite)
+
     def test_external_hardlinks_and_unarmed_drop_denied(self):
         self.assertIn('info.links != 1', ACL)
         self.assertIn('check_links(&file)?', ACL)
