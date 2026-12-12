@@ -41,6 +41,12 @@ class NativeIdentitySourceReview(unittest.TestCase):
         self.assertIn('return Err("aliased ACL targets', part)
         self.assertLess(part.index('existing.id == next.id'), part.index('snapshots.push(next)'))
 
+    def test_restore_submits_original_descriptor(self):
+        self.assertIn('SetKernelObjectSecurity(self.file.as_raw_handle()', ACL)
+        self.assertIn('DACL_SECURITY_INFORMATION, self.descriptor.0', ACL)
+        self.assertIn('control != self.control', ACL)
+        self.assertIn('bytes != self.bytes', ACL)
+
     def test_acl_readback_checks_inheritance_control(self):
         self.assertIn('DACL_CONTROL_MASK: u16 = 0x150c', ACL)
         self.assertIn('control != self.control', ACL)

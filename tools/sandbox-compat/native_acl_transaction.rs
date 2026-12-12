@@ -18,9 +18,6 @@ const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const REPARSE: u32 = 0x400;
 const SE_FILE_OBJECT: u32 = 1;
 const DACL_SECURITY_INFORMATION: u32 = 4;
-const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
-const UNPROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x2000_0000;
-const SE_DACL_PROTECTED: u16 = 0x1000;
 // DACL present/defaulted, auto-inherit request, auto-inherited, protected.
 const DACL_CONTROL_MASK: u16 = 0x150c;
 const FILE_ID_INFO_CLASS: i32 = 18;
@@ -38,9 +35,8 @@ unsafe extern "system" {
         owner: *mut *mut c_void, group: *mut *mut c_void,
         dacl: *mut *mut c_void, sacl: *mut *mut c_void,
         descriptor: *mut *mut c_void) -> u32;
-    fn SetSecurityInfo(handle: *mut c_void, kind: u32, info: u32,
-        owner: *mut c_void, group: *mut c_void,
-        dacl: *mut c_void, sacl: *mut c_void) -> u32;
+    fn SetKernelObjectSecurity(handle: *mut c_void, information: u32,
+        descriptor: *mut c_void) -> i32;
     fn GetSecurityDescriptorControl(descriptor: *mut c_void, control: *mut u16,
         revision: *mut u32) -> i32;
     fn GetSecurityDescriptorDacl(descriptor: *mut c_void, present: *mut i32,
@@ -54,7 +50,7 @@ unsafe extern "system" {
 }
 
 /// The returned self-relative security descriptor owns its DACL pointer.
-/// Keep the entire OS allocation alive through SetSecurityInfo; never reconstruct
+/// Keep the entire OS allocation alive through SetKernelObjectSecurity; never reconstruct
 /// an ACL from `AclBytesInUse` or keep a dangling pointer into a freed buffer.
 struct SecurityDescriptor(*mut c_void);
 impl Drop for SecurityDescriptor {
@@ -123,7 +119,6 @@ struct Snapshot {
     file: File,
     id: FileIdInfo,
     descriptor: SecurityDescriptor,
-    dacl: *mut c_void,
     bytes: Vec<u8>,
     control: u16,
 }
@@ -132,8 +127,8 @@ impl Snapshot {
         let file = open_acl(path)?;
         pinned.check_acl_target(path, &file)?;
         let id = file_id(&file)?;
-        let (descriptor, dacl, bytes, control) = read_descriptor(&file)?;
-        Ok(Self {path: path.to_path_buf(), file, id, descriptor, dacl, bytes, control})
+        let (descriptor, _dacl, bytes, control) = read_descriptor(&file)?;
+        Ok(Self {path: path.to_path_buf(), file, id, descriptor, bytes, control})
     }
     fn assert_same_object(&self) -> Result<(), String> {
         // Checking the retained handle alone is tautological: the path could
@@ -145,14 +140,15 @@ impl Snapshot {
         Ok(())
     }
     fn restore(&self) -> Result<(), String> {
+        // Restore the retained object even if its pathname was rebound.
+        if file_id(&self.file)? != self.id { return Err("retained ACL identity changed".into()); }
+        // Unlike SetSecurityInfo's ACL-only interface, submit the original
+        // self-relative descriptor, including its control bits. Windows may
+        // still canonicalize it; exact readback below remains mandatory.
+        let status = unsafe { SetKernelObjectSecurity(self.file.as_raw_handle(),
+            DACL_SECURITY_INFORMATION, self.descriptor.0) };
+        if status == 0 { return Err(format!("SetKernelObjectSecurity {}: {}", self.path.display(), std::io::Error::last_os_error())); }
         self.assert_same_object()?;
-        let information = DACL_SECURITY_INFORMATION | if self.control & SE_DACL_PROTECTED != 0 {
-            PROTECTED_DACL_SECURITY_INFORMATION
-        } else { UNPROTECTED_DACL_SECURITY_INFORMATION };
-        let status = unsafe { SetSecurityInfo(self.file.as_raw_handle(), SE_FILE_OBJECT,
-            information, std::ptr::null_mut(), std::ptr::null_mut(),
-            self.dacl, std::ptr::null_mut()) };
-        if status != 0 { return Err(format!("SetSecurityInfo {}: {status}", self.path.display())); }
         Ok(())
     }
     fn verify_restored(&self) -> Result<(), String> {
