@@ -22,3 +22,15 @@ llama-cpp-sys-2 = { version = "=0.1.161", default-features = false }
 name = "drm-llama-reference"
 path = "src/bin/drm-llama-reference.rs"
 required-features = ["reference-fixture"]
+
+# CI-only transport fixture, not a production worker or user-facing binary.
+[[bin]]
+name = "drm-stdio-fixture-worker"
+path = "src/bin/drm-stdio-fixture-worker.rs"
+required-features = ["reference-fixture"]
+
+# CI-only genuine decode over DRMF stdio; never distributed or enabled by default.
+[[bin]]
+name = "drm-stdio-real-worker"
+path = "src/bin/drm-stdio-real-worker.rs"
+required-features = ["reference-fixture"]

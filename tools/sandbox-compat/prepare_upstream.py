@@ -59,6 +59,25 @@ replace_exact(
             }""",
     "            grant_recursive(&entry_path, profile, access)?;",
 )
+# Fixture-only, thread-local one-shot failure immediately after a real grant.
+replace_exact(
+    compile_path,
+    '#[cfg(windows)]\nfn grant_recursive(',
+    '#[cfg(all(windows, feature = "drm-native-fixture"))]\n'
+    'std::thread_local! { static FAIL_AFTER_GRANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }\n'
+    '#[cfg(all(windows, feature = "drm-native-fixture"))]\n'
+    'pub(super) fn arm_grant_fault() { FAIL_AFTER_GRANT.with(|flag| flag.set(true)); }\n'
+    '#[cfg(windows)]\nfn grant_recursive(',
+)
+replace_exact(
+    compile_path,
+    '        .map_err(|err| err.to_string())?;\n\n    if metadata.is_dir() {',
+    '        .map_err(|err| err.to_string())?;\n'
+    '    #[cfg(feature = "drm-native-fixture")]\n'
+    '    if FAIL_AFTER_GRANT.with(|flag| flag.replace(false)) {\n'
+    '        return Err("R1 injected failure after real grant".into());\n'
+    '    }\n\n    if metadata.is_dir() {',
+)
 replace_exact(
     "src/child.rs",
     """        if let Some(job) = &self.job {
