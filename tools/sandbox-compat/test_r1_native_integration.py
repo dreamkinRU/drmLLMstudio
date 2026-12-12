@@ -176,6 +176,8 @@ class PreparedUpstreamInjection(unittest.TestCase):
             self.assertLess(launcher.index('_acl_snapshot.restore()'), launcher.index('profile.delete()'))
             mod = (root/'src/backend/appcontainer/mod.rs').read_text()
             self.assertIn('pub(crate) mod drm_production_stdio_acceptance;', mod)
+            self.assertEqual((root/'src/backend/appcontainer/mod.rs').read_bytes()[-2:], b';\n')
+            self.assertFalse((root/'src/backend/appcontainer/mod.rs').read_bytes().endswith(b'\n\n'))
             self.assertIn('pub fn drm_production_stdio_acceptance(', (root/'src/lib.rs').read_text())
             self.assertIn('required-features = ["drm-native-fixture"]', (root/'Cargo.toml').read_text())
 
