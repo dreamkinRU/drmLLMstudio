@@ -1,0 +1,69 @@
+# R1 — нативный путь к закрытию и матрица независимой приёмки
+
+Status: **BLOCKED**. Цель — верифицировать защищённую цепь выпуска и запуска, без изменения требований SEC-01/TRUST-01/CHAT-06. Следовать [handoff](R1_AGENT_HANDOFF.md) и [evidence ledger](R1_EVIDENCE_LEDGER.md).
+
+## Зависимости и границы
+
+```text
+authenticated host policy/key + release signature / revocations + SBOM + DLL inventory
+    ↓ trusted issuance (no caller-supplied digest-as-authorization)
+VerifiedRelease → exclusive staging + pinned open File IDs → VerifiedStaging
+    ↓ exact SID + DACL snapshot *before* grants
+one-use LaunchPermit (consume-once, no Clone) → suspended token/Job verified
+    ↓ protected spawn; no fallback/no inherited environment/network capabilities
+DRMF v2 handshake/generation/cancel/terminal → real, pinned GGUF inference
+    ↓ ALL Job processes exited/reaped; verified closed pipes
+DACL restore+readback exact original objects/inheritance → release profile/stage
+    ↓ independent raw evidence, source SHA and owner scope approval
+Release-ready decision (never inferred from unit PASS)
+```
+
+## Implementation sequence and independent cases
+
+| Order | Work product | PASS criterion | Negative / failure injection |
+|---|---|---|---|
+| 1 | Rust toolchain check on Windows pinned upstream | `cargo +1.90.0 check` and `cargo test` with `--locked`, exact source SHA and raw logs | ABI, symbol, lifetime, null handling, missing features, bad path |
+| 2 | Native file identity | real `GetFileInformationByHandleEx(FileIdInfo)`, final path, DOS/UNC policy, worker/model/ALL DLL digest, directory ancestry pins retained through launch/teardown | file replacement/hardlink, ancestor junction, alias/case changes, new RO DLL, racing writers |
+| 3 | Native release authorization | external authenticated key/policy, release signature and expiry, revocation freshness, SBOM/dll inventory, build/source binding; trusted constructor only; one-use `LaunchPermit` | forged manifest, wrong commit/build, stale/invalid revocation, altered/unsigned DLL, replay/duplicate |
+| 4 | Native ACL transaction | exact AppContainer SID; all existing descendants snapshot before `build_state` grant; compare physical object identity and restored DACL/flags after Job scope | partial grant error, inherited ACE, new RW object, rename, missing handle, concurrent user writes, restore fails → quarantine |
+| 5 | Job + token safety | suspended process token: TokenIsAppContainer=1, exact SID, capabilities=0; assigned *owned* Job before ResumeThread; active process count 0 before restore | spawn failure, OOM, child/descendant escape, cancel race, panic, blocked IO, timeout; no system process kill |
+| 6 | Production DRMF v2 | verified production worker actually spawned; Hello/HelloAck exact build, Generate, Text, Terminal watermark, cancellation, full EOF, scope exit | malformed length/header, duplicate frames, bad build, wrong generation, truncated streams, protocol error, hung worker |
+| 7 | Actual GGUF inference | worker loads pinned reference GGUF and produces genuine generated tokens under protected AppContainer, captures backend/cold/warm metrics | corrupt model, swapped model, over-limit tokens, OOM, cancel during generation, unload |
+| 8 | Independent acceptance | independent reviewer reproduces cases on **same source commit**; immutable run/job/log IDs, exact model/worker hashes, environment and duration; owner release scope approved | reviewer missing, stale run, tests skipped/paths filters, mismatched source SHA → NOT ACCEPTED |
+
+Each stage is blocked if a mandatory earlier gate is not passed. A CI workflow with `paths:` filters may **not run** on a documentation-only change; absence of a run is `NOT RUN`, never success. Avoid new broad Windows ACL grants, unpinned software downloads or lowering gates.
+
+## Critical review of current offline native candidate (not yet a validated implementation)
+
+- Upstream `build_state` performs recursive pathname-based DACL mutations. A separate `NativeAclTransaction` snapshots specific objects, but coverage of inheritance, concurrent creation and every failure path is unproven. In particular, if capture succeeds and `build_state` fails, the transaction destructor must reliably restore or abort/quarantine; perform native failure injection to prove it.
+- `native_file_identity.rs` checks path-vs-held-handle and inventory; a holding handle is not an immutable directory snapshot. All reparse, hardlink, rename and handle share semantics require Windows test.
+- `native_release_boundary.rs` contains types only, **no trusted constructor or connection to actual launcher**, so `LaunchPermit` must not be reported PASS.
+- `drm-stdio-fixture-worker.rs` emits fixed test text and may claim Cancel capability without implementing post-Generate cancellation. It is not inference.
+- Existing `prepare_native_fixture.py` appends modules/dependencies to the upstream checkout. Candidate `prepare_production_stdio_fixture.py` injects additional modules through text anchors and must be applied only when exact upstream pin, previous source transform, Git blob and empty output paths have been independently verified.
+- A successful `cargo check` is necessary, **not sufficient** for native AppContainer, DACL, inference or E2E acceptance. Refuse to execute an unreviewed runner to get a green checkbox.
+
+## Reproducible Windows verification, after controlled test publication
+
+1. Create a disposable test branch from the current verified head (not main/base), preserving PR #154 Draft. Apply only reviewed source files from a SHA256-checked archive; inspect complete diff; avoid conflict/merge by stale base. Use `expected_sha`, `force=false`.
+2. Collect exact original tree and upstream pin; compile via Windows runner with pinned toolchain and lockfiles. If compile fails, use the actual job log and correct confirmed source/type errors. Do not mask failures with an overbroad fallback.
+3. Build dedicated disposable fixture with exact worker/model digest; implement and validate explicit opt-in for real ACL mutation in hosted disposable runner; never use developer's host with privileges.
+4. Run trust negative tests, then file identity and ACL fault injection, then DRMF and actual inference. Capture before/after ACL on every modified object and exact profile SID. Abort/quarantine on unresolved restore or drift.
+5. Check full owned Job emptiness and profile deletion after DACL restoration. Review missing CI cases, fingerprints and time per job. Link exact GitHub run/job/log pages.
+6. Update ledger with independent PASS/FAIL including source commit; do not close SEC-01, TRUST-01, G2/G3 or release gate unless all required cases pass. Owner release authorization remains separate.
+
+## Time is the primary engineering metric
+
+Record `critical_path_seconds` and `runner_seconds` independently; include queue wait separately. Baseline on published HEAD: critical path 418.534 s and runners 1602.924 s. Historical previous HEAD: 171.461 s, 661.019 s. New Windows evidence must be compared only if exact workload and runner image are comparable; include all relevant jobs (not just fastest). Python suite median R1.11 0.975463 s is a **different workload**, not a CI speedup.
+
+## Status at handoff
+
+| Requirement | State |
+|---|---|
+| Local Python checks / synthetic source-invariants | 89/89 PASS (offline R1.11) |
+| Verified native Rust ABI/build | UNAVAILABLE in local environment; Windows CI NOT RUN for candidate |
+| Native policy/one-use permit | NOT IMPLEMENTED |
+| Native DACL rollback/ownership proof | NOT RUN |
+| Protected DRMF + real GGUF | NOT RUN |
+| Independent evidence and release | BLOCKED |
+
+An agent must **not** close R1 merely because all source-level tests pass. Document additional implementation and runtime evidence with exact commit, job IDs, logs and reviewer before changing status.

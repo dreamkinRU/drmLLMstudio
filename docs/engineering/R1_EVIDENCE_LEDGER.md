@@ -1,0 +1,86 @@
+# R1 — журнал доказательств и потерь контекста
+
+**Политика:** evidence ledger immutable по смыслу: исторический результат не переписывать новой трактовкой, а добавлять новую запись с проверенным SHA/логом и исправлением. Не выдавать статус отдельного теста за gate acceptance. Данные ниже собраны из реальных GitHub PR/CI и локальных проверок; указано происхождение.
+
+## Текущая опорная ревизия (до публикации этой документации)
+
+Репозиторий `dreamkinRU/drmLLMstudio`, [PR #154](https://github.com/dreamkinRU/drmLLMstudio/pull/154), head branch `integration/first-console-rc1`, base branch `integration/p0-20261210`. Проверенные HEAD `57231a320393c2cbabccfe5b0c67e22af6432b5e`, Base `cf6b3f1bbb39f11a63779ca747834334995f5edd`, merge ref `d2d739a4198d579e5ecb6b8f8353823f80ce6c23`; Draft open, not merged. Старый HEAD — это baseline для нижеприведённых CI и **не является** R1.11. При следующем коммите сверять фактический новый SHA, не подменять его этой записью.
+
+Exact Git blob на этом HEAD:
+- `tools/llama-native/Cargo.toml`: `05995862d9979b57513da4fdd9c22ddf85aa0348`.
+- `tools/sandbox-compat/production_launcher.rs`: `190aa4f73b02e65b7d517c71ec8ed05aed49363c`.
+- `tools/sandbox-compat/prepare_native_fixture.py`: `70a94c03af9d8749256abaac40558e3971fb3571`.
+- Pinned upstream `sandboxrs-windows`: `81e14e5567fab1b88236e0b89c6741e8aa5f8f58`.
+
+## Историческая CI evidence, только опубликованный HEAD
+
+| Workflow | Run | Job | Результат | Runtime |
+|---|---:|---:|---|---:|
+| [Vulkan](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48902760857) | 48902760857 | 150397737085 | success | 418.523 s |
+| [Native llama](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48902760891) | 48902760891 | 150397737502 | success | 392.044 s |
+| [Desktop](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48902760848) | 48902760848 | 150397737180 | success | 350.125 s |
+| [Core](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48902760850) | 48902760850 | 150397737015 | success | 164.150 s |
+| [Sandbox](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48902760846) | 48902760846 | 150397736697 | success | 87.727 s |
+| [Smoke](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48902760926) | 48902760926 | Windows 150397736898, Linux 150397737136 | success | 68.716 / 17.750 s |
+| [Browser](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48902760829) | 48902760829 | 150397736527 | success | 47.641 s |
+| [Telemetry](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48902760930) | 48902760930 | Windows 150397737105, Linux 150397736696 | success | 45.904 / 10.344 s |
+
+Из фактических предшествующих разборов: parallel critical path **418.534 s** (время окна с учётом границ), суммарное время runners **1602.924 s**. Сравнение с предыдущим HEAD: **171.461 s** parallel, **661.019 s** runners; +247.073 s (+144.1%) и +941.905 s (+142.5%). Точные причины cache MISS против HIT не установлены; не объявлять это доказательством неверной cache key без дополнительных данных. Эти результаты **не проверяют** неопубликованные кандидаты R1.1–R1.11.
+
+## Локальные поколения кандидата (не Windows acceptance)
+
+| Пакет | Проверенные Python-тесты | Итог | Ограничение |
+|---|---:|---|---|
+| R1.1 | Fixture/изоляция в опубликованном Sandbox CI | PARTIAL native fixture | Не production launcher/inference |
+| R1.3 | 48/48 | local PASS | Manifest/staging/mock, synthetic transport |
+| R1.4 | 60/60 | local PASS | Строгий SID, ACL scope и negative scenarios |
+| R1.5 | 66/66 | local PASS | Injection rollback, collision handling |
+| R1.6 | 67/67 | local PASS | No unsafe staging deletion; Rust type skeleton |
+| R1.7 | 75/75 | local PASS | File ID → Python ACL backend / inventory |
+| R1.8 | 77/77 | local PASS | Rust native file identity source candidate |
+| R1.9 | 81/81 | local PASS | Rust DACL source candidate / teardown injection |
+| R1.10 | 85/85 | local PASS | Reopen pathname, ro/rw inventory, duplicate protection |
+| R1.11 | **89/89 (5 runs)** | local PASS, median **0.975463 s** full Python process | Win32 sharing, File ID alias; Rust/Windows NOT RUN |
+
+R1.11 package: `r1_combined_v9_local_candidate.zip`; unified patch: `r1_combined_v9.patch` (SHA256 `f65ce772aa5458e6b95b28f52f015378c64faf08a876ff1cbd23f74a7d551530`). Local patched-tree check: 32 files / 3605 added lines, `git apply --check`, actual `git apply` against isolated exact Cargo baseline, `git diff --check`, Python syntax and ZIP manifest PASS. **No full GitHub checkout was used for this application test.** ZIP and patch are not in GitHub; references here preserve identifiers, not downloadable artifact contents.
+
+## Gate matrix — as of 2026-12-12
+
+| Gate | State | Actual blocking reason |
+|---|---|---|
+| R1 File Identity / TOCTOU | PARTIAL | Windows handle lifetime/ABI, rename/alias/junction adversarial execution missing |
+| R1 ACL/SEC-01 | PARTIAL | Real exact SID, inherited ACEs, all failures, Job quiescence + proven DACL restoration missing |
+| TRUST-01 | PARTIAL | Signed/trusted policy anchor, revocation freshness, SBOM, authenticated DLL inventory, one-use native permit missing |
+| DRMF production | NOT RUN | Synthetic fixture, no real protected transport evidence |
+| LLM real GGUF | NOT RUN | Fixed text worker != inference |
+| CHAT-06 / G3 | BLOCKED | No actual user generation readiness gate/UI/history E2E |
+| R1 release readiness | **BLOCKED** | Mandatory trust/security/native acceptance unfulfilled |
+
+`UNAVAILABLE` (Rust toolchain/Windows locally) != `FAIL` (verified incorrect behavior), != `PASS`. Publication of these docs is not acceptance.
+
+## Newly demonstrated failure modes / lessons
+
+- A file handle with matched File ID does not guarantee its pathname still resolves to that file; reopen and compare pathname File ID.
+- A directory handle does not make its contents immutable. Inventory must be tracked and checked before granting and after scope; new `rw` objects may inherit ACEs, requiring quarantine/fail closed.
+- Do not hold drive-root ancestor handles without FILE_SHARE_WRITE: may interfere with unrelated Windows operations; prohibit FILE_SHARE_DELETE for pinned path components when safe, but prove semantics.
+- Do not snapshot only root/ro/rw: recursive upstream grant also modifies descendants. Must bind snapshots to same File IDs; reject duplicate identities.
+- `build_state` grants ACL *before* spawn. Rollback must cover build_state errors, spawn errors, panic and cleanup; root process exit != whole Job quiescence.
+- A source injector must be transactional; never delete a file whose identity was not exclusively created or which another process replaced, even if its contents match.
+- Never delete staging on a transport smoke PASS when ACL rollback is NOT RUN.
+- Synthetic worker advertises Cancel but has not demonstrated runtime cancellation; advertised protocol capabilities must match implementation.
+- Historical CI PASS for pinned source does not prove a separate offline branch or local patch.
+
+## Evidence requirement for next entry
+
+| Field | Required |
+|---|---|
+| Commit/ref | GitHub full HEAD and base; exact upstream pin, model and worker blobs |
+| Environment | Windows runner/image, Rust version/target, filesystem, policy/SID source |
+| Execution | Exact command, run/job IDs, job steps and raw logs, exit status |
+| Trust | policy provenance/signature/expiry/revocation/SBOM/DLL hashes, identity pins |
+| Security | suspended token/Job checks, denied operations, before/after DACL/ACE, scope empty |
+| Protocol | handshake/version, channel, generation/watermarks, cancellation, exit/timeout |
+| Performance | elapsed wall time and runner seconds, paired comparable workload |
+| Disposition | PASS/FAIL/PARTIAL/NOT RUN/UNAVAILABLE, reviewer, next action, rollback/quarantine |
+
+Add new rows; never retroactively change historic observations into an unobserved result.
