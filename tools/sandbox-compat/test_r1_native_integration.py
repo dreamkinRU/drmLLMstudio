@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 MOCK_LAUNCHER = (b'// mock production source\n'
+                 b'fn verify_digest(path: &Path, expected: [u8; 32]) {}\n'
                  b'    let _model_guard = verify_digest(&model, model_sha256)?;\n'
                  b'    let state = build_state(identity, &plan).map_err(err)?;\n'
                  b'        let child = spawn::spawn(&sandbox, worker.into(), Vec::new(), true,\n'
@@ -163,6 +164,7 @@ class PreparedUpstreamInjection(unittest.TestCase):
             self.assertIn('PinnedLaunchFiles::verify', (root/'src/backend/appcontainer/drm_production_launcher.rs').read_text())
             self.assertIn('_file_pin.check()?;', (root/'src/backend/appcontainer/drm_production_launcher.rs').read_text())
             launcher = (root/'src/backend/appcontainer/drm_production_launcher.rs').read_text()
+            self.assertIn('pub(super) fn verify_digest(', launcher)
             self.assertLess(launcher.index('NativeAclTransaction::capture'), launcher.index('build_state(identity, &plan)'))
             # Path inventory can change with unchanged parent File IDs.
             self.assertEqual(launcher.count('_acl_snapshot.check_inventory()?;'), 1)

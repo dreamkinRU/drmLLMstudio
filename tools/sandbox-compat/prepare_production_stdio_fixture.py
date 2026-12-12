@@ -191,6 +191,13 @@ def prepare(root: Path, source: Path = HERE, *, expected_launcher_blob=PRODUCTIO
         "        let child = spawn::spawn(&sandbox, worker.into(), Vec::new(), true,",
         checked,
     )
+    # Fixture-only sibling access; original production source remains private.
+    launcher_pinned = _text_replace_once(
+        launcher_pinned,
+        "fn verify_digest(path: &Path, expected: [u8; 32])",
+        "pub(super) fn verify_digest(path: &Path, expected: [u8; 32])",
+        checked,
+    )
     plans = [
         (module, orig_module, replacement_module),
         (lib, orig_lib, orig_lib + PUBLIC.encode()),
