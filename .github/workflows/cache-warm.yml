@@ -2,7 +2,7 @@ name: Shared CI environment
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/ci/**', '.github/workflows/cache-warm.yml']
+    paths: ['.github/ci/**', '.github/workflows/cache-warm.yml', 'tools/engineering/**', '.github/workflows/engineering-ci-evidence.yml', '.github/workflows/engineering-ci-final.yml']
   push:
     branches: [main]
     paths: ['.github/ci/**', '.github/workflows/cache-warm.yml', 'Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml', 'apps/desktop/package.json', 'apps/desktop/package-lock.json', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml', 'tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', 'tools/sandbox-compat/**']

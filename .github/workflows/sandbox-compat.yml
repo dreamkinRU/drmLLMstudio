@@ -4,6 +4,9 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'tools/engineering/**'
+      - '.github/workflows/engineering-ci-evidence.yml'
+      - '.github/workflows/engineering-ci-final.yml'
       - 'tools/sandbox-compat/**'
       - '.github/workflows/sandbox-compat.yml'
   push:
