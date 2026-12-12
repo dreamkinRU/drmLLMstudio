@@ -21,6 +21,9 @@ const DACL_SECURITY_INFORMATION: u32 = 4;
 // DACL present/defaulted, auto-inherit request, auto-inherited, protected.
 const DACL_CONTROL_MASK: u16 = 0x150c;
 const FILE_ID_INFO_CLASS: i32 = 18;
+const FILE_STANDARD_INFO_CLASS: i32 = 1;
+#[repr(C)]
+struct FileStandardInfo { allocation: i64, eof: i64, links: u32, delete_pending: u8, directory: u8 }
 const MAX_ENTRIES: usize = 128;
 
 #[repr(C)]
@@ -66,6 +69,18 @@ fn file_id(file: &File) -> Result<FileIdInfo, String> {
         return Err(format!("ACL handle FileIdInfo: {}", std::io::Error::last_os_error()));
     }
     Ok(id)
+}
+
+fn check_links(file: &File) -> Result<(), String> {
+    let mut info: FileStandardInfo = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), FILE_STANDARD_INFO_CLASS,
+        (&mut info as *mut FileStandardInfo).cast(), std::mem::size_of::<FileStandardInfo>() as u32) } == 0 {
+        return Err(format!("FileStandardInfo: {}", std::io::Error::last_os_error()));
+    }
+    if info.delete_pending != 0 || (info.directory == 0 && info.links != 1) {
+        return Err("hardlink or delete-pending ACL target denied".into());
+    }
+    Ok(())
 }
 
 fn open_acl(path: &Path) -> Result<File, String> {
@@ -126,6 +141,7 @@ impl Snapshot {
     fn capture(path: &Path, pinned: &PinnedLaunchFiles<'_>) -> Result<Self, String> {
         let file = open_acl(path)?;
         pinned.check_acl_target(path, &file)?;
+        check_links(&file)?;
         let id = file_id(&file)?;
         let (descriptor, _dacl, bytes, control) = read_descriptor(&file)?;
         Ok(Self {path: path.to_path_buf(), file, id, descriptor, bytes, control})
@@ -134,6 +150,7 @@ impl Snapshot {
         // Checking the retained handle alone is tautological: the path could
         // now designate a different object, even while the old handle lives.
         // Reopen by name without following reparse points, and compare both.
+        check_links(&self.file)?;
         if file_id(&self.file)? != self.id || file_id(&open_acl(&self.path)?)? != self.id {
             return Err(format!("ACL pathname no longer names pinned object: {}", self.path.display()));
         }
@@ -193,6 +210,7 @@ pub(crate) struct NativeAclTransaction {
     rw_at_capture: Vec<PathBuf>,
     snapshots: Vec<Snapshot>,
     restored: bool,
+    armed: bool,
 }
 impl NativeAclTransaction {
     /// Capture every object the pinned upstream grant routine will modify.
@@ -220,7 +238,7 @@ impl NativeAclTransaction {
         if rw_inventory(root)? != rw_at_capture {
             return Err("RW inventory changed while capturing ACL snapshot".into());
         }
-        Ok(Self { root: root.into(), rw_at_capture, snapshots, restored: false })
+        Ok(Self { root: root.into(), rw_at_capture, snapshots, restored: false, armed: false })
     }
     pub(crate) fn check_inventory(&self) -> Result<(), String> {
         if rw_inventory(&self.root)? != self.rw_at_capture {
@@ -229,8 +247,13 @@ impl NativeAclTransaction {
         for snapshot in &self.snapshots { snapshot.assert_same_object()?; }
         Ok(())
     }
+    pub(crate) fn arm(&mut self) -> Result<(), String> {
+        self.check_inventory()?;
+        self.armed = true;
+        Ok(())
+    }
     pub(crate) fn restore(&mut self) -> Result<(), String> {
-        if self.restored { return Ok(()); }
+        if self.restored || !self.armed { return Ok(()); }
         // Even when inventory verification fails, attempt every known DACL
         // restoration before aborting: a denial must not skip cleanup.
         let mut failures = Vec::new();
@@ -259,7 +282,7 @@ impl NativeAclTransaction {
 }
 impl Drop for NativeAclTransaction {
     fn drop(&mut self) {
-        if !self.restored {
+        if self.armed && !self.restored {
             if let Err(err) = self.restore() {
                 eprintln!("R1 native ACL transaction must quarantine stage: {err}");
                 std::process::abort();

@@ -47,6 +47,12 @@ class NativeIdentitySourceReview(unittest.TestCase):
         self.assertIn('control != self.control', ACL)
         self.assertIn('bytes != self.bytes', ACL)
 
+    def test_external_hardlinks_and_unarmed_drop_denied(self):
+        self.assertIn('info.links != 1', ACL)
+        self.assertIn('check_links(&file)?', ACL)
+        self.assertIn('if self.armed && !self.restored', ACL)
+        self.assertIn('armed: false', ACL)
+
     def test_acl_readback_checks_inheritance_control(self):
         self.assertIn('DACL_CONTROL_MASK: u16 = 0x150c', ACL)
         self.assertIn('control != self.control', ACL)
