@@ -1,11 +1,9 @@
 name: Experimental native cross-revision artifact transport
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'tools/engineering/compiled_cache_transport.py'
-      - 'tools/engineering/test_compiled_cache_transport.py'
-      - '.github/workflows/engineering-compiled-cache-transport.yml'
+  workflow_dispatch:
+  # Expensive Windows compilation is opt-in after three-job acceptance on
+  # runs 48899857420, 48900861873 and 48902025292. PR regressions remain
+  # covered by the mandatory engineering smoke/telemetry test discovery.
 permissions:
   contents: read
 jobs:

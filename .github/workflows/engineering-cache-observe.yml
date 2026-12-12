@@ -1,11 +1,9 @@
 name: Experimental Windows cache observation
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'tools/engineering/collect_cache_identity.py'
-      - 'tools/engineering/test_collect_cache_identity.py'
-      - '.github/workflows/engineering-cache-observe.yml'
+  workflow_dispatch:
+  # ABBA/BAAB four-Windows-runner identity observations are expensive.
+  # Keep collector regressions in mandatory engineering smoke/telemetry;
+  # do not schedule repeat observation on unrelated PR commits.
 permissions:
   contents: read
 jobs:
