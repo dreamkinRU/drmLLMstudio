@@ -43,7 +43,7 @@ el('local').addEventListener('change',async e=>{
  const r=JSON.parse(await f.text());if(generation!==localGeneration)return;
  if(r.schema!==1||typeof r.valid!=='boolean'||!r.tasks||typeof r.tasks!=='object'||Array.isArray(r.tasks)||typeof r.commit!=='string'||!/^[0-9a-f]{40}$/.test(r.commit))throw Error('Invalid orchestration summary');
  const entries=Object.entries(r.tasks);
- if(entries.length<1||entries.length>100||entries.some(([k,v])=>!/^[A-Za-z0-9_-]{1,64}$/.test(k)||!v||!['passed','failed','blocked','error'].includes(v.status)))throw Error('Invalid tasks');
+ if(entries.length<1||entries.length>100||entries.some(([k,v])=>!/^[A-Za-z0-9_-]{1,64}$/.test(k)||!v||!['passed','failed','blocked','error','cancelled'].includes(v.status)))throw Error('Invalid tasks');
  if(r.valid!==entries.every(([k,v])=>v.status==='passed'))throw Error('Inconsistent summary');
  status.textContent='Commit '+r.commit+' · '+(r.valid?'Passed':'Not passed');
  for(const [key,value] of entries){const tr=rows.insertRow();tr.insertCell().textContent=key;tr.insertCell().textContent=value.status;}
