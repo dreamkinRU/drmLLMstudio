@@ -50,8 +50,12 @@ def validate_dispatch_only(source, path):
         raise ValueError(f"{path}: every checkout must pin the explicit SHA")
     if "CANDIDATE_SHA: ${{ inputs.candidate_sha }}" not in source:
         raise ValueError(f"{path}: manual source SHA not bound")
-    if "^[0-9a-f]{40}$" not in source:
-        raise ValueError(f"{path}: 40-hex SHA validation absent")
+    explicit_check = "if ($env:EXPECTED_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid explicit candidate SHA' }"
+    if source.count(explicit_check) != 1:
+        raise ValueError(f"{path}: pre-checkout SHA validation malformed")
+    if path.endswith("engineering-native-abi-manifest.yml") and (
+            '"$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$' not in source):
+        raise ValueError(f"{path}: ABI unit SHA validation absent")
     if "git rev-parse HEAD" not in source:
         raise ValueError(f"{path}: checkout identity not checked")
     if source.count("persist-credentials: false") != checkouts:
