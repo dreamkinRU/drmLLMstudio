@@ -37,3 +37,12 @@
 ## Первое действие после получения Windows-среды
 
 Собрать и применить полный **проверенный** R1 patch к exact checkout, запустить compile-only `cargo check` на pinned Rust toolchain, исправить ABI/type errors и обновить manifest. Затем провести минимальные negative trust/file identity/SID/ACL fault cases в одноразовом runner, только после этого production DRMF и реальную inference. Полная матрица: [R1_NATIVE_ACCEPTANCE_PLAN.md](R1_NATIVE_ACCEPTANCE_PLAN.md). До этого статус **BLOCKED**.
+
+
+## Windows evidence: 2026-12-12, PR #160
+
+Source dae2b73df8e81fe684eae75c98a28221fd39baba: [run 48918875359](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48918875359), Windows job 150452728786 FAIL path identity, real GGUF worker compile PASS (not executed), Linux job 150452729105 PASS. Job window 553 s, runner sum 556 s.
+
+Source e170064549320a15ad223771bda5fe7756219c43: [run 48919338945](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48919338945), Windows job 150454295752 FAIL independent ACL readback for ro; native path unit PASS, real worker compile PASS, wrong worker/model digest, precancel, wrong build, scope exit and synthetic DRMF result PASS. Linux job 150454295993 94/94 PASS. Job window 463 s, runner sum 468 s (second-resolution timestamps, queue excluded). Stage quarantined. No real inference or full ACL acceptance.
+
+Confirmed verification gap: native rollback compared ACL bytes and protected bit only, omitting other DACL control flags. New candidate checks present/defaulted/auto-inherit-request/auto-inherited/protected flags and reports mismatches; independent SDDL comparison retained with control-flag diagnostics. This is diagnostic hardening, not a proven restoration fix. Exact cause of observed SDDL difference remains unknown. TRUST-01/SEC-01 and release BLOCKED. Continue on stacked Draft PR #160, not PR #154/main/base.

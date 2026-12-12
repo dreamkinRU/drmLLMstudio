@@ -59,6 +59,9 @@ try {
         $path = Join-Path $record.stage $object
         $after = (Get-Acl -LiteralPath $path -ErrorAction Stop).Sddl
         if ($after -cne $aclBefore[$object]) {
+            $beforeFlags = ([System.Security.AccessControl.RawSecurityDescriptor]::new($aclBefore[$object])).ControlFlags
+            $afterFlags = ([System.Security.AccessControl.RawSecurityDescriptor]::new($after)).ControlFlags
+            Write-Output "ACL control mismatch diagnostic: $object before=$beforeFlags after=$afterFlags"
             throw "Independent ACL readback mismatch for $object; quarantine stage"
         }
     }

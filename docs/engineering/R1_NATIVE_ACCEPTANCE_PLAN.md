@@ -67,3 +67,12 @@ Record `critical_path_seconds` and `runner_seconds` independently; include queue
 | Independent evidence and release | BLOCKED |
 
 An agent must **not** close R1 merely because all source-level tests pass. Document additional implementation and runtime evidence with exact commit, job IDs, logs and reviewer before changing status.
+
+
+## Windows evidence: 2026-12-12, PR #160
+
+Source dae2b73df8e81fe684eae75c98a28221fd39baba: [run 48918875359](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48918875359), Windows job 150452728786 FAIL path identity, real GGUF worker compile PASS (not executed), Linux job 150452729105 PASS. Job window 553 s, runner sum 556 s.
+
+Source e170064549320a15ad223771bda5fe7756219c43: [run 48919338945](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48919338945), Windows job 150454295752 FAIL independent ACL readback for ro; native path unit PASS, real worker compile PASS, wrong worker/model digest, precancel, wrong build, scope exit and synthetic DRMF result PASS. Linux job 150454295993 94/94 PASS. Job window 463 s, runner sum 468 s (second-resolution timestamps, queue excluded). Stage quarantined. No real inference or full ACL acceptance.
+
+Confirmed verification gap: native rollback compared ACL bytes and protected bit only, omitting other DACL control flags. New candidate checks present/defaulted/auto-inherit-request/auto-inherited/protected flags and reports mismatches; independent SDDL comparison retained with control-flag diagnostics. This is diagnostic hardening, not a proven restoration fix. Exact cause of observed SDDL difference remains unknown. TRUST-01/SEC-01 and release BLOCKED. Continue on stacked Draft PR #160, not PR #154/main/base.

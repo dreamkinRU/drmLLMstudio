@@ -21,6 +21,8 @@ const DACL_SECURITY_INFORMATION: u32 = 4;
 const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
 const UNPROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x2000_0000;
 const SE_DACL_PROTECTED: u16 = 0x1000;
+// DACL present/defaulted, auto-inherit request, auto-inherited, protected.
+const DACL_CONTROL_MASK: u16 = 0x150c;
 const FILE_ID_INFO_CLASS: i32 = 18;
 const MAX_ENTRIES: usize = 128;
 
@@ -82,7 +84,7 @@ fn open_acl(path: &Path) -> Result<File, String> {
         .open(path).map_err(|e| format!("ACL open {}: {e}", path.display()))
 }
 
-fn read_descriptor(file: &File) -> Result<(SecurityDescriptor, *mut c_void, Vec<u8>, bool), String> {
+fn read_descriptor(file: &File) -> Result<(SecurityDescriptor, *mut c_void, Vec<u8>, u16), String> {
     let mut descriptor = std::ptr::null_mut();
     let mut dacl = std::ptr::null_mut();
     let code = unsafe { GetSecurityInfo(file.as_raw_handle(), SE_FILE_OBJECT,
@@ -113,7 +115,7 @@ fn read_descriptor(file: &File) -> Result<(SecurityDescriptor, *mut c_void, Vec<
         }
         std::slice::from_raw_parts(dacl.cast::<u8>(), size).to_vec()
     };
-    Ok((owned, dacl, bytes, control & SE_DACL_PROTECTED != 0))
+    Ok((owned, dacl, bytes, control & DACL_CONTROL_MASK))
 }
 
 struct Snapshot {
@@ -123,15 +125,15 @@ struct Snapshot {
     descriptor: SecurityDescriptor,
     dacl: *mut c_void,
     bytes: Vec<u8>,
-    protected: bool,
+    control: u16,
 }
 impl Snapshot {
     fn capture(path: &Path, pinned: &PinnedLaunchFiles<'_>) -> Result<Self, String> {
         let file = open_acl(path)?;
         pinned.check_acl_target(path, &file)?;
         let id = file_id(&file)?;
-        let (descriptor, dacl, bytes, protected) = read_descriptor(&file)?;
-        Ok(Self {path: path.to_path_buf(), file, id, descriptor, dacl, bytes, protected})
+        let (descriptor, dacl, bytes, control) = read_descriptor(&file)?;
+        Ok(Self {path: path.to_path_buf(), file, id, descriptor, dacl, bytes, control})
     }
     fn assert_same_object(&self) -> Result<(), String> {
         // Checking the retained handle alone is tautological: the path could
@@ -144,7 +146,7 @@ impl Snapshot {
     }
     fn restore(&self) -> Result<(), String> {
         self.assert_same_object()?;
-        let information = DACL_SECURITY_INFORMATION | if self.protected {
+        let information = DACL_SECURITY_INFORMATION | if self.control & SE_DACL_PROTECTED != 0 {
             PROTECTED_DACL_SECURITY_INFORMATION
         } else { UNPROTECTED_DACL_SECURITY_INFORMATION };
         let status = unsafe { SetSecurityInfo(self.file.as_raw_handle(), SE_FILE_OBJECT,
@@ -155,9 +157,9 @@ impl Snapshot {
     }
     fn verify_restored(&self) -> Result<(), String> {
         self.assert_same_object()?;
-        let (_descriptor, _dacl, bytes, protected) = read_descriptor(&self.file)?;
-        if bytes != self.bytes || protected != self.protected {
-            return Err(format!("DACL rollback mismatch: {}", self.path.display()));
+        let (_descriptor, _dacl, bytes, control) = read_descriptor(&self.file)?;
+        if bytes != self.bytes || control != self.control {
+            return Err(format!("DACL rollback mismatch: {} control before={:#06x} after={:#06x} bytes_equal={}", self.path.display(), self.control, control, bytes == self.bytes));
         }
         Ok(())
     }

@@ -41,6 +41,11 @@ class NativeIdentitySourceReview(unittest.TestCase):
         self.assertIn('return Err("aliased ACL targets', part)
         self.assertLess(part.index('existing.id == next.id'), part.index('snapshots.push(next)'))
 
+    def test_acl_readback_checks_inheritance_control(self):
+        self.assertIn('DACL_CONTROL_MASK: u16 = 0x150c', ACL)
+        self.assertIn('control != self.control', ACL)
+        self.assertIn('bytes != self.bytes', ACL)
+
     def test_checked_before_spawn_and_restored_after_job(self):
         self.assertIn('NativeAclTransaction::capture(', INJECT)
         self.assertIn('_file_pin.check()?;', INJECT)
