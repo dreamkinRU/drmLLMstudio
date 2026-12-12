@@ -360,6 +360,70 @@ mod tests {
         }
     }
     #[test]
+    fn cancellation_requires_exact_caller_and_session_grant() {
+        use drm_contracts::dto::CancelGenerationParams;
+        let mut policy = PolicyEngine::new();
+        let now = Instant::now();
+        let request = OperationRequest {
+            contract_version: "0.2".into(),
+            operation_id: "cancel-1".into(),
+            request: Command::CancelGeneration(CancelGenerationParams {
+                session_id: "session-a".into(),
+                generation_id: "generation-a".into(),
+                stream_epoch: "epoch-a".into(),
+            }),
+        };
+        assert!(matches!(
+            policy.prepare("caller-a", request.clone(), "r", now),
+            Err(PolicyError::Denied)
+        ));
+        policy.set_scoped_grant(
+            "caller-a", Action::CancelGeneration,
+            Scope::Resource("session-a".into()), Some(Grant::Allow),
+        ).unwrap();
+        let auth = match policy.prepare("caller-a", request.clone(), "r", now).unwrap() {
+            Decision::Allowed(auth) => auth,
+            _ => panic!("missing scoped cancellation authorization"),
+        };
+        assert_eq!(policy.consume(auth, "caller-a", &request, "r", now), Ok(()));
+        assert!(matches!(
+            policy.prepare("caller-b", request.clone(), "r", now),
+            Err(PolicyError::Denied)
+        ));
+        let wrong = OperationRequest {
+            request: Command::CancelGeneration(CancelGenerationParams {
+                session_id: "session-b".into(),
+                generation_id: "generation-a".into(),
+                stream_epoch: "epoch-a".into(),
+            }),
+            ..request
+        };
+        assert!(matches!(
+            policy.prepare("caller-a", wrong, "r", now),
+            Err(PolicyError::Denied)
+        ));
+    }
+    #[test]
+    fn cancellation_rejects_empty_identity() {
+        use drm_contracts::dto::CancelGenerationParams;
+        let mut policy = PolicyEngine::new();
+        policy.set_scoped_grant(
+            "a", Action::CancelGeneration, Scope::Resource("s".into()),
+            Some(Grant::Allow),
+        ).unwrap();
+        let req = OperationRequest {
+            contract_version: "0.2".into(),
+            operation_id: "cancel-1".into(),
+            request: Command::CancelGeneration(CancelGenerationParams {
+                session_id: "s".into(), generation_id: "".into(), stream_epoch: "e".into(),
+            }),
+        };
+        assert!(matches!(
+            policy.prepare("a", req, "r", Instant::now()),
+            Err(PolicyError::InvalidRequest)
+        ));
+    }
+    #[test]
     fn deny_default() {
         assert!(matches!(
             PolicyEngine::new().prepare("a", request(), "r", Instant::now()),
