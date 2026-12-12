@@ -85,7 +85,9 @@ fn valid(request: &OperationRequest) -> bool {
                 && id(&p.profile_id)
                 && id(&p.plan_revision)
         }
-        Command::CancelGeneration(p) => id(&p.session_id) && id(&p.generation_id) && id(&p.stream_epoch),
+        Command::CancelGeneration(p) => {
+            id(&p.session_id) && id(&p.generation_id) && id(&p.stream_epoch)
+        }
         Command::Generate(p) => {
             id(&p.session_id)
                 && id(&p.instance_id)
@@ -381,11 +383,18 @@ mod tests {
             policy.prepare("caller-a", request.clone(), "r", now),
             Err(PolicyError::Denied)
         ));
-        policy.set_scoped_grant(
-            "caller-a", Action::CancelGeneration,
-            Scope::Resource("session-a".into()), Some(Grant::Allow),
-        ).unwrap();
-        let auth = match policy.prepare("caller-a", request.clone(), "r", now).unwrap() {
+        policy
+            .set_scoped_grant(
+                "caller-a",
+                Action::CancelGeneration,
+                Scope::Resource("session-a".into()),
+                Some(Grant::Allow),
+            )
+            .unwrap();
+        let auth = match policy
+            .prepare("caller-a", request.clone(), "r", now)
+            .unwrap()
+        {
             Decision::Allowed(auth) => auth,
             _ => panic!("missing scoped cancellation authorization"),
         };
@@ -411,15 +420,21 @@ mod tests {
     fn cancellation_rejects_empty_identity() {
         use drm_contracts::dto::CancelGenerationParams;
         let mut policy = PolicyEngine::new();
-        policy.set_scoped_grant(
-            "a", Action::CancelGeneration, Scope::Resource("s".into()),
-            Some(Grant::Allow),
-        ).unwrap();
+        policy
+            .set_scoped_grant(
+                "a",
+                Action::CancelGeneration,
+                Scope::Resource("s".into()),
+                Some(Grant::Allow),
+            )
+            .unwrap();
         let req = OperationRequest {
             contract_version: "0.2".into(),
             operation_id: "cancel-1".into(),
             request: Command::CancelGeneration(CancelGenerationParams {
-                session_id: "s".into(), generation_id: "".into(), stream_epoch: "e".into(),
+                session_id: "s".into(),
+                generation_id: "".into(),
+                stream_epoch: "e".into(),
             }),
         };
         assert!(matches!(

@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use drm_composition::{Core, CoreReply, CoreResult};
-use drm_contracts::{dto::{Command, OperationRequest, ReadHistoryParams}, CONTRACT_VERSION};
+use drm_contracts::{dto::{CancelGenerationParams, CancelGenerationResult, Command, OperationRequest, ReadHistoryParams}, CONTRACT_VERSION};
 use drm_policy::{Action, Grant, Scope};
 use drm_resources::Budget;
 use serde::Serialize;
@@ -159,6 +159,34 @@ impl Host {
         }
     }
 
+    /// Typed cancellation boundary. No trusted desktop generation has been admitted,
+    /// so the Core's deny-default policy refuses this request. A request never
+    /// claims cancellation until the worker and durable terminal are verified.
+    fn cancel_generation(
+        &self, session_id: String, generation_id: String,
+        stream_epoch: String, operation_id: String,
+    ) -> Result<CancelGenerationResult, String> {
+        let valid = |value: &str| {
+            !value.is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
+        };
+        if ![&session_id, &generation_id, &stream_epoch, &operation_id]
+            .iter().all(|value| valid(value)) {
+            return Err("invalid cancellation identity".into());
+        }
+        let request = OperationRequest {
+            contract_version: CONTRACT_VERSION.into(),
+            operation_id,
+            request: Command::CancelGeneration(CancelGenerationParams {
+                session_id, generation_id, stream_epoch,
+            }),
+        };
+        let mut core = self.0.lock().map_err(|_| "core unavailable")?;
+        match core.submit(CALLER, request).map_err(|error| format!("{error:?}"))? {
+            CoreReply::Completed(CoreResult::Cancellation(result)) => Ok(result),
+            _ => Err("cancellation not acknowledged".into()),
+        }
+    }
+
     /// Idempotent local session creation for the diagnostic self-check.
     fn touch_session(&self, session_id: &str) -> Result<(), String> {
         let mut core = self.0.lock().map_err(|_| "core unavailable")?;
@@ -214,6 +242,21 @@ async fn read_history(
         .await.map_err(|_| "diagnostic task failed".to_owned())?
 }
 
+/// Only a typed request; never grant a cancellation to an unowned generation.
+#[tauri::command]
+async fn cancel_generation(
+    state: State<'_, Host>,
+    session_id: String, generation_id: String,
+    stream_epoch: String, operation_id: String,
+) -> Result<CancelGenerationResult, String> {
+    let host = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        host.cancel_generation(session_id, generation_id, stream_epoch, operation_id)
+    })
+    .await
+    .map_err(|_| "cancellation task failed".to_owned())?
+}
+
 fn self_check() -> Result<(), String> {
     // Atomically claim a private directory, including across simultaneous checks.
     let mut index = 0u32;
@@ -264,7 +307,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware, read_history])
+        .invoke_handler(tauri::generate_handler![read_status, read_hardware, read_history, cancel_generation])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {
@@ -280,6 +323,17 @@ mod tests {
     #[test]
     fn actual_core_diagnostic_path() {
         self_check().unwrap();
+    }
+    #[test]
+    fn cancellation_without_owned_generation_is_denied() {
+        let host = Host::new().unwrap();
+        let error = host.cancel_generation(
+            "session".into(), "generation".into(), "epoch".into(), "operation".into(),
+        ).unwrap_err();
+        assert!(error.contains("Denied"), "{error}");
+        assert!(host.cancel_generation("".into(), "generation".into(),
+            "epoch".into(), "operation".into()).is_err());
+        host.stop().unwrap();
     }
     #[test]
     fn diagnostic_host_has_no_write_commands() {

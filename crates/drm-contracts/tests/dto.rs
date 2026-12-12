@@ -67,10 +67,14 @@ fn cancel_generation_typed_roundtrip_and_closed_fields() {
     };
     let wire = serde_json::to_string(&request).unwrap();
     assert!(wire.contains("inference.cancel_generation"));
-    assert_eq!(serde_json::from_str::<OperationRequest>(&wire).unwrap(), request);
+    assert_eq!(
+        serde_json::from_str::<OperationRequest>(&wire).unwrap(),
+        request
+    );
     assert!(serde_json::from_str::<OperationRequest>(
         &wire.replace("\"epoch-a\"", "\"epoch-a\",\"unexpected\":true")
-    ).is_err());
+    )
+    .is_err());
     let generated = typescript_dtos();
     assert!(generated.contains("export type CancelGenerationParams"));
     assert!(generated.contains("export type CancellationOutcome"));
