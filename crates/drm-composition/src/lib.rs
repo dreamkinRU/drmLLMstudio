@@ -1,6 +1,6 @@
 //! Typed composition candidate. Explicit activation only; no external IPC gateway.
 #![forbid(unsafe_code)]
-use drm_contracts::dto::{Command, OperationRequest};
+use drm_contracts::dto::{CancelGenerationResult, Command, OperationRequest};
 use drm_policy::{
     Action, Authorization, ChallengeId, Decision, Grant, PolicyEngine, PolicyError, Scope,
 };
@@ -29,6 +29,7 @@ pub enum CoreResult {
     SessionCreated { session_id: String, replay: bool },
     HistoricalGeneration(Box<GenerationRecord>),
     History(Vec<HistoryEntry>),
+    Cancellation(CancelGenerationResult),
 }
 
 #[derive(Debug)]
@@ -136,6 +137,7 @@ impl Core {
                 | Command::CreateSession(_)
                 | Command::ReadGeneration(_)
                 | Command::ReadHistory(_)
+                | Command::CancelGeneration(_)
         ) {
             return Err(CoreError::Unsupported);
         }
@@ -218,6 +220,11 @@ impl Core {
                     .map_err(|_| CoreError::Storage)?
                     .map_err(CoreError::StorageFailure)?;
                 CoreResult::HistoricalGeneration(Box::new(record))
+            }
+            Command::CancelGeneration(_) => {
+                // No authenticated/admitted generation or owned worker is wired
+                // to this Core yet. Never report a synthetic cancellation.
+                return Err(CoreError::Unsupported);
             }
             Command::ReadHistory(p) => {
                 let entries = self
@@ -405,6 +412,40 @@ mod tests {
             c.submit("a", other()),
             Err(CoreError::Policy(PolicyError::Denied))
         ));
+        c.shutdown().unwrap();
+    }
+
+    #[test]
+    fn cancellation_is_authorized_but_unavailable_without_owned_generation() {
+        use drm_contracts::dto::{CancelGenerationParams, CancellationOutcome};
+        let _ = CancellationOutcome::Requested; // Typed outcome is not worker evidence.
+        let mut c = core();
+        c.start().unwrap();
+        let cancel = request(Command::CancelGeneration(CancelGenerationParams {
+            session_id: "s".into(),
+            generation_id: "g".into(),
+            stream_epoch: "e".into(),
+        }));
+        assert!(matches!(
+            c.submit("caller", cancel.clone()),
+            Err(CoreError::Policy(PolicyError::Denied))
+        ));
+        c.configure_grant(
+            "caller",
+            Action::CancelGeneration,
+            Scope::Resource("s".into()),
+            Some(Grant::Allow),
+        )
+        .unwrap();
+        assert!(matches!(
+            c.submit("other", cancel.clone()),
+            Err(CoreError::Policy(PolicyError::Denied))
+        ));
+        assert!(matches!(
+            c.submit("caller", cancel.clone()),
+            Err(CoreError::Unsupported)
+        ));
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
         c.shutdown().unwrap();
     }
 

@@ -305,3 +305,242 @@ pub fn write_frame(
     writer.write_all(payload).map_err(io_error)?;
     Ok(())
 }
+
+/// Decode exactly one already bounded transport packet using the canonical codec.
+/// Reject trailing bytes so a packet cannot hide a second message.
+pub fn decode_packet(channel: Channel, packet: &[u8]) -> Result<Frame, ProtocolError> {
+    let mut reader = packet;
+    let frame = read_frame(&mut reader, channel)?.ok_or(ProtocolError::Truncated)?;
+    if !reader.is_empty() {
+        return Err(ProtocolError::InvalidLength);
+    }
+    Ok(frame)
+}
+
+/// Read independent control and text channels on dedicated threads.
+/// Bounded queues preserve backpressure without blocking the host poll loop.
+pub struct IncomingChannels {
+    pub control: std::sync::mpsc::Receiver<Result<Option<Frame>, ProtocolError>>,
+    pub text: std::sync::mpsc::Receiver<Result<Option<Frame>, ProtocolError>>,
+    readers: [std::thread::JoinHandle<()>; 2],
+}
+
+impl IncomingChannels {
+    pub fn start<C: Read + Send + 'static, T: Read + Send + 'static>(control: C, text: T) -> Self {
+        fn spawn<R: Read + Send + 'static>(
+            mut reader: R,
+            channel: Channel,
+        ) -> (
+            std::sync::mpsc::Receiver<Result<Option<Frame>, ProtocolError>>,
+            std::thread::JoinHandle<()>,
+        ) {
+            let (tx, rx) = std::sync::mpsc::sync_channel(8);
+            let thread = std::thread::spawn(move || loop {
+                let frame = read_frame(&mut reader, channel);
+                let done = !matches!(&frame, Ok(Some(_)));
+                if tx.send(frame).is_err() || done {
+                    break;
+                }
+            });
+            (rx, thread)
+        }
+        let (control, c) = spawn(control, Channel::Control);
+        let (text, t) = spawn(text, Channel::Text);
+        Self {
+            control,
+            text,
+            readers: [c, t],
+        }
+    }
+
+    /// The owner must close the process scope and retain unfinished handles.
+    pub fn close(self) -> [std::thread::JoinHandle<()>; 2] {
+        self.readers
+    }
+}
+
+/// Single writer for the independent control stream. The host retains the
+/// thread handle until the owned process has closed the stream.
+pub struct OutgoingControl {
+    sender: std::sync::mpsc::SyncSender<Control>,
+    pub results: std::sync::mpsc::Receiver<Result<(), ProtocolError>>,
+    writer: std::thread::JoinHandle<()>,
+}
+
+impl OutgoingControl {
+    pub fn start<W: Write + Send + 'static>(mut writer: W) -> Self {
+        let (sender, queue) = std::sync::mpsc::sync_channel(8);
+        let (tx, results) = std::sync::mpsc::sync_channel(8);
+        let writer = std::thread::spawn(move || {
+            while let Ok(control) = queue.recv() {
+                let result = write_frame(&mut writer, Channel::Control, &Frame::Control(control))
+                    .and_then(|_| writer.flush().map_err(io_error));
+                let failed = result.is_err();
+                if tx.send(result).is_err() || failed {
+                    break;
+                }
+            }
+        });
+        Self {
+            sender,
+            results,
+            writer,
+        }
+    }
+
+    pub fn enqueue(&self, control: Control) -> Result<(), std::sync::mpsc::TrySendError<Control>> {
+        self.sender.try_send(control)
+    }
+
+    /// Cancellation shares the FIFO with Generate; full queues fail closed.
+    pub fn request_cancel(&self, generation_id: u64) -> Result<(), ProtocolError> {
+        if generation_id == 0 {
+            return Err(ProtocolError::InvalidIdentity);
+        }
+        self.enqueue(Control::Cancel { generation_id })
+            .map_err(|_| ProtocolError::Io)
+    }
+
+    pub fn close(self) -> ClosingControl {
+        ClosingControl {
+            results: self.results,
+            writer: self.writer,
+            failed: false,
+        }
+    }
+}
+
+/// Keep receiving write outcomes until the writer has actually stopped.
+pub struct ClosingControl {
+    results: std::sync::mpsc::Receiver<Result<(), ProtocolError>>,
+    writer: std::thread::JoinHandle<()>,
+    failed: bool,
+}
+
+impl ClosingControl {
+    pub fn try_join(mut self) -> Result<Result<(), ProtocolError>, Self> {
+        while let Ok(result) = self.results.try_recv() {
+            self.failed |= result.is_err();
+        }
+        if !self.writer.is_finished() {
+            return Err(self);
+        }
+        self.failed |= self.writer.join().is_err();
+        while let Ok(result) = self.results.try_recv() {
+            self.failed |= result.is_err();
+        }
+        Ok(if self.failed {
+            Err(ProtocolError::Io)
+        } else {
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod session_packet_tests {
+    use super::*;
+
+    #[test]
+    fn packet_preserves_multiline_text_and_rejects_trailing_data() {
+        let frame = Frame::Text {
+            generation_id: 1,
+            sequence: 1,
+            text: "hello\nworld".into(),
+        };
+        let mut packet = Vec::new();
+        write_frame(&mut packet, Channel::Text, &frame).unwrap();
+        assert_eq!(decode_packet(Channel::Text, &packet), Ok(frame));
+        assert_eq!(
+            decode_packet(Channel::Control, &packet),
+            Err(ProtocolError::WrongChannel)
+        );
+        packet.push(0);
+        assert_eq!(
+            decode_packet(Channel::Text, &packet),
+            Err(ProtocolError::InvalidLength)
+        );
+    }
+}
+
+#[cfg(test)]
+mod closing_control_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    struct BrokenWriter;
+
+    impl Write for BrokenWriter {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn finish(mut closing: ClosingControl) -> Result<(), ProtocolError> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match closing.try_join() {
+                Ok(result) => return result,
+                Err(pending) => closing = pending,
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn closing_preserves_late_write_failure() {
+        let outgoing = OutgoingControl::start(BrokenWriter);
+        outgoing.enqueue(Control::Shutdown).unwrap();
+        assert_eq!(finish(outgoing.close()), Err(ProtocolError::Io));
+    }
+
+    #[test]
+    fn cancel_cannot_overtake_generate() {
+        #[derive(Clone, Default)]
+        struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Capture {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let capture = Capture::default();
+        let outgoing = OutgoingControl::start(capture.clone());
+        let generate = Control::Generate {
+            generation_id: 1,
+            prompt: "test".into(),
+            max_new_tokens: 1,
+        };
+        outgoing.enqueue(generate.clone()).unwrap();
+        outgoing.request_cancel(1).unwrap();
+        assert_eq!(finish(outgoing.close()), Ok(()));
+        let bytes = capture.0.lock().unwrap();
+        let mut reader = bytes.as_slice();
+        assert_eq!(
+            read_frame(&mut reader, Channel::Control),
+            Ok(Some(Frame::Control(generate)))
+        );
+        assert_eq!(
+            read_frame(&mut reader, Channel::Control),
+            Ok(Some(Frame::Control(Control::Cancel { generation_id: 1 })))
+        );
+        assert_eq!(read_frame(&mut reader, Channel::Control), Ok(None));
+    }
+
+    #[test]
+    fn closing_drains_successful_write() {
+        let outgoing = OutgoingControl::start(io::sink());
+        outgoing.enqueue(Control::Shutdown).unwrap();
+        assert_eq!(finish(outgoing.close()), Ok(()));
+    }
+}

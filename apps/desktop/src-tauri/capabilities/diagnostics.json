@@ -1,12 +1,13 @@
 {
   "identifier": "diagnostics",
-  "description": "Only the local diagnostic window may invoke the two read-only application commands.",
+  "description": "Main diagnostic window only; cancellation is still policy-denied until a trusted running generation is admitted.",
   "windows": [
     "main"
   ],
   "permissions": [
     "allow-read-status",
     "allow-read-hardware",
-    "allow-read-history"
+    "allow-read-history",
+    "allow-cancel-generation"
   ]
 }

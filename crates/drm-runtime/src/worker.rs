@@ -41,7 +41,7 @@ pub enum WorkerEvent {
 /// entire scope it owns is finished; a root process exit alone is insufficient
 /// for a process-tree backend. Implementations are part of the trusted host.
 /// This interface is not evidence that a process is sandboxed.
-pub trait OwnedProcess {
+pub trait OwnedProcess: Send + 'static {
     fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>>;
     fn request_termination(&mut self) -> io::Result<()>;
     fn wait_for_exit(&mut self) -> io::Result<ExitStatus>;
@@ -71,7 +71,7 @@ struct OwnedWorker<R, P> {
     deadline: Option<Instant>,
 }
 
-pub struct WorkerSupervisor<R, P: OwnedProcess = Child> {
+pub struct WorkerSupervisor<R: Send + 'static, P: OwnedProcess = Child> {
     workers: BTreeMap<WorkerId, OwnedWorker<R, P>>,
     next: u64,
     startup_timeout: Duration,
@@ -79,7 +79,7 @@ pub struct WorkerSupervisor<R, P: OwnedProcess = Child> {
     grace: Duration,
 }
 
-impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
+impl<R: Send + 'static, P: OwnedProcess> WorkerSupervisor<R, P> {
     pub fn new(
         startup_timeout: Duration,
         progress_timeout: Duration,
@@ -130,6 +130,20 @@ impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
             },
         );
         Ok(id)
+    }
+
+    /// Retry termination of a quarantined scope without releasing its reservation.
+    pub fn retry_quarantined(&mut self, id: WorkerId, now: Instant) -> Result<(), WorkerError> {
+        let w = self.workers.get_mut(&id).ok_or(WorkerError::Missing)?;
+        if !matches!(
+            w.state,
+            WorkerState::EscalationFailed | WorkerState::Terminating
+        ) {
+            return Err(WorkerError::InvalidTransition);
+        }
+        w.deadline = Some(now);
+        w.state = WorkerState::Stopping;
+        Ok(())
     }
 
     pub fn state(&self, id: WorkerId) -> Option<WorkerState> {
@@ -267,16 +281,156 @@ impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
         events
     }
 }
-impl<R, P: OwnedProcess> Drop for WorkerSupervisor<R, P> {
+impl<R: Send + 'static, P: OwnedProcess> Drop for WorkerSupervisor<R, P> {
     fn drop(&mut self) {
-        // Explicit shutdown must reap workers before normal destruction. Last resort
-        // only: request termination and wait, not bounded or proof of descendant cleanup.
-        for worker in self.workers.values_mut() {
-            if matches!(worker.child.poll_exit(), Ok(None))
-                && worker.child.request_termination().is_ok()
-            {
-                let _ = worker.child.wait_for_exit();
+        // Fail closed: quarantine ownership for the remaining host lifetime
+        // if exit cannot be established. Explicit shutdown is preferred.
+        for (_, mut worker) in std::mem::take(&mut self.workers) {
+            let exited = matches!(worker.child.poll_exit(), Ok(Some(_)))
+                || (worker.child.request_termination().is_ok()
+                    && worker.child.wait_for_exit().is_ok());
+            if !exited {
+                // Transfer ownership to a recovery thread. Failure to create
+                // the thread must not unwind and release an unproven scope.
+                let owned = std::sync::Arc::new(std::sync::Mutex::new(Some(worker)));
+                let recovery = owned.clone();
+                if std::thread::Builder::new()
+                    .name("drm-scope-recovery".into())
+                    .spawn(move || {
+                        let mut worker = recovery.lock().unwrap().take().unwrap();
+                        loop {
+                            if matches!(worker.child.poll_exit(), Ok(Some(_))) {
+                                break;
+                            }
+                            let _ = worker.child.request_termination();
+                            std::thread::sleep(Duration::from_secs(5));
+                        }
+                    })
+                    .is_err()
+                {
+                    std::process::abort();
+                }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    struct Uncertain;
+    impl OwnedProcess for Uncertain {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            Err(io::Error::other("poll failed"))
+        }
+        fn request_termination(&mut self) -> io::Result<()> {
+            Err(io::Error::other("kill failed"))
+        }
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            Err(io::Error::other("wait failed"))
+        }
+    }
+
+    struct ReservationProbe(Arc<AtomicBool>);
+    impl Drop for ReservationProbe {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    struct Recovering {
+        attempts: usize,
+        exited: bool,
+    }
+
+    impl OwnedProcess for Recovering {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            if self.exited {
+                #[cfg(unix)]
+                use std::os::unix::process::ExitStatusExt;
+                #[cfg(windows)]
+                use std::os::windows::process::ExitStatusExt;
+                Ok(Some(ExitStatus::from_raw(0)))
+            } else {
+                Ok(None)
+            }
+        }
+
+        fn request_termination(&mut self) -> io::Result<()> {
+            self.attempts += 1;
+            if self.attempts == 1 {
+                Err(io::Error::other("temporary failure"))
+            } else {
+                self.exited = true;
+                Ok(())
+            }
+        }
+
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            self.poll_exit()?.ok_or_else(|| io::Error::other("running"))
+        }
+    }
+
+    #[test]
+    fn retry_releases_only_after_observed_exit() {
+        let released = Arc::new(AtomicBool::new(false));
+        let now = Instant::now();
+        let mut supervisor = WorkerSupervisor::new(
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let id = supervisor
+            .adopt_trusted_child(
+                Recovering {
+                    attempts: 0,
+                    exited: false,
+                },
+                ReservationProbe(released.clone()),
+                now,
+            )
+            .ok()
+            .unwrap();
+        supervisor.request_stop(id, now).unwrap();
+        let later = now + Duration::from_secs(2);
+        assert!(supervisor
+            .poll(later)
+            .contains(&WorkerEvent::KillFailed(id)));
+        assert!(!released.load(Ordering::SeqCst));
+        supervisor.retry_quarantined(id, later).unwrap();
+        assert!(supervisor
+            .poll(later)
+            .contains(&WorkerEvent::KillRequested(id)));
+        assert!(!released.load(Ordering::SeqCst));
+        assert!(supervisor.poll(later).iter().any(|event| matches!(
+            event, WorkerEvent::Exited { id: observed, .. } if *observed == id
+        )));
+        assert!(released.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn uncertain_exit_retains_reservation() {
+        let released = Arc::new(AtomicBool::new(false));
+        let mut supervisor = WorkerSupervisor::new(
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        assert!(supervisor
+            .adopt_trusted_child(
+                Uncertain,
+                ReservationProbe(released.clone()),
+                Instant::now()
+            )
+            .is_ok());
+        drop(supervisor);
+        assert!(!released.load(Ordering::SeqCst));
     }
 }

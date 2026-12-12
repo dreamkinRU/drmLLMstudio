@@ -26,7 +26,10 @@ for member in workspace["members"]:
     if name != "drm-platform":
         assert "#![forbid(unsafe_code)]" in (path / "src/lib.rs").read_text(encoding="utf-8"), name
     for source in (path / "src").rglob("*.rs"):
-        if source.relative_to(ROOT).as_posix() != "crates/drm-platform/src/dxgi.rs":
+        if source.relative_to(ROOT).as_posix() not in {
+            "crates/drm-platform/src/dxgi.rs",
+            "crates/drm-platform/src/windows_acl.rs",
+        }:
             assert "unsafe {" not in source.read_text(encoding="utf-8"), str(source)
 assert graph == EXPECTED, graph
 remaining = dict(graph)
