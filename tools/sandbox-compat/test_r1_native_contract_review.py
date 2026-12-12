@@ -1,0 +1,48 @@
+"""Cross-file invariant checks for offline Rust candidate (NOT Windows tests)."""
+from pathlib import Path
+import unittest
+
+HERE = Path(__file__).parent
+PIN = (HERE / 'native_file_identity.rs').read_text(encoding='utf-8')
+ACL = (HERE / 'native_acl_transaction.rs').read_text(encoding='utf-8')
+INJECT = (HERE / 'prepare_production_stdio_fixture.py').read_text(encoding='utf-8')
+
+
+class NativeIdentitySourceReview(unittest.TestCase):
+    def test_drive_ancestors_do_not_block_unrelated_writers(self):
+        start = PIN.index('fn open_directory(')
+        end = PIN.index('fn open_component(', start)
+        source = PIN[start:end]
+        self.assertIn('.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)', source)
+        self.assertNotIn('FILE_SHARE_DELETE', source.split('.share_mode(')[1].split(')')[0])
+        self.assertNotIn('writable_children', source)
+
+    def test_reopened_paths_checked_as_well_as_retained_handles(self):
+        start = PIN.index('pub(crate) fn check(&self)')
+        check = PIN[start:]
+        self.assertIn('open_directory(&directory.path)?', check)
+        self.assertIn('identity(&by_path, &directory.path, true)? != directory.id', check)
+        self.assertIn('open_component(&self.worker_path)?', check)
+        self.assertIn('open_component(&self.model_path)?', check)
+        self.assertIn('identity(&worker_by_path, &self.worker_path, false)? != self.worker_id', check)
+        self.assertIn('identity(&model_by_path, &self.model_path, false)? != self.model_id', check)
+
+    def test_acl_capture_rejects_identical_file_ids(self):
+        start = ACL.index('pub(crate) fn capture(')
+        end = ACL.index('pub(crate) fn check_inventory(', start)
+        part = ACL[start:end]
+        self.assertIn('existing.id == next.id', part)
+        self.assertIn('return Err("aliased ACL targets', part)
+        self.assertLess(part.index('existing.id == next.id'), part.index('snapshots.push(next)'))
+
+    def test_checked_before_spawn_and_restored_after_job(self):
+        self.assertIn('NativeAclTransaction::capture(', INJECT)
+        self.assertIn('_file_pin.check()?;', INJECT)
+        self.assertIn('_acl_snapshot.restore()', INJECT)
+        # Ordering of the rendered injection is tested by the existing
+        # PreparedUpstreamInjection.test_exact_source_injection fixture.
+        self.assertIn('let state = build_state(identity, &plan)', INJECT)
+
+
+if __name__ == '__main__':
+    unittest.main()

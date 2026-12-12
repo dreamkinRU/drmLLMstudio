@@ -1,0 +1,80 @@
+//! CI-only invocation of the actual production launcher with a synthetic DRMF worker.
+//! This proves protected stdio transport functionality, NOT real llama inference,
+//! release signature provenance or transactional Windows ACL rollback.
+use std::io::Write;
+use std::path::Path;
+use std::time::Duration;
+
+const EXPECTED: &str = "protected stdio fixture";
+const BUILD: &str = "drm-stdio-fixture-r1";
+const PROMPT: &str = "DRM protected transport smoke";
+
+pub(crate) fn run(root: &Path, worker_sha: [u8; 32], model_sha: [u8; 32]) -> Result<(), String> {
+    let marker = root.join("rw/stdio-fixture.marker");
+    struct Marker(std::path::PathBuf);
+    impl Drop for Marker {
+        fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); }
+    }
+    let mut created = std::fs::OpenOptions::new().write(true).create_new(true)
+        .open(&marker).map_err(|e| e.to_string())?;
+    created.write_all(b"drm-stdio-test-v1").map_err(|e| e.to_string())?;
+    created.sync_all().map_err(|e| e.to_string())?;
+    drop(created);
+    let _guard = Marker(marker);
+    let identity = "drm-worker-stdio-fixture-r1";
+    let memory = 512 * 1024 * 1024;
+    let timeout = Duration::from_secs(30);
+
+    let mut wrong_worker = worker_sha;
+    wrong_worker[0] ^= 0x80;
+    let wrong_worker_error = super::drm_production_launcher::launch_verified(
+        root, identity, memory, timeout, wrong_worker, model_sha,
+        BUILD, PROMPT, 1, 1, || false,
+    ).expect_err("tampered worker digest accepted");
+    if !wrong_worker_error.contains("component SHA-256 mismatch") {
+        return Err(format!("worker digest rejection was not cryptographic: {wrong_worker_error}"));
+    }
+    println!("production_stdio.worker_digest_rejection=pass");
+
+    let mut wrong_model = model_sha;
+    wrong_model[0] ^= 0x80;
+    let wrong_model_error = super::drm_production_launcher::launch_verified(
+        root, identity, memory, timeout, worker_sha, wrong_model,
+        BUILD, PROMPT, 1, 1, || false,
+    ).expect_err("tampered model digest accepted");
+    if !wrong_model_error.contains("component SHA-256 mismatch") {
+        return Err(format!("model digest rejection was not cryptographic: {wrong_model_error}"));
+    }
+    println!("production_stdio.model_digest_rejection=pass");
+
+    // No dispatch is permitted after a previously observed cancellation.
+    let pre_cancelled = super::drm_production_launcher::launch_verified(
+        root, identity, memory, Duration::from_secs(8), worker_sha, model_sha,
+        BUILD, PROMPT, 1, 1, || true,
+    ).expect_err("pre-start cancellation permitted dispatch");
+    if !pre_cancelled.contains("exchange cancelled or expired") {
+        return Err(format!("unexpected cancellation result: {pre_cancelled}"));
+    }
+    println!("production_stdio.precancel_rejection=pass");
+
+    // The test worker must not be trusted merely because it self-reports
+    // some build. Incompatible build negotiation must fail before Generate.
+    let wrong_build = super::drm_production_launcher::launch_verified(
+        root, identity, memory, Duration::from_secs(8), worker_sha, model_sha,
+        "untrusted-build", PROMPT, 1, 1, || false,
+    ).expect_err("wrong build accepted");
+    if !wrong_build.contains("Negotiation") {
+        return Err(format!("wrong build did not fail negotiation: {wrong_build}"));
+    }
+    println!("production_stdio.build_rejection=pass");
+
+    let actual = super::drm_production_launcher::launch_verified(
+        root, identity, memory, timeout, worker_sha, model_sha,
+        BUILD, PROMPT, 1, 1, || false,
+    )?;
+    if actual != EXPECTED { return Err("invalid protected stdio output".into()); }
+    // launch_verified returns only after successful full Job/scope exit.
+    println!("production_stdio.scope_exit=pass");
+    println!("production_stdio.result=pass");
+    Ok(())
+}

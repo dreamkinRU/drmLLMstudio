@@ -1,0 +1,260 @@
+//! R1.9 candidate: handle-based DACL snapshot and fail-closed restoration.
+//!
+//! Windows-only, no native compilation/execution evidence. This captures every
+//! object in the *known* RO inventory plus all RW entries present before the
+//! upstream `compile::apply_grants` walk. New RW entries remain quarantined.
+//! No hostile pre-existing writer, rename, or external ACL editor is permitted.
+//! The original upstream grant path still needs a first-party Windows review.
+use std::{ffi::c_void, fs::{self, File, OpenOptions}, os::windows::{fs::{MetadataExt, OpenOptionsExt}, io::AsRawHandle}, path::{Path, PathBuf}};
+use super::drm_native_file_identity::PinnedLaunchFiles;
+
+const READ_CONTROL: u32 = 0x0002_0000;
+const WRITE_DAC: u32 = 0x0004_0000;
+const FILE_READ_ATTRIBUTES: u32 = 0x80;
+const FILE_SHARE_READ: u32 = 1;
+const FILE_SHARE_WRITE: u32 = 2;
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+const REPARSE: u32 = 0x400;
+const SE_FILE_OBJECT: u32 = 1;
+const DACL_SECURITY_INFORMATION: u32 = 4;
+const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
+const UNPROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x2000_0000;
+const SE_DACL_PROTECTED: u16 = 0x1000;
+const FILE_ID_INFO_CLASS: i32 = 18;
+const MAX_ENTRIES: usize = 128;
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+struct FileIdInfo { volume: u64, id: [u8; 16] }
+#[repr(C)]
+struct AclHeader { revision: u8, reserved1: u8, size: u16, count: u16, reserved2: u16 }
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn GetSecurityInfo(handle: *mut c_void, kind: u32, info: u32,
+        owner: *mut *mut c_void, group: *mut *mut c_void,
+        dacl: *mut *mut c_void, sacl: *mut *mut c_void,
+        descriptor: *mut *mut c_void) -> u32;
+    fn SetSecurityInfo(handle: *mut c_void, kind: u32, info: u32,
+        owner: *mut c_void, group: *mut c_void,
+        dacl: *mut c_void, sacl: *mut c_void) -> u32;
+    fn GetSecurityDescriptorControl(descriptor: *mut c_void, control: *mut u16,
+        revision: *mut u32) -> i32;
+    fn GetSecurityDescriptorDacl(descriptor: *mut c_void, present: *mut i32,
+        dacl: *mut *mut c_void, defaulted: *mut i32) -> i32;
+}
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn LocalFree(pointer: *mut c_void) -> *mut c_void;
+    fn GetFileInformationByHandleEx(handle: *mut c_void, class: i32,
+        data: *mut c_void, size: u32) -> i32;
+}
+
+/// The returned self-relative security descriptor owns its DACL pointer.
+/// Keep the entire OS allocation alive through SetSecurityInfo; never reconstruct
+/// an ACL from `AclBytesInUse` or keep a dangling pointer into a freed buffer.
+struct SecurityDescriptor(*mut c_void);
+impl Drop for SecurityDescriptor {
+    fn drop(&mut self) {
+        if !self.0.is_null() { unsafe { let _ = LocalFree(self.0); } }
+    }
+}
+
+fn file_id(file: &File) -> Result<FileIdInfo, String> {
+    let mut id = FileIdInfo { volume: 0, id: [0;16] };
+    if unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), FILE_ID_INFO_CLASS,
+        (&mut id as *mut FileIdInfo).cast(), std::mem::size_of::<FileIdInfo>() as u32) } == 0 {
+        return Err(format!("ACL handle FileIdInfo: {}", std::io::Error::last_os_error()));
+    }
+    Ok(id)
+}
+
+fn open_acl(path: &Path) -> Result<File, String> {
+    let attributes = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if attributes.file_attributes() & REPARSE != 0 {
+        return Err(format!("ACL reparse path refused: {}", path.display()));
+    }
+    OpenOptions::new().read(true)
+        .access_mode(READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path).map_err(|e| format!("ACL open {}: {e}", path.display()))
+}
+
+fn read_descriptor(file: &File) -> Result<(SecurityDescriptor, *mut c_void, Vec<u8>, bool), String> {
+    let mut descriptor = std::ptr::null_mut();
+    let mut dacl = std::ptr::null_mut();
+    let code = unsafe { GetSecurityInfo(file.as_raw_handle(), SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(),
+        &mut dacl, std::ptr::null_mut(), &mut descriptor) };
+    if code != 0 { return Err(format!("GetSecurityInfo failed: {code}")); }
+    let owned = SecurityDescriptor(descriptor);
+    if owned.0.is_null() { return Err("missing security descriptor".into()); }
+    let mut present = 0;
+    let mut defaulted = 0;
+    let mut reported_dacl = std::ptr::null_mut();
+    if unsafe { GetSecurityDescriptorDacl(owned.0, &mut present, &mut reported_dacl, &mut defaulted) } == 0
+        || present == 0 || reported_dacl.is_null() || dacl != reported_dacl {
+        // A NULL DACL grants unrestricted access and is never acceptable.
+        return Err("missing or null DACL".into());
+    }
+    let mut control = 0u16;
+    let mut revision = 0u32;
+    if unsafe { GetSecurityDescriptorControl(owned.0, &mut control, &mut revision) } == 0 {
+        return Err("GetSecurityDescriptorControl failed".into());
+    }
+    let bytes = unsafe {
+        // The ACL pointer is produced by Windows and held by the owned descriptor.
+        let header = &*(dacl as *const AclHeader);
+        let size = usize::from(header.size);
+        if !(std::mem::size_of::<AclHeader>()..=65535).contains(&size) {
+            return Err("invalid DACL size".into());
+        }
+        std::slice::from_raw_parts(dacl.cast::<u8>(), size).to_vec()
+    };
+    Ok((owned, dacl, bytes, control & SE_DACL_PROTECTED != 0))
+}
+
+struct Snapshot {
+    path: PathBuf,
+    file: File,
+    id: FileIdInfo,
+    descriptor: SecurityDescriptor,
+    dacl: *mut c_void,
+    bytes: Vec<u8>,
+    protected: bool,
+}
+impl Snapshot {
+    fn capture(path: &Path, pinned: &PinnedLaunchFiles<'_>) -> Result<Self, String> {
+        let file = open_acl(path)?;
+        pinned.check_acl_target(path, &file)?;
+        let id = file_id(&file)?;
+        let (descriptor, dacl, bytes, protected) = read_descriptor(&file)?;
+        Ok(Self {path: path.to_path_buf(), file, id, descriptor, dacl, bytes, protected})
+    }
+    fn assert_same_object(&self) -> Result<(), String> {
+        // Checking the retained handle alone is tautological: the path could
+        // now designate a different object, even while the old handle lives.
+        // Reopen by name without following reparse points, and compare both.
+        if file_id(&self.file)? != self.id || file_id(&open_acl(&self.path)?)? != self.id {
+            return Err(format!("ACL pathname no longer names pinned object: {}", self.path.display()));
+        }
+        Ok(())
+    }
+    fn restore(&self) -> Result<(), String> {
+        self.assert_same_object()?;
+        let information = DACL_SECURITY_INFORMATION | if self.protected {
+            PROTECTED_DACL_SECURITY_INFORMATION
+        } else { UNPROTECTED_DACL_SECURITY_INFORMATION };
+        let status = unsafe { SetSecurityInfo(self.file.as_raw_handle(), SE_FILE_OBJECT,
+            information, std::ptr::null_mut(), std::ptr::null_mut(),
+            self.dacl, std::ptr::null_mut()) };
+        if status != 0 { return Err(format!("SetSecurityInfo {}: {status}", self.path.display())); }
+        Ok(())
+    }
+    fn verify_restored(&self) -> Result<(), String> {
+        self.assert_same_object()?;
+        let (_descriptor, _dacl, bytes, protected) = read_descriptor(&self.file)?;
+        if bytes != self.bytes || protected != self.protected {
+            return Err(format!("DACL rollback mismatch: {}", self.path.display()));
+        }
+        Ok(())
+    }
+}
+
+/// Enumerate *all* currently existing RW children, not just the snapshot set.
+/// The owned stage is expected to be quiescent when a grant is installed and
+/// after the Job has terminated. New files can inherit an AppContainer ACE and
+/// cannot be treated as successfully rolled back without a separate snapshot.
+fn rw_inventory(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let rw = root.join("rw");
+    let mut paths = vec![rw.clone()];
+    let mut queue = vec![rw];
+    while let Some(dir) = queue.pop() {
+        for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            let metadata = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            if metadata.file_attributes() & REPARSE != 0 {
+                return Err("RW reparse or junction object denied".into());
+            }
+            if !metadata.is_file() && !metadata.is_dir() {
+                return Err("non-regular RW entry denied".into());
+            }
+            paths.push(path.clone());
+            if paths.len() > MAX_ENTRIES { return Err("excessive ACL targets".into()); }
+            if metadata.is_dir() { queue.push(path); }
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+pub(crate) struct NativeAclTransaction {
+    root: PathBuf,
+    rw_at_capture: Vec<PathBuf>,
+    snapshots: Vec<Snapshot>,
+    restored: bool,
+}
+impl NativeAclTransaction {
+    /// Capture every object the pinned upstream grant routine will modify.
+    /// The caller must guarantee an exclusively owned, quiescent staging tree.
+    pub(crate) fn capture(root: &Path, pinned: &PinnedLaunchFiles<'_>) -> Result<Self, String> {
+        pinned.check()?;
+        let rw_at_capture = rw_inventory(root)?;
+        let mut paths = vec![root.join("ro"), root.join("ro/drm-llama-worker.exe"),
+            root.join("ro/model.gguf")];
+        paths.extend(rw_at_capture.iter().cloned());
+        if paths.len() > MAX_ENTRIES { return Err("excessive ACL targets".into()); }
+        // Snapshot all objects before granting *anything*. Restoring parents
+        // before children avoids inherited ACE writes clobbering child rollback.
+        let mut snapshots: Vec<Snapshot> = Vec::with_capacity(paths.len());
+        for path in paths {
+            let next = Snapshot::capture(&path, pinned)?;
+            // Hardlinks/aliases may cause multiple DACL modifications and
+            // inconsistent recovery of the same underlying security object.
+            if snapshots.iter().any(|existing| existing.id == next.id) {
+                return Err("aliased ACL targets share Volume ID/File ID".into());
+            }
+            snapshots.push(next);
+        }
+        pinned.check()?;
+        if rw_inventory(root)? != rw_at_capture {
+            return Err("RW inventory changed while capturing ACL snapshot".into());
+        }
+        Ok(Self { root: root.into(), rw_at_capture, snapshots, restored: false })
+    }
+    pub(crate) fn check_inventory(&self) -> Result<(), String> {
+        if rw_inventory(&self.root)? != self.rw_at_capture {
+            return Err("RW inventory changed after ACL snapshot; quarantine required".into());
+        }
+        for snapshot in &self.snapshots { snapshot.assert_same_object()?; }
+        Ok(())
+    }
+    pub(crate) fn restore(&mut self) -> Result<(), String> {
+        if self.restored { return Ok(()); }
+        // Even when inventory verification fails, attempt every known DACL
+        // restoration before aborting: a denial must not skip cleanup.
+        let mut failures = Vec::new();
+        if let Err(err) = self.check_inventory() { failures.push(err); }
+        for snapshot in &self.snapshots {
+            if let Err(err) = snapshot.restore() { failures.push(err); }
+        }
+        for snapshot in &self.snapshots {
+            if let Err(err) = snapshot.verify_restored() { failures.push(err); }
+        }
+        if let Err(err) = self.check_inventory() { failures.push(err); }
+        if failures.is_empty() { self.restored = true; Ok(()) }
+        else { Err(format!("DACL rollback unresolved: {}", failures.join("; "))) }
+    }
+}
+impl Drop for NativeAclTransaction {
+    fn drop(&mut self) {
+        if !self.restored {
+            if let Err(err) = self.restore() {
+                eprintln!("R1 native ACL transaction must quarantine stage: {err}");
+                std::process::abort();
+            }
+        }
+    }
+}
