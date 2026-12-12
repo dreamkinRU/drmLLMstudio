@@ -140,3 +140,24 @@ New CI-only acceptance candidate adds a same-volume hardlink pointing outside st
 ## CI 48981279044 — compile correction
 
 Windows job 150654497007 FAIL: two E0603 errors, fixture sibling cannot call private verify_digest. Runtime external hardlink and late RW scenarios NOT RUN. Linux job 150654496821 PASS 98/98 in 0.162s. Job durations [{"id":150654496821,"seconds":3},{"id":150654497007,"seconds":63}]. Fix limited to hash-locked disposable fixture injection: pub(super) visibility for verify_digest, original production source unchanged. Mock injection and assertion updated. Fresh native CI required; no gate relaxed. Release BLOCKED.
+
+
+## Verified CI on PR #160 HEAD `8f8eeb0c7c49699ae9830cf9aa96434c3aac1a6d` — 2026-12-12
+
+[Run 48981759721](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48981759721) (pull_request, attempt 1, exact run head `8f8eeb0c7c49699ae9830cf9aa96434c3aac1a6d`) completed SUCCESS at 13:56:29 UTC. [Windows job 150656031728](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48981759721/job/150656031728), windows-2025-vs2026, 13:48:45–13:56:28 UTC, **463s SUCCESS**; [Linux job 150656031803](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48981759721/job/150656031803), ubuntu-latest, 13:48:43–13:48:47 UTC, **4s SUCCESS**, 98/98 Python source tests, test runtime **0.123s**. Runner seconds **467**; parallel critical-path **463s**; workflow wall 468s (13:48:41–13:56:29); queue excluded. Previous 48981279044 E0603 is no longer present.
+
+Raw Windows job-log PASS markers: `production_stdio.hardlink_rejection`, `external_hardlink_rejection`, `new_rw_inventory_rejection`, `partial_grant_rollback`, `worker_digest_rejection`, `model_digest_rejection`, `precancel_rejection`, `build_rejection`, `scope_exit`, `result`, `acl_known_target_readback`. Native pinned upstream, Win32 ACL code, synthetic DRMF fixture worker and fixed real GGUF worker **compiled** under Rust 1.100.1. The downloaded fixture model size and SHA256 were checked (1,185,376 bytes; `047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b`). No real-model worker executed. The protected positive exchange used the **synthetic** worker.
+
+Scope of negatives: external same-volume hardlink was pre-existing during capture; new RW entry was created after snapshot and rejected at `arm()` before grants. Actual post-grant newly-created entry, concurrent rename/alias races and crash during restore were **NOT RUN**. Partial-grant fault after first real grant restored the captured known objects, but full inheritance/descendant coverage and all failure paths are not proven. Independent SDDL readback covers four persistent known targets; separate PowerShell no-op ACL probe showed root `exact_equal=False` after Set-Acl, indicating descriptor auto-inheritance behavior. Script explicitly emits `production_stdio.acl_rollback=not_run`; stage retained/quarantinable. No gate-status promotion.
+
+| Gate | State after this run | Missing evidence |
+|---|---|---|
+| Rust Windows ABI / compile | PASS for tested candidate | No release ABI claim |
+| Native identity negative cases | PARTIAL | Concurrent mutations, post-grant changes, arbitrary DLL inventory |
+| SEC-01 | PARTIAL | Full exact DACL/inheritance rollback under all faults, exact SID attribution and independent scope matrix |
+| Production DRMF synthetic fixture | PARTIAL PASS | Malformed/truncated/cancel during real decode |
+| Real protected GGUF inference | NOT RUN | Actual AppContainer decode, generated tokens/cancel/load/unload |
+| TRUST-01 | PARTIAL | Authenticated issuer, policy/signature/revocation/SBOM/all DLLs, one-use native permit |
+| Independent R1 release acceptance | BLOCKED | Full gates on same source, independent reviewer and owner decision |
+
+Evidence source: direct GitHub run metadata, job listings/steps and both actual raw job logs. Not a release decision. PR #154 and PR #160 remain Draft, main/base unchanged at observation.
