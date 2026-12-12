@@ -140,9 +140,10 @@ def validate_bundle(manifest, record, archive, mode, sha, run_id):
 
 def quarantine(target, destination, mode, sha, run_id):
     release = target / "release"
-    paths = sorted(set(release.glob("build/llama-cpp-sys-2-*/out/**/*.lib"))
-                   | set(release.glob("build/llama-cpp-sys-2-*/out/**/*.a"))
-                   | set(release.glob("deps/*llama_cpp_sys_2*.rlib")))
+    # Proven by quarantined GitHub artifact 16584764424: build/<crate>/<hash>/out.
+    paths = sorted(set(release.glob("build/llama-cpp-sys-2/*/out/**/*.lib"))
+                   | set(release.glob("build/llama-cpp-sys-2/*/out/**/*.a"))
+                   | set(release.glob("build/llama-cpp-sys-2/*/out/**/*.rlib")))
     if not paths or any(p.is_symlink() or not p.is_file() for p in paths):
         raise ValueError("no safe native outputs")
     if destination.exists() or destination.resolve().is_relative_to(target.resolve()):

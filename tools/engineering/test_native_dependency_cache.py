@@ -30,7 +30,7 @@ class NativeDependencyTests(unittest.TestCase):
     def test_quarantine_only_roundtrip(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            lib = root / "target/release/build/llama-cpp-sys-2-1/out/lib/llama.lib"
+            lib = root / "target/release/build/llama-cpp-sys-2/8c878a7515b6f42c/out/lib/llama.lib"
             lib.parent.mkdir(parents=True)
             lib.write_bytes(b"native")
             result = quarantine(root / "target", root / "quarantine", "cpu",
@@ -40,7 +40,7 @@ class NativeDependencyTests(unittest.TestCase):
             self.assertFalse(result["production_restore_authorized"])
             self.assertFalse(result["provenance_trusted"])
             self.assertEqual((root / "quarantine/inspected-not-executable/"
-                              "release/build/llama-cpp-sys-2-1/out/lib/llama.lib"
+                              "release/build/llama-cpp-sys-2/8c878a7515b6f42c/out/lib/llama.lib"
                               ).read_bytes(), b"native")
 
     def test_no_native_outputs_blocks(self):
