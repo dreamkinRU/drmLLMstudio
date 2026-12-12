@@ -5,4 +5,5 @@ pub mod gguf;
 pub mod protocol;
 
 pub mod registry;
+pub mod session;
 pub mod transcript;
