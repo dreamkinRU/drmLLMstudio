@@ -51,7 +51,6 @@ fn safe_mask(mask: u32) -> bool {
     mask & !0xa012_00a9 == 0
 }
 
-
 // The OS supplies a self-relative security descriptor. An embedded owner SID
 // or DACL must be entirely inside the descriptor before any raw reads.
 fn inside_descriptor(base: usize, total: usize, pointer: usize, length: usize) -> bool {
@@ -181,14 +180,11 @@ fn descriptor_ranges_reject_overflow_and_out_of_bounds() {
     assert!(!inside_descriptor(usize::MAX - 32, 64, usize::MAX - 4, 8));
 }
 
-
 #[cfg(test)]
 #[test]
 fn basic_ace_rejects_truncated_overlong_and_unsupported_sid() {
     // ACCESS_ALLOWED_ACE: S-1-1-0 (Everyone), READ_DATA.
-    let valid: [u8; 20] = [
-        0, 0, 20, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
-    ];
+    let valid: [u8; 20] = [0, 0, 20, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
     assert_eq!(
         basic_ace(&valid).map(|(kind, mask, sid)| (kind, mask, sid.len())),
         Ok((0, 1, 12))
@@ -207,4 +203,3 @@ fn basic_ace_rejects_truncated_overlong_and_unsupported_sid() {
     invalid[8] = 0; // invalid SID revision
     assert_eq!(basic_ace(&invalid), Err(VerifyError::UntrustedAcl));
 }
-

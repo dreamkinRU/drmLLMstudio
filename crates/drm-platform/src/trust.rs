@@ -243,7 +243,7 @@ mod tests {
         let result = LockedExecutable::open(&path, ABC);
         // Temporary roots / non-admin owned fixtures are not a trusted
         // installation. Some CI policies may deny opening earlier.
-        assert!(!result.is_ok());
+        assert!(result.is_err());
         std::fs::remove_file(path).unwrap();
     }
 
