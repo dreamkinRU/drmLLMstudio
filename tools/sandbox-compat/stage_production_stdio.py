@@ -33,7 +33,7 @@ def stage_for_ci(repo: Path, reference_stage: Path, runner_temp: Path,
     repo = _require_unredirected_directory(repo)
     reference_stage = _require_unredirected_directory(reference_stage)
     runner_temp = _require_unredirected_directory(runner_temp)
-    worker = repo / 'tools/llama-native/target/release/drm-stdio-fixture-worker.exe'
+    worker = repo / 'tools/llama-native/target/debug/drm-stdio-fixture-worker.exe'
     model = reference_stage / 'reference.gguf'
     _require_unredirected_directory(worker.parent)
     if not worker.is_file() or worker.is_symlink() or not (0 < worker.stat().st_size <= 128*1024*1024):

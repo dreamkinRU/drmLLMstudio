@@ -402,7 +402,7 @@ class NativeInventorySourceContract(unittest.TestCase):
 class ProductionStagingTests(unittest.TestCase):
     def make_sources(self, temp):
         repo = Path(temp)/'repo'; stage = Path(temp)/'reference'; runner = Path(temp)/'temp'
-        worker = repo/'tools/llama-native/target/release/drm-stdio-fixture-worker.exe'
+        worker = repo/'tools/llama-native/target/debug/drm-stdio-fixture-worker.exe'
         worker.parent.mkdir(parents=True)
         worker.write_bytes(b'CI-ONLY-WORKER')
         stage.mkdir()
@@ -437,7 +437,7 @@ class ProductionStagingTests(unittest.TestCase):
         import stage_production_stdio as fixture
         with TemporaryDirectory() as temp:
             repo, reference, runner = self.make_sources(temp)
-            (repo/'tools/llama-native/target/release/drm-stdio-fixture-worker.exe').write_bytes(b'')
+            (repo/'tools/llama-native/target/debug/drm-stdio-fixture-worker.exe').write_bytes(b'')
             with self.assertRaisesRegex(ValueError, 'missing or oversized test worker'):
                 fixture.stage_for_ci(repo, reference, runner, '123', '1')
             self.assertEqual(list(runner.iterdir()), [])

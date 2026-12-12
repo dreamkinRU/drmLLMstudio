@@ -8,7 +8,7 @@ class TeardownContract(unittest.TestCase):
         self.assertIn("$env:RUNNER_ENVIRONMENT -ne 'github-hosted'", source)
         self.assertIn("$env:DRM_R1_DISPOSABLE_ACL_PROBE -ne 'approved'", source)
         self.assertLess(source.index('DRM_R1_DISPOSABLE_ACL_PROBE'),
-                        source.index('prepare_production_stdio_fixture.py'))
+                        source.index('Pre-injected native candidate missing'))
 
     def test_transport_success_does_not_delete_unverified_stage(self):
         source = Path(__file__).with_name('run_production_stdio_acceptance.ps1').read_text()
@@ -23,3 +23,11 @@ class TeardownContract(unittest.TestCase):
         self.assertIn('Get-Acl -LiteralPath', source)
         self.assertIn('production_stdio.acl_known_target_readback=pass', source)
         self.assertLess(source.index('Get-Acl -LiteralPath'), source.index('Start-Process'))
+
+    def test_runtime_requires_one_time_source_injection_and_hash_binding(self):
+        source = Path(__file__).with_name('run_production_stdio_acceptance.ps1').read_text()
+        self.assertNotIn('python tools/sandbox-compat/prepare_production_stdio_fixture.py', source)
+        self.assertIn('Pre-injected native candidate missing', source)
+        self.assertIn('Pre-injected native source differs from reviewed source', source)
+        self.assertIn('NativeAclTransaction::capture', source)
+        self.assertIn("cargo +1.100.1 build --locked --offline", source)

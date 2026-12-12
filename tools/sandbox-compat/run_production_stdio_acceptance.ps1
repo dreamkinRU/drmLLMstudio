@@ -6,12 +6,34 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable GitHub-host
 if ($env:DRM_R1_DISPOSABLE_ACL_PROBE -ne 'approved') { throw 'Explicit disposable ACL probe approval required' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $repo
-python tools/sandbox-compat/prepare_production_stdio_fixture.py
-if ($LASTEXITCODE -ne 0) { throw 'Upstream source injection failed' }
+# Source injection is a one-shot operation performed by the workflow BEFORE
+# this script. Re-injecting must remain forbidden (hash-locked provenance).
+$copyPairs = @(
+    @('native_file_identity.rs', 'drm_native_file_identity.rs'),
+    @('native_acl_transaction.rs', 'drm_native_acl_transaction.rs'),
+    @('production_stdio_acceptance.rs', 'drm_production_stdio_acceptance.rs'),
+    @('production_stdio_acceptance_bin.rs', '..\..\bin\drm-production-stdio-acceptance.rs')
+)
+foreach ($pair in $copyPairs) {
+    $reviewed = Join-Path $repo ('tools/sandbox-compat/' + $pair[0])
+    $target = Join-Path $repo ('tools/sandbox-compat/upstream/src/backend/appcontainer/' + $pair[1])
+    if (-not (Test-Path -LiteralPath $reviewed -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $target -PathType Leaf)) {
+        throw 'Pre-injected native candidate missing; do not retry injector'
+    }
+    if ((Get-FileHash -LiteralPath $reviewed -Algorithm SHA256).Hash -cne
+        (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash) {
+        throw 'Pre-injected native source differs from reviewed source'
+    }
+}
+$launcher = Get-Content -LiteralPath (Join-Path $repo 'tools/sandbox-compat/upstream/src/backend/appcontainer/drm_production_launcher.rs') -Raw
+foreach ($marker in @('PinnedLaunchFiles::verify', 'NativeAclTransaction::capture', '_acl_snapshot.restore()')) {
+    if (-not $launcher.Contains($marker)) { throw 'Production launcher native source was not prepared' }
+}
 
-cargo +1.100.1 build --release --locked --offline --manifest-path tools/llama-native/Cargo.toml --features reference-fixture --bin drm-stdio-fixture-worker
+cargo +1.100.1 build --locked --offline --manifest-path tools/llama-native/Cargo.toml --features reference-fixture --bin drm-stdio-fixture-worker
 if ($LASTEXITCODE -ne 0) { throw 'Test worker build failed' }
-cargo +1.100.1 build --release --locked --offline --manifest-path tools/sandbox-compat/Cargo.toml -p sandboxrs-windows --features drm-native-fixture --bin drm-production-stdio-acceptance
+cargo +1.100.1 build --locked --offline --manifest-path tools/sandbox-compat/Cargo.toml -p sandboxrs-windows --features drm-native-fixture --bin drm-production-stdio-acceptance
 if ($LASTEXITCODE -ne 0) { throw 'Production acceptance host build failed' }
 
 $record = (python tools/sandbox-compat/stage_production_stdio.py | ConvertFrom-Json)
@@ -26,7 +48,7 @@ foreach ($object in $aclObjects) {
     $path = Join-Path $record.stage $object
     $aclBefore[$object] = (Get-Acl -LiteralPath $path -ErrorAction Stop).Sddl
 }
-$hostExe = Join-Path $repo 'tools/sandbox-compat/target/release/drm-production-stdio-acceptance.exe'
+$hostExe = Join-Path $repo 'tools/sandbox-compat/target/debug/drm-production-stdio-acceptance.exe'
 $exited = $false
 try {
     $proc = Start-Process -FilePath $hostExe -PassThru -NoNewWindow
