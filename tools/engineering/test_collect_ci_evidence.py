@@ -25,3 +25,12 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(discover("a/b",sha,"pull_request","token",reader),[(7,1),(7,2)])
         with self.assertRaises(ValueError):
             discover("a/b","b"*40,"pull_request","token",reader)
+
+    def test_success_does_not_download_archive(self):
+        def reader(path, token):
+            if "/jobs?" in path:
+                return {"total_count": 1, "jobs": [{"id": 2, "conclusion": "success"}]}
+            return {"id": 1, "run_attempt": 1, "status": "completed"}
+        def forbidden(*args):
+            self.fail("successful run must not download logs")
+        self.assertEqual(collect("a/b", 1, 1, "token", reader, forbidden)["logs"], {})

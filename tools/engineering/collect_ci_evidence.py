@@ -30,7 +30,7 @@ def collect(repo, run_id, attempt, token, reader=fetch, archive=None):
             raise ValueError("incomplete pagination")
         page+=1
     logs={}
-    if run.get("status")=="completed":
+    if run.get("status")=="completed" and any(j.get("conclusion")=="failure" for j in jobs):
         try:
             with ZipFile(io.BytesIO((archive or download)(root+"/logs",token))) as z:
                 for job in jobs:
@@ -57,7 +57,7 @@ def download(path,token):
         raise ValueError("archive limit")
     return data
 
-def discover(repo, sha, event, token, reader=fetch):
+def discover_runs(repo, sha, event, token, reader=fetch):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("invalid repository or SHA")
     runs = {}
@@ -74,7 +74,12 @@ def discover(repo, sha, event, token, reader=fetch):
         if not batch["workflow_runs"] or len(runs) > batch["total_count"]:
             raise ValueError("incomplete run discovery")
         page += 1
-    return [(r["id"], a) for r in runs.values() for a in range(1, r["run_attempt"]+1)]
+    return list(runs.values())
+
+
+def discover(repo, sha, event, token, reader=fetch):
+    return [(r["id"], a) for r in discover_runs(repo, sha, event, token, reader)
+            for a in range(1, r["run_attempt"]+1)]
 
 def main():
     p=argparse.ArgumentParser()

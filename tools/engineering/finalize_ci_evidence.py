@@ -4,7 +4,7 @@ import json
 import os
 import time
 from ci_evidence import REQUIRED_GATES, report
-from collect_ci_evidence import collect, discover
+from collect_ci_evidence import collect, discover, discover_runs
 from testing_report import stamp
 
 
@@ -51,6 +51,40 @@ def wait_for_final(repo, sha, token, timeout=3600, interval=30,
         sleep(min(interval, remaining))
 
 
+def readiness(runs):
+    """A hint only; never substitutes for the independent full snapshot."""
+    latest = {}
+    for run in runs:
+        workflow = run["workflow_id"]
+        if workflow in REQUIRED_GATES:
+            previous = latest.get(workflow)
+            if previous is None or (run["id"], run["run_attempt"]) > (
+                    previous["id"], previous["run_attempt"]):
+                latest[workflow] = run
+    return sum(r.get("status") == "completed" and r.get("conclusion") == "success"
+               for r in latest.values())
+
+
+def wait_two_phase(repo, sha, token, timeout=3600, interval=60,
+                   listing=discover_runs, reader=snapshot,
+                   clock=time.monotonic, sleep=time.sleep):
+    if timeout < 0 or interval <= 0:
+        raise ValueError("invalid waiting limits")
+    deadline = clock() + timeout
+    while True:
+        ready = readiness(listing(repo, sha, "pull_request", token))
+        if ready == len(REQUIRED_GATES) or clock() >= deadline:
+            result = reader(repo, sha, token)
+            if accepted(result) or clock() >= deadline:
+                return result
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return reader(repo, sha, token)
+        # Cheap listing only while gates are pending; shorten the final tail.
+        delay = interval / 4 if ready >= len(REQUIRED_GATES) - 1 else interval
+        sleep(min(delay, remaining))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo")
@@ -61,7 +95,7 @@ def main():
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
         parser.error("token required")
-    result = wait_for_final(args.repo, args.sha, token, args.timeout, args.interval)
+    result = wait_two_phase(args.repo, args.sha, token, args.timeout, args.interval)
     print(json.dumps(result if result is not None else {"status": "PARTIAL", "reason": "unstable discovery"}, indent=2))
     return 0 if accepted(result) else 1
 
