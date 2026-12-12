@@ -65,8 +65,11 @@ def fingerprint(native, mode, sha, env):
         raise ValueError("GGML_CCACHE/GGML_NATIVE must stay OFF")
     if not SHA.fullmatch(sha) or env.get("CANDIDATE_SHA") != sha:
         raise ValueError("checkout provenance mismatch")
-    if env.get("RUNNER_ARCH") != "X64" or not env.get("ImageVersion"):
-        raise ValueError("Windows runner identity missing")
+    import platform
+    if os.name != "nt" or platform.machine().lower() not in ("amd64", "x86_64"):
+        raise ValueError("Windows x64 runner required")
+    # GitHub custom Windows images can omit ImageVersion; never elevate this
+    # observation to trusted cross-revision cache compatibility.
     crate, script_sha = upstream(native)
     sdk = Path(env["WindowsSdkDir"])
     version = env["WindowsSDKVersion"].strip("\\/")
@@ -103,7 +106,8 @@ def fingerprint(native, mode, sha, env):
         "cmake": proc("cmake", "--version"),
         "generator": env.get("CMAKE_GENERATOR") or "unset",
         "libclang": file_hash(clang),
-        "image": env["ImageOS"] + "/" + env["ImageVersion"],
+        "image": (env.get("ImageOS") or platform.system()) + "/" +
+                 (env.get("ImageVersion") or "UNVERIFIED-IMAGE") + "/" + platform.version(),
         "target": "x86_64-pc-windows-msvc",
         "flags": digest(flags),
         "features": json.dumps(["vulkan"] if mode == "vulkan" else []),
