@@ -85,11 +85,20 @@ jobs:
           "CARGO_TARGET_DIR=$target" >> $env:GITHUB_ENV
           Write-Host "Short native target: $target"
       - name: Record actual native tools
+        id: image
         shell: pwsh
         run: |
           Write-Host "Runner: $env:ImageOS / $env:ImageVersion"
+          if ($env:ImageOS -and $env:ImageVersion) { "id=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT }
           cmake --version
           if (-not (Test-Path "$env:LIBCLANG_PATH/libclang.dll")) { throw "libclang unavailable" }
+      - name: Restore Vulkan compiled outputs for this revision only
+        id: vulkan_cache
+        if: steps.image.outputs.id != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/dv
+          key: drm-private-v1-vulkan-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ github.sha }}
       - name: Link real Vulkan probe (no execution)
         working-directory: tools/llama-native
         shell: pwsh
@@ -118,3 +127,9 @@ jobs:
           $exe = Get-Item (Join-Path $env:CARGO_TARGET_DIR "release/examples/vulkan_probe.exe")
           Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256
           Write-Host 'Vulkan linkage complete; physical GPU and isolated inference NOT RUN'
+      - name: Save linked Vulkan outputs for this revision only
+        if: steps.image.outputs.id != '' && steps.vulkan_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/dv
+          key: drm-private-v1-vulkan-1.100.1-${{ steps.image.outputs.id }}-${{ github.ref }}-${{ github.sha }}

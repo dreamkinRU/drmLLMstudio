@@ -93,7 +93,10 @@ jobs:
             drm-shared-v1-windows-x64-cargo-
       - name: Fetch locked Windows dependencies
         working-directory: apps/desktop/src-tauri
-        run: cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+        shell: bash
+        run: |
+          cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
+            cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
       - name: Identify runner image
         id: runner_image
         shell: pwsh
