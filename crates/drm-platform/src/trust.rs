@@ -91,6 +91,51 @@ pub fn verify_open_file(
     Ok(result)
 }
 
+/// Retains a verified Windows file handle with write/delete sharing denied.
+/// This is content evidence only: parent directories, ACLs, dependencies and
+/// actual process image identity still require independent verification.
+#[cfg(windows)]
+pub struct LockedExecutable {
+    file: File,
+    content: ContentMatch,
+}
+
+#[cfg(windows)]
+impl LockedExecutable {
+    pub fn open(path: &std::path::Path, expected: ExpectedContent) -> Result<Self, VerifyError> {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        if !path.is_absolute() {
+            return Err(VerifyError::InvalidExpectation);
+        }
+        // FILE_SHARE_READ; FILE_FLAG_OPEN_REPARSE_POINT.
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .custom_flags(0x0020_0000)
+            .open(path)
+            .map_err(|_| VerifyError::Io)?;
+        if file
+            .metadata()
+            .map_err(|_| VerifyError::Io)?
+            .file_attributes()
+            & 0x400
+            != 0
+        {
+            return Err(VerifyError::NotRegularFile);
+        }
+        let content = verify_open_file(&mut file, expected)?;
+        Ok(Self { file, content })
+    }
+
+    pub fn content(&self) -> ContentMatch {
+        self.content
+    }
+
+    pub fn handle(&self) -> &File {
+        &self.file
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,6 +149,15 @@ mod tests {
             0xf2, 0x00, 0x15, 0xad,
         ],
     };
+
+    #[cfg(windows)]
+    #[test]
+    fn relative_executable_path_denied() {
+        assert!(matches!(
+            LockedExecutable::open(std::path::Path::new("worker.exe"), ABC),
+            Err(VerifyError::InvalidExpectation)
+        ));
+    }
 
     #[test]
     fn known_sha256_vector() {
