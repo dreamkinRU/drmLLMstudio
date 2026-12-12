@@ -249,6 +249,43 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn retained_handles_block_file_and_ancestor_replacement() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "drm-locked-mutation-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let executable = root.join("worker.exe");
+        std::fs::write(&executable, b"abc").unwrap();
+
+        // Same sharing contract as LockedExecutable::open, exercised without
+        // granting an untrusted temporary directory launch authority.
+        let ancestors = lock_ancestors(&executable).unwrap();
+        let locked = std::fs::OpenOptions::new()
+            .access_mode(0x8002_0000)
+            .share_mode(1)
+            .custom_flags(0x0020_0000)
+            .open(&executable)
+            .unwrap();
+        assert!(std::fs::OpenOptions::new()
+            .write(true)
+            .open(&executable)
+            .is_err());
+        assert!(std::fs::rename(&executable, root.join("replacement.exe")).is_err());
+        // Replacing an ancestor with a junction requires first removing or
+        // renaming the original directory; held handles deny delete sharing.
+        assert!(std::fs::rename(&root, root.with_extension("swapped")).is_err());
+
+        drop(locked);
+        drop(ancestors);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn relative_executable_path_denied() {
         assert!(matches!(
             LockedExecutable::open(std::path::Path::new("worker.exe"), ABC),

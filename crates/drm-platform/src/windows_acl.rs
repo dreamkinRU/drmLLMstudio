@@ -17,6 +17,7 @@ extern "system" {
         sacl: *mut *mut c_void,
         descriptor: *mut *mut c_void,
     ) -> u32;
+    fn GetSecurityDescriptorLength(descriptor: *mut c_void) -> u32;
     fn IsWellKnownSid(sid: *mut c_void, kind: i32) -> i32;
     fn IsValidSid(sid: *mut c_void) -> i32;
     fn IsValidAcl(acl: *mut c_void) -> i32;
@@ -50,6 +51,17 @@ fn safe_mask(mask: u32) -> bool {
     mask & !0xa012_00a9 == 0
 }
 
+
+// The OS supplies a self-relative security descriptor. An embedded owner SID
+// or DACL must be entirely inside the descriptor before any raw reads.
+fn inside_descriptor(base: usize, total: usize, pointer: usize, length: usize) -> bool {
+    if base.checked_add(total).is_none() {
+        return false;
+    }
+    pointer.checked_sub(base).is_some_and(|offset| {
+        offset >= 20 && offset.checked_add(length).is_some_and(|end| end <= total)
+    })
+}
 
 /// Parse only basic access-allowed/denied ACEs. Reject padding, truncation,
 /// unsupported formats and SID lengths before passing a pointer to Windows.
@@ -87,18 +99,35 @@ pub(super) fn verify(file: &File) -> Result<(), VerifyError> {
         )
     };
     let _descriptor = Descriptor(descriptor);
-    if status != 0 || descriptor.is_null() || dacl.is_null() || !privileged(owner) {
+    if status != 0 || descriptor.is_null() || owner.is_null() || dacl.is_null() {
         return Err(VerifyError::UntrustedAcl);
     }
-    // SAFETY: DACL is owned by the live descriptor and validated before use.
+    // SAFETY: GetSecurityInfo produced an allocated descriptor; its length is
+    // queried before reading any embedded SID or ACL header.
+    let descriptor_size = unsafe { GetSecurityDescriptorLength(descriptor) } as usize;
+    let base = descriptor as usize;
+    if descriptor_size < 20
+        || !inside_descriptor(base, descriptor_size, owner as usize, 8)
+        || !inside_descriptor(base, descriptor_size, dacl as usize, 8)
+    {
+        return Err(VerifyError::UntrustedAcl);
+    }
+    // SAFETY: the SID header and ACL header are within the descriptor above.
     unsafe {
-        if IsValidAcl(dacl) == 0 {
+        let subauthorities = usize::from(owner.cast::<u8>().add(1).read());
+        let owner_size = 8 + subauthorities * 4;
+        if !inside_descriptor(base, descriptor_size, owner as usize, owner_size)
+            || !privileged(owner)
+        {
             return Err(VerifyError::UntrustedAcl);
         }
         let header = dacl.cast::<u8>();
         let acl_size = usize::from(header.add(2).cast::<u16>().read_unaligned());
         let count = header.add(4).cast::<u16>().read_unaligned();
-        if acl_size < 8 {
+        if acl_size < 8
+            || !inside_descriptor(base, descriptor_size, dacl as usize, acl_size)
+            || IsValidAcl(dacl) == 0
+        {
             return Err(VerifyError::UntrustedAcl);
         }
         let start = header as usize;
@@ -141,6 +170,17 @@ fn unprivileged_mutating_masks_denied() {
         assert!(!safe_mask(mask));
     }
 }
+
+#[cfg(test)]
+#[test]
+fn descriptor_ranges_reject_overflow_and_out_of_bounds() {
+    assert!(inside_descriptor(100, 64, 120, 8));
+    assert!(!inside_descriptor(100, 64, 119, 8));
+    assert!(!inside_descriptor(100, 64, 160, 8));
+    assert!(!inside_descriptor(100, 64, 80, 8));
+    assert!(!inside_descriptor(usize::MAX - 32, 64, usize::MAX - 4, 8));
+}
+
 
 #[cfg(test)]
 #[test]
