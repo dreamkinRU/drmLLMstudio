@@ -29,6 +29,10 @@ def scope(parent, memory_bytes, cpu_percent, max_processes):
         deadline=time.monotonic()+10
         while True:
             try:
+                events = (group/"cgroup.events").read_text().splitlines()
+                populated = [line.split()[1:] for line in events if line.split()[:1] == ["populated"]]
+                if populated != [["0"]]:
+                    raise OSError("cgroup subtree not confirmed empty")
                 group.rmdir()
                 break
             except OSError:
@@ -38,5 +42,5 @@ def scope(parent, memory_bytes, cpu_percent, max_processes):
 
 def wrapped_command(group, command):
     # Join before executing the workload, avoiding the parent-side spawn race.
-    bootstrap="import os,sys; fd=os.open(sys.argv[1],os.O_WRONLY); os.write(fd,str(os.getpid()).encode()); os.close(fd); assert str(os.getpid()) in open(sys.argv[1]).read().split(), 'cgroup membership not established'; os.execvp(sys.argv[2],sys.argv[2:])"
+    bootstrap="import os,sys; fd=os.open(sys.argv[1],os.O_WRONLY); os.write(fd,str(os.getpid()).encode()); os.close(fd); sys.exit('cgroup membership not established') if str(os.getpid()) not in open(sys.argv[1]).read().split() else None; os.execvp(sys.argv[2],sys.argv[2:])"
     return [sys.executable,"-c",bootstrap,str(Path(group)/"cgroup.procs"),*command]

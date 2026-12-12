@@ -43,9 +43,9 @@ class Authorization:
         self._pending = {}
 
     def approve(self, principal, plan, scope, ttl=60):
-        if not isinstance(principal, Principal) or not principal.identity:
+        if type(principal) is not Principal or type(principal.identity) is not str or not principal.identity:
             raise ValueError("invalid principal")
-        if type(ttl) not in (int, float) or not math.isfinite(ttl) or not 0 < ttl <= 3600:
+        if type(ttl) not in (int, float) or not 0 < ttl <= 3600 or not math.isfinite(ttl):
             raise ValueError("invalid TTL")
         digest = hashlib.sha256(canonical(plan)).hexdigest()
         scope = scope_key(scope)
@@ -60,24 +60,30 @@ class Authorization:
 
     def redeem(self, principal, token, plan, scope):
         """Audit decisions without recording credentials or request contents."""
-        logger = logging.getLogger(__name__)
         try:
             approved = self._redeem(principal, token, plan, scope)
         except PermissionError:
-            logger.warning("execution authorization denied")
+            self._audit("warning", "execution authorization denied")
             raise
-        logger.info("execution authorization redeemed")
+        self._audit("info", "execution authorization redeemed")
         return approved
+
+    @staticmethod
+    def _audit(level, message):
+        try:
+            getattr(logging.getLogger(__name__), level)(message)
+        except Exception:
+            pass  # Audit sink failure must not change authorization decisions.
 
     def _redeem(self, principal, token, plan, scope):
         """Return a detached approved plan or deny; never log tokens."""
         try:
-            if not isinstance(principal, Principal) or type(token) is not str:
+            if type(principal) is not Principal or type(token) is not str:
                 raise ValueError()
             raw = canonical(plan)
             digest = hashlib.sha256(raw).hexdigest()
             scope = scope_key(scope)
-        except (ValueError, TypeError, RecursionError):
+        except (ValueError, TypeError, RecursionError, OverflowError):
             raise PermissionError("execution denied") from None
         with self._lock:
             approval = self._pending.get(token)

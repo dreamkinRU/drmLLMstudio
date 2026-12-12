@@ -23,6 +23,7 @@ pub enum WorkerError {
     Missing,
     InvalidTransition,
     InvalidTimeout,
+    ReaperUnavailable,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorkerEvent {
@@ -71,7 +72,8 @@ struct OwnedWorker<R, P> {
     deadline: Option<Instant>,
 }
 
-pub struct WorkerSupervisor<R, P: OwnedProcess = Child> {
+pub struct WorkerSupervisor<R: Send + 'static, P: OwnedProcess + Send + 'static = Child> {
+    reaper: std::sync::mpsc::Sender<BTreeMap<WorkerId, OwnedWorker<R, P>>>,
     workers: BTreeMap<WorkerId, OwnedWorker<R, P>>,
     next: u64,
     startup_timeout: Duration,
@@ -79,7 +81,7 @@ pub struct WorkerSupervisor<R, P: OwnedProcess = Child> {
     grace: Duration,
 }
 
-impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
+impl<R: Send + 'static, P: OwnedProcess + Send + 'static> WorkerSupervisor<R, P> {
     pub fn new(
         startup_timeout: Duration,
         progress_timeout: Duration,
@@ -91,7 +93,31 @@ impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
         {
             return Err(WorkerError::InvalidTimeout);
         }
+        let (reaper, queue) = std::sync::mpsc::channel::<BTreeMap<WorkerId, OwnedWorker<R, P>>>();
+        std::thread::Builder::new()
+            .name("drm-worker-reaper".into())
+            .spawn(move || {
+                if let Ok(mut workers) = queue.recv() {
+                    while !workers.is_empty() {
+                        workers.retain(|_, worker| {
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                if matches!(worker.child.poll_exit(), Ok(Some(_))) {
+                                    return false;
+                                }
+                                let _ = worker.child.request_termination();
+                                true
+                            }))
+                            .unwrap_or(true)
+                        });
+                        if !workers.is_empty() {
+                            std::thread::sleep(grace);
+                        }
+                    }
+                }
+            })
+            .map_err(|_| WorkerError::ReaperUnavailable)?;
         Ok(Self {
+            reaper,
             workers: BTreeMap::new(),
             next: 0,
             startup_timeout,
@@ -248,8 +274,8 @@ impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
                         events.push(WorkerEvent::KillFailed(id));
                     }
                 }
-                WorkerState::Stopping => {
-                    w.deadline = None;
+                WorkerState::Stopping | WorkerState::EscalationFailed => {
+                    w.deadline = now.checked_add(self.grace);
                     if w.child.request_termination().is_ok() {
                         w.state = WorkerState::Terminating;
                         events.push(WorkerEvent::KillRequested(id));
@@ -267,16 +293,152 @@ impl<R, P: OwnedProcess> WorkerSupervisor<R, P> {
         events
     }
 }
-impl<R, P: OwnedProcess> Drop for WorkerSupervisor<R, P> {
+impl<R: Send + 'static, P: OwnedProcess + Send + 'static> Drop for WorkerSupervisor<R, P> {
     fn drop(&mut self) {
-        // Explicit shutdown must reap workers before normal destruction. Last resort
-        // only: request termination and wait, not bounded or proof of descendant cleanup.
-        for worker in self.workers.values_mut() {
-            if matches!(worker.child.poll_exit(), Ok(None))
-                && worker.child.request_termination().is_ok()
-            {
-                let _ = worker.child.wait_for_exit();
+        let workers = std::mem::take(&mut self.workers);
+        if let Err(error) = self.reaper.send(workers) {
+            // Fail closed: never release reservations for unconfirmed scopes.
+            std::mem::forget(error.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    struct PollFailure(Arc<AtomicBool>);
+    impl OwnedProcess for PollFailure {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            Err(io::Error::other("poll failed"))
+        }
+        fn request_termination(&mut self) -> io::Result<()> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            Err(io::Error::other("fixture"))
+        }
+    }
+
+    struct Reservation(Arc<AtomicBool>);
+    impl Drop for Reservation {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    struct ControlledExit {
+        exited: Arc<AtomicBool>,
+        attempted: Arc<AtomicBool>,
+    }
+    impl OwnedProcess for ControlledExit {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            if self.exited.load(Ordering::SeqCst) {
+                #[cfg(unix)]
+                use std::os::unix::process::ExitStatusExt;
+                #[cfg(windows)]
+                use std::os::windows::process::ExitStatusExt;
+                Ok(Some(ExitStatus::from_raw(0)))
+            } else {
+                Ok(None)
             }
+        }
+        fn request_termination(&mut self) -> io::Result<()> {
+            self.attempted.store(true, Ordering::SeqCst);
+            panic!("injected backend panic");
+        }
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            panic!("blocking wait must not be used");
+        }
+    }
+
+    #[test]
+    fn reaper_retains_reservation_after_backend_panic_until_exit() {
+        let released = Arc::new(AtomicBool::new(false));
+        let exited = Arc::new(AtomicBool::new(false));
+        let attempted = Arc::new(AtomicBool::new(false));
+        let timeout = Duration::from_millis(10);
+        let mut supervisor = WorkerSupervisor::new(timeout, timeout, timeout).unwrap();
+        assert!(supervisor
+            .adopt_trusted_child(
+                ControlledExit {
+                    exited: exited.clone(),
+                    attempted: attempted.clone(),
+                },
+                Reservation(released.clone()),
+                Instant::now(),
+            )
+            .is_ok());
+        drop(supervisor);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !attempted.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(timeout);
+        }
+        assert!(!released.load(Ordering::SeqCst));
+        exited.store(true, Ordering::SeqCst);
+        while !released.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(timeout);
+        }
+    }
+
+    struct RetryTermination(Arc<std::sync::atomic::AtomicUsize>);
+    impl OwnedProcess for RetryTermination {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            Ok(None)
+        }
+        fn request_termination(&mut self) -> io::Result<()> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(io::Error::other("termination failed"))
+        }
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            Err(io::Error::other("fixture"))
+        }
+    }
+
+    #[test]
+    fn failed_termination_retries_without_releasing_reservation() {
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let timeout = Duration::from_secs(1);
+        let now = Instant::now();
+        let mut supervisor = WorkerSupervisor::new(timeout, timeout, timeout).unwrap();
+        let id = supervisor
+            .adopt_trusted_child(RetryTermination(attempts.clone()), (), now)
+            .ok()
+            .unwrap();
+        supervisor.request_stop(id, now).unwrap();
+        assert_eq!(
+            supervisor.poll(now + timeout),
+            vec![WorkerEvent::KillFailed(id)]
+        );
+        assert!(supervisor.poll(now + timeout).is_empty());
+        assert_eq!(
+            supervisor.poll(now + timeout * 2),
+            vec![WorkerEvent::KillFailed(id)]
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(supervisor.len(), 1);
+    }
+
+    #[test]
+    fn drop_attempts_termination_after_poll_failure() {
+        let terminated = Arc::new(AtomicBool::new(false));
+        let timeout = Duration::from_secs(1);
+        let mut supervisor = WorkerSupervisor::new(timeout, timeout, timeout).unwrap();
+        assert!(supervisor
+            .adopt_trusted_child(PollFailure(terminated.clone()), (), Instant::now())
+            .is_ok());
+        drop(supervisor);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !terminated.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 }

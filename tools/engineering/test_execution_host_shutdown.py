@@ -56,8 +56,14 @@ class ShutdownTests(unittest.TestCase):
         host._session.dispatch.side_effect = lambda message, cancel=None: (
             cancel.is_set() if cancel is not None else None)
         try:
+            for invalid in ({"jsonrpc":"invalid","id":7}, {"jsonrpc":"2.0","id":True}, {"jsonrpc":"2.0"}):
+                host.dispatch(dict(invalid, method="tools/call", params={"name":"execute_plan"}))
+                self.assertIsNone(host._pending)
             future = host.dispatch({"jsonrpc":"2.0","id":7,"method":"tools/call",
                                     "params":{"name":"execute_plan"}})
+            host.dispatch({"jsonrpc":"invalid","method":"notifications/cancelled",
+                           "params":{"requestId":7}})
+            self.assertFalse(host._cancel.is_set())
             host.dispatch({"jsonrpc":"2.0","method":"notifications/cancelled",
                            "params":{"requestId":7}})
             gate.set()

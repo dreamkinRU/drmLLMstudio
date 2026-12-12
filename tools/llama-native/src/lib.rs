@@ -116,6 +116,19 @@ impl NativeBackend {
         prompt: &str,
         cancelled: &AtomicBool,
     ) -> Result<Generation, EngineError> {
+        self.decode_streaming(model, profile, prompt, cancelled, |_| Ok(()))
+    }
+
+    /// Internal streaming decoder for an already admitted model.
+    #[allow(dead_code)]
+    fn decode_streaming(
+        &self,
+        model: &LlamaModel,
+        profile: Profile,
+        prompt: &str,
+        cancelled: &AtomicBool,
+        mut emit: impl FnMut(&str) -> Result<(), EngineError>,
+    ) -> Result<Generation, EngineError> {
         let p = profile.validate()?;
         if prompt.is_empty() || prompt.len() > 128 * 1024 {
             return Err(EngineError::Prompt);
@@ -153,6 +166,7 @@ impl NativeBackend {
         let prefill = start.elapsed();
         let mut sampler = LlamaSampler::greedy();
         let mut bytes = Vec::new();
+        let mut emitted = 0usize;
         let mut generated = 0u32;
         let mut reason = Finish::TokenLimit;
         let mut first_token = None;
@@ -172,6 +186,7 @@ impl NativeBackend {
                 return Err(EngineError::OutputLimit);
             }
             bytes.extend_from_slice(&piece);
+            emit_utf8_prefix(&bytes, &mut emitted, &mut emit)?;
             generated += 1;
             first_token.get_or_insert_with(|| start.elapsed());
             if generated == p.output_tokens {
@@ -187,6 +202,27 @@ impl NativeBackend {
         Ok(Generation { text, prompt_tokens: tokens.len(), generated_tokens: generated,
             prefill, first_token, elapsed: start.elapsed(), reason })
     }
+}
+
+// Retain only the incomplete suffix logically; the full buffer remains bounded
+// by the existing output limit and is returned for fixture compatibility.
+fn emit_utf8_prefix(
+    bytes: &[u8],
+    emitted: &mut usize,
+    emit: &mut impl FnMut(&str) -> Result<(), EngineError>,
+) -> Result<(), EngineError> {
+    let tail = bytes.get(*emitted..).ok_or(EngineError::InvalidUtf8)?;
+    let len = match std::str::from_utf8(tail) {
+        Ok(_) => tail.len(),
+        Err(error) if error.error_len().is_none() => error.valid_up_to(),
+        Err(_) => return Err(EngineError::InvalidUtf8),
+    };
+    if len != 0 {
+        let text = std::str::from_utf8(&tail[..len]).map_err(|_| EngineError::InvalidUtf8)?;
+        emit(text)?;
+        *emitted += len;
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -210,11 +246,287 @@ impl Generation {
     }
 }
 
+// One admitted generation owns its cancellation signal and wire identity.
+#[allow(dead_code)]
+#[derive(Debug)]
+struct GenerationControl {
+    id: u64,
+    cancelled: AtomicBool,
+}
+
+#[allow(dead_code)]
+impl GenerationControl {
+    fn new(id: u64) -> Result<Self, EngineError> {
+        if id == 0 {
+            return Err(EngineError::Profile);
+        }
+        Ok(Self { id, cancelled: AtomicBool::new(false) })
+    }
+
+    fn cancel(&self, id: u64) -> Result<(), EngineError> {
+        if self.id != id {
+            return Err(EngineError::Profile);
+        }
+        self.cancelled.store(true, Ordering::Release);
+        Ok(())
+    }
+}
+
+// The protected launcher must supply the admitted model and identity.
+#[allow(dead_code)]
+fn run_drmf_generation(
+    engine: &NativeBackend,
+    model: &LlamaModel,
+    mut profile: Profile,
+    admitted: &GenerationControl,
+    command: drm_llm::protocol::Control,
+    text: &mut impl std::io::Write,
+    control: &mut impl std::io::Write,
+) -> Result<(), drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError, TerminalState, MAX_TEXT_BYTES};
+    let Control::Generate { generation_id, prompt, max_new_tokens } = command else {
+        return Err(ProtocolError::InvalidControl);
+    };
+    if generation_id != admitted.id || max_new_tokens == 0 || max_new_tokens > profile.output_tokens {
+        return Err(ProtocolError::InvalidIdentity);
+    }
+    profile.output_tokens = max_new_tokens;
+    let mut sequence = 0u64;
+    let mut transport_failed = false;
+    let result = engine.decode_streaming(model, profile, &prompt, &admitted.cancelled, |mut fragment| {
+        while !fragment.is_empty() {
+            let mut end = fragment.len().min(MAX_TEXT_BYTES);
+            while !fragment.is_char_boundary(end) { end -= 1; }
+            let next = sequence.checked_add(1).ok_or(EngineError::OutputLimit)?;
+            if write_frame(text, Channel::Text, &Frame::Text {
+                generation_id, sequence: next, text: fragment[..end].into(),
+            }).is_err() || text.flush().is_err() {
+                transport_failed = true;
+                return Err(EngineError::Decode);
+            }
+            sequence = next;
+            fragment = &fragment[end..];
+        }
+        Ok(())
+    });
+    if transport_failed { return Err(ProtocolError::Io); }
+    let state = match result {
+        Ok(generation) if generation.reason == Finish::Cancelled => TerminalState::Cancelled,
+        Ok(_) => TerminalState::Completed,
+        Err(_) => TerminalState::Failed,
+    };
+    write_frame(control, Channel::Control, &Frame::Control(Control::Terminal {
+        generation_id, through_sequence: sequence, state,
+    }))?;
+    control.flush().map_err(|_| ProtocolError::Io)
+}
+
+#[allow(dead_code)]
+fn accept_drmf_cancel(
+    admitted: &GenerationControl,
+    command: drm_llm::protocol::Control,
+) -> Result<(), drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::{Control, ProtocolError};
+    match command {
+        Control::Cancel { generation_id } => admitted.cancel(generation_id)
+            .map_err(|_| ProtocolError::InvalidIdentity),
+        _ => Err(ProtocolError::InvalidControl),
+    }
+}
+
+// The launcher owns the reader lifetime and must close its endpoint on shutdown.
+#[allow(dead_code)]
+fn receive_drmf_cancellation(
+    admitted: &GenerationControl,
+    reader: &mut impl std::io::Read,
+) -> Result<(), drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::{read_frame, Channel, Frame, ProtocolError};
+    let result = (|| {
+        loop {
+            match read_frame(reader, Channel::Control)? {
+                Some(Frame::Control(command)) => accept_drmf_cancel(admitted, command)?,
+                Some(_) => return Err(ProtocolError::WrongChannel),
+                None => return Ok(()),
+            }
+        }
+    })();
+    // Loss of the control connection must not leave an orphaned generation.
+    admitted.cancelled.store(true, Ordering::Release);
+    result
+}
+
+// The protected launcher supplies a pre-admitted model and a control endpoint
+// whose close operation interrupts a blocked read. Never detach the reader.
+#[allow(dead_code)]
+fn run_admitted_worker<R: std::io::Read + Send>(
+    engine: &NativeBackend,
+    model: &LlamaModel,
+    profile: Profile,
+    admitted: &GenerationControl,
+    mut reader: R,
+    close_reader: impl FnOnce(),
+    text: &mut impl std::io::Write,
+    control: &mut impl std::io::Write,
+) -> Result<(), drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::{read_frame, Channel, Frame, ProtocolError};
+    let command = match read_frame(&mut reader, Channel::Control)? {
+        Some(Frame::Control(command)) => command,
+        _ => return Err(ProtocolError::InvalidControl),
+    };
+    std::thread::scope(|scope| {
+        let receiver = scope.spawn(move || receive_drmf_cancellation(admitted, &mut reader));
+        let guard = CloseOnDrop(Some(close_reader));
+        let result = run_drmf_generation(engine, model, profile, admitted, command, text, control);
+        drop(guard);
+        let received = receiver.join().map_err(|_| ProtocolError::Io)?;
+        result.and(received)
+    })
+}
+
+// Only a connected endpoint supplied by the trusted launcher is accepted.
+// No listener or address is exposed by this adapter.
+#[allow(dead_code)]
+fn run_socket_worker(
+    engine: &NativeBackend,
+    model: &LlamaModel,
+    profile: Profile,
+    admitted: &GenerationControl,
+    reader: std::net::TcpStream,
+    text: &mut impl std::io::Write,
+    control: &mut impl std::io::Write,
+) -> Result<(), drm_llm::protocol::ProtocolError> {
+    use drm_llm::protocol::ProtocolError;
+    if !reader.peer_addr().map_err(|_| ProtocolError::Io)?.ip().is_loopback() {
+        return Err(ProtocolError::InvalidIdentity);
+    }
+    let shutdown = reader.try_clone().map_err(|_| ProtocolError::Io)?;
+    run_admitted_worker(engine, model, profile, admitted, reader, move || {
+        let _ = shutdown.shutdown(std::net::Shutdown::Read);
+    }, text, control)
+}
+
+struct CloseOnDrop<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> Drop for CloseOnDrop<F> {
+    fn drop(&mut self) {
+        if let Some(close) = self.0.take() {
+            close();
+        }
+    }
+}
+
+#[cfg(test)]
+mod generation_control_tests {
+    use super::*;
+
+    #[test]
+    fn socket_shutdown_unblocks_framed_control_reader() {
+        use std::net::{TcpListener, TcpStream, Shutdown};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let _peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut reader, _) = listener.accept().unwrap();
+        reader.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+        let shutdown = reader.try_clone().unwrap();
+        let admitted = GenerationControl::new(7).unwrap();
+        std::thread::scope(|scope| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let admitted_ref = &admitted;
+            let handle = scope.spawn(move || {
+                tx.send(()).unwrap();
+                receive_drmf_cancellation(admitted_ref, &mut reader)
+            });
+            rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
+            shutdown.shutdown(Shutdown::Read).unwrap();
+            assert_eq!(handle.join().unwrap(), Ok(()));
+        });
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn panic_closes_control_before_scoped_join() {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let result = std::panic::catch_unwind(|| {
+            std::thread::scope(|scope| {
+                let reader = scope.spawn(move || rx.recv_timeout(std::time::Duration::from_secs(2)));
+                let guard = CloseOnDrop(Some(move || { let _ = tx.send(()); }));
+                let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| panic!("decoder panic")));
+                drop(guard);
+                assert_eq!(reader.join().unwrap(), Ok(()));
+                std::panic::resume_unwind(panic.unwrap_err());
+            });
+        });
+        assert!(result.is_err());
+    }
+
+
+    #[test]
+    fn cancellation_reader_accepts_framed_cancel_and_fails_closed() {
+        use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError};
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, Channel::Control, &Frame::Control(Control::Cancel { generation_id: 7 })).unwrap();
+        receive_drmf_cancellation(&admitted, &mut bytes.as_slice()).unwrap();
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, Channel::Control, &Frame::Control(Control::Cancel { generation_id: 8 })).unwrap();
+        assert_eq!(receive_drmf_cancellation(&admitted, &mut bytes.as_slice()), Err(ProtocolError::InvalidIdentity));
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn cancellation_is_fenced_to_admitted_identity() {
+        assert!(GenerationControl::new(0).is_err());
+        let control = GenerationControl::new(7).unwrap();
+        assert!(control.cancel(8).is_err());
+        assert!(!control.cancelled.load(Ordering::Acquire));
+        use drm_llm::protocol::{Control, ProtocolError};
+        assert_eq!(accept_drmf_cancel(&control, Control::Cancel { generation_id: 8 }), Err(ProtocolError::InvalidIdentity));
+        assert_eq!(accept_drmf_cancel(&control, Control::Shutdown), Err(ProtocolError::InvalidControl));
+        accept_drmf_cancel(&control, Control::Cancel { generation_id: 7 }).unwrap();
+        accept_drmf_cancel(&control, Control::Cancel { generation_id: 7 }).unwrap();
+        assert!(control.cancelled.load(Ordering::Acquire));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn profile() -> Profile {
         Profile { placement: Placement::Cpu, context: 2048, batch: 256, threads: 8, output_tokens: 64 }
+    }
+
+    #[test]
+    fn streaming_utf8_handles_every_byte_boundary() {
+        let source = "Aé中🙂Z";
+        let mut bytes = Vec::new();
+        let mut emitted = 0;
+        let mut received = String::new();
+        for byte in source.bytes() {
+            bytes.push(byte);
+            emit_utf8_prefix(&bytes, &mut emitted, &mut |text| {
+                received.push_str(text);
+                Ok(())
+            }).unwrap();
+            assert!(source.starts_with(&received));
+        }
+        assert_eq!(received, source);
+        assert_eq!(emitted, bytes.len());
+    }
+
+    #[test]
+    fn streaming_utf8_rejects_invalid_and_propagates_sink_failure() {
+        let mut emitted = 0;
+        assert_eq!(
+            emit_utf8_prefix(&[0xff], &mut emitted, &mut |_| Ok(())),
+            Err(EngineError::InvalidUtf8)
+        );
+        assert_eq!(
+            emit_utf8_prefix(b"ok", &mut emitted, &mut |_| Err(EngineError::Decode)),
+            Err(EngineError::Decode)
+        );
+        assert_eq!(emitted, 0);
     }
 
     #[test]
