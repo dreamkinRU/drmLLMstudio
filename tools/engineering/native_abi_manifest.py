@@ -50,7 +50,7 @@ def native_paths(target):
     total=0
     for p in paths:
         rel=p.relative_to(root)
-        require(len(rel.parts)>=4 and re.fullmatch(r"[0-9a-f]{8,32}",rel.parts[0])
+        require(len(rel.parts)>=3 and re.fullmatch(r"[0-9a-f]{8,32}",rel.parts[0])
                 and rel.parts[1]=="out","unexpected native Cargo output path")
         require(p.is_file() and not p.is_symlink()
                 and all(not parent.is_symlink() for parent in p.parents

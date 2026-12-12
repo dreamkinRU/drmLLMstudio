@@ -128,21 +128,25 @@ NOT_RELEVANT:STRING=token
             r,paths,bytes_total=native_paths(Path(td)/"target")
             self.assertEqual(paths,[lib])
             self.assertEqual(bytes_total,6)
+            # Cargo may place COFF libraries directly in out/.
+            direct=root/"direct.lib"
+            direct.write_bytes(b"coff")
+            self.assertEqual(len(native_paths(Path(td)/"target")[1]),2)
             # Additional cargo build-script hash namespaces are included
             # rather than silently selecting just one possible producer.
             another=root.parent.parent/"e1f2a3b4c5d60708/out"
             another.mkdir(parents=True)
             another.joinpath("other.a").write_bytes(b"other")
             base,all_paths,all_bytes=native_paths(Path(td)/"target")
-            self.assertEqual(len(all_paths),2)
-            self.assertEqual(all_bytes,11)
+            self.assertEqual(len(all_paths),3)
+            self.assertEqual(all_bytes,15)
             self.assertEqual(base.name,"llama-cpp-sys-2")
             outsider=root.parent.parent/"not_a_cargo_hash/out"
             outsider.mkdir(parents=True)
             outsider.joinpath("danger.lib").write_bytes(b"unsafe")
-            # Invalid output namespaces are excluded from the canonical glob
-            # and never granted any ABI or production-cache trust.
-            self.assertEqual(len(native_paths(Path(td)/"target")[1]),2)
+            # An unexpected Cargo hash must fail closed, not be silently skipped.
+            with self.assertRaisesRegex(ValueError,"unexpected native Cargo output path"):
+                native_paths(Path(td)/"target")
 
     def test_requires_off_flags_sha_tool(self):
         with tempfile.TemporaryDirectory() as td:
