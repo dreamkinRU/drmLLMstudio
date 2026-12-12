@@ -1,0 +1,28 @@
+name: Engineering CI evidence
+on:
+  pull_request:
+    paths:
+      - 'tools/engineering/**'
+      - '.github/workflows/engineering-ci-evidence.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  historical:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Collect current PR revision evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          PYTHONPATH=tools/engineering python -c 'import json,os; from ci_evidence import REQUIRED_GATES; print(json.dumps({"sha":os.environ["CANDIDATE_SHA"],"required_workflows":list(REQUIRED_GATES)}))' > cycle.json
+          python tools/engineering/collect_ci_evidence.py "${{ github.repository }}" cycle.json --discover > evidence.json
+          python -c 'import json; r=json.load(open("evidence.json")); assert r["schema"]==2 and r["gates"]["required"]==9 and len(r["gates"]["gates"])==9'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ci-evidence
+          path: evidence.json

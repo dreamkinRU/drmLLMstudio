@@ -1,0 +1,30 @@
+name: Engineering CI final acceptance
+on:
+  pull_request:
+    paths:
+      - 'tools/engineering/**'
+      - '.github/workflows/engineering-ci-evidence.yml'
+      - '.github/workflows/engineering-ci-final.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  final:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Final acceptance of required gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          timeout --kill-after=10s 3600s python tools/engineering/finalize_ci_evidence.py "$REPOSITORY" "$CANDIDATE_SHA" --timeout 3500 --interval 60 > final-evidence.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: final-ci-evidence
+          path: final-evidence.json
