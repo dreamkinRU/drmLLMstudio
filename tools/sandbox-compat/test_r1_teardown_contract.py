@@ -15,3 +15,11 @@ class TeardownContract(unittest.TestCase):
         self.assertNotIn('Remove-Item', source)
         self.assertIn('production_stdio.acl_rollback=not_run', source)
         self.assertIn('Retained stage:', source)
+
+    def test_independent_os_acl_readback_covers_staged_objects(self):
+        source = Path(__file__).with_name('run_production_stdio_acceptance.ps1').read_text()
+        for name in ("'ro'", "'rw'", "'ro\\drm-llama-worker.exe'", "'ro\\model.gguf'"):
+            self.assertIn(name, source)
+        self.assertIn('Get-Acl -LiteralPath', source)
+        self.assertIn('production_stdio.acl_known_target_readback=pass', source)
+        self.assertLess(source.index('Get-Acl -LiteralPath'), source.index('Start-Process'))

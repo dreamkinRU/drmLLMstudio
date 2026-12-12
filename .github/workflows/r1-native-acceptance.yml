@@ -72,10 +72,37 @@ jobs:
         shell: bash
         run: |
           cargo +1.100.1 check --manifest-path tools/llama-native/Cargo.toml --locked --offline --features reference-fixture --bin drm-stdio-fixture-worker
-      - name: Mark compile-only scope
+      - name: Record compiled candidate and remaining native gates
         shell: bash
         run: |
           echo 'r1.native_compile=pass'
-          echo 'r1.acl_rollback=not_run'
-          echo 'r1.protected_drmf=not_run'
+          echo 'r1.full_acl_inheritance=not_proven'
+          echo 'r1.authenticated_release_permit=not_implemented'
           echo 'r1.real_gguf_inference=not_run'
+      - name: Download independently pinned tiny GGUF for transport-only test
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, os, pathlib, urllib.request
+          url='https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf'
+          expected='047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b'
+          with urllib.request.urlopen(url,timeout=60) as response:
+              data=response.read(1185377)
+          if len(data)!=1185376 or hashlib.sha256(data).hexdigest()!=expected:
+              raise RuntimeError('pinned model size/digest mismatch')
+          root=pathlib.Path(os.environ['RUNNER_TEMP']) / ('drm-r1-reference-'+os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT'])
+          root.mkdir(exist_ok=False)
+          (root/'reference.gguf').write_bytes(data)
+          with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as out:
+              out.write('DRM_REFERENCE_STAGE='+str(root)+'\n')
+          print('r1.reference_model_sha256='+expected)
+          PY
+      - name: Protected synthetic DRMF and independent known-target DACL readback
+        shell: pwsh
+        timeout-minutes: 20
+        env:
+          DRM_R1_DISPOSABLE_ACL_PROBE: approved
+          DRM_HOST_ONLY_CANARY: synthetic-host-only-marker
+        run: |
+          & tools/sandbox-compat/run_production_stdio_acceptance.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
