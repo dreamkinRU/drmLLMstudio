@@ -120,7 +120,7 @@ NOT_RELEVANT:STRING=token
 
     def test_real_cargo_directory_and_missing_output(self):
         with tempfile.TemporaryDirectory() as td:
-            root=Path(td)/"target/release/build/llama-cpp-sys-2/abcd/out"
+            root=Path(td)/"target/release/build/llama-cpp-sys-2/a1b2c3d4e5f60708/out"
             root.mkdir(parents=True)
             lib=root/"lib/llama.lib"
             lib.parent.mkdir()
@@ -128,11 +128,21 @@ NOT_RELEVANT:STRING=token
             r,paths,bytes_total=native_paths(Path(td)/"target")
             self.assertEqual(paths,[lib])
             self.assertEqual(bytes_total,6)
-            another=root.parent.parent/"extra/out"
+            # Additional cargo build-script hash namespaces are included
+            # rather than silently selecting just one possible producer.
+            another=root.parent.parent/"e1f2a3b4c5d60708/out"
             another.mkdir(parents=True)
             another.joinpath("other.a").write_bytes(b"other")
-            with self.assertRaisesRegex(ValueError,"ambiguous"):
-                native_paths(Path(td)/"target")
+            base,all_paths,all_bytes=native_paths(Path(td)/"target")
+            self.assertEqual(len(all_paths),2)
+            self.assertEqual(all_bytes,11)
+            self.assertEqual(base.name,"llama-cpp-sys-2")
+            outsider=root.parent.parent/"not_a_cargo_hash/out"
+            outsider.mkdir(parents=True)
+            outsider.joinpath("danger.lib").write_bytes(b"unsafe")
+            # Invalid output namespaces are excluded from the canonical glob
+            # and never granted any ABI or production-cache trust.
+            self.assertEqual(len(native_paths(Path(td)/"target")[1]),2)
 
     def test_requires_off_flags_sha_tool(self):
         with tempfile.TemporaryDirectory() as td:

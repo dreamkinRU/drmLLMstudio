@@ -39,15 +39,23 @@ def checksum(value):
 def native_paths(target):
     release=Path(target)/"release"
     require(release.is_dir() and not release.is_symlink(),"release target missing or symlinked")
-    parents=list(release.glob("build/llama-cpp-sys-2/*/out"))
-    require(len(parents)==1 and parents[0].is_dir() and not parents[0].is_symlink(),
-            "ambiguous or missing native build outputs")
-    root=parents[0]
-    paths=sorted(p for p in root.rglob("*") if p.suffix.lower() in KINDS)
+    # Cargo can create multiple build-script hash directories (including
+    # non-producing ones) for the *same crate*. Inventory the entire crate
+    # namespace, never select one hash and silently omit another.
+    root=release/"build"/"llama-cpp-sys-2"
+    require(root.is_dir() and not root.is_symlink(),
+            "missing native crate output namespace")
+    paths=sorted(p for p in root.glob("*/out/**/*") if p.suffix.lower() in KINDS)
     require(0<len(paths)<=MAX_NATIVE_FILES,"invalid native binary inventory count")
     total=0
     for p in paths:
-        require(p.is_file() and not p.is_symlink(),"native file symlink or missing")
+        rel=p.relative_to(root)
+        require(len(rel.parts)>=4 and re.fullmatch(r"[0-9a-f]{8,32}",rel.parts[0])
+                and rel.parts[1]=="out","unexpected native Cargo output path")
+        require(p.is_file() and not p.is_symlink()
+                and all(not parent.is_symlink() for parent in p.parents
+                        if parent!=root and parent.is_relative_to(root)),
+                "native file symlink or missing")
         require(p.resolve().is_relative_to(root.resolve()),"native output escapes root")
         total+=p.stat().st_size
     require(0<total<=MAX_NATIVE_BYTES,"native inventory exceeds size bound")
