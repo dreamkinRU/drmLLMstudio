@@ -43,7 +43,7 @@ class Authorization:
         self._pending = {}
 
     def approve(self, principal, plan, scope, ttl=60):
-        if not isinstance(principal, Principal) or not principal.identity:
+        if type(principal) is not Principal or type(principal.identity) is not str or not principal.identity:
             raise ValueError("invalid principal")
         if type(ttl) not in (int, float) or not math.isfinite(ttl) or not 0 < ttl <= 3600:
             raise ValueError("invalid TTL")
@@ -72,7 +72,7 @@ class Authorization:
     def _redeem(self, principal, token, plan, scope):
         """Return a detached approved plan or deny; never log tokens."""
         try:
-            if not isinstance(principal, Principal) or type(token) is not str:
+            if type(principal) is not Principal or type(token) is not str:
                 raise ValueError()
             raw = canonical(plan)
             digest = hashlib.sha256(raw).hexdigest()
