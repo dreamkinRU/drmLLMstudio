@@ -512,7 +512,7 @@ class RustAclSourceReview(unittest.TestCase):
 
     def test_native_snapshot_retains_original_os_descriptor(self):
         source = (HERE / 'native_acl_transaction.rs').read_text()
-        for symbol in ('GetSecurityInfo(', 'SetSecurityInfo(',
+        for symbol in ('GetSecurityInfo(', 'SetKernelObjectSecurity(',
                        'GetSecurityDescriptorControl(', 'GetSecurityDescriptorDacl(',
                        'LocalFree(', 'impl Drop for NativeAclTransaction',
                        'std::process::abort()', 'FileIdInfo', 'MAX_ENTRIES'):
