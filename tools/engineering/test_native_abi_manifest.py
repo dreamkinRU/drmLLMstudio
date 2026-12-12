@@ -22,9 +22,14 @@ class NativeAbiManifestTests(unittest.TestCase):
                 "sha256":DIG,"object_summary":{
                     "machine":["x64"],"default_libraries":["libcmt"],
                     "symbol_count":1,"symbol_set_sha256":DIG,
-                    "raw_introspection_sha256":DIG},
+                    "raw_introspection_sha256":DIG,
+                    "headers_status":"OBSERVED","link_members_status":"OBSERVED",
+                    "headers_exit_code":0,"link_members_exit_code":0,
+                    "headers_output_bytes":64,"link_members_output_bytes":64,
+                    "headers_output_sha256":DIG},
                 "link_member_listing_sha256":DIG,"symbols_exhaustive":False}],
             "libraries_count":1,"libraries_total_bytes":3,
+            "headers_observed_count":1,"link_members_observed_count":1,
             "cmake_caches":[{"relative_path":"cmake/CMakeCache.txt",
                             "sha256":DIG,
                             "abi_options":{"GGML_VULKAN":"OFF"}}],
@@ -85,6 +90,24 @@ class NativeAbiManifestTests(unittest.TestCase):
         m=self.manifest()
         m["libraries_total_bytes"]=999
         with self.assertRaisesRegex(ValueError,"byte count"):
+            self.check(m)
+
+    def test_dumpbin_nonzero_is_unverified_and_never_abi_approval(self):
+        from native_abi_manifest import run_analysis
+        from types import SimpleNamespace
+        with patch("native_abi_manifest.subprocess.run",
+                   return_value=SimpleNamespace(returncode=1,stdout=b"bad object")):
+            result=run_analysis(["dumpbin.exe","/HEADERS","bad.lib"],cwd=Path("."))
+        self.assertEqual(result["status"],"UNAVAILABLE")
+        self.assertEqual(result["exit_code"],1)
+        self.assertEqual(result["text"],"")
+        m=self.manifest()
+        m["libraries"][0]["object_summary"]["headers_status"]="UNAVAILABLE"
+        m["libraries"][0]["object_summary"]["headers_exit_code"]=1
+        m["headers_observed_count"]=0
+        self.assertFalse(self.check(m)["production_cache_authorized"])
+        m["libraries"][0]["object_summary"]["headers_status"]="OBSERVED"
+        with self.assertRaisesRegex(ValueError,"cannot be marked OBSERVED"):
             self.check(m)
 
     def test_no_cmake_or_crt_metadata_fails(self):

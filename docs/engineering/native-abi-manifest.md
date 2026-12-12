@@ -13,10 +13,15 @@ GGML_CCACHE=OFF, GGML_NATIVE=OFF, and exports **JSON only**.
   be regular, not symlinks; the inventory has count and byte caps and must be
   consistent. Tampering, backend/source mismatch, duplicates, unknown fields,
   and approving a cache all fail closed.
-* `dumpbin /HEADERS /DIRECTIVES` and `/LINKERMEMBER:1` observe COFF and
-  runtime-link directives. The parser does **not** claim a complete symbol
-  inventory or definite CRT ABI compatibility. Raw command lines or paths are
-  **not** published; only their hashes or allowlisted CMake ABI settings are.
+* `dumpbin /HEADERS /DIRECTIVES` and `/LINKERMEMBER:1` attempt to
+  observe COFF and CRT directives. Each file separately records OBSERVED or
+  UNAVAILABLE, exit code, output-size and digest; complete coverage counts
+  are validated against the manifest. Unsupported files or command failures
+  are marked UNAVAILABLE rather than falsely certifying ABI compatibility.
+  The parser does **not** claim an exhaustive symbol inventory or definite
+  CRT ABI compatibility. Raw introspection text, environment paths and
+  compiler arguments are **not** published; only hashes or allowlisted
+  CMake ABI settings are retained.
 * `CMakeCache.txt` identity is recorded, including CMake/GGML/LLAMA options.
   Full transitive compiler command lines, linker response files, MSVC ABI
   proof, actual cross-commit signed native subjects, reproducible binary

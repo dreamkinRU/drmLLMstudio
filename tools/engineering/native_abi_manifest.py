@@ -92,11 +92,20 @@ def cmake_caches(root):
     return records
 
 def run_analysis(command,*,cwd):
-    p=subprocess.run(command,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
-                     timeout=90,check=False)
-    require(p.returncode==0 and 0<len(p.stdout)<=MAX_TOOL_OUTPUT,
-            "native introspection failed: "+command[0].split("/")[-1])
-    return p.stdout.decode("utf-8",errors="replace")
+    """Observe dumpbin; failures are explicit UNVERIFIED, never a compatibility pass."""
+    try:
+        p=subprocess.run(command,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                         timeout=90,check=False)
+        output=p.stdout or b""
+        exit_code=p.returncode
+    except subprocess.TimeoutExpired as e:
+        output=e.stdout or b""
+        exit_code=None
+    ok=(exit_code==0 and 0<len(output)<=MAX_TOOL_OUTPUT)
+    return {"status":"OBSERVED" if ok else "UNAVAILABLE",
+            "exit_code":exit_code,"output_bytes":len(output),
+            "output_sha256":hashlib.sha256(output).hexdigest(),
+            "text":output.decode("utf-8",errors="replace") if ok else ""}
 
 def summarize_dumpbin(text):
     """Extract PE/COFF machine, exported symbols and default library/CRT directives."""
@@ -115,11 +124,21 @@ def analyze_one(p,root,tool):
     # dumpbin /HEADERS /DIRECTIVES includes COFF machine and CRT directives.
     headers=run_analysis([str(tool),"/NOLOGO","/HEADERS","/DIRECTIVES",str(p)],cwd=root)
     symbols=run_analysis([str(tool),"/NOLOGO","/LINKERMEMBER:1",str(p)],cwd=root)
-    h=summarize_dumpbin(headers)
-    # A complete symbol count is explicitly NOT asserted; separate hash captures bytes.
+    h=summarize_dumpbin(headers["text"])
+    member_summary=summarize_dumpbin(symbols["text"])
+    h["symbol_count"]=member_summary["symbol_count"]
+    h["symbol_set_sha256"]=member_summary["symbol_set_sha256"]
+    h["headers_status"]=headers["status"]
+    h["link_members_status"]=symbols["status"]
+    h["headers_exit_code"]=headers["exit_code"]
+    h["link_members_exit_code"]=symbols["exit_code"]
+    h["headers_output_sha256"]=headers["output_sha256"]
+    h["headers_output_bytes"]=headers["output_bytes"]
+    h["link_members_output_bytes"]=symbols["output_bytes"]
+    # A complete symbol count or CRT ABI proof is explicitly NOT asserted.
     return {"relative_path":p.relative_to(root).as_posix(),"bytes":p.stat().st_size,
             "sha256":file_sha(p),"object_summary":h,
-            "link_member_listing_sha256":hashlib.sha256(symbols.encode()).hexdigest(),
+            "link_member_listing_sha256":symbols["output_sha256"],
             "symbols_exhaustive":False}
 
 def source_manifest(target,mode,sha,run_id,attempt,tool):
@@ -140,6 +159,8 @@ def source_manifest(target,mode,sha,run_id,attempt,tool):
             "backend":mode,"source_sha":sha,"run_id":str(run_id),"run_attempt":str(attempt),
             "dumpbin_sha256":file_sha(tool),
             "libraries":libs,"libraries_count":len(libs),"libraries_total_bytes":total,
+            "headers_observed_count":sum(x["object_summary"]["headers_status"]=="OBSERVED" for x in libs),
+            "link_members_observed_count":sum(x["object_summary"]["link_members_status"]=="OBSERVED" for x in libs),
             "cmake_caches":caches,
             "all_compile_commands_observed":False,"all_linker_commands_observed":False,
             "complete_symbol_and_crt_verification":False,
@@ -154,6 +175,7 @@ def validate_manifest(m,*,mode,sha,run_id):
     require(isinstance(m,dict) and set(m)=={
         "schema","status","backend","source_sha","run_id","run_attempt",
         "dumpbin_sha256","libraries","libraries_count","libraries_total_bytes",
+        "headers_observed_count","link_members_observed_count",
         "cmake_caches","all_compile_commands_observed","all_linker_commands_observed",
         "complete_symbol_and_crt_verification","independent_producer_verified",
         "abi_equivalence_verified","compiled_bytes_transferred",
@@ -200,9 +222,32 @@ def validate_manifest(m,*,mode,sha,run_id):
                 and isinstance(summary.get("raw_introspection_sha256"),str)
                 and HEX64.fullmatch(summary["raw_introspection_sha256"]),
                 "missing symbols/CRT observation")
+        for key in ("headers_status","link_members_status"):
+            require(summary.get(key) in ("OBSERVED","UNAVAILABLE"),
+                    "missing COFF introspection coverage: "+key)
+        for key in ("headers_exit_code","link_members_exit_code"):
+            require(summary.get(key) is None or
+                    (type(summary.get(key)) is int and summary[key]>=0),
+                    "invalid dumpbin exit status")
+        for key in ("headers_output_bytes","link_members_output_bytes"):
+            require(type(summary.get(key)) is int and summary[key]>=0,
+                    "invalid introspection length")
+        require(isinstance(summary.get("headers_output_sha256"),str)
+                and HEX64.fullmatch(summary["headers_output_sha256"]),
+                "missing COFF output digest")
+        for prefix in ("headers","link_members"):
+            if summary[prefix+"_status"]=="OBSERVED":
+                require(summary[prefix+"_exit_code"]==0 and
+                        0<summary[prefix+"_output_bytes"]<=MAX_TOOL_OUTPUT,
+                        "unverified introspection cannot be marked OBSERVED")
         total+=x["bytes"]
     require(m["libraries_total_bytes"]==total and total<=MAX_NATIVE_BYTES,
             "native inventory byte count mismatch")
+    for field,key in (("headers_observed_count","headers_status"),
+                      ("link_members_observed_count","link_members_status")):
+        require(type(m.get(field)) is int
+                and m[field]==sum(x["object_summary"][key]=="OBSERVED" for x in libs),
+                "introspection coverage count mismatch")
     require(isinstance(m["cmake_caches"],list) and m["cmake_caches"],
             "missing CMake provenance")
     for c in m["cmake_caches"]:
@@ -229,6 +274,8 @@ def main(argv=None):
     a.output.write_text(json.dumps(m,indent=2,sort_keys=True)+"\n",encoding="utf-8")
     print(json.dumps({"status":m["status"],"backend":a.mode,
          "libraries_count":m["libraries_count"],
+         "headers_observed_count":m["headers_observed_count"],
+         "link_members_observed_count":m["link_members_observed_count"],
          "cmake_caches":len(m["cmake_caches"]),
          "production_cache_authorized":False}))
 
