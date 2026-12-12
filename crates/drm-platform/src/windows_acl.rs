@@ -50,6 +50,24 @@ fn safe_mask(mask: u32) -> bool {
     mask & !0xa012_00a9 == 0
 }
 
+
+/// Parse only basic access-allowed/denied ACEs. Reject padding, truncation,
+/// unsupported formats and SID lengths before passing a pointer to Windows.
+fn basic_ace(ace: &[u8]) -> Result<(u8, u32, &[u8]), VerifyError> {
+    if ace.len() < 16 || !matches!(ace[0], 0 | 1) {
+        return Err(VerifyError::UntrustedAcl);
+    }
+    let size = usize::from(u16::from_le_bytes([ace[2], ace[3]]));
+    // ACE size = eight-byte ACE header + eight-byte SID header + four
+    // bytes per subauthority; the count is u8 and cannot overflow usize.
+    let expected_len = 16 + usize::from(ace[9]) * 4;
+    if size != ace.len() || expected_len != size || ace[8] != 1 {
+        return Err(VerifyError::UntrustedAcl);
+    }
+    let mask = u32::from_le_bytes([ace[4], ace[5], ace[6], ace[7]]);
+    Ok((ace[0], mask, &ace[8..]))
+}
+
 pub(super) fn verify(file: &File) -> Result<(), VerifyError> {
     let mut owner = ptr::null_mut();
     let mut dacl = ptr::null_mut();
@@ -77,27 +95,38 @@ pub(super) fn verify(file: &File) -> Result<(), VerifyError> {
         if IsValidAcl(dacl) == 0 {
             return Err(VerifyError::UntrustedAcl);
         }
-        let count = dacl.cast::<u8>().add(4).cast::<u16>().read_unaligned();
+        let header = dacl.cast::<u8>();
+        let acl_size = usize::from(header.add(2).cast::<u16>().read_unaligned());
+        let count = header.add(4).cast::<u16>().read_unaligned();
+        if acl_size < 8 {
+            return Err(VerifyError::UntrustedAcl);
+        }
+        let start = header as usize;
         for index in 0..u32::from(count) {
             let mut ace = ptr::null_mut();
             if GetAce(dacl, index, &mut ace) == 0 || ace.is_null() {
                 return Err(VerifyError::UntrustedAcl);
             }
+            // GetAce and IsValidAcl establish that the ACE lives in this ACL.
+            // Verify its extent before constructing a slice or calling SID FFI.
             let bytes = ace.cast::<u8>();
-            let kind = bytes.read();
-            let size = bytes.add(2).cast::<u16>().read_unaligned();
-            if size < 16 || !matches!(kind, 0 | 1) {
+            let offset = (bytes as usize)
+                .checked_sub(start)
+                .ok_or(VerifyError::UntrustedAcl)?;
+            if offset < 8 || offset.checked_add(4).is_none_or(|end| end > acl_size) {
                 return Err(VerifyError::UntrustedAcl);
             }
-            let sid_count = bytes.add(9).read();
-            if 16 + u16::from(sid_count) * 4 > size {
+            let size = usize::from(bytes.add(2).cast::<u16>().read_unaligned());
+            if size < 16 || offset.checked_add(size).is_none_or(|end| end > acl_size) {
                 return Err(VerifyError::UntrustedAcl);
             }
-            if kind == 0 {
-                let mask = bytes.add(4).cast::<u32>().read_unaligned();
-                if !safe_mask(mask) && !privileged(bytes.add(8).cast()) {
-                    return Err(VerifyError::UntrustedAcl);
-                }
+            let (kind, mask, sid) = basic_ace(std::slice::from_raw_parts(bytes, size))?;
+            let sid_ptr = sid.as_ptr().cast_mut().cast::<c_void>();
+            if IsValidSid(sid_ptr) == 0 {
+                return Err(VerifyError::UntrustedAcl);
+            }
+            if kind == 0 && !safe_mask(mask) && !privileged(sid_ptr) {
+                return Err(VerifyError::UntrustedAcl);
             }
         }
     }
@@ -112,3 +141,30 @@ fn unprivileged_mutating_masks_denied() {
         assert!(!safe_mask(mask));
     }
 }
+
+#[cfg(test)]
+#[test]
+fn basic_ace_rejects_truncated_overlong_and_unsupported_sid() {
+    // ACCESS_ALLOWED_ACE: S-1-1-0 (Everyone), READ_DATA.
+    let valid: [u8; 20] = [
+        0, 0, 20, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
+    ];
+    assert_eq!(
+        basic_ace(&valid).map(|(kind, mask, sid)| (kind, mask, sid.len())),
+        Ok((0, 1, 12))
+    );
+    assert_eq!(basic_ace(&valid[..19]), Err(VerifyError::UntrustedAcl));
+    let mut invalid = valid;
+    invalid[0] = 5; // object-specific ACE is not in the allowlist
+    assert_eq!(basic_ace(&invalid), Err(VerifyError::UntrustedAcl));
+    invalid = valid;
+    invalid[2] = 0xff; // ACE size extends past its allocated region
+    assert_eq!(basic_ace(&invalid), Err(VerifyError::UntrustedAcl));
+    invalid = valid;
+    invalid[9] = 15; // SID subauthority count exceeds ACE extent
+    assert_eq!(basic_ace(&invalid), Err(VerifyError::UntrustedAcl));
+    invalid = valid;
+    invalid[8] = 0; // invalid SID revision
+    assert_eq!(basic_ace(&invalid), Err(VerifyError::UntrustedAcl));
+}
+

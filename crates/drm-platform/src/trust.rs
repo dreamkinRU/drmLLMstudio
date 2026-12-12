@@ -225,7 +225,6 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn locked_open_rejects_untrusted_acl_on_real_file() {
-        use std::os::windows::fs::OpenOptionsExt;
         // A privately created fixture is not inherently trusted. Even with
         // the correct digest, owner/DACL and all ancestor ACLs must pass.
         let mut path = std::env::temp_dir();
@@ -244,7 +243,7 @@ mod tests {
         let result = LockedExecutable::open(&path, ABC);
         // Temporary roots / non-admin owned fixtures are not a trusted
         // installation. Some CI policies may deny opening earlier.
-        assert!(!matches!(result, Ok(_)));
+        assert!(!result.is_ok());
         std::fs::remove_file(path).unwrap();
     }
 
