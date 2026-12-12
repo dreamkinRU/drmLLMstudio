@@ -2,7 +2,7 @@ name: R1 candidate Windows native compile-only
 
 on:
   pull_request:
-    branches: [integration/p0-20261210]
+    branches: [integration/p0-20261210, integration/first-console-rc1]
     paths:
       - 'tools/sandbox-compat/**'
       - 'tools/llama-native/**'
