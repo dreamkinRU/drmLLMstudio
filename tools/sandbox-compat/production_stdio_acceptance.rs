@@ -25,6 +25,21 @@ pub(crate) fn run(root: &Path, worker_sha: [u8; 32], model_sha: [u8; 32]) -> Res
     let memory = 512 * 1024 * 1024;
     let timeout = Duration::from_secs(30);
 
+    // Exercise an actual NTFS alias outside the captured RO inventory.
+    // The alias is in the exclusive disposable RW tree, not a system path.
+    let alias = root.join("rw/hardlink-fault.marker");
+    std::fs::hard_link(root.join("ro/model.gguf"), &alias).map_err(|e| e.to_string())?;
+    let rejected = super::drm_production_launcher::launch_verified(
+        root, identity, memory, timeout, worker_sha, model_sha,
+        BUILD, PROMPT, 1, 1, || false,
+    );
+    std::fs::remove_file(&alias).map_err(|e| e.to_string())?;
+    match rejected {
+        Err(error) if error.contains("hardlink or delete-pending ACL target denied") => (),
+        other => return Err(format!("hardlink fault not rejected at ACL capture: {other:?}")),
+    }
+    println!("production_stdio.hardlink_rejection=pass");
+
     let mut wrong_worker = worker_sha;
     wrong_worker[0] ^= 0x80;
     let wrong_worker_error = super::drm_production_launcher::launch_verified(

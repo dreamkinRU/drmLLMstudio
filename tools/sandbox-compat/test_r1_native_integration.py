@@ -165,8 +165,9 @@ class PreparedUpstreamInjection(unittest.TestCase):
             launcher = (root/'src/backend/appcontainer/drm_production_launcher.rs').read_text()
             self.assertLess(launcher.index('NativeAclTransaction::capture'), launcher.index('build_state(identity, &plan)'))
             # Path inventory can change with unchanged parent File IDs.
-            self.assertEqual(launcher.count('_acl_snapshot.check_inventory()?;'), 2)
-            self.assertLess(launcher.index('_acl_snapshot.check_inventory()?;'), launcher.index('build_state(identity, &plan)'))
+            self.assertEqual(launcher.count('_acl_snapshot.check_inventory()?;'), 1)
+            self.assertEqual(launcher.count('_acl_snapshot.arm()?;'), 1)
+            self.assertLess(launcher.index('_acl_snapshot.arm()?;'), launcher.index('build_state(identity, &plan)'))
             self.assertLess(launcher.index('_acl_snapshot.check_inventory()?;', launcher.index('build_state(identity, &plan)')),
                             launcher.index('spawn::spawn(&sandbox'))
             self.assertLess(launcher.index('drop(live_child);'), launcher.index('_acl_snapshot.restore()'))

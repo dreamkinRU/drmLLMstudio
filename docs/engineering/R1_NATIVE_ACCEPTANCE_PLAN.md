@@ -101,3 +101,8 @@ Windows jobs [150523658391](https://github.com/dreamkinRU/drmLLMstudio/actions/r
 ## SEC-01 candidate after a9d6a58
 
 Handle-based FileStandardInfo rejects non-directory link counts other than one and delete-pending targets at capture and inventory recheck. ACL transaction starts unarmed; arm checks inventory immediately before build_state, and Drop restores only armed transactions. Retained descriptor API and strict control mask unchanged. Source regression added; native compile/runtime NOT RUN on this candidate. This does not eliminate concurrent hardlink races or prove partial-grant recovery. Exact SID, native fault cases, real inference and trusted issuer remain open. Release BLOCKED.
+
+
+## SEC-01 follow-up on 377bfc7
+
+Run 48954089542 Linux job 150567877078: 97 tests, 1 failure, 0.137s. Exact injection test expected two check_inventory calls; arm now replaces the pre-grant call and checks inventory internally. Corrected count and ordering assertions. Added actual disposable NTFS hardlink negative in production stdio acceptance: model alias in RW, exact capture rejection required, alias removed before normal cases. This tests an alias across RO/RW, not an external-stage alias or concurrent race. Windows job 150567876837 in progress at observation; new candidate not yet accepted. Partial grant, exact SID, new RW and failure teardown still open. Real inference NOT RUN, TRUST-01 incomplete. Release BLOCKED.
