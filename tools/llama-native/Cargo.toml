@@ -28,3 +28,9 @@ required-features = ["reference-fixture"]
 name = "drm-stdio-fixture-worker"
 path = "src/bin/drm-stdio-fixture-worker.rs"
 required-features = ["reference-fixture"]
+
+# CI-only genuine decode over DRMF stdio; never distributed or enabled by default.
+[[bin]]
+name = "drm-stdio-real-worker"
+path = "src/bin/drm-stdio-real-worker.rs"
+required-features = ["reference-fixture"]

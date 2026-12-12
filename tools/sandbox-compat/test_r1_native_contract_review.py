@@ -44,5 +44,22 @@ class NativeIdentitySourceReview(unittest.TestCase):
         self.assertIn('let state = build_state(identity, &plan)', INJECT)
 
 
+ 
+class RealStdioSourceReview(unittest.TestCase):
+    def test_real_decode_uses_pinned_model_and_interruptible_protocol(self):
+        real = (HERE.parent / 'llama-native/src/bin/drm-stdio-real-worker.rs').read_text(encoding='utf-8')
+        reference = (HERE.parent / 'llama-native/src/reference.rs').read_text(encoding='utf-8')
+        self.assertIn('PeekNamedPipe', real)
+        self.assertIn('local control close', real)
+        self.assertIn('closed.store(true, Ordering::Release)', real)
+        self.assertIn('serve_real_stdio_reference(', real)
+        self.assertIn('pub fn serve_real_stdio_reference<', reference)
+        self.assertIn('engine.backend.void_logs();', reference)
+        self.assertIn('super::serve_admitted_cpu(', reference)
+        self.assertIn('"drm-real-stdio-r1"', reference)
+        self.assertIn('model.gguf', reference)
+        self.assertNotIn('TcpListener', real)
+
+
 if __name__ == '__main__':
     unittest.main()

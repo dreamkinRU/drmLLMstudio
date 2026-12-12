@@ -72,6 +72,10 @@ jobs:
         shell: bash
         run: |
           cargo +1.100.1 check --manifest-path tools/llama-native/Cargo.toml --locked --offline --features reference-fixture --bin drm-stdio-fixture-worker
+      - name: Compile real fixed GGUF DRMF stdio worker (not executed yet)
+        shell: bash
+        run: |
+          cargo +1.100.1 check --manifest-path tools/llama-native/Cargo.toml --locked --offline --features reference-fixture --bin drm-stdio-real-worker
       - name: Record compiled candidate and remaining native gates
         shell: bash
         run: |

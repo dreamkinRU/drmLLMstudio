@@ -187,3 +187,46 @@ pub fn drive_framed_reference(workspace: &std::path::Path, prompt: &str) -> Resu
     result.sync_all().map_err(|e| e.to_string())?;
     Ok(())
 }
+
+/// CI-only pinned real GGUF decoding over production DRMF stdin/stdout/stderr.
+/// The host independently verifies model/executable bytes and isolates the
+/// worker. This is not a trusted release issuer or a user-model API.
+#[cfg(windows)]
+pub fn serve_real_stdio_reference<R: Read + Send>(
+    reader: R,
+    close_reader: impl FnOnce(),
+    text: &mut impl Write,
+    control: &mut impl Write,
+) -> Result<(), String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    if cwd.file_name().and_then(|n| n.to_str()) != Some("rw")
+        || std::env::var_os("DRM_HOST_ONLY_CANARY").is_some()
+    {
+        return Err("invalid isolated worker environment".into());
+    }
+    let root = cwd.parent().ok_or("missing owned staging root")?;
+    let path = root.join("ro").join("model.gguf");
+    let info = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+    if !info.is_file() || info.len() != 1_185_376 {
+        return Err("reference model layout mismatch".into());
+    }
+    let mut engine =
+        NativeBackend::initialize().map_err(|e| format!("native backend init: {e:?}"))?;
+    // stderr is a DRMF Control channel, not a diagnostic stream.
+    engine.backend.void_logs();
+    let profile = Profile {
+        placement: Placement::Cpu,
+        context: 256,
+        batch: 64,
+        threads: 2,
+        output_tokens: 24,
+    };
+    let params = engine.model_params(profile).map_err(|e| format!("model profile: {e:?}"))?
+        .with_use_mmap(false).with_use_mlock(false);
+    let model = LlamaModel::load_from_file(&engine.backend, &path, &params)
+        .map_err(|e| format!("reference load: {e:?}"))?;
+    super::serve_admitted_cpu(
+        &engine, &model, profile, 1, reader, "drm-real-stdio-r1",
+        close_reader, text, control,
+    ).map_err(|e| format!("real DRMF stream: {e:?}"))
+}
