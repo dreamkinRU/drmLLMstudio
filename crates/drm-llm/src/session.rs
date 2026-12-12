@@ -88,6 +88,68 @@ impl Session {
     }
 }
 
+/// Nonblocking bounded polling of the existing binary pipe adapters.
+pub fn poll_transport(
+    session: &mut Session,
+    incoming: &crate::protocol::IncomingChannels,
+    outgoing: &crate::protocol::OutgoingControl,
+) -> Result<(), TranscriptError> {
+    use crate::protocol::Channel;
+    use std::sync::mpsc::TryRecvError;
+
+    for (channel, receiver) in [
+        (Channel::Control, &incoming.control),
+        (Channel::Text, &incoming.text),
+    ] {
+        for _ in 0..8 {
+            match receiver.try_recv() {
+                Ok(Ok(Some(frame))) => session.accept(frame)?,
+                Ok(Ok(None)) => {
+                    session.eof(channel);
+                    break;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected)
+                    if match channel {
+                        Channel::Control => session.control_eof,
+                        Channel::Text => session.text_eof,
+                    } =>
+                {
+                    break;
+                }
+                _ => {
+                    session.transport_failed();
+                    return Err(TranscriptError::Terminal);
+                }
+            }
+        }
+    }
+    for _ in 0..8 {
+        match outgoing.results.try_recv() {
+            Ok(Ok(())) => {}
+            Err(TryRecvError::Empty) => break,
+            _ => {
+                session.transport_failed();
+                return Err(TranscriptError::Terminal);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn request_transport_cancel(
+    session: &mut Session,
+    outgoing: &crate::protocol::OutgoingControl,
+) -> Result<(), TranscriptError> {
+    if let Some(Control::Cancel { generation_id }) = session.cancel() {
+        if outgoing.request_cancel(generation_id).is_err() {
+            session.transport_failed();
+            return Err(TranscriptError::Terminal);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +234,84 @@ mod tests {
         s.accept(text(1, 1)).unwrap();
         assert_eq!(s.accept(text(1, 1)), Err(TranscriptError::Sequence));
         assert!(s.finish().is_err());
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use crate::protocol::{write_frame, Channel, IncomingChannels, OutgoingControl, TerminalState};
+    use std::io::{self, Cursor};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn transport_drains_terminal_and_text() {
+        let mut control = Vec::new();
+        let mut text = Vec::new();
+        write_frame(
+            &mut control,
+            Channel::Control,
+            &Frame::Control(Control::Terminal {
+                generation_id: 1,
+                through_sequence: 1,
+                state: TerminalState::Cancelled,
+            }),
+        )
+        .unwrap();
+        write_frame(
+            &mut text,
+            Channel::Text,
+            &Frame::Text {
+                generation_id: 1,
+                sequence: 1,
+                text: "partial".into(),
+            },
+        )
+        .unwrap();
+        let incoming = IncomingChannels::start(Cursor::new(control), Cursor::new(text));
+        let outgoing = OutgoingControl::start(io::sink());
+        let mut session = Session::new(1).unwrap();
+        request_transport_cancel(&mut session, &outgoing).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !session.channels_drained() {
+            poll_transport(&mut session, &incoming, &outgoing).unwrap();
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        for reader in incoming.close() {
+            reader.join().unwrap();
+        }
+        let mut closing = outgoing.close();
+        loop {
+            match closing.try_join() {
+                Ok(result) => {
+                    result.unwrap();
+                    break;
+                }
+                Err(pending) => closing = pending,
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            session.finish(),
+            Ok((TerminalState::Cancelled, "partial".into()))
+        );
+    }
+
+    #[test]
+    fn truncated_transport_poisoned() {
+        let incoming = IncomingChannels::start(Cursor::new(vec![1_u8]), io::empty());
+        let outgoing = OutgoingControl::start(io::sink());
+        let mut session = Session::new(1).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while poll_transport(&mut session, &incoming, &outgoing).is_ok() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(session.finish().is_err());
+        for reader in incoming.close() {
+            reader.join().unwrap();
+        }
     }
 }
