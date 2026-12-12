@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "as_of_utc": "2026-12-12",
+  "source": "GitHub get_pr_info + fetch_pr_patch on this date; snapshot, not an active lock",
+  "repository": "dreamkinRU/drmLLMstudio",
+  "main_sha": "4a66e87c38472de9a667c95db808829d8bda367f",
+  "status": "DRAFT_PROPOSED_NOT_MERGED",
+  "rules": {
+    "refresh_on_each_step0": true,
+    "owner_assignment": "Product Owner/PM; PR numbers are current delivery lanes, not permanent authority",
+    "no_auto_merge": true,
+    "conflicting_work": "pause only conflicting scope; ask owner; no implicit authorization"
+  },
+  "workstreams": [
+    {
+      "pr": 133,
+      "branch": "integration/p0-20261210",
+      "base": "main",
+      "base_sha": "2549308fefe9a9995fcd8e9da8030c3b577cffc5",
+      "head_sha": "cf6b3f1bbb39f11a63779ca747834334995f5edd",
+      "state": "open",
+      "draft": true,
+      "changed_files": 75,
+      "overlap_with_158": 6,
+      "role": "P0 foundation and prior regression integration"
+    },
+    {
+      "pr": 153,
+      "branch": "fix/rel-006-llm-session",
+      "base": "fix/release-p0-build-133",
+      "base_sha": "8e102ec3ad5def7389ba76c76d850dcf093c6632",
+      "head_sha": "b788ce16534e29892aa8a6afc4c1e697f11be7da",
+      "state": "open",
+      "draft": true,
+      "changed_files": 7,
+      "overlap_with_158": 5,
+      "role": "LLM session / DRMF / WorkerSupervisor contract owner"
+    },
+    {
+      "pr": 154,
+      "branch": "integration/first-console-rc1",
+      "base": "integration/p0-20261210",
+      "base_sha": "cf6b3f1bbb39f11a63779ca747834334995f5edd",
+      "head_sha": "8e7439bdccf0f158b02d57d0d49a99778b05b42a",
+      "state": "open",
+      "draft": true,
+      "changed_files": 35,
+      "overlap_with_158": 6,
+      "role": "combined Console RC1 integration"
+    },
+    {
+      "pr": 157,
+      "branch": "engineering/ci-regulation-automation",
+      "base": "main",
+      "base_sha": "4a66e87c38472de9a667c95db808829d8bda367f",
+      "head_sha": "54597782161cb73923793d63272dee1dcbc4e583",
+      "state": "open",
+      "draft": true,
+      "changed_files": 63,
+      "overlap_with_158": 2,
+      "role": "engineering CI/evidence/automation"
+    },
+    {
+      "pr": 158,
+      "branch": "feature/end-to-end-cancellation-20261212",
+      "base": "main",
+      "base_sha": "4a66e87c38472de9a667c95db808829d8bda367f",
+      "head_sha": "28261fbf099d75f1572da92cd238ce960af7336b",
+      "state": "open",
+      "draft": true,
+      "changed_files": 20,
+      "overlap_with_158": 20,
+      "role": "end-to-end generation/cancel/durable/Stop integration"
+    },
+    {
+      "pr": 160,
+      "branch": "test/r1-native-acceptance-20261212",
+      "base": "integration/first-console-rc1",
+      "base_sha": "8e7439bdccf0f158b02d57d0d49a99778b05b42a",
+      "head_sha": "889fe69f5a09de298ef3db60093052649b003f4a",
+      "state": "open",
+      "draft": true,
+      "changed_files": 30,
+      "overlap_with_158": 0,
+      "role": "production native trust/AppContainer candidate; semantic overlap"
+    }
+  ],
+  "conflicts": [
+    {
+      "id": "OWN-01",
+      "severity": "high",
+      "prs": [
+        133,
+        153,
+        154,
+        158
+      ],
+      "key": "worker-reaper vs scope-recovery",
+      "status": "unresolved"
+    },
+    {
+      "id": "OWN-02",
+      "severity": "high",
+      "prs": [
+        133,
+        153,
+        154,
+        158
+      ],
+      "key": "four writer variants: flush-gated priority, atomic priority, readiness revocation, FIFO",
+      "status": "unresolved"
+    },
+    {
+      "id": "OWN-03",
+      "severity": "critical",
+      "prs": [
+        133,
+        153,
+        154,
+        158
+      ],
+      "key": "terminal SQLite barrier vs transport joins",
+      "status": "unresolved"
+    },
+    {
+      "id": "OWN-04",
+      "severity": "critical",
+      "prs": [
+        154,
+        158,
+        160
+      ],
+      "key": "trusted launcher vs ACL/file identity distinct implementations",
+      "status": "unresolved"
+    },
+    {
+      "id": "OWN-05",
+      "severity": "high",
+      "prs": [
+        133,
+        154,
+        157,
+        158
+      ],
+      "key": "Tauri main/build integration and CI evidence",
+      "status": "unresolved"
+    },
+    {
+      "id": "OWN-06",
+      "severity": "critical",
+      "prs": [
+        133,
+        154,
+        158,
+        160
+      ],
+      "key": "production admission authority and readiness",
+      "status": "unresolved"
+    }
+  ],
+  "unassigned": [
+    "production admission permit and resource authorization cross PR #133/#154/#160"
+  ],
+  "notes": [
+    "Each PR patch is relative to that PR's own base, not an across-main merge test.",
+    "No proposed type names are claimed as already implemented production APIs.",
+    "This registry is not a mutex, and stale HEADs must never authorize publication.",
+    "Revalidated all six PR head/base pairs on 2026-12-12; no changes. PR base SHA is not necessarily the current base branch tip or merge-base. Resolve those separately before integration.",
+    "OWN IDs are canonical across documents. OWN-06 is separate from Tauri integration OWN-05."
+  ]
+}
