@@ -21,6 +21,7 @@ pub enum Action {
     RegisterModel,
     LoadModel,
     Generate,
+    CancelGeneration,
     PatchSettings,
     CreateSession,
     ReadGeneration,
@@ -34,6 +35,7 @@ fn action(command: &Command) -> Action {
         Command::RegisterModel(_) => Action::RegisterModel,
         Command::Load(_) => Action::LoadModel,
         Command::Generate(_) => Action::Generate,
+        Command::CancelGeneration(_) => Action::CancelGeneration,
         Command::PatchSettings(_) => Action::PatchSettings,
         Command::CreateSession(_) => Action::CreateSession,
         Command::ReadGeneration(_) => Action::ReadGeneration,
@@ -53,6 +55,7 @@ fn scope(command: &Command) -> Scope {
         Command::RegisterModel(p) => Scope::Resource(p.broker_selection.clone()),
         Command::Load(p) => Scope::Resource(p.artifact_id.clone()),
         Command::Generate(p) => Scope::Resource(p.session_id.clone()),
+        Command::CancelGeneration(p) => Scope::Resource(p.session_id.clone()),
         Command::PatchSettings(p) => Scope::Resource(p.scope.clone()),
         Command::CreateSession(p) => Scope::Resource(p.session_id.clone()),
         Command::ReadGeneration(p) => Scope::Resource(p.generation_id.clone()),
@@ -82,6 +85,7 @@ fn valid(request: &OperationRequest) -> bool {
                 && id(&p.profile_id)
                 && id(&p.plan_revision)
         }
+        Command::CancelGeneration(p) => id(&p.session_id) && id(&p.generation_id) && id(&p.stream_epoch),
         Command::Generate(p) => {
             id(&p.session_id)
                 && id(&p.instance_id)
