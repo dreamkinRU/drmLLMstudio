@@ -36,6 +36,26 @@ if ($LASTEXITCODE -ne 0) { throw 'Test worker build failed' }
 cargo +1.100.1 build --locked --offline --manifest-path tools/sandbox-compat/Cargo.toml -p sandboxrs-windows --features drm-native-fixture --bin drm-production-stdio-acceptance
 if ($LASTEXITCODE -ne 0) { throw 'Production acceptance host build failed' }
 
+# Independent, separate disposable inheritance experiment; never normalize
+# the actual acceptance stage or change its baseline to obtain a PASS.
+$probe = Join-Path $env:RUNNER_TEMP ("drm-acl-inheritance-probe-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
+if (Test-Path -LiteralPath $probe) { throw 'ACL probe path already exists' }
+New-Item -ItemType Directory -Path $probe -ErrorAction Stop | Out-Null
+$child = Join-Path $probe 'child'
+New-Item -ItemType Directory -Path $child -ErrorAction Stop | Out-Null
+$leaf = Join-Path $child 'leaf.txt'
+[System.IO.File]::WriteAllText($leaf, 'disposable inheritance probe')
+foreach ($path in @($probe, $child, $leaf)) {
+    $original = Get-Acl -LiteralPath $path
+    $before = $original.Sddl
+    Set-Acl -LiteralPath $path -AclObject $original
+    $after = (Get-Acl -LiteralPath $path).Sddl
+    $bf = ([System.Security.AccessControl.RawSecurityDescriptor]::new($before)).ControlFlags
+    $af = ([System.Security.AccessControl.RawSecurityDescriptor]::new($after)).ControlFlags
+    Write-Output "r1.acl.noop_probe path=$path before=$bf after=$af exact_equal=$($before -ceq $after)"
+}
+# Retain the independent probe on the disposable runner, even on mismatch.
+
 $record = (python tools/sandbox-compat/stage_production_stdio.py | ConvertFrom-Json)
 if ($LASTEXITCODE -ne 0 -or -not $record.stage) { throw 'Test staging failed' }
 $env:DRM_STDIO_STAGE = $record.stage

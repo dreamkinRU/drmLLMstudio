@@ -239,6 +239,17 @@ impl NativeAclTransaction {
         // restoration before aborting: a denial must not skip cleanup.
         let mut failures = Vec::new();
         if let Err(err) = self.check_inventory() { failures.push(err); }
+        // Diagnose whether inheritance drift already exists before rollback.
+        // Never treat this observation as a substitute for exact restoration.
+        for snapshot in &self.snapshots {
+            match read_descriptor(&snapshot.file) {
+                Ok((_descriptor, _dacl, bytes, control)) => {
+                    eprintln!("r1.acl.before_restore path={} original={:#06x} current={:#06x} bytes_equal={}",
+                        snapshot.path.display(), snapshot.control, control, bytes == snapshot.bytes);
+                }
+                Err(err) => failures.push(err),
+            }
+        }
         for snapshot in &self.snapshots {
             if let Err(err) = snapshot.restore() { failures.push(err); }
         }

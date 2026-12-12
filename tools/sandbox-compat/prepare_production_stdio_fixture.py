@@ -159,6 +159,7 @@ def prepare(root: Path, source: Path = HERE, *, expected_launcher_blob=PRODUCTIO
     launcher_pinned = _text_replace_once(
         launcher_pinned,
         "    let state = build_state(identity, &plan).map_err(err)?;",
+        "    if cancelled() { return Err(\"exchange cancelled or expired\".into()); }\n"
         "    let mut _acl_snapshot = super::drm_native_acl_transaction::NativeAclTransaction::capture(\n"
         "        root, &_file_pin)?;\n"
         "    _acl_snapshot.check_inventory()?;\n"
