@@ -76,3 +76,8 @@ Handle-based FileStandardInfo rejects non-directory link counts other than one a
 ## SEC-01 follow-up on 377bfc7
 
 Run 48954089542 Linux job 150567877078: 97 tests, 1 failure, 0.137s. Exact injection test expected two check_inventory calls; arm now replaces the pre-grant call and checks inventory internally. Corrected count and ordering assertions. Added actual disposable NTFS hardlink negative in production stdio acceptance: model alias in RW, exact capture rejection required, alias removed before normal cases. This tests an alias across RO/RW, not an external-stage alias or concurrent race. Windows job 150567876837 in progress at observation; new candidate not yet accepted. Partial grant, exact SID, new RW and failure teardown still open. Real inference NOT RUN, TRUST-01 incomplete. Release BLOCKED.
+
+
+## SEC-01 evidence and partial-grant candidate
+
+Run 48954089542 Windows job 150567876837 SUCCESS 672s; Linux 4s FAIL 96/97; runner sum 676s. Run 48954318409 Windows job 150568618031 SUCCESS 438s, Linux job 150568618196 SUCCESS 97/97 in 0.135s, job 6s, runner sum 444s, critical path 438s. Actual Windows logs confirm hardlink_rejection, digest negatives, precancel, build rejection, scope exit, synthetic result and known-target readback PASS. Full acl_rollback still not_run. New fixture-only thread-local one-shot fault returns error immediately after first successful real grant in pinned upstream grant_recursive; acceptance requires exact error and survival of armed Drop restoration. No production fault switch. New candidate compile/runtime NOT RUN; external alias, exact SID, new RW and full rollback matrix remain open. Real inference NOT RUN, TRUST-01 incomplete. Release BLOCKED.

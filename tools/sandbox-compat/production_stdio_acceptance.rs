@@ -40,6 +40,18 @@ pub(crate) fn run(root: &Path, worker_sha: [u8; 32], model_sha: [u8; 32]) -> Res
     }
     println!("production_stdio.hardlink_rejection=pass");
 
+    super::compile::arm_grant_fault();
+    let partial = super::drm_production_launcher::launch_verified(
+        root, identity, memory, timeout, worker_sha, model_sha,
+        BUILD, PROMPT, 1, 1, || false,
+    ).expect_err("partial grant fault accepted");
+    if !partial.contains("R1 injected failure after real grant") {
+        return Err(format!("unexpected partial grant failure: {partial}"));
+    }
+    // Armed transaction Drop must restore and verify all known objects,
+    // otherwise the process aborts before this marker.
+    println!("production_stdio.partial_grant_rollback=pass");
+
     let mut wrong_worker = worker_sha;
     wrong_worker[0] ^= 0x80;
     let wrong_worker_error = super::drm_production_launcher::launch_verified(
