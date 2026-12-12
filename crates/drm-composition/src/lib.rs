@@ -422,17 +422,29 @@ mod tests {
         let mut c = core();
         c.start().unwrap();
         let cancel = request(Command::CancelGeneration(CancelGenerationParams {
-            session_id: "s".into(), generation_id: "g".into(),
+            session_id: "s".into(),
+            generation_id: "g".into(),
             stream_epoch: "e".into(),
         }));
-        assert!(matches!(c.submit("caller", cancel.clone()),
-            Err(CoreError::Policy(PolicyError::Denied))));
-        c.configure_grant("caller", Action::CancelGeneration,
-            Scope::Resource("s".into()), Some(Grant::Allow)).unwrap();
-        assert!(matches!(c.submit("other", cancel.clone()),
-            Err(CoreError::Policy(PolicyError::Denied))));
-        assert!(matches!(c.submit("caller", cancel.clone()),
-            Err(CoreError::Unsupported)));
+        assert!(matches!(
+            c.submit("caller", cancel.clone()),
+            Err(CoreError::Policy(PolicyError::Denied))
+        ));
+        c.configure_grant(
+            "caller",
+            Action::CancelGeneration,
+            Scope::Resource("s".into()),
+            Some(Grant::Allow),
+        )
+        .unwrap();
+        assert!(matches!(
+            c.submit("other", cancel.clone()),
+            Err(CoreError::Policy(PolicyError::Denied))
+        ));
+        assert!(matches!(
+            c.submit("caller", cancel.clone()),
+            Err(CoreError::Unsupported)
+        ));
         assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
         c.shutdown().unwrap();
     }

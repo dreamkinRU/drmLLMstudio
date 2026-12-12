@@ -86,7 +86,13 @@ fn valid(request: &OperationRequest) -> bool {
                 && id(&p.plan_revision)
         }
         Command::CancelGeneration(p) => {
-            id(&p.session_id) && id(&p.generation_id) && id(&p.stream_epoch)
+            [
+                p.session_id.as_str(),
+                p.generation_id.as_str(),
+                p.stream_epoch.as_str(),
+            ]
+            .into_iter()
+            .all(|value| id(value) && !value.chars().any(char::is_control))
         }
         Command::Generate(p) => {
             id(&p.session_id)
@@ -439,6 +445,32 @@ mod tests {
         };
         assert!(matches!(
             policy.prepare("a", req, "r", Instant::now()),
+            Err(PolicyError::InvalidRequest)
+        ));
+    }
+    #[test]
+    fn cancellation_rejects_control_characters_before_authorization() {
+        use drm_contracts::dto::CancelGenerationParams;
+        let mut policy = PolicyEngine::new();
+        policy
+            .set_scoped_grant(
+                "a",
+                Action::CancelGeneration,
+                Scope::Resource("s".into()),
+                Some(Grant::Allow),
+            )
+            .unwrap();
+        let request = OperationRequest {
+            contract_version: "0.2".into(),
+            operation_id: "cancel-2".into(),
+            request: Command::CancelGeneration(CancelGenerationParams {
+                session_id: "s".into(),
+                generation_id: "generation".into(),
+                stream_epoch: "bad\ncontrol".into(),
+            }),
+        };
+        assert!(matches!(
+            policy.prepare("a", request, "r", Instant::now()),
             Err(PolicyError::InvalidRequest)
         ));
     }
