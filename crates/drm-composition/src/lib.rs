@@ -52,6 +52,8 @@ pub struct Core {
     workers: WorkerSupervisor<Arc<Reservation>>,
     revision: u64,
     generations: BTreeMap<String, ActiveGeneration>,
+    llm_quarantine: Vec<llm_session::Coordinator<Arc<Reservation>, std::process::Child>>,
+    llm_retry_after: Option<Instant>,
 }
 #[allow(dead_code)]
 struct GenerationLaunch {
@@ -68,6 +70,7 @@ struct DrmfTransport {
     epoch: String,
     incoming: drm_llm::protocol::IncomingChannels,
     outgoing: drm_llm::protocol::OutgoingControl,
+    gate: drm_llm::protocol::GenerationGate,
     eof: [bool; 2],
 }
 
@@ -80,6 +83,7 @@ struct ActiveGeneration {
     drmf: Option<DrmfTransport>,
     drmf_bound: bool,
     drmf_closing: Vec<std::thread::JoinHandle<()>>,
+    drmf_closing_writer: Option<drm_llm::protocol::ClosingControl>,
     transport: Option<drm_runtime::transport::PipeTransport>,
     closing_transport: Option<drm_runtime::transport::ClosingTransport>,
 }
@@ -102,7 +106,38 @@ impl Core {
             .map_err(|_| CoreError::Configuration)?,
             revision: 0,
             generations: BTreeMap::new(),
+            llm_quarantine: Vec::new(),
+            llm_retry_after: None,
         })
+    }
+
+    /// Keep a transferred worker, its IPC endpoints and reservation owned until
+    /// the entire process scope has exited and its channel threads are drained.
+    pub fn quarantine_llm(
+        &mut self,
+        coordinator: llm_session::Coordinator<Arc<Reservation>, std::process::Child>,
+    ) {
+        self.llm_quarantine.push(coordinator);
+    }
+
+    /// Drive quarantined sessions through an explicit host service tick.
+    pub fn poll_llm_quarantine(&mut self, now: Instant) -> usize {
+        let before = self.llm_quarantine.len();
+        let retry = self.llm_retry_after.is_none_or(|deadline| now >= deadline);
+        if retry {
+            self.llm_retry_after = now.checked_add(Duration::from_secs(5));
+        }
+        self.llm_quarantine.retain_mut(|coordinator| {
+            if retry {
+                let _ = coordinator.retry_quarantined(now);
+            }
+            coordinator.tick(now).is_none()
+        });
+        before - self.llm_quarantine.len()
+    }
+
+    pub fn quarantined_llm_count(&self) -> usize {
+        self.llm_quarantine.len()
     }
 
     fn next_revision(&self) -> Result<u64, CoreError> {
@@ -235,6 +270,7 @@ impl Core {
                 drmf: None,
                 drmf_bound: false,
                 drmf_closing: Vec::new(),
+                drmf_closing_writer: None,
                 transport: None,
                 closing_transport: None,
             },
@@ -268,39 +304,39 @@ impl Core {
     /// Queue the first request only on the owned DRMF transport.
     #[allow(dead_code)]
     fn dispatch_drmf_generate(
-        &self,
+        &mut self,
         id: &str,
         worker: WorkerId,
         prompt: String,
         max_new_tokens: u32,
     ) -> Result<(), CoreError> {
         self.verify_worker_generation(worker, id)?;
-        let active = self.generations.get(id).ok_or(CoreError::Lifecycle)?;
-        let transport = active.drmf.as_ref().ok_or(CoreError::Lifecycle)?;
-        if active.scope_exited
-            || prompt.is_empty()
-            || prompt.len() > 128 * 1024
-            || !(1..=4096).contains(&max_new_tokens)
+        let active = self.generations.get_mut(id).ok_or(CoreError::Lifecycle)?;
+        let transport = active.drmf.as_mut().ok_or(CoreError::Lifecycle)?;
+        if active.scope_exited || !transport.gate.is_negotiated() || transport.eof != [false, false]
         {
-            return Err(CoreError::Configuration);
+            return Err(CoreError::Lifecycle);
         }
-        transport
-            .outgoing
-            .enqueue(drm_llm::protocol::Control::Generate {
-                generation_id: transport.wire_id,
-                prompt,
-                max_new_tokens,
-            })
-            .map_err(|_| CoreError::Lifecycle)
+        let generate = transport
+            .gate
+            .generate(&prompt, max_new_tokens)
+            .map_err(|_| CoreError::Configuration)?;
+        if transport.outgoing.enqueue(generate).is_err() {
+            transport.gate.cancel();
+            return Err(CoreError::Lifecycle);
+        }
+        Ok(())
     }
 
     /// Bind independent, trusted launch channels to an already owned worker.
-    #[allow(dead_code)]
+    #[allow(dead_code, clippy::too_many_arguments)]
     fn bind_drmf_channels(
         &mut self,
         id: &str,
         epoch: String,
         wire_id: u64,
+        expected_build: String,
+        prompt: String,
         control: impl std::io::Read + Send + 'static,
         text: impl std::io::Read + Send + 'static,
         writer: impl std::io::Write + Send + 'static,
@@ -313,7 +349,20 @@ impl Core {
             || active.drmf_bound
             || active.drmf.is_some()
             || !active.drmf_closing.is_empty()
+            || active.drmf_closing_writer.is_some()
         {
+            return Err(CoreError::Lifecycle);
+        }
+        // Reject a substituted stream epoch before spawning readers or sending Hello.
+        let admitted = active.chat.snapshot().map_err(CoreError::Chat)?;
+        if admitted.stream_epoch != epoch {
+            return Err(CoreError::Configuration);
+        }
+        let gate = drm_llm::protocol::GenerationGate::new(expected_build, prompt, wire_id)
+            .map_err(|_| CoreError::Configuration)?;
+        let outgoing = drm_llm::protocol::OutgoingControl::start(writer);
+        if outgoing.enqueue(gate.hello()).is_err() {
+            // Dropping the already owned writer eventually closes its endpoint.
             return Err(CoreError::Lifecycle);
         }
         active.drmf_bound = true;
@@ -321,7 +370,8 @@ impl Core {
             wire_id,
             epoch,
             incoming: drm_llm::protocol::IncomingChannels::start(control, text),
-            outgoing: drm_llm::protocol::OutgoingControl::start(writer),
+            outgoing,
+            gate,
             eof: [false; 2],
         });
         Ok(())
@@ -450,6 +500,21 @@ impl Core {
         if wire_id == 0 {
             return Err(CoreError::Configuration);
         }
+        let active = self.generations.get_mut(id).ok_or(CoreError::Lifecycle)?;
+        let Some(transport) = active.drmf.as_mut() else {
+            return Err(CoreError::Configuration);
+        };
+        if matches!(&frame, Frame::Control(Control::HelloAck { .. })) {
+            if let Frame::Control(ack) = &frame {
+                return transport
+                    .gate
+                    .accept_ack(ack)
+                    .map_err(|_| CoreError::Configuration);
+            }
+        }
+        if !transport.gate.is_dispatched() {
+            return Err(CoreError::Lifecycle);
+        }
         match frame {
             Frame::Text {
                 generation_id,
@@ -536,6 +601,7 @@ impl Core {
 
     /// Host service entry point. Call off the UI thread while workers are owned.
     pub fn service_workers(&mut self, now: Instant) -> Result<(), CoreError> {
+        self.poll_llm_quarantine(now);
         self.poll_generation_workers(now);
         self.tick_drmf_generations(now)?;
         self.tick_piped_generations(now)
@@ -551,6 +617,7 @@ impl Core {
             .filter(|(_, active)| active.drmf_bound)
             .map(|(id, _)| id.clone())
             .collect();
+        let mut join_failed = false;
         for id in ids {
             let mut fault = false;
             for channel in 0..2 {
@@ -610,12 +677,19 @@ impl Core {
                 if fault || transport.eof == [true, true] {
                     let transport = active.drmf.take().expect("checked transport");
                     active.drmf_closing.extend(transport.incoming.close());
-                    active.drmf_closing.push(transport.outgoing.close());
+                    active.drmf_closing_writer = Some(transport.outgoing.close());
                     if !active.scope_exited {
                         self.workers
                             .request_stop(active.worker.ok_or(CoreError::Lifecycle)?, now)
                             .map_err(|_| CoreError::Lifecycle)?;
                     }
+                }
+            }
+            if let Some(writer) = active.drmf_closing_writer.take() {
+                match writer.try_join() {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => join_failed = true,
+                    Err(pending) => active.drmf_closing_writer = Some(pending),
                 }
             }
             if active
@@ -624,14 +698,22 @@ impl Core {
                 .all(|handle| handle.is_finished())
             {
                 for handle in active.drmf_closing.drain(..) {
-                    handle.join().map_err(|_| CoreError::Lifecycle)?;
+                    join_failed |= handle.join().is_err();
                 }
             }
-            if active.scope_exited && active.drmf.is_none() && active.drmf_closing.is_empty() {
+            if active.scope_exited
+                && active.drmf.is_none()
+                && active.drmf_closing.is_empty()
+                && active.drmf_closing_writer.is_none()
+            {
                 self.finish_generation_after_scope_exit(&id)?;
             }
         }
-        Ok(())
+        if join_failed {
+            Err(CoreError::Lifecycle)
+        } else {
+            Ok(())
+        }
     }
 
     /// Drive process observation, frame drain and durable completion together.
@@ -668,7 +750,8 @@ impl Core {
         if let Some(transport) = &active.transport {
             transport.request_cancel();
         }
-        if let Some(transport) = &active.drmf {
+        if let Some(transport) = &mut active.drmf {
+            transport.gate.cancel();
             transport
                 .outgoing
                 .request_cancel(transport.wire_id)
@@ -802,6 +885,7 @@ impl Core {
             || active.closing_transport.is_some()
             || active.drmf.is_some()
             || !active.drmf_closing.is_empty()
+            || active.drmf_closing_writer.is_some()
         {
             return Err(CoreError::WorkersActive);
         }
@@ -955,7 +1039,10 @@ impl Core {
     /// No destruction of live worker handles during normal shutdown. Storage join is
     /// synchronous and must run off the UI thread; hard I/O timeout not claimed.
     pub fn shutdown(&mut self) -> Result<(), CoreError> {
-        if !self.workers.is_empty() || !self.generations.is_empty() {
+        if !self.workers.is_empty()
+            || !self.generations.is_empty()
+            || !self.llm_quarantine.is_empty()
+        {
             return Err(CoreError::WorkersActive);
         }
         let next = self.next_revision()?;
@@ -1340,6 +1427,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(c.resource_snapshot().unwrap().reservations, 1);
+        // An exited scope can still have buffered, authenticated frames.
+        // Late cancellation must not seal them or invent a terminal outcome.
+        assert_eq!(c.stop_generation_worker("g", Instant::now()), Ok(None));
         c.accept_worker_delta(
             worker,
             drm_contracts::dto::Delta {
@@ -1454,8 +1544,8 @@ mod tests {
     }
 
     #[test]
-    fn drmf_service_drains_owned_worker_and_releases_resources() {
-        use drm_llm::protocol::{write_frame, Channel, Control, Frame, TerminalState};
+    fn drmf_generate_requires_hello_ack_and_is_one_shot() {
+        use drm_llm::protocol::{Control, Frame};
         let mut c = core();
         c.start().unwrap();
         c.activate_storage(PathBuf::from(":memory:")).unwrap();
@@ -1489,8 +1579,316 @@ mod tests {
             .args(["-c", "exit 0"])
             .spawn()
             .unwrap();
-        c.bind_generation_worker("g", child, Instant::now())
+        let worker = c
+            .bind_generation_worker("g", child, Instant::now())
             .unwrap();
+        // An admitted generation cannot borrow channels for another epoch,
+        // even if the worker identity and build are otherwise trusted.
+        assert_eq!(
+            c.bind_drmf_channels(
+                "g",
+                "wrong-epoch".into(),
+                7,
+                "trusted".into(),
+                "prompt".into(),
+                std::io::empty(),
+                std::io::empty(),
+                std::io::sink(),
+            ),
+            Err(CoreError::Configuration)
+        );
+        assert!(!c.generations["g"].drmf_bound);
+        c.bind_drmf_channels(
+            "g",
+            "e".into(),
+            7,
+            "trusted".into(),
+            "prompt".into(),
+            std::io::Cursor::new(Vec::<u8>::new()),
+            std::io::Cursor::new(Vec::<u8>::new()),
+            std::io::sink(),
+        )
+        .unwrap();
+        assert_eq!(
+            c.dispatch_drmf_generate("g", worker, "prompt".into(), 4),
+            Err(CoreError::Lifecycle)
+        );
+        assert_eq!(
+            c.accept_drmf_frame(
+                worker,
+                "g",
+                "e",
+                7,
+                Frame::Text {
+                    generation_id: 7,
+                    sequence: 1,
+                    text: "early".into(),
+                },
+            ),
+            Err(CoreError::Lifecycle)
+        );
+        c.accept_drmf_frame(
+            worker,
+            "g",
+            "e",
+            7,
+            Frame::Control(Control::HelloAck {
+                version: drm_llm::protocol::VERSION,
+                build_id: "trusted".into(),
+                capabilities: vec![
+                    drm_llm::protocol::Capability::Generate,
+                    drm_llm::protocol::Capability::Cancel,
+                ],
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            c.dispatch_drmf_generate("g", worker, "prompt".into(), 4),
+            Ok(())
+        );
+        assert_eq!(
+            c.dispatch_drmf_generate("g", worker, "prompt".into(), 4),
+            Err(CoreError::Configuration)
+        );
+        // The trusted cancellation path revokes negotiated readiness and
+        // dispatch while the worker remains under the supervisor.
+        assert_eq!(
+            c.stop_generation_worker("g", Instant::now()),
+            Ok(Some(WorkerEvent::SendCancel(worker)))
+        );
+        assert!(!c.generations["g"]
+            .drmf
+            .as_ref()
+            .unwrap()
+            .gate
+            .is_negotiated());
+        assert_eq!(
+            c.dispatch_drmf_generate("g", worker, "prompt".into(), 4),
+            Err(CoreError::Lifecycle)
+        );
+        assert_eq!(c.stop_generation_worker("g", Instant::now()), Ok(None));
+    }
+
+    #[test]
+    fn drmf_wrong_build_cannot_admit_generate() {
+        use drm_llm::protocol::{Control, Frame};
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        c.storage
+            .as_ref()
+            .unwrap()
+            .submit(Write::CreateSession { id: "s".into() })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        c.admit_generation(
+            "g".into(),
+            "s".into(),
+            "e".into(),
+            "prompt".into(),
+            "profile".into(),
+            drm_resources::Request {
+                ram_bytes: 512,
+                gpu: None,
+            },
+        )
+        .unwrap();
+        #[cfg(windows)]
+        let child = std::process::Command::new("cmd")
+            .args(["/C", "exit 0"])
+            .spawn()
+            .unwrap();
+        #[cfg(not(windows))]
+        let child = std::process::Command::new("sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let worker = c
+            .bind_generation_worker("g", child, Instant::now())
+            .unwrap();
+        c.bind_drmf_channels(
+            "g",
+            "e".into(),
+            7,
+            "trusted".into(),
+            "prompt".into(),
+            std::io::Cursor::new(Vec::<u8>::new()),
+            std::io::Cursor::new(Vec::<u8>::new()),
+            std::io::sink(),
+        )
+        .unwrap();
+        assert_eq!(
+            c.accept_drmf_frame(
+                worker,
+                "g",
+                "e",
+                7,
+                Frame::Control(Control::HelloAck {
+                    version: drm_llm::protocol::VERSION,
+                    build_id: "untrusted".into(),
+                    capabilities: vec![
+                        drm_llm::protocol::Capability::Generate,
+                        drm_llm::protocol::Capability::Cancel,
+                    ],
+                }),
+            ),
+            Err(CoreError::Configuration)
+        );
+        assert_eq!(
+            c.dispatch_drmf_generate("g", worker, "prompt".into(), 4),
+            Err(CoreError::Lifecycle)
+        );
+        // Even a late, otherwise valid HelloAck must not unlock an already
+        // cancelled generation. Retain the resource reservation until exit.
+        assert_eq!(
+            c.stop_generation_worker("g", Instant::now()),
+            Ok(Some(WorkerEvent::SendCancel(worker)))
+        );
+        assert_eq!(
+            c.accept_drmf_frame(
+                worker,
+                "g",
+                "e",
+                7,
+                Frame::Control(Control::HelloAck {
+                    version: drm_llm::protocol::VERSION,
+                    build_id: "trusted".into(),
+                    capabilities: vec![
+                        drm_llm::protocol::Capability::Generate,
+                        drm_llm::protocol::Capability::Cancel,
+                    ],
+                }),
+            ),
+            Err(CoreError::Configuration)
+        );
+        assert_eq!(
+            c.dispatch_drmf_generate("g", worker, "prompt".into(), 4),
+            Err(CoreError::Lifecycle)
+        );
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 1);
+    }
+
+    // In-memory IPC endpoints keep EOF and worker responses under test control.
+    struct DrmfTestReader {
+        rx: std::sync::mpsc::Receiver<Vec<u8>>,
+        current: std::io::Cursor<Vec<u8>>,
+    }
+
+    impl std::io::Read for DrmfTestReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            loop {
+                let n = std::io::Read::read(&mut self.current, buf)?;
+                if n != 0 {
+                    return Ok(n);
+                }
+                match self.rx.recv_timeout(Duration::from_secs(10)) {
+                    Ok(bytes) => self.current = std::io::Cursor::new(bytes),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(0),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        return Err(std::io::ErrorKind::TimedOut.into());
+                    }
+                }
+            }
+        }
+    }
+
+    fn drmf_test_pipe() -> (std::sync::mpsc::Sender<Vec<u8>>, DrmfTestReader) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        (
+            tx,
+            DrmfTestReader {
+                rx,
+                current: std::io::Cursor::new(Vec::new()),
+            },
+        )
+    }
+
+    struct DrmfTestWriter(std::sync::mpsc::Sender<Vec<u8>>);
+
+    impl std::io::Write for DrmfTestWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .send(buf.to_vec())
+                .map_err(|_| std::io::ErrorKind::BrokenPipe)?;
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn bind_completed_drmf_fixture(c: &mut Core, worker: WorkerId) -> DrmfTestReader {
+        bind_completed_drmf_fixture_with_count(c, worker, 1)
+    }
+
+    fn bind_completed_drmf_fixture_with_count(
+        c: &mut Core,
+        worker: WorkerId,
+        count: u64,
+    ) -> DrmfTestReader {
+        use drm_llm::protocol::{read_frame, write_frame, Channel, Control, Frame, TerminalState};
+        let (control_tx, control_rx) = drmf_test_pipe();
+        let (text_tx, text_rx) = drmf_test_pipe();
+        let (out_tx, mut out_rx) = drmf_test_pipe();
+        c.bind_drmf_channels(
+            "g",
+            "e".into(),
+            7,
+            "trusted".into(),
+            "prompt".into(),
+            control_rx,
+            text_rx,
+            DrmfTestWriter(out_tx),
+        )
+        .unwrap();
+        assert!(matches!(
+            read_frame(&mut out_rx, Channel::Control).unwrap(),
+            Some(Frame::Control(Control::Hello { .. }))
+        ));
+        let mut ack = Vec::new();
+        write_frame(
+            &mut ack,
+            Channel::Control,
+            &Frame::Control(Control::HelloAck {
+                version: drm_llm::protocol::VERSION,
+                build_id: "trusted".into(),
+                capabilities: vec![
+                    drm_llm::protocol::Capability::Generate,
+                    drm_llm::protocol::Capability::Cancel,
+                ],
+            }),
+        )
+        .unwrap();
+        control_tx.send(ack).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !c.generations["g"]
+            .drmf
+            .as_ref()
+            .unwrap()
+            .gate
+            .is_negotiated()
+        {
+            assert!(Instant::now() < deadline);
+            c.service_workers(Instant::now()).unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let max_new_tokens = u32::try_from(count.max(4)).unwrap();
+        c.dispatch_drmf_generate("g", worker, "prompt".into(), max_new_tokens)
+            .unwrap();
+        assert_eq!(
+            read_frame(&mut out_rx, Channel::Control).unwrap(),
+            Some(Frame::Control(Control::Generate {
+                generation_id: 7,
+                prompt: "prompt".into(),
+                max_new_tokens,
+            }))
+        );
         let mut control = Vec::new();
         let mut text = Vec::new();
         write_frame(
@@ -1498,30 +1896,71 @@ mod tests {
             Channel::Control,
             &Frame::Control(Control::Terminal {
                 generation_id: 7,
-                through_sequence: 1,
+                through_sequence: count,
                 state: TerminalState::Completed,
             }),
         )
         .unwrap();
-        write_frame(
-            &mut text,
-            Channel::Text,
-            &Frame::Text {
-                generation_id: 7,
-                sequence: 1,
-                text: "hi\n".into(),
+        for sequence in 1..=count {
+            write_frame(
+                &mut text,
+                Channel::Text,
+                &Frame::Text {
+                    generation_id: 7,
+                    sequence,
+                    text: "hi\n".into(),
+                },
+            )
+            .unwrap();
+        }
+        text_tx.send(text).unwrap();
+        control_tx.send(control).unwrap();
+        drop(text_tx);
+        drop(control_tx);
+        out_rx
+    }
+
+    #[test]
+    fn drmf_service_drains_owned_worker_and_releases_resources() {
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        c.storage
+            .as_ref()
+            .unwrap()
+            .submit(Write::CreateSession { id: "s".into() })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        c.admit_generation(
+            "g".into(),
+            "s".into(),
+            "e".into(),
+            "prompt".into(),
+            "profile".into(),
+            drm_resources::Request {
+                ram_bytes: 512,
+                gpu: None,
             },
         )
         .unwrap();
-        c.bind_drmf_channels(
-            "g",
-            "e".into(),
-            7,
-            std::io::Cursor::new(control),
-            std::io::Cursor::new(text),
-            std::io::sink(),
-        )
-        .unwrap();
+        #[cfg(windows)]
+        let child = std::process::Command::new("ping.exe")
+            .args(["-n", "31", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        #[cfg(not(windows))]
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let worker = c
+            .bind_generation_worker("g", child, Instant::now())
+            .unwrap();
+        let mut outgoing = bind_completed_drmf_fixture(&mut c, worker);
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 1);
         let deadline = Instant::now() + Duration::from_secs(10);
         while c.generations.contains_key("g") {
             assert!(Instant::now() < deadline);
@@ -1540,6 +1979,78 @@ mod tests {
         assert_eq!(stored.state, drm_contracts::GenerationState::Completed);
         assert_eq!(stored.text, "hi\n");
         assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
+        assert_eq!(
+            drm_llm::protocol::read_frame(&mut outgoing, drm_llm::protocol::Channel::Control)
+                .unwrap(),
+            None
+        );
+        c.shutdown().unwrap();
+    }
+
+    #[test]
+    fn drmf_multiple_queue_batches_preserve_completed_history() {
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        c.storage
+            .as_ref()
+            .unwrap()
+            .submit(Write::CreateSession { id: "s".into() })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        c.admit_generation(
+            "g".into(),
+            "s".into(),
+            "e".into(),
+            "prompt".into(),
+            "profile".into(),
+            drm_resources::Request {
+                ram_bytes: 512,
+                gpu: None,
+            },
+        )
+        .unwrap();
+        #[cfg(windows)]
+        let child = std::process::Command::new("ping.exe")
+            .args(["-n", "31", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        #[cfg(not(windows))]
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let worker = c
+            .bind_generation_worker("g", child, Instant::now())
+            .unwrap();
+        // Twelve frames exceed both the eight-item queue and one poll batch.
+        let mut outgoing = bind_completed_drmf_fixture_with_count(&mut c, worker, 12);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while c.generations.contains_key("g") {
+            assert!(Instant::now() < deadline);
+            c.service_workers(Instant::now()).unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let stored = c
+            .storage
+            .as_ref()
+            .unwrap()
+            .query_generation("g".into())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.state, drm_contracts::GenerationState::Completed);
+        assert_eq!(stored.text, "hi\n".repeat(12));
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
+        assert_eq!(
+            drm_llm::protocol::read_frame(&mut outgoing, drm_llm::protocol::Channel::Control)
+                .unwrap(),
+            None
+        );
         c.shutdown().unwrap();
     }
 
@@ -1610,7 +2121,6 @@ mod tests {
 
     #[test]
     fn drmf_early_eof_retains_worker_until_scope_exit() {
-        use drm_llm::protocol::{write_frame, Channel, Control, Frame, TerminalState};
         let mut c = core();
         c.start().unwrap();
         c.activate_storage(PathBuf::from(":memory:")).unwrap();
@@ -1645,39 +2155,11 @@ mod tests {
             .arg("30")
             .spawn()
             .unwrap();
-        c.bind_generation_worker("g", child, Instant::now())
+        let worker = c
+            .bind_generation_worker("g", child, Instant::now())
             .unwrap();
-        let mut control = Vec::new();
-        let mut text = Vec::new();
-        write_frame(
-            &mut control,
-            Channel::Control,
-            &Frame::Control(Control::Terminal {
-                generation_id: 7,
-                through_sequence: 1,
-                state: TerminalState::Completed,
-            }),
-        )
-        .unwrap();
-        write_frame(
-            &mut text,
-            Channel::Text,
-            &Frame::Text {
-                generation_id: 7,
-                sequence: 1,
-                text: "hi\n".into(),
-            },
-        )
-        .unwrap();
-        c.bind_drmf_channels(
-            "g",
-            "e".into(),
-            7,
-            std::io::Cursor::new(control),
-            std::io::Cursor::new(text),
-            std::io::sink(),
-        )
-        .unwrap();
+        let mut outgoing = bind_completed_drmf_fixture(&mut c, worker);
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 1);
         let deadline = Instant::now() + Duration::from_secs(10);
         while c.generations.contains_key("g") {
             assert!(Instant::now() < deadline);
@@ -1696,6 +2178,146 @@ mod tests {
         assert_eq!(stored.state, drm_contracts::GenerationState::Completed);
         assert_eq!(stored.text, "hi\n");
         assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
+        assert_eq!(
+            drm_llm::protocol::read_frame(&mut outgoing, drm_llm::protocol::Channel::Control)
+                .unwrap(),
+            None
+        );
+        c.shutdown().unwrap();
+    }
+
+    #[test]
+    fn drmf_missing_terminal_does_not_claim_success() {
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        c.storage
+            .as_ref()
+            .unwrap()
+            .submit(Write::CreateSession { id: "s".into() })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        c.admit_generation(
+            "g".into(),
+            "s".into(),
+            "e".into(),
+            "prompt".into(),
+            "profile".into(),
+            drm_resources::Request {
+                ram_bytes: 512,
+                gpu: None,
+            },
+        )
+        .unwrap();
+        #[cfg(windows)]
+        let child = std::process::Command::new("ping.exe")
+            .args(["-n", "31", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        #[cfg(not(windows))]
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let worker = c
+            .bind_generation_worker("g", child, Instant::now())
+            .unwrap();
+        use drm_llm::protocol::{read_frame, write_frame, Channel, Control, Frame};
+        let (control_tx, control_rx) = drmf_test_pipe();
+        let (text_tx, text_rx) = drmf_test_pipe();
+        let (out_tx, mut outgoing) = drmf_test_pipe();
+        c.bind_drmf_channels(
+            "g",
+            "e".into(),
+            7,
+            "trusted".into(),
+            "prompt".into(),
+            control_rx,
+            text_rx,
+            DrmfTestWriter(out_tx),
+        )
+        .unwrap();
+        assert!(matches!(
+            read_frame(&mut outgoing, Channel::Control).unwrap(),
+            Some(Frame::Control(Control::Hello { .. }))
+        ));
+        let mut ack = Vec::new();
+        write_frame(
+            &mut ack,
+            Channel::Control,
+            &Frame::Control(Control::HelloAck {
+                version: drm_llm::protocol::VERSION,
+                build_id: "trusted".into(),
+                capabilities: vec![
+                    drm_llm::protocol::Capability::Generate,
+                    drm_llm::protocol::Capability::Cancel,
+                ],
+            }),
+        )
+        .unwrap();
+        control_tx.send(ack).unwrap();
+        let ready_deadline = Instant::now() + Duration::from_secs(10);
+        while !c.generations["g"]
+            .drmf
+            .as_ref()
+            .unwrap()
+            .gate
+            .is_negotiated()
+        {
+            assert!(Instant::now() < ready_deadline);
+            c.service_workers(Instant::now()).unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        c.dispatch_drmf_generate("g", worker, "prompt".into(), 4)
+            .unwrap();
+        assert!(matches!(
+            read_frame(&mut outgoing, Channel::Control).unwrap(),
+            Some(Frame::Control(Control::Generate {
+                generation_id: 7,
+                ..
+            }))
+        ));
+        let mut fragment = Vec::new();
+        write_frame(
+            &mut fragment,
+            Channel::Text,
+            &Frame::Text {
+                generation_id: 7,
+                sequence: 1,
+                text: "partial".into(),
+            },
+        )
+        .unwrap();
+        text_tx.send(fragment).unwrap();
+        drop(text_tx);
+        drop(control_tx);
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 1);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while c.generations.contains_key("g") {
+            assert!(Instant::now() < deadline);
+            c.service_workers(Instant::now()).unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let stored = c
+            .storage
+            .as_ref()
+            .unwrap()
+            .query_generation("g".into())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.state, drm_contracts::GenerationState::Interrupted);
+        assert_eq!(stored.text, "partial");
+        assert_eq!(c.resource_snapshot().unwrap().reservations, 0);
+        assert_eq!(
+            drm_llm::protocol::read_frame(&mut outgoing, drm_llm::protocol::Channel::Control)
+                .unwrap(),
+            None
+        );
         c.shutdown().unwrap();
     }
 
@@ -1707,6 +2329,8 @@ mod tests {
                 "missing",
                 "e".into(),
                 1,
+                "trusted".into(),
+                "prompt".into(),
                 std::io::empty(),
                 std::io::empty(),
                 std::io::sink(),
@@ -1734,3 +2358,4 @@ mod tests {
 }
 
 pub mod durable_chat;
+pub mod llm_session;

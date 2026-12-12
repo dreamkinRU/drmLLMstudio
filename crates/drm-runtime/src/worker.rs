@@ -42,7 +42,7 @@ pub enum WorkerEvent {
 /// entire scope it owns is finished; a root process exit alone is insufficient
 /// for a process-tree backend. Implementations are part of the trusted host.
 /// This interface is not evidence that a process is sandboxed.
-pub trait OwnedProcess {
+pub trait OwnedProcess: Send + 'static {
     fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>>;
     fn request_termination(&mut self) -> io::Result<()>;
     fn wait_for_exit(&mut self) -> io::Result<ExitStatus>;
@@ -156,6 +156,20 @@ impl<R: Send + 'static, P: OwnedProcess + Send + 'static> WorkerSupervisor<R, P>
             },
         );
         Ok(id)
+    }
+
+    /// Retry an unresolved scope on the next poll without relinquishing ownership.
+    pub fn retry_quarantined(&mut self, id: WorkerId, now: Instant) -> Result<(), WorkerError> {
+        let worker = self.workers.get_mut(&id).ok_or(WorkerError::Missing)?;
+        if !matches!(
+            worker.state,
+            WorkerState::EscalationFailed | WorkerState::Terminating
+        ) {
+            return Err(WorkerError::InvalidTransition);
+        }
+        worker.deadline = Some(now);
+        worker.state = WorkerState::Stopping;
+        Ok(())
     }
 
     pub fn state(&self, id: WorkerId) -> Option<WorkerState> {
@@ -400,6 +414,32 @@ mod drop_tests {
         fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
             Err(io::Error::other("fixture"))
         }
+    }
+
+    #[test]
+    fn explicit_retry_requires_quarantined_scope() {
+        let now = Instant::now();
+        let timeout = Duration::from_secs(1);
+        let mut supervisor = WorkerSupervisor::new(timeout, timeout, timeout).unwrap();
+        let id = supervisor
+            .adopt_trusted_child(
+                RetryTermination(Arc::new(std::sync::atomic::AtomicUsize::new(0))),
+                (),
+                now,
+            )
+            .ok()
+            .unwrap();
+        assert_eq!(
+            supervisor.retry_quarantined(id, now),
+            Err(WorkerError::InvalidTransition)
+        );
+        supervisor.request_stop(id, now).unwrap();
+        assert_eq!(
+            supervisor.poll(now + timeout),
+            vec![WorkerEvent::KillFailed(id)]
+        );
+        supervisor.retry_quarantined(id, now + timeout).unwrap();
+        assert_eq!(supervisor.state(id), Some(WorkerState::Stopping));
     }
 
     #[test]

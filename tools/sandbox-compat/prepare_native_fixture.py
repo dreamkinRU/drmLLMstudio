@@ -54,3 +54,16 @@ lib = ROOT / "src/lib.rs"
 source = lib.read_text(encoding="utf-8")
 lib.write_text(source + '\n#[cfg(all(windows, feature = "drm-native-fixture"))]\npub fn drm_native_fixture() -> Result<(), String> {\n    backend::appcontainer::drm_fixture::run()\n}\n#[cfg(all(windows, feature = "drm-native-fixture"))]\npub fn drm_reference_fixture() -> Result<(), String> {\n    backend::appcontainer::drm_fixture::run_reference()\n}\n', encoding="utf-8", newline="\n")
 subprocess.run(["git", "-C", str(ROOT), "diff", "--check"], check=True)
+
+# Compile the independent launcher candidate against the same pinned backend.
+# No fixture entry point calls it; no production readiness is asserted.
+module = ROOT / "src/backend/appcontainer/mod.rs"
+with module.open("a", encoding="utf-8") as out:
+    out.write('\n#[cfg(windows)]\nmod drm_production_launcher;\n')
+(ROOT / "src/backend/appcontainer/drm_production_launcher.rs").write_text(
+    (HERE / "production_launcher.rs").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+subprocess.run(["git", "-C", str(ROOT), "diff", "--check"], check=True)
+
+# Link the shared gated protocol implementation into the pinned backend.
+with manifest.open("a", encoding="utf-8") as out:
+    out.write('\n[dependencies.drm-llm]\npath = "../../../crates/drm-llm"\n')

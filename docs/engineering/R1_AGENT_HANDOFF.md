@@ -1,0 +1,39 @@
+# R1 security / first-console: обязательный handoff для агентов
+
+Статус: инженерная работа, **NOT Release Ready**. Репозиторий `dreamkinRU/drmLLMstudio`; [PR #154](https://github.com/dreamkinRU/drmLLMstudio/pull/154) — Draft, не сливать. Владелец разрешил сохранять знания для будущих разработчиков. Этот документ **не предоставляет разрешений на merge, публикацию релиза, изменение main/base или обход security gates**.
+
+## С чего начать каждый новый сеанс
+
+1. **Фактически** запросить GitHub `get_pr_info` для PR #154, получить head/base/Draft/merge. Не полагаться на SHA из диалога. Базовые проверенные значения на 2026-12-12: HEAD `57231a320393c2cbabccfe5b0c67e22af6432b5e`, Base `cf6b3f1bbb39f11a63779ca747834334995f5edd`; новый коммит меняет этот checkpoint.
+2. Прочитать [журнал доказательств](R1_EVIDENCE_LEDGER.md), [план фактической приёмки](R1_NATIVE_ACCEPTANCE_PLAN.md), [общий регламент](DEVELOPMENT_REGULATION.md), [acceptance gates](../quality/ACCEPTANCE.md), [SEC-01](../core/SEC_01.md), [спецификацию продукта](../../ROADMAP.md).
+3. Установить фактическую доступность Rust, Windows, сети, GitHub Actions и исходников. `cargo`/Windows нельзя предполагать; локальные Python/unit/source tests **не доказывают** Win32 ABI, ACL rollback, изоляцию Job, DRMF или реальную inference.
+4. Прочитать исходный production launcher, prepare scripts, upstream sandbox и lockfiles **до** правок. Записать исходные SHA, tree, worktree/ветку, команды, времена и исходные логи.
+5. Работать по одному воспроизводимому blocker-цепочке: `trusted release → staged file identity → exact SID/ACL → protected spawn/Job → DRMF → model inference → teardown/rollback`. Не тратить серии проходов на переименование mock PASS в gate PASS.
+6. Не путать `PASS`, `PARTIAL`, `NOT RUN`, `UNAVAILABLE` и `STALE`. На каждой проверке фиксировать build SHA, toolchain, runner image, run/job/log refs, source commit, время и ограничения.
+7. Изменять только разрешённую ветку, не main/base; использовать атомарный `create_blob → create_tree(base_tree) → create_commit(parent) → update_ref(expected_sha, force=false)` для согласованного пакета. Остановка при SHA drift; без force. PR #154 сохранить Draft, не merge.
+8. После подтверждённого этапа обновлять **все три R1-документа**, ссылаться на фактическое доказательство, фиксировать остаточные риски и checkpoint; следующий агент продолжает с этих файлов, а не с догадок о прошлых чатах.
+
+## Важные технические факты (проверены исходниками, но не полноценной Windows-приёмкой)
+
+- Upstream `sandboxrs-windows` закреплён на `81e14e5567fab1b88236e0b89c6741e8aa5f8f58`. В нём `src/backend/appcontainer/mod.rs::build_state` вызывает `compile::apply_grants` до запуска; `compile.rs` вызывает `rappct::acl::grant_to_package` рекурсивно. Происходят изменения DACL, включая вложенные объекты. **Проверенное восстановление не встроено в upstream**.
+- `tools/sandbox-compat/prepare_upstream.py` изменяет pinned upstream для CI-кандидата: убирает широкие системные ACL grants, ужесточает обработку reparse/failures, Job limit и suspended token/Job check. Это трансформация исходника; не подтверждение полномочий безопасности в production.
+- `tools/sandbox-compat/production_launcher.rs` (исходный Git blob `190aa4f73b02e65b7d517c71ec8ed05aed49363c`) проверяет SHA256 worker/model, затем строит AppContainer state, spawn, DRMF exchange, scope cleanup. Сам по себе не имеет доверенного Release/LaunchPermit, полную DLL inventory или гарантированный DACL rollback.
+- Локальные кандидаты R1.1–R1.11 содержат Python manifest/metadata/staging preflight, Win32 identity/ACL модели, нативные Rust FFI файлы, source injector, синтетический DRMF fixture worker. **Они ещё не опубликованы в PR #154 и не компилировались на Windows.** Не считать их утверждёнными исходниками репозитория. Архив R1.11 известен под именем `r1_combined_v9_local_candidate.zip`, patch `r1_combined_v9.patch`, SHA256 patch `f65ce772aa5458e6b95b28f52f015378c64faf08a876ff1cbd23f74a7d551530`. Имена локальной среды не являются постоянными ссылками; разработчик должен получить архив как приложенный артефакт, независимо сверить SHA и полноту diff перед переносом.
+- `native_release_boundary.rs` содержит только неинстанцируемый Rust ownership-контракт: `VerifiedRelease → VerifiedStaging → LaunchPermit → ProtectedSession`. Отсутствие доверенного конструктора — **осознанный отказ от ложной авторизации**. Нельзя создавать разрешение из digest, переданного ненадёжным IPC.
+- DRMF reference fixture (R1.1) и синтетический stdio worker **не являются** реальной GGUF inference и не закрывают LLM/CHAT readiness. Не рекламировать Cancel при отсутствии реальной обработки после Generate.
+- Python `trust_manifest.py` использует digest policy, поданный извне; Python privacy/constructor не является криптографической или OS trust boundary. Транзакционный Python ACL backend не интегрирован в настоящий `build_state`.
+
+## Кто выполняет что
+
+- Инженер доверенной цепочки: фиксирует policy/signature/key trust anchor, revocation freshness, manifest/SBOM и DLL inventory; проектирует нативный доверенный конструктор и **потребляемый ровно один раз** LaunchPermit.
+- Windows security engineer: фиксирует FFI ABI, реальную handle identity, reparse/hardlink/rename races, exact profile SID, capture-before-grant, rollback всех затронутых DACL и inheritance, Job-wide quiescence. Любая неудача rollback → fail closed, quarantine.
+- Runtime engineer: связывает **подтверждённое** разрешение с production launcher; реализует/проверяет DRMF v2, Cancel/timeout/terminal watermark, реальный GGUF CPU inference, staging worker/model DLL.
+- Independent reviewer: запускает gates на **той же конкретной ревизии** с независимыми сырьевыми логами, отмечает отличия от baseline и не принимает source assertions вместо поведения.
+
+## Обязательные запреты
+
+Не менять PR Draft/merge/main/base без отдельного разрешения; не ослаблять SEC-01/TRUST-01/CHAT-06, не подменять native тесты mocks; не доверять артефактам PR в привилегированном контексте; не расширять broad system ACL и не отключать token/Job checks. Не удалять staging после smoke, если rollback/quarantine не доказаны. Не экспортировать необработанные секреты в logs/SBOM. Не выдавать исторические CI (на `57231a3`) за тесты локального R1.11.
+
+## Первое действие после получения Windows-среды
+
+Собрать и применить полный **проверенный** R1 patch к exact checkout, запустить compile-only `cargo check` на pinned Rust toolchain, исправить ABI/type errors и обновить manifest. Затем провести минимальные negative trust/file identity/SID/ACL fault cases в одноразовом runner, только после этого production DRMF и реальную inference. Полная матрица: [R1_NATIVE_ACCEPTANCE_PLAN.md](R1_NATIVE_ACCEPTANCE_PLAN.md). До этого статус **BLOCKED**.

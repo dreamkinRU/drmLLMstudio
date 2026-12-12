@@ -2,7 +2,7 @@ name: Core candidate checks
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'integration/p0-20261210', 'fix/release-p0-build-133']
     paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packages/contracts/**', 'scripts/check_core_architecture.py', '.github/workflows/core-candidate.yml', '.github/ci/**']
   push:
     branches: [main]
@@ -112,12 +112,14 @@ jobs:
           } else {
             Write-Warning "Hosted image identity unavailable; skip compiled cache"
           }
-      - name: Cache compiled core outputs for this revision only
+      - name: Cache compiled core outputs with compatible revision fallback
         if: steps.runner_image.outputs.image != ''
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: target
-          key: drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
+          key: drm-private-v2-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.lock', '.github/ci/**', '.github/workflows/core-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-${{ github.sha }}
+          restore-keys: |
+            drm-private-v2-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.lock', '.github/ci/**', '.github/workflows/core-candidate.yml', '**/Cargo.toml', '**/.cargo/config*') }}-
       - name: Core architecture fitness
         run: python scripts/check_core_architecture.py
       - name: Workspace build

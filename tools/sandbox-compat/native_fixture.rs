@@ -117,7 +117,7 @@ fn run_owned(root: &Path, exe: &Path, identity: &str, reference: bool) -> Result
         Some(Duration::from_secs(10)), Some(state));
 
     let result = (|| {
-        let mut child = spawn::spawn(&sandbox, copy.into(), vec!["--fixture-child".into()],
+        let mut child = spawn::spawn(&sandbox, copy.clone().into(), vec!["--fixture-child".into()],
             true, Default::default(), Vec::new(), Some(workspace.clone()),
             Stdio::Null, Stdio::Null, Stdio::Null).map_err(|e| format!("fixture spawn: {e}"))?;
         // The patched spawn path independently checks token SID, zero capabilities
@@ -156,19 +156,112 @@ fn run_owned(root: &Path, exe: &Path, identity: &str, reference: bool) -> Result
             // exact same profile to run the fixed same-job reference worker.
             drop(child);
             reference_inference(&sandbox, &workspace, &readonly)?;
+            framed_inference(&sandbox, &workspace, &readonly, exe)?;
         }
         Ok(())
     })();
-    // Child is gone on normal/failed test return. Explicit deletion is checked;
-    // upstream Drop will also attempt best-effort deletion.
-    let deleted = profile.delete().map_err(err);
+    // Emergency tests run before profile deletion. Each scenario must prove
+    // Job-wide quiescence rather than only termination of the root process.
+    let emergency = if result.is_ok() {
+        emergency_scenarios(&sandbox, &copy, &workspace)
+    } else { Ok(()) };
+    let result = result.and(emergency);
+    // Release the sandbox's profile ownership before attempting explicit
+    // deletion. The test still checks the deletion result independently.
     drop(sandbox);
+    let deleted = profile.delete().map_err(err);
     match (result, deleted) {
         (Ok(()), Ok(_)) => { println!("fixture.profile_delete=pass"); Ok(()) }
         (Err(e), Ok(_)) => Err(e),
         (Ok(()), Err(e)) => Err(format!("profile deletion failed: {e}")),
         (Err(e), Err(d)) => Err(format!("{e}; profile deletion failed: {d}")),
     }
+}
+
+
+fn emergency_scenarios(sandbox: &Sandbox, executable: &Path, workspace: &Path) -> Result<(), String> {
+    use std::io::Write;
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    for scenario in ["cancel", "panic", "blocked-ipc", "deadline"] {
+        let mut child = spawn::spawn(sandbox, executable.into(),
+            vec!["--fixture-emergency-child".into()], true, Default::default(),
+            Vec::new(), Some(workspace.to_path_buf()), Stdio::Piped,
+            Stdio::Piped, Stdio::Piped).map_err(err)?;
+        let started = Instant::now();
+        let entered = Arc::new(AtomicBool::new(false));
+        // The fixed child never reads stdin or writes stdout/stderr. These are
+        // real inherited OS pipes inside the owned AppContainer Job.
+        struct SaturatedInput<W> {
+            inner: W,
+            entered: Arc<AtomicBool>,
+            saturate: bool,
+        }
+        impl<W: Write> Write for SaturatedInput<W> {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                if self.saturate {
+                    self.entered.store(true, Ordering::Release);
+                    self.inner.write_all(&[0u8; 65536])?;
+                }
+                self.inner.write(data)
+            }
+            fn flush(&mut self) -> std::io::Result<()> { self.inner.flush() }
+        }
+        let input = child.stdin.take().ok_or("missing emergency stdin")?;
+        let text = child.stdout.take().ok_or("missing emergency stdout")?;
+        let control = child.stderr.take().ok_or("missing emergency stderr")?;
+        // Never allow scope cleanup to be skipped on an exchange error, panic,
+        // or blocked OS write/read. The callback runs before scoped IO joins.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drm_llm::pipe_transport::exchange_owned(
+                SaturatedInput {
+                    inner: input,
+                    entered: Arc::clone(&entered),
+                    saturate: scenario == "blocked-ipc",
+                },
+                control, text, "trusted", "fixed-prompt", 1, 8,
+                started + Duration::from_secs(if scenario == "deadline" { 1 } else { 5 }),
+                || match scenario {
+                    "cancel" => started.elapsed() >= Duration::from_millis(150),
+                    "blocked-ipc" => entered.load(Ordering::Acquire)
+                        && started.elapsed() >= Duration::from_millis(250),
+                    "panic" => panic!("intentional exchange cancellation callback panic"),
+                    _ => false,
+                },
+                |completed| {
+                    if completed { return Err("emergency exchange unexpectedly completed".into()); }
+                    let killed = child.kill();
+                    let exited = wait_scope(&mut child, Duration::from_secs(5));
+                    if !matches!(exited, Ok(Some(_))) {
+                        eprintln!("emergency {scenario} scope unresolved: {killed:?}; {exited:?}");
+                        std::process::abort();
+                    }
+                    killed.map_err(err)?;
+                    Ok(())
+                },
+            )
+        }));
+        // Callback already confirmed Job-wide exit before pipe thread join.
+        if !matches!(wait_scope(&mut child, Duration::from_millis(250)), Ok(Some(_))) {
+            return Err(format!("{scenario}: scope still active after exchange"));
+        }
+        if started.elapsed() >= Duration::from_secs(7) {
+            return Err(format!("{scenario}: termination exceeded bound"));
+        }
+        match (scenario, result) {
+            ("panic", Err(_)) => {}
+            ("panic", _) => return Err("panic scenario did not panic".into()),
+            ("cancel", Ok(Err(ref e))) if e == "exchange cancelled" => {}
+            ("blocked-ipc", Ok(Err(ref e)))
+                if e == "exchange cancelled" && entered.load(Ordering::Acquire) => {}
+            ("deadline", Ok(Err(ref e)))
+                if e == "pipe deadline exceeded" || e == "exchange cancelled or expired" => {}
+            (_, Ok(Err(e))) => return Err(format!("{scenario}: unexpected error: {e}")),
+            _ => return Err(format!("{scenario}: expected failure did not occur")),
+        }
+        println!("fixture.{scenario}=pass");
+        println!("fixture.{scenario}.scope_exit=pass");
+    }
+    Ok(())
 }
 
 fn reference_inference(sandbox: &Sandbox, workspace: &Path, readonly: &Path) -> Result<(), String> {
@@ -227,5 +320,40 @@ fn reference_inference(sandbox: &Sandbox, workspace: &Path, readonly: &Path) -> 
     println!("reference.elapsed_us={}", values[5]);
     println!("reference.text={:?}", parts[7]);
     println!("reference.result=pass");
+    Ok(())
+}
+
+fn framed_inference(sandbox: &Sandbox, workspace: &Path, readonly: &Path, exe: &Path) -> Result<(), String> {
+    use std::io::Write;
+    fs::OpenOptions::new().write(true).create_new(true).open(workspace.join("drmf-input")).map_err(err)?;
+    let mut child = spawn::spawn(sandbox, readonly.join("drm-llama-reference.exe").into(),
+        vec!["--drmf".into()], true, Default::default(), Vec::new(), Some(workspace.to_path_buf()),
+        Stdio::Piped, Stdio::Null, Stdio::Null).map_err(err)?;
+    let result: Result<(), String> = (|| {
+        child.stdin.take().ok_or("missing control pipe")?.write_all(b"DRMREF1\n").map_err(err)?;
+        let driver = exe.parent().ok_or("missing stage")?.join("drm-llama-reference.exe");
+        let status = std::process::Command::new(driver).arg("--drive-drmf").arg(workspace)
+            .arg("Once upon a time, a little dog").status().map_err(err)?;
+        if !status.success() { return Err("DRMF driver failed".into()); }
+        match wait_scope(&mut child, Duration::from_secs(5))? {
+            Some(status) if status.success() => Ok(()),
+            _ => Err("DRMF worker failed".into()),
+        }
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+        if !matches!(wait_scope(&mut child, Duration::from_secs(5)), Ok(Some(_))) {
+            std::process::abort();
+        }
+    }
+    result?;
+    let output = workspace.join("drmf-result");
+    let metadata = fs::symlink_metadata(&output).map_err(err)?;
+    if !metadata.is_file() || metadata.file_attributes() & 0x400 != 0 || metadata.len() == 0 || metadata.len() > 65536 {
+        return Err("invalid isolated DRMF result artifact".into());
+    }
+    let text = fs::read_to_string(&output).map_err(err)?;
+    if text.trim().is_empty() { return Err("empty isolated DRMF result".into()); }
+    println!("reference.drmf.result=pass");
     Ok(())
 }

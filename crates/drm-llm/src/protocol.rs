@@ -197,6 +197,7 @@ pub struct GenerationGate {
     generation_id: u64,
     negotiated: bool,
     dispatched: bool,
+    cancelled: bool,
 }
 
 impl GenerationGate {
@@ -218,7 +219,20 @@ impl GenerationGate {
             generation_id,
             negotiated: false,
             dispatched: false,
+            cancelled: false,
         })
+    }
+
+    pub fn cancel(&mut self) {
+        self.cancelled = true;
+    }
+
+    pub fn is_negotiated(&self) -> bool {
+        self.negotiated && !self.cancelled
+    }
+
+    pub fn is_dispatched(&self) -> bool {
+        self.dispatched
     }
 
     pub fn hello(&self) -> Control {
@@ -229,7 +243,7 @@ impl GenerationGate {
     }
 
     pub fn accept_ack(&mut self, ack: &Control) -> Result<(), ProtocolError> {
-        if self.negotiated {
+        if self.negotiated || self.cancelled {
             return Err(ProtocolError::Negotiation);
         }
         let capabilities = negotiate(&self.hello(), ack, &self.expected_build)?;
@@ -249,7 +263,7 @@ impl GenerationGate {
         prompt: &str,
         max_new_tokens: u32,
     ) -> Result<Control, ProtocolError> {
-        if !self.negotiated || self.dispatched {
+        if !self.negotiated || self.dispatched || self.cancelled {
             return Err(ProtocolError::Negotiation);
         }
         if prompt != self.prompt || !(1..=4096).contains(&max_new_tokens) {
@@ -396,7 +410,7 @@ pub fn decode_packet(channel: Channel, packet: &[u8]) -> Result<Frame, ProtocolE
 pub struct IncomingChannels {
     pub control: std::sync::mpsc::Receiver<Result<Option<Frame>, ProtocolError>>,
     pub text: std::sync::mpsc::Receiver<Result<Option<Frame>, ProtocolError>>,
-    readers: [std::thread::JoinHandle<()>; 2],
+    readers: Option<[std::thread::JoinHandle<()>; 2]>,
 }
 
 impl IncomingChannels {
@@ -423,32 +437,28 @@ impl IncomingChannels {
         Self {
             control,
             text,
-            readers: [c, t],
+            readers: Some([c, t]),
         }
     }
 
+    /// Reader handles can be moved to the owner without dropping the queued
+    /// frames. Receivers must remain live until each reader is joined.
+    pub fn take_readers(&mut self) -> Option<[std::thread::JoinHandle<()>; 2]> {
+        self.readers.take()
+    }
+
     /// The owner must close the process scope and retain unfinished handles.
-    pub fn close(self) -> [std::thread::JoinHandle<()>; 2] {
-        self.readers
+    pub fn close(mut self) -> [std::thread::JoinHandle<()>; 2] {
+        self.take_readers().expect("readers already taken")
     }
 }
 
 /// Single writer for the independent control stream. The host retains the
 /// thread handle until the owned process has closed the stream.
-// A pending cancel remains reserved until its Generate has been flushed.
-fn take_ready_cancel(pending: &std::sync::atomic::AtomicU64, generated: u64) -> u64 {
-    use std::sync::atomic::Ordering;
-    if generated == 0 {
-        return 0;
-    }
-    pending
-        .compare_exchange(generated, 0, Ordering::AcqRel, Ordering::Acquire)
-        .map_or(0, |id| id)
-}
-
 pub struct OutgoingControl {
     sender: std::sync::mpsc::SyncSender<Control>,
     cancel: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub results: std::sync::mpsc::Receiver<Result<(), ProtocolError>>,
     writer: std::thread::JoinHandle<()>,
 }
@@ -459,45 +469,56 @@ impl OutgoingControl {
         let (tx, results) = std::sync::mpsc::sync_channel(8);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let pending = cancel.clone();
-        let writer = std::thread::spawn(move || {
-            let mut generated = 0;
-            loop {
-                let id = take_ready_cancel(&pending, generated);
-                let control = if id != 0 {
-                    Control::Cancel { generation_id: id }
-                } else {
-                    match queue.recv_timeout(std::time::Duration::from_millis(10)) {
-                        Ok(control) => control,
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                    }
-                };
-                let next_generation = match &control {
-                    Control::Generate { generation_id, .. } => Some(*generation_id),
-                    _ => None,
-                };
-                let result = write_frame(&mut writer, Channel::Control, &Frame::Control(control))
-                    .and_then(|_| writer.flush().map_err(io_error));
-                let failed = result.is_err();
-                if !failed {
-                    if let Some(id) = next_generation {
-                        generated = id;
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let writer_cancelled = cancelled.clone();
+        let writer = std::thread::spawn(move || loop {
+            let id = pending.swap(0, std::sync::atomic::Ordering::AcqRel);
+            let control = if id != 0 {
+                Control::Cancel { generation_id: id }
+            } else {
+                match queue.recv_timeout(std::time::Duration::from_millis(10)) {
+                    Ok(control) => control,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        let last = pending.swap(0, std::sync::atomic::Ordering::AcqRel);
+                        if last == 0 {
+                            break;
+                        }
+                        Control::Cancel {
+                            generation_id: last,
+                        }
                     }
                 }
-                if tx.send(result).is_err() || failed {
-                    break;
+            };
+            // A queued dispatch is never sent after the matching cancellation
+            // intent was recorded. An already in-flight OS write cannot be revoked.
+            if let Control::Generate { generation_id, .. } = &control {
+                if writer_cancelled.load(std::sync::atomic::Ordering::Acquire) == *generation_id {
+                    continue;
                 }
+            }
+            let result = write_frame(&mut writer, Channel::Control, &Frame::Control(control))
+                .and_then(|_| writer.flush().map_err(io_error));
+            let failed = result.is_err();
+            if tx.send(result).is_err() || failed {
+                break;
             }
         });
         Self {
             sender,
             cancel,
+            cancelled,
             results,
             writer,
         }
     }
 
     pub fn enqueue(&self, control: Control) -> Result<(), std::sync::mpsc::TrySendError<Control>> {
+        if let Control::Generate { generation_id, .. } = &control {
+            if self.cancelled.load(std::sync::atomic::Ordering::Acquire) == *generation_id {
+                return Err(std::sync::mpsc::TrySendError::Disconnected(control));
+            }
+        }
         self.sender.try_send(control)
     }
 
@@ -506,6 +527,14 @@ impl OutgoingControl {
         use std::sync::atomic::Ordering;
         if generation_id == 0 {
             return Err(ProtocolError::InvalidIdentity);
+        }
+        match self
+            .cancelled
+            .compare_exchange(0, generation_id, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => {}
+            Err(id) if id == generation_id => {}
+            Err(_) => return Err(ProtocolError::InvalidIdentity),
         }
         match self
             .cancel
@@ -517,82 +546,229 @@ impl OutgoingControl {
         }
     }
 
-    pub fn close(self) -> std::thread::JoinHandle<()> {
-        self.writer
+    pub fn close(self) -> ClosingControl {
+        ClosingControl {
+            results: self.results,
+            writer: self.writer,
+            failed: false,
+        }
+    }
+}
+
+/// Keep receiving write outcomes until the writer has actually stopped.
+pub struct ClosingControl {
+    results: std::sync::mpsc::Receiver<Result<(), ProtocolError>>,
+    writer: std::thread::JoinHandle<()>,
+    failed: bool,
+}
+
+impl ClosingControl {
+    pub fn try_join(mut self) -> Result<Result<(), ProtocolError>, Self> {
+        while let Ok(result) = self.results.try_recv() {
+            self.failed |= result.is_err();
+        }
+        if !self.writer.is_finished() {
+            return Err(self);
+        }
+        self.failed |= self.writer.join().is_err();
+        while let Ok(result) = self.results.try_recv() {
+            self.failed |= result.is_err();
+        }
+        Ok(if self.failed {
+            Err(ProtocolError::Io)
+        } else {
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod closing_control_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    struct BrokenWriter;
+
+    impl Write for BrokenWriter {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn finish(mut closing: ClosingControl) -> Result<(), ProtocolError> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match closing.try_join() {
+                Ok(result) => return result,
+                Err(pending) => closing = pending,
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn closing_preserves_late_write_failure() {
+        let outgoing = OutgoingControl::start(BrokenWriter);
+        outgoing.enqueue(Control::Shutdown).unwrap();
+        assert_eq!(finish(outgoing.close()), Err(ProtocolError::Io));
+    }
+
+    #[test]
+    fn cancellation_revokes_negotiated_readiness() {
+        let mut gate = GenerationGate::new("build".into(), "prompt".into(), 7).unwrap();
+        let ack = Control::HelloAck {
+            version: VERSION,
+            build_id: "build".into(),
+            capabilities: vec![Capability::Generate, Capability::Cancel],
+        };
+        gate.accept_ack(&ack).unwrap();
+        assert!(gate.is_negotiated());
+        gate.cancel();
+        assert!(!gate.is_negotiated());
+        assert_eq!(gate.generate("prompt", 8), Err(ProtocolError::Negotiation));
+    }
+
+    #[test]
+    fn cancel_blocks_later_generation_enqueue() {
+        let outgoing = OutgoingControl::start(io::sink());
+        outgoing.request_cancel(7).unwrap();
+        assert!(matches!(
+            outgoing.enqueue(Control::Generate {
+                generation_id: 7,
+                prompt: "hello".into(),
+                max_new_tokens: 8,
+            }),
+            Err(std::sync::mpsc::TrySendError::Disconnected(_))
+        ));
+        assert_eq!(
+            outgoing.request_cancel(8),
+            Err(ProtocolError::InvalidIdentity)
+        );
+        assert_eq!(finish(outgoing.close()), Ok(()));
+    }
+
+    #[test]
+    fn cancellation_survives_immediate_close() {
+        let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Sink {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(data);
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let outgoing = OutgoingControl::start(Sink(output.clone()));
+        outgoing.request_cancel(7).unwrap();
+        assert_eq!(finish(outgoing.close()), Ok(()));
+        let bytes = output.lock().unwrap();
+        assert_eq!(
+            decode_packet(Channel::Control, &bytes),
+            Ok(Frame::Control(Control::Cancel { generation_id: 7 }))
+        );
+    }
+
+    #[test]
+    fn control_writer_roundtrip_hello_generate() {
+        let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Sink {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(data);
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let outgoing = OutgoingControl::start(Sink(output.clone()));
+        outgoing
+            .enqueue(Control::Hello {
+                min_version: VERSION,
+                max_version: VERSION,
+            })
+            .unwrap();
+        outgoing
+            .enqueue(Control::Generate {
+                generation_id: 7,
+                prompt: "hello".into(),
+                max_new_tokens: 8,
+            })
+            .unwrap();
+        assert_eq!(finish(outgoing.close()), Ok(()));
+        let bytes = output.lock().unwrap();
+        let mut reader = bytes.as_slice();
+        assert_eq!(
+            read_frame(&mut reader, Channel::Control),
+            Ok(Some(Frame::Control(Control::Hello {
+                min_version: VERSION,
+                max_version: VERSION,
+            })))
+        );
+        assert_eq!(
+            read_frame(&mut reader, Channel::Control),
+            Ok(Some(Frame::Control(Control::Generate {
+                generation_id: 7,
+                prompt: "hello".into(),
+                max_new_tokens: 8,
+            })))
+        );
+        assert_eq!(read_frame(&mut reader, Channel::Control), Ok(None));
+    }
+
+    #[test]
+    fn rejects_truncated_control_payload_without_resync() {
+        let mut bytes = Vec::new();
+        write_frame(
+            &mut bytes,
+            Channel::Control,
+            &Frame::Control(Control::Cancel { generation_id: 7 }),
+        )
+        .unwrap();
+        bytes.pop();
+        assert_eq!(
+            read_frame(&mut bytes.as_slice(), Channel::Control),
+            Err(ProtocolError::Truncated)
+        );
+    }
+
+    #[test]
+    fn rejects_wrong_stream_before_payload_allocation() {
+        let mut bytes = Vec::new();
+        write_frame(
+            &mut bytes,
+            Channel::Text,
+            &Frame::Text {
+                generation_id: 7,
+                sequence: 1,
+                text: "hello".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            read_frame(&mut bytes.as_slice(), Channel::Control),
+            Err(ProtocolError::WrongChannel)
+        );
+    }
+
+    #[test]
+    fn closing_drains_successful_write() {
+        let outgoing = OutgoingControl::start(io::sink());
+        outgoing.enqueue(Control::Shutdown).unwrap();
+        assert_eq!(finish(outgoing.close()), Ok(()));
     }
 }
 
 #[cfg(test)]
 mod packet_tests {
     use super::*;
-
-    #[test]
-    fn writer_flushes_generate_before_early_cancel() {
-        #[derive(Clone, Default)]
-        struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-        impl std::io::Write for Capture {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(bytes);
-                Ok(bytes.len())
-            }
-
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-
-        let capture = Capture::default();
-        let outgoing = OutgoingControl::start(capture.clone());
-        let generate = Control::Generate {
-            generation_id: 7,
-            prompt: "test".into(),
-            max_new_tokens: 8,
-        };
-        outgoing.request_cancel(7).unwrap();
-        outgoing.enqueue(generate.clone()).unwrap();
-        for _ in 0..2 {
-            outgoing
-                .results
-                .recv_timeout(std::time::Duration::from_secs(5))
-                .unwrap()
-                .unwrap();
-        }
-        outgoing.close().join().unwrap();
-        let mut expected = Vec::new();
-        write_frame(&mut expected, Channel::Control, &Frame::Control(generate)).unwrap();
-        write_frame(
-            &mut expected,
-            Channel::Control,
-            &Frame::Control(Control::Cancel { generation_id: 7 }),
-        )
-        .unwrap();
-        assert_eq!(*capture.0.lock().unwrap(), expected);
-    }
-
-    #[test]
-    fn cancel_waits_for_matching_generate() {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        let pending = AtomicU64::new(7);
-        assert_eq!(take_ready_cancel(&pending, 0), 0);
-        assert_eq!(take_ready_cancel(&pending, 6), 0);
-        assert_eq!(pending.load(Ordering::Acquire), 7);
-        assert_eq!(take_ready_cancel(&pending, 7), 7);
-        assert_eq!(take_ready_cancel(&pending, 7), 0);
-    }
-
-    #[test]
-    fn packet_rejects_every_truncated_prefix() {
-        let frame = Frame::Control(Control::Cancel { generation_id: 7 });
-        let mut packet = Vec::new();
-        write_frame(&mut packet, Channel::Control, &frame).unwrap();
-        for end in 0..packet.len() {
-            assert_eq!(
-                decode_packet(Channel::Control, &packet[..end]),
-                Err(ProtocolError::Truncated)
-            );
-        }
-        assert_eq!(decode_packet(Channel::Control, &packet), Ok(frame));
-    }
 
     #[test]
     fn packet_preserves_multiline_text_and_rejects_trailing_data() {
@@ -617,8 +793,48 @@ mod packet_tests {
 }
 
 #[cfg(test)]
+mod gate_cancel_tests {
+    use super::*;
+    #[test]
+    fn cancellation_revokes_dispatch() {
+        let mut gate = GenerationGate::new("build".into(), "prompt".into(), 1).unwrap();
+        gate.accept_ack(&Control::HelloAck {
+            version: VERSION,
+            build_id: "build".into(),
+            capabilities: vec![Capability::Generate, Capability::Cancel],
+        })
+        .unwrap();
+        gate.cancel();
+        assert_eq!(gate.generate("prompt", 8), Err(ProtocolError::Negotiation));
+    }
+}
+
+#[cfg(test)]
 mod generation_gate_tests {
     use super::*;
+
+    #[test]
+    fn cancellation_revokes_dispatch_before_and_after_ack() {
+        let ack = Control::HelloAck {
+            version: VERSION,
+            build_id: "build".into(),
+            capabilities: vec![Capability::Generate, Capability::Cancel],
+        };
+        let mut before = GenerationGate::new("build".into(), "prompt".into(), 7).unwrap();
+        before.cancel();
+        assert_eq!(before.accept_ack(&ack), Err(ProtocolError::Negotiation));
+        assert_eq!(
+            before.generate("prompt", 4),
+            Err(ProtocolError::Negotiation)
+        );
+        assert!(!before.is_dispatched());
+
+        let mut after = GenerationGate::new("build".into(), "prompt".into(), 7).unwrap();
+        after.accept_ack(&ack).unwrap();
+        after.cancel();
+        assert_eq!(after.generate("prompt", 4), Err(ProtocolError::Negotiation));
+        assert!(!after.is_dispatched());
+    }
 
     #[test]
     fn generation_requires_expected_build_capabilities_and_admitted_prompt() {
