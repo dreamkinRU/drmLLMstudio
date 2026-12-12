@@ -60,6 +60,22 @@ def upstream(native):
         raise ValueError("CMake build not observed")
     return root, file_hash(script)
 
+def resolve_windows_sdk(env):
+    """Locate SDK ABI files from verified disk locations, never guess a version."""
+    root = Path(env.get("WindowsSdkDir") or
+                (Path(env["ProgramFiles(x86)"]) / "Windows Kits/10"))
+    if not root.is_dir():
+        raise ValueError("Windows SDK directory not found")
+    explicit = (env.get("WindowsSDKVersion") or "").strip("\\/")
+    versions = [explicit] if explicit else sorted(
+        [p.name for p in (root / "Include").iterdir() if p.is_dir()], reverse=True)
+    for version in versions:
+        header = root / "Include" / version / "um/windows.h"
+        kernel = root / "Lib" / version / "um/x64/kernel32.lib"
+        if header.is_file() and kernel.is_file():
+            return root, version, header, kernel, bool(explicit)
+    raise ValueError("no complete Windows SDK headers and linker inputs")
+
 def fingerprint(native, mode, sha, env):
     if env.get("GGML_CCACHE") != "OFF" or env.get("GGML_NATIVE") != "OFF":
         raise ValueError("GGML_CCACHE/GGML_NATIVE must stay OFF")
@@ -71,10 +87,7 @@ def fingerprint(native, mode, sha, env):
     # GitHub custom Windows images can omit ImageVersion; never elevate this
     # observation to trusted cross-revision cache compatibility.
     crate, script_sha = upstream(native)
-    sdk = Path(env["WindowsSdkDir"])
-    version = env["WindowsSDKVersion"].strip("\\/")
-    header = sdk / "Include" / version / "um/windows.h"
-    kernel = sdk / "Lib" / version / "um/x64/kernel32.lib"
+    sdk, version, header, kernel, sdk_observed = resolve_windows_sdk(env)
     clang = Path(env["LIBCLANG_PATH"]) / "libclang.dll"
     if not all(p.is_file() for p in (header, kernel, clang)):
         raise ValueError("missing ABI-critical SDK/libclang input")
@@ -102,7 +115,8 @@ def fingerprint(native, mode, sha, env):
         "rustc": proc("rustc", "+1.100.1", "-Vv"),
         "cargo": proc("cargo", "+1.100.1", "-V"),
         "msvc": digest([file_hash(compiler), file_hash(compiler.with_name("link.exe"))]),
-        "sdk": digest([version, file_hash(header), file_hash(kernel), vk]),
+        "sdk": digest([version, file_hash(header), file_hash(kernel), vk,
+                       "ENV" if sdk_observed else "DISCOVERED-UNTRUSTED"]),
         "cmake": proc("cmake", "--version"),
         "generator": env.get("CMAKE_GENERATOR") or "unset",
         "libclang": file_hash(clang),

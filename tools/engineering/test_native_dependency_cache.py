@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from native_dependency_cache import (cargo_command, differential, quarantine,
-                                     validate_bundle)
+                                     validate_bundle, resolve_windows_sdk)
 from compiled_cache_transport import make_archive, provenance
 
 class NativeDependencyTests(unittest.TestCase):
@@ -68,3 +68,24 @@ class NativeDependencyTests(unittest.TestCase):
                 output.write(b"tamper")
             with self.assertRaisesRegex(ValueError, "SHA256"):
                 validate_bundle(manifest, record, zip_path, "cpu", self.sha, "7")
+
+    def test_sdk_discovery_requires_complete_real_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            root = base / "Windows Kits/10"
+            for version in ("10.0.20000.0", "10.0.21000.0"):
+                header = root / "Include" / version / "um/windows.h"
+                kernel = root / "Lib" / version / "um/x64/kernel32.lib"
+                header.parent.mkdir(parents=True)
+                kernel.parent.mkdir(parents=True)
+                header.write_bytes(b"header")
+                kernel.write_bytes(b"lib")
+            env = {"ProgramFiles(x86)": str(base)}
+            sdk, ver, _, _, observed = resolve_windows_sdk(env)
+            self.assertEqual(ver, "10.0.21000.0")
+            self.assertFalse(observed)
+            env["WindowsSDKVersion"] = "10.0.20000.0\\"
+            self.assertEqual(resolve_windows_sdk(env)[1], "10.0.20000.0")
+            env["WindowsSDKVersion"] = "10.0.99999.0"
+            with self.assertRaisesRegex(ValueError, "complete Windows SDK"):
+                resolve_windows_sdk(env)
