@@ -6,6 +6,7 @@ import time
 from ci_evidence import REQUIRED_GATES, report
 from collect_ci_evidence import collect, discover, discover_runs
 from testing_report import stamp
+from api_collection_metrics import Metrics, activate
 
 
 def snapshot(repo, sha, token, discovery=discover, collector=collect):
@@ -95,8 +96,12 @@ def main():
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
         parser.error("token required")
-    result = wait_two_phase(args.repo, args.sha, token, args.timeout, args.interval)
-    print(json.dumps(result if result is not None else {"status": "PARTIAL", "reason": "unstable discovery"}, indent=2))
+    metrics = Metrics()
+    with activate(metrics):
+        result = wait_two_phase(args.repo, args.sha, token, args.timeout, args.interval)
+    output = result if result is not None else {"status": "PARTIAL", "reason": "unstable discovery"}
+    output["api_collection_metrics"] = metrics.export()
+    print(json.dumps(output, indent=2))
     return 0 if accepted(result) else 1
 
 

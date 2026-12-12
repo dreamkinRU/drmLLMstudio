@@ -9,6 +9,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from zipfile import ZipFile, BadZipFile
 from github_timing import fetch
+from api_collection_metrics import measure
 from ci_evidence import report, REQUIRED_GATES
 from testing_report import stamp
 
@@ -51,11 +52,13 @@ def collect(repo, run_id, attempt, token, reader=fetch, archive=None):
 
 def download(path,token):
     req=Request("https://api.github.com"+path,headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json"})
-    with urlopen(req,timeout=60) as response:
-        data=response.read(64_000_001)
-    if len(data)>64_000_000:
-        raise ValueError("archive limit")
-    return data
+    with measure("archive") as received:
+        with urlopen(req,timeout=60) as response:
+            data=response.read(64_000_001)
+            received(len(data))
+        if len(data)>64_000_000:
+            raise ValueError("archive limit")
+        return data
 
 def discover_runs(repo, sha, event, token, reader=fetch):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or not re.fullmatch(r"[0-9a-f]{40}", sha):

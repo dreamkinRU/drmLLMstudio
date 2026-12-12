@@ -6,14 +6,19 @@ import re
 from urllib.request import Request, urlopen
 from testing_report import normalize
 from github_http_diagnostics import fail_closed_fetch
+from api_collection_metrics import measure
 
 def fetch(path, token):
     request = Request("https://api.github.com" + path, headers={
         "Authorization": "Bearer " + token,
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28"})
-    with fail_closed_fetch(request, urlopen, 30) as response:
-        return json.load(response)
+    category = "jobs" if "/jobs?" in path else "listing" if "/actions/runs?" in path else "attempt"
+    with measure(category) as received:
+        with fail_closed_fetch(request, urlopen, 30) as response:
+            data = response.read()
+            received(len(data))
+            return json.loads(data)
 
 def collect(repo, run_id, attempt, token, environment, mode, workload, reader=fetch):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or min(run_id, attempt)<1:
