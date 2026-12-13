@@ -10,6 +10,7 @@
     "allow-list-sessions",
     "allow-create-session",
     "allow-read-history",
+    "allow-read-generation",
     "allow-cancel-generation"
   ]
 }

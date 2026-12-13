@@ -18,6 +18,7 @@ type Gpu = { name: string; dedicatedBytes: string | null; software: boolean };
 type Hardware = { cpu: string | null; logicalCpus: number | null; ramTotalBytes: string | null; ramAvailableBytes: string | null; gpus: Gpu[] | null; os: string | null; architecture: string };
 type Event = { id: number; time: string; level: Level; source: string; message: string };
 type HistoryItem = { generationId: string; state: string; persistedSeq: string };
+type SavedDialogue = { generationId:string; sessionId:string; prompt:string; text:string; state:string };
 type ActiveGeneration = CancelGenerationParams;
 type Page = "overview" | "settings";
 const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
@@ -83,11 +84,22 @@ function App(){
      if(mounted.current&&sessionRequest.current===request)setSessionsBusy(false);
    }
  }
+ const [dialogue,setDialogue]=useState<SavedDialogue|null>(null);
+ const dialogueRequest=useRef(0);
+ async function openDialogue(id:string){
+   const request=++dialogueRequest.current;
+   setDialogue(null);
+   try { const result=await invoke<SavedDialogue>("read_generation",{generationId:id});
+     if(mounted.current&&request===dialogueRequest.current&&result.sessionId===sessionId)setDialogue(result);
+   } catch(error){if(mounted.current&&request===dialogueRequest.current)notify("error","Core","Диалог недоступен: "+String(error));}
+ }
  const historyRequest=useRef(0);
  const sessionRequest=useRef(0);
  const [nextHistory,setNextHistory]=useState<string|null>(null);
  function selectSession(id:string){
    historyRequest.current++;
+   dialogueRequest.current++;
+   setDialogue(null);
    setSessionId(id);
    setHistory(null);
    setNextHistory(null);
@@ -153,7 +165,7 @@ function App(){
  const refreshAction=<button onClick={()=>void refresh()} disabled={busy||status?.state!=="ready"}>{busy?"Чтение…":"Обновить"}</button>;
  const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Доступен по данным Core; команды не подключены":"Не подключён к интерфейсу"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
  const panels:Record<PanelId,ReactNode>={
- console:<Panel id="console" title={names.console} action={<span className="chip">Диагностика</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели.</p></div><div className="history-controls"><select aria-label="Локальная сессия" value={sessionId} onChange={e=>selectSession(e.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button onClick={()=>void createSession()} disabled={sessionsBusy}>Новая сессия</button><button onClick={()=>void refreshSessions()} disabled={sessionsBusy}>{sessionsBusy?"Загрузка…":"Найти сессии"}</button><button onClick={()=>void loadHistory()} disabled={historyBusy||sessionId.trim()===""}>{historyBusy?"Чтение…":"История"}</button></div>{history!==null&&<div className="history-list">{history.length===0?<p className="muted">В сессии пока нет генераций.</p>:<ul>{history.map(item=><li key={item.generationId}>{item.generationId} · {item.state} · seq {item.persistedSeq}</li>)}</ul>}{nextHistory&&<button disabled={historyBusy} onClick={()=>void loadHistory(nextHistory)}>Следующая страница</button>}</div>}<div className="composer"><textarea disabled placeholder="Ввод станет доступен после подключения движка" aria-label="Ввод сообщения недоступен"/><button disabled>Отправить</button><button onClick={()=>void stopGeneration()} disabled={!activeGeneration||stopBusy||status?.inferenceAvailable!==true} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></Panel>,
+ console:<Panel id="console" title={names.console} action={<span className="chip">Диагностика</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели.</p></div><div className="history-controls"><select aria-label="Локальная сессия" value={sessionId} onChange={e=>selectSession(e.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button onClick={()=>void createSession()} disabled={sessionsBusy}>Новая сессия</button><button onClick={()=>void refreshSessions()} disabled={sessionsBusy}>{sessionsBusy?"Загрузка…":"Найти сессии"}</button><button onClick={()=>void loadHistory()} disabled={historyBusy||sessionId.trim()===""}>{historyBusy?"Чтение…":"История"}</button></div>{history!==null&&<div className="history-list">{history.length===0?<p className="muted">В сессии пока нет генераций.</p>:<ul>{history.map(item=><li key={item.generationId}><button onClick={()=>void openDialogue(item.generationId)}>{item.generationId}</button> · {item.state} · seq {item.persistedSeq}</li>)}</ul>}{nextHistory&&<button disabled={historyBusy} onClick={()=>void loadHistory(nextHistory)}>Следующая страница</button>}</div>}{dialogue&&<article className="history-list"><h3>Сохранённый диалог</h3><strong>Запрос</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.prompt}</p><strong>Ответ</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.text}</p><small>{dialogue.state}</small></article>}<div className="composer"><textarea disabled placeholder="Ввод станет доступен после подключения движка" aria-label="Ввод сообщения недоступен"/><button disabled>Отправить</button><button onClick={()=>void stopGeneration()} disabled={!activeGeneration||stopBusy||status?.inferenceAvailable!==true} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></Panel>,
  hardware:<Panel id="hardware" title={effective.workspace.mergeResources?"Ресурсы и система":names.hardware} action={refreshAction}><HardwareDetails hardware={hardware}/>{effective.workspace.mergeResources&&!effective.workspace.hidden.includes("status")&&<><hr/>{systemDetails}</>}</Panel>,
  status:<Panel id="system" title={names.status}>{systemDetails}</Panel>,
  plugins:<Panel id="plugins" title={names.plugins}><div className="plugin-row"><div><strong>drmRender</strong><small>Профиль Visual: {active.render.profile}</small></div><span className="chip">DOM / SVG</span></div><div className="plugin-row"><div><strong>drmEvolutionEngine</strong><small>Изолированное сравнение конфигураций</small></div><span className="chip">Лаборатория</span></div><button onClick={()=>openSettings("performance")}>Performance Inspector</button><RenderMonitor ram={ram} sample={hardware} mode={active.render.profile}/><p className="muted">drmRender: реальные поверхности в этой панели. drmEvolutionEngine: только лабораторный адаптер; live host не подключён.</p></Panel>};

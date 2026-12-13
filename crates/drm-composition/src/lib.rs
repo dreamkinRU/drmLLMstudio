@@ -1051,6 +1051,30 @@ impl Core {
         result
     }
 
+    /// Read one durable generation for the authenticated local account.
+    pub fn submit_process_generation(
+        &mut self,
+        request: OperationRequest,
+    ) -> Result<CoreReply, CoreError> {
+        let caller = Self::process_principal()?;
+        let Command::ReadGeneration(params) = &request.request else {
+            return Err(CoreError::Unsupported);
+        };
+        let scope = Scope::Resource(params.generation_id.clone());
+        self.storage
+            .as_ref()
+            .ok_or(CoreError::Storage)?
+            .query_generation_owned(caller.clone(), params.generation_id.clone())
+            .map_err(CoreError::StorageFailure)?
+            .recv()
+            .map_err(|_| CoreError::Storage)?
+            .map_err(CoreError::StorageFailure)?;
+        self.configure_grant(&caller, Action::ReadGeneration, scope.clone(), Some(Grant::Allow))?;
+        let result = self.submit(&caller, request);
+        self.configure_grant(&caller, Action::ReadGeneration, scope, None)?;
+        result
+    }
+
     /// Trusted user-confirmation path; challenge ID is not a bearer credential.
     pub fn confirm(
         &mut self,

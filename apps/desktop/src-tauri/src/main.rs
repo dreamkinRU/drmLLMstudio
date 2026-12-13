@@ -275,6 +275,43 @@ async fn list_sessions(state: State<'_, Host>) -> Result<Vec<String>, String> {
         .await.map_err(|_| "diagnostic task failed".to_owned())?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedDialogue {
+    generation_id: String,
+    session_id: String,
+    prompt: String,
+    text: String,
+    state: String,
+}
+
+#[tauri::command]
+async fn read_generation(state: State<'_, Host>, generation_id: String) -> Result<SavedDialogue, String> {
+    if generation_id.is_empty() || generation_id.len() > 128 || generation_id.chars().any(char::is_control) {
+        return Err("invalid generation identity".into());
+    }
+    let host = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut core = host.0.lock().map_err(|_| "core unavailable")?;
+        Host::ensure_storage(&mut core)?;
+        let request = OperationRequest {
+            contract_version: CONTRACT_VERSION.into(),
+            operation_id: "desktop-read-generation".into(),
+            request: Command::ReadGeneration(drm_contracts::dto::ReadGenerationParams { generation_id }),
+        };
+        match core.submit_process_generation(request).map_err(|e| format!("{e:?}"))? {
+            CoreReply::Completed(CoreResult::HistoricalGeneration(record)) => Ok(SavedDialogue {
+                generation_id: record.id,
+                session_id: record.session_id,
+                prompt: record.prompt,
+                text: record.text,
+                state: format!("{:?}", record.state).to_ascii_lowercase(),
+            }),
+            _ => Err("unexpected generation response".into()),
+        }
+    }).await.map_err(|_| "dialogue read failed".to_owned())?
+}
+
 #[tauri::command]
 async fn read_history(
     state: State<'_, Host>,
@@ -376,7 +413,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, cancel_generation])
+        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, cancel_generation])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {
