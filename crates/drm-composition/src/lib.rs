@@ -807,6 +807,14 @@ impl Core {
         self.policy
             .consume(auth, caller, &request, &revision, Instant::now())
             .map_err(CoreError::Policy)?;
+        self.storage
+            .as_ref()
+            .ok_or(CoreError::Storage)?
+            .query_generation_owned(caller.to_owned(), id.clone())
+            .map_err(CoreError::StorageFailure)?
+            .recv()
+            .map_err(|_| CoreError::Storage)?
+            .map_err(CoreError::StorageFailure)?;
         self.generation_snapshot(&id)
     }
 
