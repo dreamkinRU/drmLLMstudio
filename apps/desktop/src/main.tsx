@@ -26,6 +26,7 @@ type LocalModel = {name:string;sizeBytes:string;mode:string};
 type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTokens:number;threads:number;gpuLayers:number};
 type LocalDelta = {generationId:string;sessionId:string;streamEpoch:string;text:string;persistedSeq:string};
 type LocalTerminal = {generationId:string;sessionId:string;streamEpoch:string;state:string;error:string|null};
+type NativeMetrics = {generationId:string;sessionId:string;streamEpoch:string;report:string};
 type Page = "overview" | "settings";
 const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
 const gib = (value:string|null|undefined) => value == null || !Number.isFinite(Number(value)) || Number(value)<0 ? "Неизвестно" : (Number(value)/1073741824).toFixed(2)+" GiB";
@@ -57,12 +58,13 @@ function App(){
  const [activeGeneration,setActiveGeneration]=useState<ActiveGeneration|null>(null),[stopBusy,setStopBusy]=useState(false);
  const [modelPath,setModelPath]=useState(""),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
  const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
+ const [nativeMetrics,setNativeMetrics]=useState<string|null>(null);
  const [inferenceSettings,setInferenceSettings]=useState<InferenceSettings>({
    backend:"auto",context:4096,maxNewTokens:512,threads:8,gpuLayers:1024
  });
  const activeLocalRef=useRef<ActiveGeneration|null>(null);
  const startingLocalRef=useRef(false);
- const pendingLocalRef=useRef<Array<{kind:"delta";payload:LocalDelta}|{kind:"terminal";payload:LocalTerminal}>>([]);
+ const pendingLocalRef=useRef<Array<{kind:"delta";payload:LocalDelta}|{kind:"metrics";payload:NativeMetrics}|{kind:"terminal";payload:LocalTerminal}>>([]);
  const shell=useRef<HTMLDivElement>(null),seq=useRef(0),inflight=useRef(false),mounted=useRef(true),paletteDialog=useRef<HTMLDialogElement>(null);
  const effective=preview?draft:active;
  const effectiveOverrides=preview?draftOverrides:overrides;
@@ -146,6 +148,7 @@ function App(){
    pendingLocalRef.current=[];
    setGenerating(true);
    setLiveText("");
+   setNativeMetrics(null);
    setDialogue(null);
    try {
      await invoke<InferenceSettings>("configure_local_inference",{settings:inferenceSettings});
@@ -161,6 +164,7 @@ function App(){
      pendingLocalRef.current=[];
      for(const event of pending){
        if(event.kind==="delta")deliverDelta(event.payload);
+       else if(event.kind==="metrics")deliverMetrics(event.payload);
        else deliverTerminal(event.payload);
      }
    }catch(error){
@@ -175,7 +179,7 @@ function App(){
  }
  // The real Tauri event bridge is not present in the browser fixture.
  // Never display fabricated output; only committed DRMF deltas are emitted.
- const matchesLocal=useCallback((generation:ActiveGeneration,payload:LocalDelta|LocalTerminal)=>
+ const matchesLocal=useCallback((generation:ActiveGeneration,payload:LocalDelta|LocalTerminal|NativeMetrics)=>
    payload.generationId===generation.generationId
      && payload.sessionId===generation.sessionId
      && payload.streamEpoch===generation.streamEpoch,[]);
@@ -185,6 +189,14 @@ function App(){
      setLiveText(previous=>previous+payload.text);
    }else if(startingLocalRef.current&&pendingLocalRef.current.length<512){
      pendingLocalRef.current.push({kind:"delta",payload});
+   }
+ },[matchesLocal]);
+ const deliverMetrics=useCallback((payload:NativeMetrics)=>{
+   const identity=activeLocalRef.current;
+   if(identity&&matchesLocal(identity,payload)){
+     setNativeMetrics(payload.report);
+   }else if(startingLocalRef.current&&pendingLocalRef.current.length<512){
+     pendingLocalRef.current.push({kind:"metrics",payload});
    }
  },[matchesLocal]);
  const deliverTerminal=useCallback((payload:LocalTerminal)=>{
@@ -209,13 +221,14 @@ function App(){
    let unlisten:(()=>void)[]=[];
    void Promise.all([
      listen<LocalDelta>("local-generation-delta",event=>deliverDelta(event.payload)),
+     listen<NativeMetrics>("local-generation-metrics",event=>deliverMetrics(event.payload)),
      listen<LocalTerminal>("local-generation-terminal",event=>deliverTerminal(event.payload))
    ]).then(handles=>{
      if(closed)handles.forEach(unsub=>unsub());
      else unlisten=handles;
    }).catch(error=>{if(!closed)notify("error","GGUF","Подписка на поток: "+String(error));});
    return()=>{closed=true;unlisten.forEach(unsub=>unsub());};
- },[notify,deliverDelta,deliverTerminal]);
+ },[notify,deliverDelta,deliverMetrics,deliverTerminal]);
  const historyRequest=useRef(0);
  const sessionRequest=useRef(0);
  const [nextHistory,setNextHistory]=useState<string|null>(null);
@@ -352,6 +365,7 @@ function App(){
  </section>}{dialogue&&<article className="history-list"><h3>Сохранённый диалог</h3><strong>Запрос</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.prompt}</p><strong>Ответ</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.text}</p><small>{dialogue.state}</small></article>}{(generating||liveText)&&<article className="history-list" aria-live="polite">
    <h3>{generating?"Генерация ответа…":"Ответ модели"}</h3>
    <p style={{whiteSpace:"pre-wrap"}}>{liveText||"Загрузка модели и обработка запроса…"}</p>
+   {nativeMetrics&&<pre className="native-metrics" aria-label="Фактические метрики декодирования">{nativeMetrics}</pre>}
  </article>}
  <div className="composer">
    <textarea value={promptText} onChange={event=>setPromptText(event.target.value)}

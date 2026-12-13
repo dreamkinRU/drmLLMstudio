@@ -54,6 +54,15 @@ struct DeltaEvent {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct MetricsEvent {
+    generation_id: String,
+    session_id: String,
+    stream_epoch: String,
+    report: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct TerminalEvent {
     generation_id: String,
     session_id: String,
@@ -279,6 +288,13 @@ impl LocalInference {
                     persisted_seq: seq.to_owned(),
                 });
                 Ok(())
+            }, |report| {
+                let _ = app.emit("local-generation-metrics", MetricsEvent {
+                    generation_id: id_for_thread.generation_id.clone(),
+                    session_id: id_for_thread.session_id.clone(),
+                    stream_epoch: id_for_thread.stream_epoch.clone(),
+                    report: report.to_owned(),
+                });
             });
             let state = if result.is_ok() {
                 GenerationState::Completed
@@ -389,6 +405,7 @@ fn run_worker(
     model: &Path, worker: &Path, prompt: &str, settings: InferenceSettings,
     cancelled: &AtomicBool, chat: &mut LocalChat,
     mut on_delta: impl FnMut(&str, &str) -> Result<(), String>,
+    mut on_metrics: impl FnMut(&str),
 ) -> Result<(), String> {
     let stage = Stage::new(model, cancelled)?;
     if cancelled.load(Ordering::Acquire) { return Err("generation cancelled".into()); }
@@ -456,7 +473,13 @@ fn run_worker(
                 }
             }
         },
-    )?;
+    );
+    if let Ok(report) = fs::read_to_string(stage.0.join("rw").join("generation-metrics.txt")) {
+        if report.len() <= 2048 {
+            on_metrics(&report);
+        }
+    }
+    let result = result?;
     if !scope_ok { return Err("CPU worker exited without a successful terminal".into()); }
     if result.is_empty() { return Err("model generated no text".into()); }
     Ok(())
@@ -515,7 +538,7 @@ pub fn verify_installed_cpu(
                 }
             }
             Ok(())
-        });
+        }, |_| {});
         runtime.clear(&identity.generation_id);
         if fragments == 0 || text.trim().is_empty() {
             return Err(format!("CPU model generated no persisted fragments: {result:?}"));

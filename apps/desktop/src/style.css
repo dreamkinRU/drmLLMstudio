@@ -10,3 +10,10 @@
 .composer textarea,.history-controls input{flex:1 1 11rem;width:auto}
 .composer button,.history-controls button{flex:0 0 auto;overflow-wrap:normal}
 .sidebar nav button{padding-inline:4px;font-size:.94em}
+
+/* Native-generated diagnostics are bounded and scroll inside their panel. */
+.native-metrics{max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 Consolas,monospace}
+/* Settings must fit a 320px browser without expanding the viewport. */
+.history-controls label{display:grid;min-width:0;max-width:100%;flex:1 1 11rem;overflow-wrap:anywhere}
+.history-controls label select{width:100%;min-width:0;max-width:100%}
+.model-picker label{min-width:0;max-width:100%}

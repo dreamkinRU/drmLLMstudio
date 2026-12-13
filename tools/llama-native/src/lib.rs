@@ -320,6 +320,50 @@ impl GenerationControl {
     }
 }
 
+// Generation metrics are produced by the native decoder, not estimated by
+// counting UTF-8 fragments in the UI. The host reads only this bounded
+// per-launch file in its own private staging directory.
+fn write_generation_metrics(profile: Profile, generation: &Generation) {
+    let (backend, device, total, free, layers) = match profile.placement {
+        Placement::Cpu => ("cpu", String::new(), 0usize, 0usize, 0u32),
+        Placement::Vulkan {
+            device_index,
+            layers,
+        } => {
+            let device = list_llama_ggml_backend_devices()
+                .into_iter()
+                .find(|candidate| candidate.index == device_index);
+            match device {
+                Some(device) => (
+                    "vulkan",
+                    device
+                        .name
+                        .chars()
+                        .filter(|ch| !ch.is_control() && *ch != '=')
+                        .take(100)
+                        .collect(),
+                    device.memory_total,
+                    device.memory_free,
+                    layers,
+                ),
+                None => ("vulkan", String::new(), 0, 0, layers),
+            }
+        }
+    };
+    let seconds = generation.elapsed.as_secs_f64();
+    let rate = if seconds > 0.0 {
+        generation.generated_tokens as f64 / seconds
+    } else {
+        0.0
+    };
+    let report = format!(
+        "backend={backend}\ndevice={device}\ngpu_total_bytes={total}\ngpu_free_bytes={free}\ngpu_layers_requested={layers}\ngenerated_tokens={}\nelapsed_ms={}\ntokens_per_second={rate:.2}\n",
+        generation.generated_tokens,
+        generation.elapsed.as_millis()
+    );
+    let _ = std::fs::write("generation-metrics.txt", report);
+}
+
 // The last successfully flushed text sequence is committed on the
 // independent control stream; a failed write or flush is not a terminal.
 #[allow(dead_code)]
@@ -384,6 +428,9 @@ fn run_drmf_generation(
     #[cfg(windows)]
     local_acceptance_phase("decode_returned");
     if transport_failed { return Err(ProtocolError::Io); }
+    if let Ok(ref generation) = result {
+        write_generation_metrics(profile, generation);
+    }
     let state = match result {
         Err(_) => TerminalState::Failed,
         Ok(generation)
