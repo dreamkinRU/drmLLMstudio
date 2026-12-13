@@ -56,14 +56,14 @@ pub struct Core {
     llm_quarantine: Vec<llm_session::Coordinator<Arc<Reservation>, std::process::Child>>,
     llm_retry_after: Option<Instant>,
 }
-#[allow(dead_code)]
-struct GenerationLaunch {
-    generation_id: String,
-    epoch: String,
-    instance_id: String,
-    profile_id: String,
-    profile_snapshot: String,
-    resources: drm_resources::Request,
+/// Resolved by the trusted host, never from IPC resource estimates.
+pub struct GenerationLaunch {
+    pub generation_id: String,
+    pub epoch: String,
+    pub instance_id: String,
+    pub profile_id: String,
+    pub profile_snapshot: String,
+    pub resources: drm_resources::Request,
 }
 
 struct DrmfTransport {
@@ -187,6 +187,70 @@ impl Core {
     /// Number of retained generation coordinators, including unresolved writes.
     pub fn active_generations(&self) -> usize {
         self.generations.len()
+    }
+
+    /// Admit under the authenticated local principal and existing policy.
+    pub fn admit_process_generation(
+        &mut self,
+        request: OperationRequest,
+        launch: &GenerationLaunch,
+    ) -> Result<(), CoreError> {
+        let caller = Self::process_principal()?;
+        self.authorize_generation(&caller, request, launch)
+    }
+
+    pub fn process_generation_snapshot(
+        &mut self,
+        request: OperationRequest,
+    ) -> Result<drm_contracts::dto::Snapshot, CoreError> {
+        let caller = Self::process_principal()?;
+        self.authorized_generation_snapshot(&caller, request)
+    }
+
+    /// Requests cancellation; only a worker terminal confirms completion.
+    pub fn cancel_process_generation(
+        &mut self,
+        request: OperationRequest,
+        now: Instant,
+    ) -> Result<(), CoreError> {
+        let caller = Self::process_principal()?;
+        let Command::CancelGeneration(params) = &request.request else {
+            return Err(CoreError::Unsupported);
+        };
+        let id = params.generation_id.clone();
+        let revision = self.revision.to_string();
+        let Decision::Allowed(auth) = self
+            .policy
+            .prepare(&caller, request.clone(), &revision, now)
+            .map_err(CoreError::Policy)?
+        else {
+            return Err(CoreError::Unsupported);
+        };
+        self.policy
+            .consume(auth, &caller, &request, &revision, now)
+            .map_err(CoreError::Policy)?;
+        let record = self.storage.as_ref().ok_or(CoreError::Storage)?
+            .query_generation_owned(caller, id.clone())
+            .map_err(CoreError::StorageFailure)?
+            .recv()
+            .map_err(|_| CoreError::Storage)?
+            .map_err(CoreError::StorageFailure)?;
+        if record.session_id != params.session_id
+            || self.generation_snapshot(&id)?.stream_epoch != params.stream_epoch
+        {
+            return Err(CoreError::Configuration);
+        }
+        self.stop_generation_worker(&id, now)?;
+        Ok(())
+    }
+
+    /// Host-only rollback after confirming no child was launched or adopted.
+    pub fn abandon_unbound_generation(&mut self, id: &str) -> Result<(), CoreError> {
+        let active = self.generations.get(id).ok_or(CoreError::Lifecycle)?;
+        if active.worker.is_some() {
+            return Err(CoreError::WorkersActive);
+        }
+        self.finish_generation_after_scope_exit(id)
     }
 
     /// Trusted launch adapter supplies resolved instance/profile identity,
@@ -324,7 +388,7 @@ impl Core {
     /// Adopt a trusted direct child only for an admitted generation.
     /// On rejection the launch adapter retains the child and must reap it.
     #[allow(dead_code)]
-    fn bind_generation_worker(
+    pub fn bind_generation_worker(
         &mut self,
         id: &str,
         child: std::process::Child,
@@ -344,9 +408,18 @@ impl Core {
         Ok(worker)
     }
 
+    /// Host-only readiness check before dispatching the admitted prompt.
+    pub fn generation_negotiated(&self, id: &str) -> Result<bool, CoreError> {
+        let active = self.generations.get(id).ok_or(CoreError::Lifecycle)?;
+        Ok(active.drmf.as_ref().is_some_and(|transport| {
+            transport.gate.is_negotiated() && !transport.gate.is_dispatched()
+                && !active.scope_exited && transport.eof == [false, false]
+        }))
+    }
+
     /// Queue the first request only on the owned DRMF transport.
     #[allow(dead_code)]
-    fn dispatch_drmf_generate(
+    pub fn dispatch_drmf_generate(
         &mut self,
         id: &str,
         worker: WorkerId,
@@ -373,7 +446,7 @@ impl Core {
 
     /// Bind independent, trusted launch channels to an already owned worker.
     #[allow(dead_code, clippy::too_many_arguments)]
-    fn bind_drmf_channels(
+    pub fn bind_drmf_channels(
         &mut self,
         id: &str,
         epoch: String,
