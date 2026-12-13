@@ -45,7 +45,8 @@ impl Read for InterruptibleStdin {
             };
             if ok == 0 { return Err(io::Error::last_os_error()); }
             if available != 0 {
-                return self.stdin.read(&mut buf[..buf.len().min(available as usize)]);
+                let n = buf.len().min(available as usize);
+                return self.stdin.read(&mut buf[..n]);
             }
             std::thread::sleep(Duration::from_millis(5));
         }

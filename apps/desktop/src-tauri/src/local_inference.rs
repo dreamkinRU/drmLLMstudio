@@ -181,16 +181,16 @@ impl LocalInference {
             state.job = Some(Job { id: id.clone(), cancelled: Arc::clone(&cancelled), join: None });
             model
         };
-        let chat = match core.lock().map_err(|_| "core unavailable")
-            .and_then(|mut core| {
-                if !core.storage_active() {
-                    return Err("Create or select a local session first".into());
-                }
-                core.start_process_local_chat(
-                    id.generation_id.clone(), id.session_id.clone(),
-                    id.stream_epoch.clone(), prompt.clone(),
-                ).map_err(|e| format!("{e:?}"))
-            })
+        let chat = match (|| -> Result<LocalChat, String> {
+            let mut core = core.lock().map_err(|_| "core unavailable".to_owned())?;
+            if !core.storage_active() {
+                return Err("Create or select a local session first".into());
+            }
+            core.start_process_local_chat(
+                id.generation_id.clone(), id.session_id.clone(),
+                id.stream_epoch.clone(), prompt.clone(),
+            ).map_err(|e| format!("{e:?}"))
+        })()
         {
             Ok(chat) => chat,
             Err(error) => {
@@ -210,9 +210,10 @@ impl LocalInference {
             } else {
                 GenerationState::Failed
             };
-            let terminal = chat.finish(state);
-            let error = result.err().or_else(|| terminal.err().map(|e| format!("SQLite: {e:?}")));
-            let final_state = if terminal.is_err() { "failed".to_owned() } else {
+            let terminal_error = chat.finish(state).err().map(|e| format!("SQLite: {e:?}"));
+            let terminal_failed = terminal_error.is_some();
+            let error = result.err().or(terminal_error);
+            let final_state = if terminal_failed { "failed".to_owned() } else {
                 format!("{state:?}").to_ascii_lowercase()
             };
             let _ = app.emit("local-generation-terminal", TerminalEvent {
@@ -297,6 +298,12 @@ impl Stage {
 
 impl Drop for Stage {
     fn drop(&mut self) {
+        let model = self.0.join("ro").join("model.gguf");
+        if let Ok(metadata) = fs::metadata(&model) {
+            let mut permissions = metadata.permissions();
+            permissions.set_readonly(false);
+            let _ = fs::set_permissions(&model, permissions);
+        }
         let _ = fs::remove_dir_all(&self.0);
     }
 }
