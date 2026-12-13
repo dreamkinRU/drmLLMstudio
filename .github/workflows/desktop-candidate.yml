@@ -142,10 +142,11 @@ jobs:
           LLAMA_BUILD_SHARED_LIBS: "0"
           GGML_CCACHE: "OFF"
           GGML_NATIVE: "OFF"
-          # The upstream Vulkan shader generator launches a nested MSVC
-          # project that does not inherit the parent's /FS CMake flags.
-          # CL reaches every cl.exe invocation, including nested projects.
-          CL: "/FS"
+          # PDB contention in the nested Vulkan shader generator was
+          # observed as MSVC C1041. Do not set CL globally: the cc-rs compiler
+          # detection step fails when it injects an option into preprocessor
+          # probes. The Visual Studio generator uses /FS at the outer scope.
+          # Serialize the shader generator's nested build instead.
           CMAKE_BUILD_PARALLEL_LEVEL: "1"
           LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
         run: |
