@@ -76,6 +76,21 @@ jobs:
         run: |
           cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+      - name: Build local CPU worker required by Tauri externalBin
+        shell: bash
+        env:
+          LLAMA_BUILD_SHARED_LIBS: "0"
+          GGML_CCACHE: "OFF"
+          GGML_NATIVE: "OFF"
+          CMAKE_BUILD_PARALLEL_LEVEL: "4"
+          LIBCLANG_PATH: 'C:\\Program Files\\LLVM\\bin'
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --offline --target x86_64-pc-windows-msvc ||
+            cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
+          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker --bin drm-stdio-local-worker
+          mkdir -p apps/desktop/src-tauri/binaries
+          cp tools/llama-native/target/release/drm-stdio-local-worker.exe apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe
       - name: Build actual native Tauri host
         working-directory: apps/desktop/src-tauri
         shell: bash
