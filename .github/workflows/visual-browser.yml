@@ -1,0 +1,62 @@
+name: Desktop browser regressions
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/desktop/**'
+      - 'packages/visual/**'
+      - '.github/ci/node-version'
+      - '.github/workflows/visual-browser.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/desktop/**'
+      - 'packages/visual/**'
+      - '.github/ci/node-version'
+      - '.github/workflows/visual-browser.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .github/ci/node-version
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Собрать Desktop и плагины
+        working-directory: apps/desktop
+        run: |
+          npm ci --prefer-offline
+          npm run build
+      - name: Проверить Desktop и Render Monitor в Chrome из образа
+        env:
+          DRM_VISUAL_EVIDENCE: ${{ runner.temp }}/visual-evidence
+        run: |
+          python3 -m venv "$RUNNER_TEMP/visual-env"
+          python_bin="$RUNNER_TEMP/visual-env/bin/python"
+          "$python_bin" -m pip install 'playwright==1.56.0'
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          "$CHROMIUM_PATH" --version
+          "$python_bin" packages/visual/tests/desktop-browser.py
+          "$python_bin" packages/visual/tests/render-monitor-browser.py
+      - name: Сохранить снимки интерфейса
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-browser-${{ github.sha }}
+          path: ${{ runner.temp }}/visual-evidence/*.png
+          if-no-files-found: warn
+          retention-days: 7
