@@ -265,6 +265,14 @@ fn apply(db: &mut Connection, command: Write) -> StorageResult<Receipt> {
             ).optional()?;
             match existing {
                 Some((old, state)) if old == fingerprint && state == "succeeded" => {
+                    let owned: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND owner_id=?2)",
+                        params![id, caller_id],
+                        |r| r.get(0),
+                    )?;
+                    if !owned {
+                        return Err(StorageError::AccessDenied);
+                    }
                     Receipt::ExistingOperation { state }
                 }
                 Some(_) => return Err(StorageError::Conflict),
