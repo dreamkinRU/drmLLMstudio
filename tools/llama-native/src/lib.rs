@@ -583,6 +583,72 @@ pub fn serve_admitted_cpu<R: std::io::Read + Send>(
     )
 }
 
+/// Load a staged GGUF only *inside* the protected native worker process.
+/// The trusted host must independently pin and verify the model, executable,
+/// dependent DLLs, AppContainer token, Job and ACL rollback before invocation.
+/// A valid GGUF header, a staged path or a successful decode is NOT a launch permit.
+#[cfg(windows)]
+pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
+    reader: R,
+    close_reader: impl FnOnce(),
+    text: &mut impl std::io::Write,
+    control: &mut impl std::io::Write,
+) -> Result<(), String> {
+    use std::fs;
+
+    // The launcher stages a read-only model beside an isolated writable
+    // working directory. No model path, profile or build identity is accepted
+    // from argv, environment, an untrusted frontend or the DRMF request.
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    if cwd.file_name().and_then(|part| part.to_str()) != Some("rw")
+        || std::env::var_os("DRM_HOST_ONLY_CANARY").is_some()
+    {
+        return Err("untrusted native worker layout".into());
+    }
+    let root = cwd.parent().ok_or("missing staged model root")?;
+    let model_path = root.join("ro").join("model.gguf");
+    let metadata = fs::symlink_metadata(&model_path).map_err(|e| e.to_string())?;
+    if !metadata.file_type().is_file()
+        || metadata.len() < drm_llm::gguf::HEADER_BYTES as u64
+        || metadata.len() > 32 * 1024 * 1024 * 1024
+    {
+        return Err("invalid staged model".into());
+    }
+
+    // Only the pinned CPU profile is allowed in this first adapter.
+    // In particular, never infer a memory budget or GPU placement from IPC.
+    let profile = Profile {
+        placement: Placement::Cpu,
+        context: 2048,
+        batch: 128,
+        threads: 4,
+        output_tokens: 128,
+    };
+    let mut engine =
+        NativeBackend::initialize().map_err(|e| format!("backend: {e:?}"))?;
+    // stderr is the binary DRMF Control channel, not a logging sink.
+    engine.backend.void_logs();
+    let params = engine
+        .model_params(profile)
+        .map_err(|e| format!("profile: {e:?}"))?
+        .with_use_mmap(false)
+        .with_use_mlock(false);
+    let model = LlamaModel::load_from_file(&engine.backend, &model_path, &params)
+        .map_err(|e| format!("staged GGUF load: {e:?}"))?;
+    serve_admitted_cpu(
+        &engine,
+        &model,
+        profile,
+        1,
+        reader,
+        "drm-protected-stdio-v1",
+        close_reader,
+        text,
+        control,
+    )
+    .map_err(|e| format!("DRMF: {e:?}"))
+}
+
 struct CloseOnDrop<F: FnOnce()>(Option<F>);
 
 impl<F: FnOnce()> Drop for CloseOnDrop<F> {
