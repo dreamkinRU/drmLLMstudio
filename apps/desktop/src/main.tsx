@@ -53,20 +53,22 @@ function App(){
  const effectiveOverrides=preview?draftOverrides:overrides;
  const notify=useCallback((level:Level,source:string,message:string)=>{if(!mounted.current)return;const item={id:++seq.current,time:new Date().toLocaleTimeString("ru-RU"),level,source,message};setEvents(old=>[item,...old].slice(0,200))},[]);
  const refreshStatus=useCallback(async()=>{try{const result=await invoke<Status>("read_status");if(mounted.current){setStatus(result);notify("info","Core","Состояние ядра: "+result.state)}}catch{notify("error","Core","Не удалось получить состояние ядра")}},[notify]);
- useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false}},[refreshStatus]);
+ useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false;sessionRequest.current++;historyRequest.current++}},[refreshStatus]);
  async function refreshSessions(){
    if(sessionsBusy)return;
+   const request=++sessionRequest.current;
    setSessionsBusy(true);
    try{
      const result=await invoke<string[]>("list_sessions");
-     if(mounted.current)setSessions(result);
+     if(mounted.current&&sessionRequest.current===request)setSessions(result);
    }catch(error){
-     if(mounted.current){setSessions(null);notify("error","Core","Список сессий недоступен: "+String(error));}
+     if(mounted.current&&sessionRequest.current===request){setSessions(null);notify("error","Core","Список сессий недоступен: "+String(error));}
    }finally{
-     if(mounted.current)setSessionsBusy(false);
+     if(mounted.current&&sessionRequest.current===request)setSessionsBusy(false);
    }
  }
  const historyRequest=useRef(0);
+ const sessionRequest=useRef(0);
  const [nextHistory,setNextHistory]=useState<string|null>(null);
  function selectSession(id:string){
    historyRequest.current++;
