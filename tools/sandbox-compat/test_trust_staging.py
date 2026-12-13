@@ -212,6 +212,20 @@ class StageTests(unittest.TestCase):
                 stage_candidate(approved(),paths,root)
             self.assertFalse(root.exists())
 
+    def test_case_colliding_components_denied_before_creation(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import staging_preflight
+        with TemporaryDirectory() as tmp:
+            parent = Path(tmp); paths = self.sources(parent)
+            release = approved()
+            shadow = SimpleNamespace(name="MODEL.GGUF", bytes=1, sha256="a"*64)
+            fake = SimpleNamespace(worker=release.worker, model=release.model, dlls=(shadow,))
+            with patch.object(staging_preflight, "VerifiedRelease", SimpleNamespace):
+                with self.assertRaisesRegex(ValueError, "ambiguous component inventory"):
+                    stage_candidate(fake, {**paths, shadow.name: parent/"unused"}, parent/"new")
+            self.assertFalse((parent/"new").exists())
+
     def test_unapproved_or_incomplete_inventory(self):
         with TemporaryDirectory() as tmp:
             parent=Path(tmp); paths=self.sources(parent); root=parent/"new"

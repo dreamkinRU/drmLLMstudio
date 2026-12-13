@@ -54,6 +54,8 @@ def stage_candidate(release: VerifiedRelease, sources: dict[str, Path], root: Pa
     expected = (release.worker, release.model, *release.dlls)
     if set(sources) != {item.name for item in expected}:
         raise ValueError("component inventory mismatch")
+    if len({item.name.casefold() for item in expected}) != len(expected):
+        raise ValueError("ambiguous component inventory")
     root = Path(root)
     _no_reparse(root.parent)
     # Reject an existing root atomically. No recursive deletion of caller data.
