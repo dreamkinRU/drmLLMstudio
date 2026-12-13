@@ -51,4 +51,3 @@ class OptimizedBootstrapTests(unittest.TestCase):
             result = subprocess.run(command, capture_output=True, timeout=5)
             self.assertEqual(result.returncode, 1)
             self.assertIn(b"cgroup membership not established", result.stderr)
-

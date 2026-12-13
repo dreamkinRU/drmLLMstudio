@@ -457,7 +457,7 @@ impl IncomingChannels {
 /// thread handle until the owned process has closed the stream.
 pub struct OutgoingControl {
     sender: std::sync::mpsc::SyncSender<Control>,
-    cancel: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    queued: std::cell::Cell<Option<u64>>,
     cancelled: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub results: std::sync::mpsc::Receiver<Result<(), ProtocolError>>,
     writer: std::thread::JoinHandle<()>,
@@ -467,46 +467,60 @@ impl OutgoingControl {
     pub fn start<W: Write + Send + 'static>(mut writer: W) -> Self {
         let (sender, queue) = std::sync::mpsc::sync_channel(8);
         let (tx, results) = std::sync::mpsc::sync_channel(8);
-        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let pending = cancel.clone();
         let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let writer_cancelled = cancelled.clone();
-        let writer = std::thread::spawn(move || loop {
-            let id = pending.swap(0, std::sync::atomic::Ordering::AcqRel);
-            let control = if id != 0 {
-                Control::Cancel { generation_id: id }
-            } else {
-                match queue.recv_timeout(std::time::Duration::from_millis(10)) {
-                    Ok(control) => control,
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                        let last = pending.swap(0, std::sync::atomic::Ordering::AcqRel);
-                        if last == 0 {
-                            break;
-                        }
-                        Control::Cancel {
-                            generation_id: last,
+        let intent = cancelled.clone();
+        let writer = std::thread::spawn(move || {
+            use std::sync::atomic::Ordering;
+            use std::sync::mpsc::RecvTimeoutError;
+            // Each owned transport accepts at most one Generate. Only this
+            // writer can establish that the complete frame was flushed.
+            let mut flushed = None;
+            let mut disconnected = false;
+            loop {
+                let cancel_id = intent.load(Ordering::Acquire);
+                let control = if flushed == Some(cancel_id) {
+                    flushed = None; // A repeated request cannot send a second frame.
+                    Control::Cancel {
+                        generation_id: cancel_id,
+                    }
+                } else if disconnected {
+                    break;
+                } else {
+                    match queue.recv_timeout(std::time::Duration::from_millis(10)) {
+                        Ok(control) => control,
+                        Err(RecvTimeoutError::Timeout) => continue,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            // Recheck the intent published immediately before close.
+                            disconnected = true;
+                            continue;
                         }
                     }
+                };
+                let generating = match &control {
+                    Control::Generate { generation_id, .. } => {
+                        // This check commits to starting the OS write. Prior
+                        // revocation is local. In-flight writes must finish first.
+                        if intent.load(Ordering::Acquire) == *generation_id {
+                            continue;
+                        }
+                        Some(*generation_id)
+                    }
+                    _ => None,
+                };
+                let result = write_frame(&mut writer, Channel::Control, &Frame::Control(control))
+                    .and_then(|_| writer.flush().map_err(io_error));
+                let failed = result.is_err();
+                if tx.send(result).is_err() || failed {
+                    break;
                 }
-            };
-            // A queued dispatch is never sent after the matching cancellation
-            // intent was recorded. An already in-flight OS write cannot be revoked.
-            if let Control::Generate { generation_id, .. } = &control {
-                if writer_cancelled.load(std::sync::atomic::Ordering::Acquire) == *generation_id {
-                    continue;
+                if generating.is_some() {
+                    flushed = generating;
                 }
-            }
-            let result = write_frame(&mut writer, Channel::Control, &Frame::Control(control))
-                .and_then(|_| writer.flush().map_err(io_error));
-            let failed = result.is_err();
-            if tx.send(result).is_err() || failed {
-                break;
             }
         });
         Self {
             sender,
-            cancel,
+            queued: std::cell::Cell::new(None),
             cancelled,
             results,
             writer,
@@ -514,30 +528,36 @@ impl OutgoingControl {
     }
 
     pub fn enqueue(&self, control: Control) -> Result<(), std::sync::mpsc::TrySendError<Control>> {
-        if let Control::Generate { generation_id, .. } = &control {
-            if self.cancelled.load(std::sync::atomic::Ordering::Acquire) == *generation_id {
-                return Err(std::sync::mpsc::TrySendError::Disconnected(control));
+        use std::sync::mpsc::TrySendError;
+        match &control {
+            Control::Generate { generation_id, .. } => {
+                let id = *generation_id;
+                if id == 0
+                    || self.queued.get().is_some()
+                    || self.cancelled.load(std::sync::atomic::Ordering::Acquire) != 0
+                {
+                    return Err(TrySendError::Disconnected(control));
+                }
+                self.sender.try_send(control)?;
+                self.queued.set(Some(id));
+                Ok(())
             }
+            // Raw callers cannot bypass the same ordering and identity checks.
+            Control::Cancel { generation_id } => self
+                .request_cancel(*generation_id)
+                .map_err(|_| TrySendError::Disconnected(control)),
+            _ => self.sender.try_send(control),
         }
-        self.sender.try_send(control)
     }
 
-    /// One active generation per worker; never overwrite another pending cancel.
+    /// Intent is independent of queue capacity and remains latched after delivery.
     pub fn request_cancel(&self, generation_id: u64) -> Result<(), ProtocolError> {
         use std::sync::atomic::Ordering;
-        if generation_id == 0 {
+        if generation_id == 0 || self.queued.get().is_some_and(|id| id != generation_id) {
             return Err(ProtocolError::InvalidIdentity);
         }
         match self
             .cancelled
-            .compare_exchange(0, generation_id, Ordering::AcqRel, Ordering::Acquire)
-        {
-            Ok(_) => {}
-            Err(id) if id == generation_id => {}
-            Err(_) => return Err(ProtocolError::InvalidIdentity),
-        }
-        match self
-            .cancel
             .compare_exchange(0, generation_id, Ordering::AcqRel, Ordering::Acquire)
         {
             Ok(_) => Ok(()),
@@ -653,6 +673,59 @@ mod closing_control_tests {
     }
 
     #[test]
+    fn cancel_cannot_overtake_generate() {
+        #[derive(Clone, Default)]
+        struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Capture {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let capture = Capture::default();
+        let outgoing = OutgoingControl::start(capture.clone());
+        let generate = Control::Generate {
+            generation_id: 1,
+            prompt: "test".into(),
+            max_new_tokens: 1,
+        };
+        outgoing.enqueue(generate.clone()).unwrap();
+        assert_eq!(
+            outgoing.results.recv_timeout(Duration::from_secs(2)),
+            Ok(Ok(()))
+        );
+        assert_eq!(
+            outgoing.request_cancel(2),
+            Err(ProtocolError::InvalidIdentity)
+        );
+        outgoing.request_cancel(1).unwrap();
+        assert_eq!(
+            outgoing.results.recv_timeout(Duration::from_secs(2)),
+            Ok(Ok(()))
+        );
+        outgoing
+            .enqueue(Control::Cancel { generation_id: 1 })
+            .unwrap();
+        assert_eq!(finish(outgoing.close()), Ok(()));
+        let bytes = capture.0.lock().unwrap();
+        let mut reader = bytes.as_slice();
+        assert_eq!(
+            read_frame(&mut reader, Channel::Control),
+            Ok(Some(Frame::Control(generate)))
+        );
+        assert_eq!(
+            read_frame(&mut reader, Channel::Control),
+            Ok(Some(Frame::Control(Control::Cancel { generation_id: 1 })))
+        );
+        assert_eq!(read_frame(&mut reader, Channel::Control), Ok(None));
+    }
+
+    #[test]
     fn cancellation_survives_immediate_close() {
         let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
@@ -666,13 +739,138 @@ mod closing_control_tests {
             }
         }
         let outgoing = OutgoingControl::start(Sink(output.clone()));
+        let generate = Control::Generate {
+            generation_id: 7,
+            prompt: "ready".into(),
+            max_new_tokens: 1,
+        };
+        outgoing.enqueue(generate.clone()).unwrap();
+        assert_eq!(
+            outgoing.results.recv_timeout(Duration::from_secs(2)),
+            Ok(Ok(()))
+        );
         outgoing.request_cancel(7).unwrap();
         assert_eq!(finish(outgoing.close()), Ok(()));
         let bytes = output.lock().unwrap();
+        let mut reader = bytes.as_slice();
         assert_eq!(
-            decode_packet(Channel::Control, &bytes),
-            Ok(Frame::Control(Control::Cancel { generation_id: 7 }))
+            read_frame(&mut reader, Channel::Control),
+            Ok(Some(Frame::Control(generate)))
         );
+        assert_eq!(
+            read_frame(&mut reader, Channel::Control),
+            Ok(Some(Frame::Control(Control::Cancel { generation_id: 7 })))
+        );
+        assert_eq!(read_frame(&mut reader, Channel::Control), Ok(None));
+    }
+
+    // Stop exactly at the first flush, without relying on scheduling or sleeps.
+    struct PausedFlush {
+        bytes: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+        entered: Option<std::sync::mpsc::Sender<()>>,
+        release: std::sync::mpsc::Receiver<bool>,
+    }
+    impl Write for PausedFlush {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.bytes.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            if let Some(entered) = self.entered.take() {
+                entered.send(()).unwrap();
+                if !self.release.recv_timeout(Duration::from_secs(3)).unwrap() {
+                    return Err(io::Error::other("flush failed"));
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn revocation_in_a_full_queue_sends_neither_generate_nor_orphan_cancel() {
+        let bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (entered, wait) = std::sync::mpsc::channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        let outgoing = OutgoingControl::start(PausedFlush {
+            bytes: bytes.clone(),
+            entered: Some(entered),
+            release: resume,
+        });
+        let hello = GenerationGate::new("build".into(), "ready".into(), 7)
+            .unwrap()
+            .hello();
+        outgoing.enqueue(hello.clone()).unwrap();
+        wait.recv_timeout(Duration::from_secs(2)).unwrap();
+        outgoing
+            .enqueue(Control::Generate {
+                generation_id: 7,
+                prompt: "ready".into(),
+                max_new_tokens: 1,
+            })
+            .unwrap();
+        for _ in 0..7 {
+            outgoing.enqueue(hello.clone()).unwrap();
+        }
+        assert!(matches!(
+            outgoing.enqueue(hello.clone()),
+            Err(std::sync::mpsc::TrySendError::Full(_))
+        ));
+        outgoing.request_cancel(7).unwrap();
+        release.send(true).unwrap();
+        assert_eq!(finish(outgoing.close()), Ok(()));
+        let output = bytes.lock().unwrap();
+        let mut reader = output.as_slice();
+        for _ in 0..8 {
+            assert_eq!(
+                read_frame(&mut reader, Channel::Control),
+                Ok(Some(Frame::Control(hello.clone())))
+            );
+        }
+        assert_eq!(read_frame(&mut reader, Channel::Control), Ok(None));
+    }
+
+    #[test]
+    fn cancel_during_flush_follows_only_a_successful_generate() {
+        for success in [true, false] {
+            let bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (entered, wait) = std::sync::mpsc::channel();
+            let (release, resume) = std::sync::mpsc::channel();
+            let outgoing = OutgoingControl::start(PausedFlush {
+                bytes: bytes.clone(),
+                entered: Some(entered),
+                release: resume,
+            });
+            let generate = Control::Generate {
+                generation_id: 7,
+                prompt: "ready".into(),
+                max_new_tokens: 1,
+            };
+            outgoing.enqueue(generate.clone()).unwrap();
+            wait.recv_timeout(Duration::from_secs(2)).unwrap();
+            outgoing.request_cancel(7).unwrap();
+            release.send(success).unwrap();
+            assert_eq!(
+                finish(outgoing.close()),
+                if success {
+                    Ok(())
+                } else {
+                    Err(ProtocolError::Io)
+                }
+            );
+            let output = bytes.lock().unwrap();
+            let mut reader = output.as_slice();
+            assert_eq!(
+                read_frame(&mut reader, Channel::Control),
+                Ok(Some(Frame::Control(generate.clone())))
+            );
+            if success {
+                assert_eq!(
+                    read_frame(&mut reader, Channel::Control),
+                    Ok(Some(Frame::Control(Control::Cancel { generation_id: 7 })))
+                );
+            }
+            assert_eq!(read_frame(&mut reader, Channel::Control), Ok(None));
+        }
     }
 
     #[test]

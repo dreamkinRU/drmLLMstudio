@@ -482,3 +482,123 @@ mod drop_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod cancellation_drop_tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    struct Uncertain;
+    impl OwnedProcess for Uncertain {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            Err(io::Error::other("poll failed"))
+        }
+        fn request_termination(&mut self) -> io::Result<()> {
+            Err(io::Error::other("kill failed"))
+        }
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            Err(io::Error::other("wait failed"))
+        }
+    }
+
+    struct ReservationProbe(Arc<AtomicBool>);
+    impl Drop for ReservationProbe {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    struct Recovering {
+        attempts: usize,
+        exited: bool,
+    }
+
+    impl OwnedProcess for Recovering {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            if self.exited {
+                #[cfg(unix)]
+                use std::os::unix::process::ExitStatusExt;
+                #[cfg(windows)]
+                use std::os::windows::process::ExitStatusExt;
+                Ok(Some(ExitStatus::from_raw(0)))
+            } else {
+                Ok(None)
+            }
+        }
+
+        fn request_termination(&mut self) -> io::Result<()> {
+            self.attempts += 1;
+            if self.attempts == 1 {
+                Err(io::Error::other("temporary failure"))
+            } else {
+                self.exited = true;
+                Ok(())
+            }
+        }
+
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            self.poll_exit()?.ok_or_else(|| io::Error::other("running"))
+        }
+    }
+
+    #[test]
+    fn retry_releases_only_after_observed_exit() {
+        let released = Arc::new(AtomicBool::new(false));
+        let now = Instant::now();
+        let mut supervisor = WorkerSupervisor::new(
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let id = supervisor
+            .adopt_trusted_child(
+                Recovering {
+                    attempts: 0,
+                    exited: false,
+                },
+                ReservationProbe(released.clone()),
+                now,
+            )
+            .ok()
+            .unwrap();
+        supervisor.request_stop(id, now).unwrap();
+        let later = now + Duration::from_secs(2);
+        assert!(supervisor
+            .poll(later)
+            .contains(&WorkerEvent::KillFailed(id)));
+        assert!(!released.load(Ordering::SeqCst));
+        supervisor.retry_quarantined(id, later).unwrap();
+        assert!(supervisor
+            .poll(later)
+            .contains(&WorkerEvent::KillRequested(id)));
+        assert!(!released.load(Ordering::SeqCst));
+        assert!(supervisor.poll(later).iter().any(|event| matches!(
+            event, WorkerEvent::Exited { id: observed, .. } if *observed == id
+        )));
+        assert!(released.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn uncertain_exit_retains_reservation() {
+        let released = Arc::new(AtomicBool::new(false));
+        let mut supervisor = WorkerSupervisor::new(
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        assert!(supervisor
+            .adopt_trusted_child(
+                Uncertain,
+                ReservationProbe(released.clone()),
+                Instant::now()
+            )
+            .is_ok());
+        drop(supervisor);
+        assert!(!released.load(Ordering::SeqCst));
+    }
+}

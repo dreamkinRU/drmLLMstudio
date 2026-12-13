@@ -53,3 +53,29 @@ fn generated_projection_includes_dtos() {
     assert!(output.contains("export type Snapshot"));
     assert!(output.contains("inference.generate"));
 }
+
+#[test]
+fn cancel_generation_typed_roundtrip_and_closed_fields() {
+    let request = OperationRequest {
+        contract_version: "0.2".into(),
+        operation_id: "cancel-1".into(),
+        request: Command::CancelGeneration(CancelGenerationParams {
+            session_id: "session-a".into(),
+            generation_id: "generation-a".into(),
+            stream_epoch: "epoch-a".into(),
+        }),
+    };
+    let wire = serde_json::to_string(&request).unwrap();
+    assert!(wire.contains("inference.cancel_generation"));
+    assert_eq!(
+        serde_json::from_str::<OperationRequest>(&wire).unwrap(),
+        request
+    );
+    assert!(serde_json::from_str::<OperationRequest>(
+        &wire.replace("\"epoch-a\"", "\"epoch-a\",\"unexpected\":true")
+    )
+    .is_err());
+    let generated = typescript_dtos();
+    assert!(generated.contains("export type CancelGenerationParams"));
+    assert!(generated.contains("export type CancellationOutcome"));
+}

@@ -75,7 +75,7 @@ class NativeIdentitySourceReview(unittest.TestCase):
         self.assertIn('let state = match build_state(identity, &plan)', INJECT)
 
 
- 
+
 class RealStdioSourceReview(unittest.TestCase):
     def test_real_decode_uses_pinned_model_and_interruptible_protocol(self):
         real = (HERE.parent / 'llama-native/src/bin/drm-stdio-real-worker.rs').read_text(encoding='utf-8')

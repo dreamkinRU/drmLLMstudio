@@ -490,3 +490,82 @@ mod tests {
         assert!(s.finish().is_err());
     }
 }
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use crate::protocol::{write_frame, Channel, IncomingChannels, OutgoingControl, TerminalState};
+    use std::io::{self, Cursor};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn transport_drains_terminal_and_text() {
+        let mut control = Vec::new();
+        let mut text = Vec::new();
+        write_frame(
+            &mut control,
+            Channel::Control,
+            &Frame::Control(Control::Terminal {
+                generation_id: 1,
+                through_sequence: 1,
+                state: TerminalState::Cancelled,
+            }),
+        )
+        .unwrap();
+        write_frame(
+            &mut text,
+            Channel::Text,
+            &Frame::Text {
+                generation_id: 1,
+                sequence: 1,
+                text: "partial".into(),
+            },
+        )
+        .unwrap();
+        let incoming = IncomingChannels::start(Cursor::new(control), Cursor::new(text));
+        let outgoing = OutgoingControl::start(io::sink());
+        let mut session = Session::new(1).unwrap();
+        request_transport_cancel(&mut session, &outgoing).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !session.channels_drained() {
+            poll_transport(&mut session, &incoming, &outgoing).unwrap();
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        for reader in incoming.close() {
+            reader.join().unwrap();
+        }
+        let mut closing = outgoing.close();
+        loop {
+            match closing.try_join() {
+                Ok(result) => {
+                    result.unwrap();
+                    break;
+                }
+                Err(pending) => closing = pending,
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            session.finish(),
+            Ok((TerminalState::Cancelled, "partial".into()))
+        );
+    }
+
+    #[test]
+    fn truncated_transport_poisoned() {
+        let incoming = IncomingChannels::start(Cursor::new(vec![1_u8]), io::empty());
+        let outgoing = OutgoingControl::start(io::sink());
+        let mut session = Session::new(1).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while poll_transport(&mut session, &incoming, &outgoing).is_ok() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(session.finish().is_err());
+        for reader in incoming.close() {
+            reader.join().unwrap();
+        }
+    }
+}

@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 45
     env:
       LLAMA_BUILD_SHARED_LIBS: "0"
+      GGML_CCACHE: "OFF"
       GGML_NATIVE: "OFF"
       CMAKE_BUILD_PARALLEL_LEVEL: "4"
       LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'

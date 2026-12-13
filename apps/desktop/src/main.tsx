@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import type { CSSProperties, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
+import type { CancelGenerationParams, CancelGenerationResult } from "../../../packages/contracts/enums.generated";
 import { fresh, validateConfig, geometryAudit, filterEvents, percentile, evaluateCandidate } from "../../../packages/visual/runtime.mjs";
 import type { Config, Finding, Level, PanelId } from "../../../packages/visual/runtime.mjs";
 import { Settings } from "./visual/Settings";
@@ -17,6 +18,7 @@ type Gpu = { name: string; dedicatedBytes: string | null; software: boolean };
 type Hardware = { cpu: string | null; logicalCpus: number | null; ramTotalBytes: string | null; ramAvailableBytes: string | null; gpus: Gpu[] | null; os: string | null; architecture: string };
 type Event = { id: number; time: string; level: Level; source: string; message: string };
 type HistoryItem = { generationId: string; state: string; persistedSeq: string };
+type ActiveGeneration = CancelGenerationParams;
 type Page = "overview" | "settings";
 const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
 const gib = (value:string|null|undefined) => value == null || !Number.isFinite(Number(value)) || Number(value)<0 ? "Неизвестно" : (Number(value)/1073741824).toFixed(2)+" GiB";
@@ -43,6 +45,9 @@ function App(){
  const [drawer,setDrawer]=useState(false),[consoleOpen,setConsoleOpen]=useState(false),[paletteOpen,setPaletteOpen]=useState(false),[query,setQuery]=useState("");
  const [measuring,setMeasuring]=useState(false),[benchmark,setBenchmark]=useState<{direct:number|null;batched:number|null;gain:number;wins:number;accepted:boolean}|null>(null);
  const [sessionId,setSessionId]=useState(""),[history,setHistory]=useState<HistoryItem[]|null>(null),[historyBusy,setHistoryBusy]=useState(false);
+ // No active generation is admitted by this desktop. Only an authenticated
+ // future generation path may set the identity and enable Stop.
+ const [activeGeneration,setActiveGeneration]=useState<ActiveGeneration|null>(null),[stopBusy,setStopBusy]=useState(false);
  const shell=useRef<HTMLDivElement>(null),seq=useRef(0),inflight=useRef(false),mounted=useRef(true),paletteDialog=useRef<HTMLDialogElement>(null);
  const effective=preview?draft:active;
  const effectiveOverrides=preview?draftOverrides:overrides;
@@ -73,6 +78,23 @@ function App(){
      if(current())setHistoryBusy(false);
    }
  }
+ async function stopGeneration(){
+   const generation=activeGeneration;
+   if(!generation||stopBusy||status?.inferenceAvailable!==true)return;
+   setStopBusy(true);
+   try{
+     const result=await invoke<CancelGenerationResult>("cancel_generation",{
+       ...generation,operationId:"stop-"+(++seq.current)
+     });
+     if(result.generationId!==generation.generationId)throw Error("cancellation identity mismatch");
+     if(result.outcome==="cancelled"||result.outcome==="already_completed")setActiveGeneration(null);
+     notify("info","Core","Результат отмены: "+result.outcome);
+   }catch(error){
+     notify("error","Core","Отмена отклонена: "+String(error));
+   }finally{
+     if(mounted.current)setStopBusy(false);
+   }
+ }
  const refresh=useCallback(async()=>{if(inflight.current)return;inflight.current=true;setBusy(true);try{const result=await invoke<Hardware>("read_hardware");if(mounted.current){setHardware(result);notify("info","Core","Аппаратный паспорт получен")}}catch{notify("error","Core","Аппаратный паспорт недоступен")}finally{inflight.current=false;if(mounted.current)setBusy(false)}},[notify]);
  useEffect(()=>{if(!active.behavior.autoRefresh||status?.state!=="ready")return;const timer=window.setInterval(()=>{if(!document.hidden)void refresh()},active.behavior.interval*1000);return()=>window.clearInterval(timer)},[active.behavior,refresh,status?.state]);
  useEffect(()=>{const key=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setPaletteOpen(v=>!v)}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[]);
@@ -101,7 +123,7 @@ function App(){
  const refreshAction=<button onClick={()=>void refresh()} disabled={busy||status?.state!=="ready"}>{busy?"Чтение…":"Обновить"}</button>;
  const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Доступен по данным Core; команды не подключены":"Не подключён к интерфейсу"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
  const panels:Record<PanelId,ReactNode>={
- console:<Panel id="console" title={names.console} action={<span className="chip">Диагностика</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели.</p></div><div className="history-controls"><input value={sessionId} onChange={e=>selectSession(e.target.value)} placeholder="ID сессии" aria-label="ID сессии"/><button onClick={()=>void loadHistory()} disabled={historyBusy||sessionId.trim()===""}>{historyBusy?"Чтение…":"История"}</button></div>{history!==null&&<div className="history-list">{history.length===0?<p className="muted">В сессии пока нет генераций.</p>:<ul>{history.map(item=><li key={item.generationId}>{item.generationId} · {item.state} · seq {item.persistedSeq}</li>)}</ul>}{nextHistory&&<button disabled={historyBusy} onClick={()=>void loadHistory(nextHistory)}>Следующая страница</button>}</div>}<div className="composer"><textarea disabled placeholder="Ввод станет доступен после подключения движка" aria-label="Ввод сообщения недоступен"/><button disabled>Отправить</button></div></Panel>,
+ console:<Panel id="console" title={names.console} action={<span className="chip">Диагностика</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели.</p></div><div className="history-controls"><input value={sessionId} onChange={e=>selectSession(e.target.value)} placeholder="ID сессии" aria-label="ID сессии"/><button onClick={()=>void loadHistory()} disabled={historyBusy||sessionId.trim()===""}>{historyBusy?"Чтение…":"История"}</button></div>{history!==null&&<div className="history-list">{history.length===0?<p className="muted">В сессии пока нет генераций.</p>:<ul>{history.map(item=><li key={item.generationId}>{item.generationId} · {item.state} · seq {item.persistedSeq}</li>)}</ul>}{nextHistory&&<button disabled={historyBusy} onClick={()=>void loadHistory(nextHistory)}>Следующая страница</button>}</div>}<div className="composer"><textarea disabled placeholder="Ввод станет доступен после подключения движка" aria-label="Ввод сообщения недоступен"/><button disabled>Отправить</button><button onClick={()=>void stopGeneration()} disabled={!activeGeneration||stopBusy||status?.inferenceAvailable!==true} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></Panel>,
  hardware:<Panel id="hardware" title={effective.workspace.mergeResources?"Ресурсы и система":names.hardware} action={refreshAction}><HardwareDetails hardware={hardware}/>{effective.workspace.mergeResources&&!effective.workspace.hidden.includes("status")&&<><hr/>{systemDetails}</>}</Panel>,
  status:<Panel id="system" title={names.status}>{systemDetails}</Panel>,
  plugins:<Panel id="plugins" title={names.plugins}><div className="plugin-row"><div><strong>drmRender</strong><small>Профиль Visual: {active.render.profile}</small></div><span className="chip">DOM / SVG</span></div><div className="plugin-row"><div><strong>drmEvolutionEngine</strong><small>Изолированное сравнение конфигураций</small></div><span className="chip">Лаборатория</span></div><button onClick={()=>openSettings("performance")}>Performance Inspector</button><RenderMonitor ram={ram} sample={hardware} mode={active.render.profile}/><p className="muted">drmRender: реальные поверхности в этой панели. drmEvolutionEngine: только лабораторный адаптер; live host не подключён.</p></Panel>};
