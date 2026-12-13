@@ -155,6 +155,7 @@ mod tests {
 /// The supplied cleanup must terminate the entire OS process scope and
 /// confirm exit, or fail closed by aborting the owning process.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub fn exchange_owned(
     input: impl Write + Send,
     control: impl Read + Send,
@@ -167,11 +168,30 @@ pub fn exchange_owned(
     cancelled: impl Fn() -> bool,
     cleanup: impl FnOnce(bool) -> Result<(), String>,
 ) -> Result<String, String> {
+    exchange_streamed_owned(
+        input, control, text, build, prompt, generation, tokens, deadline,
+        cancelled, |_| Ok(()), cleanup,
+    )
+}
+
+pub fn exchange_streamed_owned(
+    input: impl Write + Send,
+    control: impl Read + Send,
+    text: impl Read + Send,
+    build: &str,
+    prompt: &str,
+    generation: u64,
+    tokens: u32,
+    deadline: Instant,
+    cancelled: impl Fn() -> bool,
+    on_delta: impl FnMut(&str) -> Result<(), String>,
+    cleanup: impl FnOnce(bool) -> Result<(), String>,
+) -> Result<String, String> {
     thread::scope(|scope| {
         let mut transport = PipeTransport::scoped(scope, input, control, text);
         transport.cancelled = &cancelled;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::launcher_exchange::exchange(
+            crate::launcher_exchange::exchange_with_delta(
                 &mut transport,
                 build,
                 prompt,
@@ -179,6 +199,7 @@ pub fn exchange_owned(
                 tokens,
                 deadline,
                 &cancelled,
+                on_delta,
             )
         }));
         drop(transport);

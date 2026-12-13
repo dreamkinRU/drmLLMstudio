@@ -66,6 +66,41 @@ pub struct GenerationLaunch {
     pub resources: drm_resources::Request,
 }
 
+/// Local CPU Product First coordinator. The host chooses the model and owns
+/// the process; this is not an AppContainer or release-trust assertion.
+pub struct LocalChat {
+    chat: durable_chat::DurableChat<'static>,
+    generation: String,
+    epoch: String,
+    through: drm_contracts::Sequence,
+}
+
+impl LocalChat {
+    /// Each published fragment has already been committed to SQLite.
+    pub fn append(&mut self, fragment: &str) -> Result<drm_contracts::dto::Snapshot, CoreError> {
+        let next = self.through.checked_next().ok_or(CoreError::Lifecycle)?;
+        self.chat.accept_delta(drm_contracts::dto::Delta {
+            generation_id: self.generation.clone(),
+            stream_epoch: self.epoch.clone(),
+            seq: next,
+            append_utf8: fragment.to_owned(),
+        }).map_err(CoreError::Chat)?;
+        self.through = next;
+        self.chat.snapshot().map_err(CoreError::Chat)
+    }
+
+    /// May only be called after the host has reaped the local worker process.
+    pub fn finish(&mut self, state: drm_contracts::GenerationState) -> Result<(), CoreError> {
+        self.chat.accept_terminal(
+            &self.generation, &self.epoch, self.through, state,
+        ).map_err(CoreError::Chat)
+    }
+
+    pub fn interrupt_after_scope_exit(&mut self) -> Result<(), CoreError> {
+        self.chat.interrupt_after_scope_exit().map_err(CoreError::Chat)
+    }
+}
+
 struct DrmfTransport {
     wire_id: u64,
     epoch: String,
@@ -251,6 +286,30 @@ impl Core {
             return Err(CoreError::WorkersActive);
         }
         self.finish_generation_after_scope_exit(id)
+    }
+
+    /// Product First local-mode persistence, independent of protected release.
+    /// The SQLite worker verifies that this process principal owns the session.
+    /// This API is host-only; no caller or path is accepted from a model frame.
+    pub fn start_process_local_chat(
+        &mut self,
+        generation: String,
+        session: String,
+        epoch: String,
+        prompt: String,
+    ) -> Result<LocalChat, CoreError> {
+        if self.status().state != RuntimeState::Ready {
+            return Err(CoreError::Lifecycle);
+        }
+        let caller = Self::process_principal()?;
+        let storage = Arc::clone(self.storage.as_ref().ok_or(CoreError::Storage)?);
+        let chat = durable_chat::DurableChat::start_for_owner(
+            storage, caller, generation.clone(), session, epoch.clone(), prompt,
+            "local-cpu-gguf-v1".into(),
+        ).map_err(CoreError::Chat)?;
+        Ok(LocalChat {
+            chat, generation, epoch, through: drm_contracts::Sequence::ZERO,
+        })
     }
 
     /// Trusted launch adapter supplies resolved instance/profile identity,

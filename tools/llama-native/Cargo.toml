@@ -13,6 +13,7 @@ default = []
 reference-fixture = []
 # Explicit protected-launch integration candidate, not an enabled desktop worker.
 protected-worker = []
+local-worker = []
 vulkan = ["llama-cpp-2/vulkan", "llama-cpp-sys-2/vulkan"]
 
 [dependencies]
@@ -43,3 +44,9 @@ required-features = ["reference-fixture"]
 name = "drm-stdio-protected-worker"
 path = "src/bin/drm-stdio-protected-worker.rs"
 required-features = ["protected-worker"]
+
+# Explicit Product First local CPU process: no AppContainer claim.
+[[bin]]
+name = "drm-stdio-local-worker"
+path = "src/bin/drm-stdio-local-worker.rs"
+required-features = ["local-worker"]

@@ -18,6 +18,19 @@ pub fn exchange(
     deadline: Instant,
     cancelled: impl Fn() -> bool,
 ) -> Result<String, String> {
+    exchange_with_delta(transport, build, prompt, generation, tokens, deadline, cancelled, |_| Ok(()))
+}
+
+pub fn exchange_with_delta(
+    transport: &mut impl DeadlineTransport,
+    build: &str,
+    prompt: &str,
+    generation: u64,
+    tokens: u32,
+    deadline: Instant,
+    cancelled: impl Fn() -> bool,
+    mut on_delta: impl FnMut(&str) -> Result<(), String>,
+) -> Result<String, String> {
     let err = |e| format!("{e:?}");
     let mut gate = GenerationGate::new(build.into(), prompt.into(), generation).map_err(err)?;
     let check = || {
@@ -55,6 +68,7 @@ pub fn exchange(
                 if sequence > 4096 || output.len().saturating_add(text.len()) > 1024 * 1024 {
                     return Err("output limit exceeded".into());
                 }
+                on_delta(&text)?;
                 output.push_str(&text);
             }
             None => break,
