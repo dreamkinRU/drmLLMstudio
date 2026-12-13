@@ -856,10 +856,7 @@ mod tests {
             },
         )
         .unwrap();
-        for (generation, session) in [
-            ("alice-g", "alice-s"),
-            ("bob-g", "bob-s"),
-        ] {
+        for (generation, session) in [("alice-g", "alice-s"), ("bob-g", "bob-s")] {
             apply(
                 &mut db,
                 Write::StartGenerationForOwner {

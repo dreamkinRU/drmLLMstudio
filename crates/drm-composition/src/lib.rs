@@ -1027,7 +1027,12 @@ impl Core {
             .recv()
             .map_err(|_| CoreError::Storage)?
             .map_err(CoreError::StorageFailure)?;
-        self.configure_grant(&caller, Action::ReadHistory, scope.clone(), Some(Grant::Allow))?;
+        self.configure_grant(
+            &caller,
+            Action::ReadHistory,
+            scope.clone(),
+            Some(Grant::Allow),
+        )?;
         let result = self.submit(&caller, request);
         self.configure_grant(&caller, Action::ReadHistory, scope, None)?;
         result
