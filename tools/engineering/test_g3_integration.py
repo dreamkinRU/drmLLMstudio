@@ -41,3 +41,23 @@ class IntegrationTests(unittest.TestCase):
         for name in ("engineering-ab-cache", "cancel-webview", "r1-native-acceptance"):
             with self.subTest(workflow=name):
                 self.assertRegex(workflow(name), r"(?m)^  pull_request:\n    branches: \[main[,\]]")
+
+    def test_desktop_installer_remains_release_locked(self):
+        """Installer is a diagnostic artifact, not proof of GGUF admission."""
+        import json
+        root = WORKFLOWS.parents[1]
+        config = json.loads((root / "apps/desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+        self.assertTrue(config["bundle"]["active"])
+        self.assertIn("nsis", config["bundle"]["targets"])
+        desktop = workflow("desktop-candidate")
+        self.assertIn("tauri build --bundles nsis --locked", desktop)
+        self.assertIn("drmLLMstudio-windows-diagnostic-installer", desktop)
+        self.assertIn("Diagnostic installer SHA256", desktop)
+
+    def test_inference_still_requires_verified_release_admission(self):
+        """Never bypass the trusted launcher with an arbitrary model path."""
+        root = WORKFLOWS.parents[1]
+        host = (root / "apps/desktop/src-tauri/src/main.rs").read_text(encoding="utf-8")
+        self.assertIn("ram_bytes: 0", host)
+        self.assertIn("inference_available: false", host)
+        self.assertNotIn("Command::Generate", host)
