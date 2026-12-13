@@ -665,19 +665,18 @@ pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
         return Err("invalid staged model".into());
     }
 
-    // Only the pinned CPU profile is allowed in this first adapter.
-    // In particular, never infer a memory budget or GPU placement from IPC.
-    let profile = Profile {
-        placement: Placement::Cpu,
-        context: 2048,
-        batch: 128,
-        threads: 4,
-        output_tokens: 128,
-    };
+    // Only bounded, host-selected settings are admitted. The process receives
+    // neither a GGUF path nor an arbitrary launcher command from the UI.
+    // CPU is the backward-compatible default for isolated CI fixtures.
     local_acceptance_phase("staging_verified");
     let mut engine =
         NativeBackend::initialize().map_err(|e| format!("backend: {e:?}"))?;
     local_acceptance_phase("backend_ready");
+    let profile = local_worker_profile(&engine)?;
+    match profile.placement {
+        Placement::Cpu => local_acceptance_phase("placement_cpu"),
+        Placement::Vulkan { .. } => local_acceptance_phase("placement_vulkan"),
+    }
     // stderr is the binary DRMF Control channel, not a logging sink.
     engine.backend.void_logs();
     let params = engine
@@ -700,6 +699,62 @@ pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
         control,
     )
     .map_err(|e| format!("DRMF: {e:?}"))
+}
+
+fn local_worker_setting(name: &str, default: u32, min: u32, max: u32) -> Result<u32, String> {
+    match std::env::var(name) {
+        Ok(value) => {
+            let number = value.parse::<u32>().map_err(|_| format!("invalid {name}"))?;
+            if !(min..=max).contains(&number) {
+                return Err(format!("invalid {name}"));
+            }
+            Ok(number)
+        }
+        Err(std::env::VarError::NotPresent) => Ok(default),
+        Err(_) => Err(format!("invalid {name}")),
+    }
+}
+
+fn local_worker_profile(engine: &NativeBackend) -> Result<Profile, String> {
+    let backend = std::env::var("DRM_LOCAL_BACKEND").unwrap_or_else(|_| "cpu".into());
+    let context = local_worker_setting("DRM_LOCAL_CONTEXT", 2048, 1024, 32768)?;
+    let output_tokens = local_worker_setting("DRM_LOCAL_OUTPUT_TOKENS", 128, 1, 4096)?;
+    let threads = local_worker_setting("DRM_LOCAL_THREADS", 4, 1, 256)?;
+    let layers = local_worker_setting("DRM_LOCAL_GPU_LAYERS", 1024, 1, 1024)?;
+    let placement = match backend.as_str() {
+        "cpu" => Placement::Cpu,
+        "auto" | "vulkan" => {
+            let device = if cfg!(feature = "vulkan") && engine.gpu_offload_available() {
+                list_llama_ggml_backend_devices().into_iter().find(|device| {
+                    device.backend.eq_ignore_ascii_case("vulkan")
+                        && matches!(
+                            device.device_type,
+                            LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu
+                        )
+                })
+            } else {
+                None
+            };
+            match device {
+                Some(device) => Placement::Vulkan {
+                    device_index: device.index,
+                    layers,
+                },
+                None if backend == "auto" => Placement::Cpu,
+                None => return Err("Vulkan GPU backend unavailable; select CPU".into()),
+            }
+        }
+        _ => return Err("invalid DRM_LOCAL_BACKEND".into()),
+    };
+    Profile {
+        placement,
+        context,
+        batch: 128,
+        threads,
+        output_tokens,
+    }
+    .validate()
+    .map_err(|error| format!("invalid local profile: {error:?}"))
 }
 
 struct CloseOnDrop<F: FnOnce()>(Option<F>);
