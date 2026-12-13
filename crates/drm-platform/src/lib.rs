@@ -157,18 +157,25 @@ pub enum PrincipalError {
 }
 
 #[cfg(windows)]
-mod windows_principal;
+mod windows_acl;
 
 /// Obtain the current process account, not an IPC-supplied identity.
 pub fn current_process_principal() -> Result<ProcessPrincipal, PrincipalError> {
     #[cfg(windows)]
-    { windows_principal::current() }
+    {
+        windows_acl::current()
+    }
     #[cfg(not(windows))]
-    { Err(PrincipalError::Unavailable) }
+    {
+        Err(PrincipalError::Unavailable)
+    }
 }
 
 #[cfg(all(test, not(windows)))]
 #[test]
 fn principal_unavailable_on_non_windows() {
-    assert!(matches!(current_process_principal(), Err(PrincipalError::Unavailable)));
+    assert!(matches!(
+        current_process_principal(),
+        Err(PrincipalError::Unavailable)
+    ));
 }

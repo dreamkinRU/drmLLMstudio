@@ -205,8 +205,7 @@ fn lock_ancestors(path: &std::path::Path) -> Result<Vec<File>, VerifyError> {
 }
 
 #[cfg(windows)]
-#[path = "windows_acl.rs"]
-mod acl;
+use crate::windows_acl as acl;
 
 #[cfg(test)]
 mod tests {
