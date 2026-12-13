@@ -142,7 +142,11 @@ jobs:
           LLAMA_BUILD_SHARED_LIBS: "0"
           GGML_CCACHE: "OFF"
           GGML_NATIVE: "OFF"
-          CMAKE_BUILD_PARALLEL_LEVEL: "4"
+          # The upstream Vulkan shader generator launches a nested MSVC
+          # project that does not inherit the parent's /FS CMake flags.
+          # CL reaches every cl.exe invocation, including nested projects.
+          CL: "/FS"
+          CMAKE_BUILD_PARALLEL_LEVEL: "1"
           LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
         run: |
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --offline --target x86_64-pc-windows-msvc ||
