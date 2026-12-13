@@ -199,7 +199,7 @@ impl Host {
         }
     }
 
-    /// Idempotent local session creation for the diagnostic self-check.
+    /// Idempotent session creation for the authenticated process account.
     fn touch_session(&self, session_id: &str) -> Result<(), String> {
         if session_id.is_empty()
             || session_id.len() > 128
@@ -208,6 +208,7 @@ impl Host {
             return Err("invalid session id".into());
         }
         let mut core = self.0.lock().map_err(|_| "core unavailable")?;
+        Self::ensure_storage(&mut core)?;
         let caller = Core::process_principal().map_err(|e| format!("{e:?}"))?;
         core.configure_grant(
             &caller,
@@ -218,7 +219,7 @@ impl Host {
         .map_err(|e| format!("{e:?}"))?;
         let request = OperationRequest {
             contract_version: CONTRACT_VERSION.into(),
-            operation_id: format!("check-{session_id}"),
+            operation_id: format!("create-{session_id}"),
             request: Command::CreateSession(drm_contracts::dto::CreateSessionParams {
                 session_id: session_id.to_owned(),
             }),
@@ -250,6 +251,21 @@ async fn read_hardware(state: State<'_, Host>) -> Result<Hardware, String> {
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || host.hardware())
         .await.map_err(|_| "diagnostic task failed".to_owned())?
+}
+
+#[tauri::command]
+async fn create_session(state: State<'_, Host>, session_id: String) -> Result<String, String> {
+    if session_id.len() > 64 || session_id.is_empty()
+        || !session_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err("invalid session identity".into());
+    }
+    let host = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        host.touch_session(&session_id)?;
+        Ok(session_id)
+    })
+    .await.map_err(|_| "session creation failed".to_owned())?
 }
 
 #[tauri::command]
@@ -360,7 +376,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, read_history, cancel_generation])
+        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, cancel_generation])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {

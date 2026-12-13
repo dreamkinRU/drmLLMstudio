@@ -7,6 +7,8 @@
   "permissions": [
     "allow-read-status",
     "allow-read-hardware",
+    "allow-list-sessions",
+    "allow-create-session",
     "allow-read-history",
     "allow-cancel-generation"
   ]
