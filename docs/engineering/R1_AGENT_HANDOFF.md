@@ -108,3 +108,8 @@ Read-only source review on this SHA confirms `native_release_boundary.rs` has no
 The integration branch combines [R1 #160](https://github.com/dreamkinRU/drmLLMstudio/commit/0b86f072bc596eab8e4994191ae1e2a4dab0d9d8) and [cancellation #158](https://github.com/dreamkinRU/drmLLMstudio/commit/28261fbf099d75f1572da92cd238ce960af7336b) on [cached main](https://github.com/dreamkinRU/drmLLMstudio/commit/9d89b86f763e9ccf07ff87e7e7068ccf7675f974). The [R1 Windows log](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/49003723608/job/150726244258) and [Linux regressions](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/49003723608/job/150726244607) describe the source PR only. Its exact SID check covered seven targets. Partial-grant rollback and recursive inventory readback passed. **Full rollback NOT RUN, real GGUF inference NOT RUN, authenticated release permit missing. SEC-01 and TRUST-01 PARTIAL. CHAT-06 and release BLOCKED.**
 
 Keep the single worker reaper, negotiated session, and deny-default desktop. Revocation before dispatch is local. Only a flushed Generate may be followed by one matching Cancel. Preserve unresolved write errors through writer close. G3 +1 introduces no trusted issuer or positive generation path.
+
+
+## G2-01 candidate — per-scenario independent ACL readback
+
+PR #164: separate CI fixture host invocation for each of nine existing scenarios; compare the original persistent stage inventory and exact SDDL after each successful host exit, before the next scenario. Retain quarantine and full rollback NOT RUN marker. No production ACL changes. Windows execution and source regressions NOT RUN at publication; SEC-01/TRUST-01 PARTIAL, release BLOCKED. Post-grant new objects and crash recovery remain outside scope.

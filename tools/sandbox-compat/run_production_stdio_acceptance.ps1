@@ -72,25 +72,31 @@ foreach ($path in $aclObjects) {
 $hostExe = Join-Path $repo 'tools/sandbox-compat/target/debug/drm-production-stdio-acceptance.exe'
 $exited = $false
 try {
-    $proc = Start-Process -FilePath $hostExe -PassThru -NoNewWindow
-    $exited = $proc.WaitForExit(60000)
-    if (-not $exited) { throw 'Production host did not exit; Job-wide teardown unknown; quarantine stage' }
-    if ($proc.ExitCode -ne 0) { throw "Production acceptance failed with code $($proc.ExitCode); quarantine stage" }
-    $currentObjects = @($record.stage)
-    $currentObjects += @(Get-ChildItem -LiteralPath $record.stage -Force -Recurse -ErrorAction Stop |
-        ForEach-Object { $_.FullName } | Sort-Object -CaseSensitive)
-    if (($aclObjects -join "`n") -cne ($currentObjects -join "`n")) {
-        throw 'Independent ACL inventory changed; quarantine stage'
-    }
-    foreach ($path in $aclObjects) {
-        $after = (Get-Acl -LiteralPath $path -ErrorAction Stop).Sddl
-        if ($after -cne $aclBefore[$path]) {
-            $beforeFlags = ([System.Security.AccessControl.RawSecurityDescriptor]::new($aclBefore[$path])).ControlFlags
-            $afterFlags = ([System.Security.AccessControl.RawSecurityDescriptor]::new($after)).ControlFlags
-            Write-Output "ACL control mismatch diagnostic: $path before=$beforeFlags after=$afterFlags"
-            throw "Independent ACL readback mismatch for $path; quarantine stage"
+    foreach ($scenario in @('hardlink', 'external-hardlink', 'inventory', 'partial-grant', 'worker-digest', 'model-digest', 'precancel', 'build', 'success')) {
+        $env:DRM_STDIO_SCENARIO = $scenario
+        Write-Output "production_stdio.acl_scenario=$scenario"
+        $proc = Start-Process -FilePath $hostExe -PassThru -NoNewWindow
+        $exited = $proc.WaitForExit(60000)
+        if (-not $exited) { throw 'Production host did not exit; Job-wide teardown unknown; quarantine stage' }
+        if ($proc.ExitCode -ne 0) { throw "Production acceptance failed with code $($proc.ExitCode); quarantine stage" }
+        $currentObjects = @($record.stage)
+        $currentObjects += @(Get-ChildItem -LiteralPath $record.stage -Force -Recurse -ErrorAction Stop |
+            ForEach-Object { $_.FullName } | Sort-Object -CaseSensitive)
+        if (($aclObjects -join "`n") -cne ($currentObjects -join "`n")) {
+            throw 'Independent ACL inventory changed; quarantine stage'
         }
+        foreach ($path in $aclObjects) {
+            $after = (Get-Acl -LiteralPath $path -ErrorAction Stop).Sddl
+            if ($after -cne $aclBefore[$path]) {
+                $beforeFlags = ([System.Security.AccessControl.RawSecurityDescriptor]::new($aclBefore[$path])).ControlFlags
+                $afterFlags = ([System.Security.AccessControl.RawSecurityDescriptor]::new($after)).ControlFlags
+                Write-Output "ACL control mismatch diagnostic: $path before=$beforeFlags after=$afterFlags"
+                throw "Independent ACL readback mismatch for $path; quarantine stage"
+            }
+        }
+        Write-Output "production_stdio.acl_scenario_readback=$scenario pass"
     }
+    Remove-Item Env:DRM_STDIO_SCENARIO
     Write-Output "production_stdio.acl_known_target_readback=pass"
     Write-Output "production_stdio.acl_recursive_inventory_readback=pass"
     # Scope exit does not prove ACL restoration. Retain the stage even on success.
