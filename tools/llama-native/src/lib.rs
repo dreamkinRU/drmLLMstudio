@@ -221,6 +221,11 @@ impl NativeBackend {
             ctx.decode(&mut batch).map_err(|_| EngineError::Decode)?;
         }
         // A terminal partial UTF-8 token is an explicit error, never replacement text.
+        // Cancellation may interrupt a multi-token UTF-8 character. Preserve only
+        // the complete prefix already emitted; normal completion remains strict.
+        if reason == Finish::Cancelled {
+            bytes.truncate(emitted);
+        }
         let text = String::from_utf8(bytes).map_err(|_| EngineError::InvalidUtf8)?;
         Ok(Generation { text, prompt_tokens: tokens.len(), generated_tokens: generated,
             prefill, first_token, elapsed: start.elapsed(), reason })
@@ -599,6 +604,7 @@ pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
     // The launcher stages a read-only model beside an isolated writable
     // working directory. No model path, profile or build identity is accepted
     // from argv, environment, an untrusted frontend or the DRMF request.
+    let mut close_guard = CloseOnDrop(Some(close_reader));
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     if cwd.file_name().and_then(|part| part.to_str()) != Some("rw")
         || std::env::var_os("DRM_HOST_ONLY_CANARY").is_some()
@@ -642,7 +648,7 @@ pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
         1,
         reader,
         "drm-protected-stdio-v1",
-        close_reader,
+        close_guard.0.take().expect("reader close callback"),
         text,
         control,
     )
