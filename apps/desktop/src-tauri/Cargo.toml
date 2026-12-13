@@ -29,3 +29,4 @@ drm-composition = { path = "../../../crates/drm-composition" }
 drm-contracts = { path = "../../../crates/drm-contracts" }
 drm-policy = { path = "../../../crates/drm-policy" }
 drm-resources = { path = "../../../crates/drm-resources" }
+drm-launch-trust = { path = "../launch-trust" }

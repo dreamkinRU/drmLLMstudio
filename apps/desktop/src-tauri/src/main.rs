@@ -84,6 +84,19 @@ impl Host {
         }
     }
 
+    /// Trusted-host only; no Tauri command issues or accepts a launch permit.
+    /// A diagnostic build without a compiled policy anchor always fails closed.
+    #[cfg(windows)]
+    #[allow(dead_code)]
+    fn prepare_protected_release(
+        policy: &[u8], manifest: &[u8], sbom: &[u8],
+        sources: &BTreeMap<String, PathBuf>, fresh_root: &std::path::Path,
+    ) -> Result<drm_launch_trust::ProtectedSession, String> {
+        drm_launch_trust::issue(policy, manifest, sbom, sources, fresh_root)
+            .map(|permit| permit.consume())
+            .map_err(|e| e.0.to_string())
+    }
+
     fn status(&self) -> Result<Status, String> {
         match self.query(Command::GetStatus)? {
             CoreResult::Status(value) => Ok(Status {

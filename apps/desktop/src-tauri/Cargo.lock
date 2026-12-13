@@ -619,6 +619,7 @@ name = "drm-desktop"
 version = "0.0.0"
 dependencies = [
  "drm-composition",
+ "drm-launch-trust",
  "drm-contracts",
  "drm-policy",
  "drm-resources",
@@ -631,6 +632,16 @@ dependencies = [
  "tauri-runtime-wry",
  "tauri-utils",
  "wry",
+]
+
+[[package]]
+name = "drm-launch-trust"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
