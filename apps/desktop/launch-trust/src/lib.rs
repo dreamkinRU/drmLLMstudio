@@ -288,8 +288,8 @@ mod native {
             if Utc::now() >= self.4 { return Err(denied("release authorization expired")); }
             Ok(())
         }
-        /// Caller must retain the session through verified Job-wide exit and
-        /// exact ACL restoration. Dropping it is NOT an OS security teardown.
+        // Caller must retain the session through verified Job-wide exit and
+        // exact ACL restoration. Dropping it is NOT an OS security teardown.
     }
     fn decode(value: &str) -> [u8; 32] {
         let mut bytes = [0u8; 32];
