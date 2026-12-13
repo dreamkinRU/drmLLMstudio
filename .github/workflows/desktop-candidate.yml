@@ -128,8 +128,7 @@ jobs:
         shell: bash
         run: |
           cd ../
-          npm ci --prefer-offline
-          npx --no-install tauri build --bundles nsis
+          npm exec --yes --package=@tauri-apps/cli@2.8.4 -- tauri build --bundles nsis
       - name: Package diagnostic installer with SHA-256
         shell: pwsh
         run: |

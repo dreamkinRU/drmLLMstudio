@@ -87,6 +87,16 @@ class NativeIdentitySourceReview(unittest.TestCase):
 
 
 
+class ProtectedWorkerCompileContract(unittest.TestCase):
+    def test_native_ci_compiles_protected_worker_without_launching_it(self):
+        workflow = (HERE.parents[1] / '.github/workflows/r1-native-acceptance.yml').read_text(encoding='utf-8')
+        self.assertIn('--features protected-worker --bin drm-stdio-protected-worker', workflow)
+        self.assertIn('r1.authenticated_release_permit=not_implemented', workflow)
+        worker = (HERE.parent / 'llama-native/src/bin/drm-stdio-protected-worker.rs').read_text(encoding='utf-8')
+        self.assertIn('std::env::args_os().count() != 1', worker)
+        self.assertIn('serve_protected_staged_cpu(', worker)
+
+
 class RealStdioSourceReview(unittest.TestCase):
     def test_real_decode_uses_pinned_model_and_interruptible_protocol(self):
         real = (HERE.parent / 'llama-native/src/bin/drm-stdio-real-worker.rs').read_text(encoding='utf-8')

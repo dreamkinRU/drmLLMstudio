@@ -96,6 +96,10 @@ jobs:
         shell: bash
         run: |
           cargo +1.100.1 check --manifest-path tools/llama-native/Cargo.toml --locked --offline --features reference-fixture --bin drm-stdio-real-worker
+      - name: Compile protected staged GGUF worker (NOT launch acceptance)
+        shell: bash
+        run: |
+          cargo +1.100.1 check --manifest-path tools/llama-native/Cargo.toml --locked --offline --features protected-worker --bin drm-stdio-protected-worker
       - name: Record compiled candidate and remaining native gates
         shell: bash
         run: |
