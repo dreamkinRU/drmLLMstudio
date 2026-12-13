@@ -218,6 +218,14 @@ impl Core {
         self.policy
             .consume(auth, caller, &request, &revision, Instant::now())
             .map_err(CoreError::Policy)?;
+        self.storage
+            .as_ref()
+            .ok_or(CoreError::Storage)?
+            .query_history_owned(caller.to_owned(), params.session_id.clone(), 1)
+            .map_err(CoreError::StorageFailure)?
+            .recv()
+            .map_err(|_| CoreError::Storage)?
+            .map_err(CoreError::StorageFailure)?;
         self.admit_generation(
             launch.generation_id.clone(),
             params.session_id.clone(),
