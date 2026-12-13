@@ -5,7 +5,11 @@ use std::path::PathBuf;
 
 fn database() -> StorageWorker {
     let db = StorageWorker::start(PathBuf::from(":memory:")).unwrap();
-    db.submit(Write::CreateSession { id: "s".into() })
+    db.submit(Write::CreateSessionOnce {
+            caller_id: "fixture-owner".into(),
+            operation_id: "fixture-session".into(),
+            id: "s".into(),
+        })
         .unwrap()
         .recv()
         .unwrap()
@@ -52,7 +56,7 @@ fn terminal_before_text_waits_for_durable_watermark() {
     assert_eq!(snap.persisted_through_seq, seq(2));
     assert_eq!(snap.text, "Привет мир");
     let stored = db
-        .query_generation("g".into())
+        .query_generation_owned("fixture-owner".into(), "g".into())
         .unwrap()
         .recv()
         .unwrap()
@@ -82,7 +86,7 @@ fn wrong_epoch_gap_and_duplicate_do_not_write() {
     );
     assert_eq!(chat.snapshot().unwrap().text, "ok");
     let stored = db
-        .query_generation("g".into())
+        .query_generation_owned("fixture-owner".into(), "g".into())
         .unwrap()
         .recv()
         .unwrap()
@@ -113,7 +117,7 @@ fn cancellation_waits_for_worker_terminal_before_durable_cancelled() {
     assert!(!chat.request_cancel().unwrap());
     assert_eq!(chat.snapshot().unwrap().status, GenerationState::Stopping);
     let before = db
-        .query_generation("g".into())
+        .query_generation_owned("fixture-owner".into(), "g".into())
         .unwrap()
         .recv()
         .unwrap()
@@ -125,7 +129,7 @@ fn cancellation_waits_for_worker_terminal_before_durable_cancelled() {
     chat.accept_terminal("g", "epoch", seq(1), GenerationState::Cancelled)
         .unwrap();
     let after = db
-        .query_generation("g".into())
+        .query_generation_owned("fixture-owner".into(), "g".into())
         .unwrap()
         .recv()
         .unwrap()
@@ -149,7 +153,7 @@ fn cancellation_never_trusts_foreign_epoch_terminal() {
         Err(ChatError::Identity)
     );
     let record = db
-        .query_generation("g".into())
+        .query_generation_owned("fixture-owner".into(), "g".into())
         .unwrap()
         .recv()
         .unwrap()
@@ -160,7 +164,7 @@ fn cancellation_never_trusts_foreign_epoch_terminal() {
     chat.accept_terminal("g", "epoch", seq(0), GenerationState::Cancelled)
         .unwrap();
     let record = db
-        .query_generation("g".into())
+        .query_generation_owned("fixture-owner".into(), "g".into())
         .unwrap()
         .recv()
         .unwrap()
@@ -181,7 +185,7 @@ fn interruption_keeps_durable_prefix_not_invented_completion() {
     assert_eq!(snap.text, "prefix");
     assert_eq!(snap.through_seq, seq(1));
     let stored = db
-        .query_generation("g".into())
+        .query_generation_owned("fixture-owner".into(), "g".into())
         .unwrap()
         .recv()
         .unwrap()
@@ -266,7 +270,11 @@ fn full_queue_allows_retry_of_the_same_uncommitted_delta() {
         std::thread::current().id()
     ));
     let db = StorageWorker::start(path.clone()).unwrap();
-    db.submit(Write::CreateSession { id: "s".into() })
+    db.submit(Write::CreateSessionOnce {
+            caller_id: "fixture-owner".into(),
+            operation_id: "fixture-session".into(),
+            id: "s".into(),
+        })
         .unwrap()
         .recv()
         .unwrap()
@@ -283,7 +291,7 @@ fn full_queue_allows_retry_of_the_same_uncommitted_delta() {
     chat.accept_terminal("g", "epoch", seq(1), GenerationState::Completed)
         .unwrap();
     let saved = db
-        .query_generation("g".into())
+        .query_generation_owned("fixture-owner".into(), "g".into())
         .unwrap()
         .recv()
         .unwrap()
@@ -309,7 +317,11 @@ fn drained_terminal_survives_queue_pressure_worker_exit_and_database_reopen() {
             terminal.as_str()
         ));
         let db = StorageWorker::start(path.clone()).unwrap();
-        db.submit(Write::CreateSession { id: "s".into() })
+        db.submit(Write::CreateSessionOnce {
+            caller_id: "fixture-owner".into(),
+            operation_id: "fixture-session".into(),
+            id: "s".into(),
+        })
             .unwrap()
             .recv()
             .unwrap()
@@ -336,13 +348,13 @@ fn drained_terminal_survives_queue_pressure_worker_exit_and_database_reopen() {
 
         let reopened = StorageWorker::start(path.clone()).unwrap();
         let saved = reopened
-            .query_generation("g".into())
+            .query_generation_owned("fixture-owner".into(), "g".into())
             .unwrap()
             .recv()
             .unwrap()
             .unwrap();
         let history = reopened
-            .query_history("s".into(), 1)
+            .query_history_owned("fixture-owner".into(), "s".into(), 1)
             .unwrap()
             .recv()
             .unwrap()
@@ -365,7 +377,11 @@ fn process_exit_after_checkpoint_keeps_only_the_confirmed_prefix() {
     const CHILD_DB: &str = "DRM_TEST_CHECKPOINT_EXIT_DB";
     if let Some(path) = std::env::var_os(CHILD_DB) {
         let db = StorageWorker::start(path.into()).unwrap();
-        db.submit(Write::CreateSession { id: "s".into() })
+        db.submit(Write::CreateSessionOnce {
+            caller_id: "fixture-owner".into(),
+            operation_id: "fixture-session".into(),
+            id: "s".into(),
+        })
             .unwrap()
             .recv()
             .unwrap()
@@ -399,7 +415,7 @@ fn process_exit_after_checkpoint_keeps_only_the_confirmed_prefix() {
     assert_eq!(status.code(), Some(42));
     let db = StorageWorker::start(path).unwrap();
     let saved = db
-        .query_generation("g".into())
+        .query_generation_owned("fixture-owner".into(), "g".into())
         .unwrap()
         .recv()
         .unwrap()
@@ -433,7 +449,7 @@ fn owned_coordinator_keeps_storage_alive_until_terminal() {
         .ok()
         .expect("coordinator released storage");
     let stored = db
-        .query_generation("g".into())
+        .query_generation_owned("fixture-owner".into(), "g".into())
         .unwrap()
         .recv()
         .unwrap()
