@@ -57,6 +57,8 @@ function App(){
  const [modelPath,setModelPath]=useState(""),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
  const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
  const activeLocalRef=useRef<ActiveGeneration|null>(null);
+ const startingLocalRef=useRef(false);
+ const pendingLocalRef=useRef<Array<{kind:"delta";payload:LocalDelta}|{kind:"terminal";payload:LocalTerminal}>>([]);
  const shell=useRef<HTMLDivElement>(null),seq=useRef(0),inflight=useRef(false),mounted=useRef(true),paletteDialog=useRef<HTMLDialogElement>(null);
  const effective=preview?draft:active;
  const effectiveOverrides=preview?draftOverrides:overrides;
@@ -136,6 +138,8 @@ function App(){
  }
  async function startGeneration(){
    if(generating||!localModel||!sessionId||!promptText.trim()||status?.inferenceAvailable!==true)return;
+   startingLocalRef.current=true;
+   pendingLocalRef.current=[];
    setGenerating(true);
    setLiveText("");
    setDialogue(null);
@@ -145,49 +149,68 @@ function App(){
      activeLocalRef.current=identity;
      setActiveGeneration(identity);
      notify("info","GGUF","Генерация началась: "+identity.generationId);
+     // A fast local model may emit deltas or Terminal before the invoke
+     // response publishes its generation identity. Replay only the matching
+     // owned events in their original arrival order; never synthesize text.
+     const pending=pendingLocalRef.current;
+     pendingLocalRef.current=[];
+     for(const event of pending){
+       if(event.kind==="delta")deliverDelta(event.payload);
+       else deliverTerminal(event.payload);
+     }
    }catch(error){
      if(mounted.current){
        setGenerating(false);
        notify("error","GGUF","Запуск отклонён: "+String(error));
      }
+   }finally{
+     startingLocalRef.current=false;
+     pendingLocalRef.current=[];
    }
  }
  // The real Tauri event bridge is not present in the browser fixture.
  // Never display fabricated output; only committed DRMF deltas are emitted.
+ const matchesLocal=useCallback((generation:ActiveGeneration,payload:LocalDelta|LocalTerminal)=>
+   payload.generationId===generation.generationId
+     && payload.sessionId===generation.sessionId
+     && payload.streamEpoch===generation.streamEpoch,[]);
+ const deliverDelta=useCallback((payload:LocalDelta)=>{
+   const identity=activeLocalRef.current;
+   if(identity&&matchesLocal(identity,payload)){
+     setLiveText(previous=>previous+payload.text);
+   }else if(startingLocalRef.current&&pendingLocalRef.current.length<512){
+     pendingLocalRef.current.push({kind:"delta",payload});
+   }
+ },[matchesLocal]);
+ const deliverTerminal=useCallback((payload:LocalTerminal)=>{
+   const identity=activeLocalRef.current;
+   if(!identity){
+     if(startingLocalRef.current&&pendingLocalRef.current.length<512){
+       pendingLocalRef.current.push({kind:"terminal",payload});
+     }
+     return;
+   }
+   if(!matchesLocal(identity,payload))return;
+   activeLocalRef.current=null;
+   setActiveGeneration(null);
+   setGenerating(false);
+   if(payload.error)notify("error","GGUF",payload.state+": "+payload.error);
+   else notify("info","GGUF","Генерация: "+payload.state);
+ },[matchesLocal,notify]);
  useEffect(()=>{
    const internal=(window as unknown as {__TAURI_INTERNALS__?:{transformCallback?:unknown}}).__TAURI_INTERNALS__;
    if(typeof internal?.transformCallback!=="function")return;
    let closed=false;
    let unlisten:(()=>void)[]=[];
    void Promise.all([
-     listen<LocalDelta>("local-generation-delta",event=>{
-       const id=activeLocalRef.current;
-       if(id && event.payload.generationId===id.generationId
-         && event.payload.sessionId===id.sessionId
-         && event.payload.streamEpoch===id.streamEpoch){
-         setLiveText(previous=>previous+event.payload.text);
-       }
-     }),
-     listen<LocalTerminal>("local-generation-terminal",event=>{
-       const id=activeLocalRef.current;
-       if(!id||event.payload.generationId!==id.generationId
-         ||event.payload.sessionId!==id.sessionId
-         ||event.payload.streamEpoch!==id.streamEpoch)return;
-       activeLocalRef.current=null;
-       setActiveGeneration(null);
-       setGenerating(false);
-       if(event.payload.error){
-         notify("error","GGUF",event.payload.state+": "+event.payload.error);
-       }else{
-         notify("info","GGUF","Генерация: "+event.payload.state);
-       }
-     })
+     listen<LocalDelta>("local-generation-delta",event=>deliverDelta(event.payload)),
+     listen<LocalTerminal>("local-generation-terminal",event=>deliverTerminal(event.payload))
    ]).then(handles=>{
      if(closed)handles.forEach(unsub=>unsub());
      else unlisten=handles;
    }).catch(error=>{if(!closed)notify("error","GGUF","Подписка на поток: "+String(error));});
    return()=>{closed=true;unlisten.forEach(unsub=>unsub());};
- },[notify]);
+ },[notify,deliverDelta,deliverTerminal]);
  const historyRequest=useRef(0);
  const sessionRequest=useRef(0);
  const [nextHistory,setNextHistory]=useState<string|null>(null);
