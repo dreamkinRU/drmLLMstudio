@@ -172,7 +172,15 @@ jobs:
           $desktop = Join-Path $installDir 'drmLLMstudio.exe'
           $worker = Join-Path $installDir 'drm-stdio-local-worker.exe'
           if (-not (Test-Path $desktop) -or -not (Test-Path $worker)) { throw 'Installed desktop or CPU worker missing' }
-          $run = Start-Process -FilePath $desktop -ArgumentList @('--product-acceptance', $model, $report) -Wait -PassThru
+          $diagnostic = Join-Path $env:RUNNER_TEMP 'drm-local-worker-stage.txt'
+          $env:DRM_LOCAL_ACCEPT_REPORT = $diagnostic
+          try {
+            $run = Start-Process -FilePath $desktop -ArgumentList @('--product-acceptance', $model, $report) -Wait -PassThru
+          } finally {
+            Remove-Item Env:DRM_LOCAL_ACCEPT_REPORT -ErrorAction SilentlyContinue
+          }
+          if (Test-Path $diagnostic) { Write-Host ('Worker diagnostic: ' + (Get-Content $diagnostic -Raw)) }
+          else { Write-Host 'Worker diagnostic: no terminal result before deadline' }
           if (Test-Path $report) { Get-Content $report }
           if ($run.ExitCode -ne 0) { throw "Installed Product First acceptance failed: $($run.ExitCode)" }
           if (-not (Test-Path $report) -or -not ((Get-Content $report -Raw).StartsWith('PASS installed_cpu_gguf=1'))) {
