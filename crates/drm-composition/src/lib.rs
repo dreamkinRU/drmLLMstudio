@@ -1250,10 +1250,10 @@ mod tests {
             operation_id: "test-session".into(),
             id: "s".into(),
         })
-            .unwrap()
-            .recv()
-            .unwrap()
-            .unwrap();
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
         let admit = |c: &mut Core, id: &str, session: &str, ram_bytes| {
             c.admit_generation(
                 id.into(),

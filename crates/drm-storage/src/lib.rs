@@ -623,7 +623,11 @@ impl StorageWorker {
         self.sender
             .as_ref()
             .ok_or(StorageError::Closed)?
-            .try_send(Envelope::ReadGeneration { caller_id, id, reply })
+            .try_send(Envelope::ReadGeneration {
+                caller_id,
+                id,
+                reply,
+            })
             .map_err(|e| match e {
                 TrySendError::Full(_) => StorageError::Busy,
                 TrySendError::Disconnected(_) => StorageError::Closed,
@@ -664,7 +668,8 @@ impl StorageWorker {
         limit: u32,
         after: Option<String>,
     ) -> StorageResult<Receiver<StorageResult<Vec<HistoryEntry>>>> {
-        if !valid_id(&caller_id) || !valid_id(&session_id)
+        if !valid_id(&caller_id)
+            || !valid_id(&session_id)
             || !(1..=MAX_HISTORY).contains(&limit)
             || after.as_ref().is_some_and(|id| !valid_id(id))
         {
@@ -737,26 +742,39 @@ mod tests {
     #[test]
     fn ownership_is_atomic_and_legacy_is_not_claimed() {
         let mut db = db();
-        apply(&mut db, Write::CreateSession { id: "legacy".into() }).unwrap();
+        apply(
+            &mut db,
+            Write::CreateSession {
+                id: "legacy".into(),
+            },
+        )
+        .unwrap();
         let create = |caller: &str, id: &str| Write::CreateSessionOnce {
             caller_id: caller.into(),
             operation_id: "op".into(),
             id: id.into(),
         };
-        assert_eq!(apply(&mut db, create("alice", "owned")), Ok(Receipt::Committed));
+        assert_eq!(
+            apply(&mut db, create("alice", "owned")),
+            Ok(Receipt::Committed)
+        );
         assert!(apply(&mut db, create("bob", "owned")).is_err());
         assert!(apply(&mut db, create("bob", "legacy")).is_err());
         let owner = |id: &str| -> Option<String> {
-            db.query_row("SELECT owner_id FROM sessions WHERE id=?1", [id], |r| r.get(0))
-                .unwrap()
+            db.query_row("SELECT owner_id FROM sessions WHERE id=?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
         };
         assert_eq!(owner("owned").as_deref(), Some("alice"));
         assert_eq!(owner("legacy"), None);
-        let count: i64 = db.query_row(
-            "SELECT count(*) FROM operations WHERE caller_id='bob'",
-            [],
-            |r| r.get(0),
-        ).unwrap();
+        let count: i64 = db
+            .query_row(
+                "SELECT count(*) FROM operations WHERE caller_id='bob'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(count, 0);
     }
     #[test]
@@ -769,25 +787,39 @@ mod tests {
         };
         apply(&mut db, create("alice-s", "alice")).unwrap();
         apply(&mut db, create("bob-s", "bob")).unwrap();
-        apply(&mut db, Write::CreateSession { id: "legacy".into() }).unwrap();
+        apply(
+            &mut db,
+            Write::CreateSession {
+                id: "legacy".into(),
+            },
+        )
+        .unwrap();
         for (generation, session) in [
             ("alice-g", "alice-s"),
             ("bob-g", "bob-s"),
             ("legacy-g", "legacy"),
         ] {
-            apply(&mut db, Write::StartGeneration {
-                id: generation.into(),
-                session_id: session.into(),
-                prompt: "sensitive".into(),
-                snapshot: "{}".into(),
-            }).unwrap();
+            apply(
+                &mut db,
+                Write::StartGeneration {
+                    id: generation.into(),
+                    session_id: session.into(),
+                    prompt: "sensitive".into(),
+                    snapshot: "{}".into(),
+                },
+            )
+            .unwrap();
         }
         assert_eq!(
-            read_history(&mut db, "alice", "alice-s".into(), 10, None).unwrap().len(),
+            read_history(&mut db, "alice", "alice-s".into(), 10, None)
+                .unwrap()
+                .len(),
             1
         );
         assert_eq!(
-            read_generation(&mut db, "alice", "alice-g".into()).unwrap().prompt,
+            read_generation(&mut db, "alice", "alice-g".into())
+                .unwrap()
+                .prompt,
             "sensitive"
         );
         for session in ["bob-s", "legacy", "unknown"] {
@@ -811,11 +843,15 @@ mod tests {
             Err(StorageError::Missing)
         );
         assert_eq!(
-            read_history(&mut db, "bob", "bob-s".into(), 10, None).unwrap().len(),
+            read_history(&mut db, "bob", "bob-s".into(), 10, None)
+                .unwrap()
+                .len(),
             1
         );
         assert_eq!(
-            read_generation(&mut db, "bob", "bob-g".into()).unwrap().prompt,
+            read_generation(&mut db, "bob", "bob-g".into())
+                .unwrap()
+                .prompt,
             "sensitive"
         );
     }
@@ -1039,7 +1075,9 @@ mod tests {
             Err(StorageError::AccessDenied)
         );
         let owner: Option<String> = migrated
-            .query_row("SELECT owner_id FROM sessions WHERE id='a'", [], |r| r.get(0))
+            .query_row("SELECT owner_id FROM sessions WHERE id='a'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(owner, None);
         // Migration grants no owner to existing sessions. An explicitly
@@ -1068,8 +1106,14 @@ mod tests {
         let page = read_history(&mut migrated, "alice", "owned".into(), 100, None).unwrap();
         assert_eq!(page.len(), 100);
         assert_eq!(page[99].generation_id, "owned-99");
-        let next =
-            read_history(&mut migrated, "alice", "owned".into(), 100, Some("owned-99")).unwrap();
+        let next = read_history(
+            &mut migrated,
+            "alice",
+            "owned".into(),
+            100,
+            Some("owned-99"),
+        )
+        .unwrap();
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].generation_id, "owned-100");
         assert_eq!(
@@ -1126,7 +1170,12 @@ mod tests {
         assert_eq!(entries[1].generation_id, "g2");
         assert_eq!(entries[1].state, GenerationState::Completed);
         assert_eq!(entries[1].persisted_seq, Sequence::ZERO);
-        assert_eq!(read_history(&mut db, "alice", "s".into(), 1, None).unwrap().len(), 1);
+        assert_eq!(
+            read_history(&mut db, "alice", "s".into(), 1, None)
+                .unwrap()
+                .len(),
+            1
+        );
         assert_eq!(
             read_history(&mut db, "alice", "missing".into(), 10, None),
             Err(StorageError::AccessDenied)

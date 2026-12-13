@@ -6,14 +6,14 @@ use std::path::PathBuf;
 fn database() -> StorageWorker {
     let db = StorageWorker::start(PathBuf::from(":memory:")).unwrap();
     db.submit(Write::CreateSessionOnce {
-            caller_id: "fixture-owner".into(),
-            operation_id: "fixture-session".into(),
-            id: "s".into(),
-        })
-        .unwrap()
-        .recv()
-        .unwrap()
-        .unwrap();
+        caller_id: "fixture-owner".into(),
+        operation_id: "fixture-session".into(),
+        id: "s".into(),
+    })
+    .unwrap()
+    .recv()
+    .unwrap()
+    .unwrap();
     db
 }
 
@@ -271,14 +271,14 @@ fn full_queue_allows_retry_of_the_same_uncommitted_delta() {
     ));
     let db = StorageWorker::start(path.clone()).unwrap();
     db.submit(Write::CreateSessionOnce {
-            caller_id: "fixture-owner".into(),
-            operation_id: "fixture-session".into(),
-            id: "s".into(),
-        })
-        .unwrap()
-        .recv()
-        .unwrap()
-        .unwrap();
+        caller_id: "fixture-owner".into(),
+        operation_id: "fixture-session".into(),
+        id: "s".into(),
+    })
+    .unwrap()
+    .recv()
+    .unwrap()
+    .unwrap();
     let mut chat = start(&db);
     with_full_queue(&db, &path, || {
         assert_eq!(
@@ -322,10 +322,10 @@ fn drained_terminal_survives_queue_pressure_worker_exit_and_database_reopen() {
             operation_id: "fixture-session".into(),
             id: "s".into(),
         })
-            .unwrap()
-            .recv()
-            .unwrap()
-            .unwrap();
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
         let mut chat = start(&db);
         if terminal == GenerationState::Cancelled {
             assert!(chat.request_cancel().unwrap());
@@ -382,10 +382,10 @@ fn process_exit_after_checkpoint_keeps_only_the_confirmed_prefix() {
             operation_id: "fixture-session".into(),
             id: "s".into(),
         })
-            .unwrap()
-            .recv()
-            .unwrap()
-            .unwrap();
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
         let mut chat = start(&db);
         chat.accept_delta(delta(1, "первая часть")).unwrap();
         chat.accept_terminal("g", "epoch", seq(2), GenerationState::Completed)
