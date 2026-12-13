@@ -69,10 +69,22 @@ fn serve() -> Result<(), String> {
         closed: Arc::clone(&closed),
     };
     let close_reader = move || closed.store(true, Ordering::Release);
-    // Protocol frames only: stdout text, stderr control.
-    drm_llama_native::serve_protected_staged_cpu(
+    // The local worker must never write plain-text diagnostics to the DRMF
+    // stdout/stderr channels. An engineering report uses a separate file
+    // explicitly set by the installed-product acceptance harness only.
+    let diagnostic = std::env::var_os("DRM_LOCAL_ACCEPT_REPORT")
+        .map(std::path::PathBuf::from);
+    let result = drm_llama_native::serve_protected_staged_cpu(
         reader, close_reader, &mut io::stdout(), &mut io::stderr(),
-    )
+    );
+    if let Some(path) = diagnostic {
+        // This is a local engineering trace; model path and prompt are not logged.
+        let _ = std::fs::write(path, match &result {
+            Ok(()) => "worker=complete".to_owned(),
+            Err(error) => format!("worker=failed stage={error}"),
+        });
+    }
+    result
 }
 
 #[cfg(windows)]
