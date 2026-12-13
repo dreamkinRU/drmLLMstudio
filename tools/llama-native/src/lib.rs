@@ -343,6 +343,8 @@ fn run_drmf_generation(
     profile.output_tokens = max_new_tokens;
     let mut sequence = 0u64;
     let mut transport_failed = false;
+    #[cfg(windows)]
+    local_acceptance_phase("decode_started");
     let result = engine.decode_streaming(model, profile, &prompt, &admitted.cancelled, |mut fragment| {
         while !fragment.is_empty() {
             let mut end = fragment.len().min(MAX_TEXT_BYTES);
@@ -359,6 +361,8 @@ fn run_drmf_generation(
         }
         Ok(())
     });
+    #[cfg(windows)]
+    local_acceptance_phase("decode_returned");
     if transport_failed { return Err(ProtocolError::Io); }
     let state = match result {
         Err(_) => TerminalState::Failed,
@@ -383,6 +387,22 @@ fn accept_drmf_cancel(
         Control::Cancel { generation_id } => admitted.cancel(generation_id)
             .map_err(|_| ProtocolError::InvalidIdentity),
         _ => Err(ProtocolError::InvalidControl),
+    }
+}
+
+// Windows Product First acceptance-only phase markers use a separate file.
+ // Never write diagnostics to binary DRMF stdout/stderr, or log prompts.
+#[cfg(windows)]
+fn local_acceptance_phase(stage: &str) {
+    use std::io::Write as _;
+    if let Some(path) = std::env::var_os("DRM_LOCAL_ACCEPT_REPORT") {
+        if let Ok(mut report) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(report, "worker.stage={stage}");
+        }
     }
 }
 
@@ -515,7 +535,11 @@ fn run_admitted_worker<R: std::io::Read + Send>(
     // The control endpoint is closed even if initial frame validation fails.
     let guard = CloseOnDrop(Some(close_reader));
     negotiate_admitted_worker(admitted, &mut reader, control, build_id)?;
+    #[cfg(windows)]
+    local_acceptance_phase("hello_ack");
     let command = read_admitted_generation(admitted, &mut reader)?;
+    #[cfg(windows)]
+    local_acceptance_phase("generate_received");
     let closing = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let closing_ref = &closing;
@@ -630,8 +654,10 @@ pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
         threads: 4,
         output_tokens: 128,
     };
+    local_acceptance_phase("staging_verified");
     let mut engine =
         NativeBackend::initialize().map_err(|e| format!("backend: {e:?}"))?;
+    local_acceptance_phase("backend_ready");
     // stderr is the binary DRMF Control channel, not a logging sink.
     engine.backend.void_logs();
     let params = engine
@@ -641,6 +667,7 @@ pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
         .with_use_mlock(false);
     let model = LlamaModel::load_from_file(&engine.backend, &model_path, &params)
         .map_err(|e| format!("staged GGUF load: {e:?}"))?;
+    local_acceptance_phase("model_loaded");
     serve_admitted_cpu(
         &engine,
         &model,

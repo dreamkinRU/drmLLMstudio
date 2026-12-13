@@ -325,11 +325,26 @@ fn run_worker(
 ) -> Result<(), String> {
     let stage = Stage::new(model, cancelled)?;
     if cancelled.load(Ordering::Acquire) { return Err("generation cancelled".into()); }
-    let mut child = ProcessCommand::new(worker)
+    let mut command = ProcessCommand::new(worker);
+    command
         .current_dir(stage.0.join("rw"))
         .env_clear()
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .spawn().map_err(|e| format!("CPU worker launch: {e}"))?;
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Retain a clear worker environment in production. Forward only the
+    // opt-in, absolute-path acceptance report used by Windows CI, otherwise
+    // the worker cannot emit its separate engineering diagnostics.
+    if let Some(report) = std::env::var_os("DRM_LOCAL_ACCEPT_REPORT") {
+        let path = PathBuf::from(report);
+        if !path.is_absolute() {
+            return Err("CPU worker diagnostic report path must be absolute".into());
+        }
+        command.env("DRM_LOCAL_ACCEPT_REPORT", path);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("CPU worker launch: {e}"))?;
     let input = child.stdin.take().ok_or("missing worker stdin")?;
     let output = child.stdout.take().ok_or("missing worker stdout")?;
     let control = child.stderr.take().ok_or("missing worker control")?;
