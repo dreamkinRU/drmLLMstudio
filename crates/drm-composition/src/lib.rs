@@ -952,6 +952,37 @@ impl Core {
         }
     }
 
+    /// Trusted host identity, never supplied by IPC.
+    pub fn process_principal() -> Result<String, CoreError> {
+        drm_platform::current_process_principal()
+            .map(|principal| principal.as_str().to_owned())
+            .map_err(|_| CoreError::Policy(PolicyError::Denied))
+    }
+
+    /// Local history authorization is scoped to one request and one OS account.
+    pub fn submit_process_history(
+        &mut self,
+        request: OperationRequest,
+    ) -> Result<CoreReply, CoreError> {
+        let caller = Self::process_principal()?;
+        let Command::ReadHistory(params) = &request.request else {
+            return Err(CoreError::Unsupported);
+        };
+        let scope = Scope::Resource(params.session_id.clone());
+        self.storage
+            .as_ref()
+            .ok_or(CoreError::Storage)?
+            .query_history_owned(caller.clone(), params.session_id.clone(), 1)
+            .map_err(CoreError::StorageFailure)?
+            .recv()
+            .map_err(|_| CoreError::Storage)?
+            .map_err(CoreError::StorageFailure)?;
+        self.configure_grant(&caller, Action::ReadHistory, scope.clone(), Some(Grant::Allow))?;
+        let result = self.submit(&caller, request);
+        self.configure_grant(&caller, Action::ReadHistory, scope, None)?;
+        result
+    }
+
     /// Trusted user-confirmation path; challenge ID is not a bearer credential.
     pub fn confirm(
         &mut self,
