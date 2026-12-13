@@ -6,7 +6,7 @@ use drm_contracts::{
     dto::{CancelGenerationParams, CancelGenerationResult, CancellationOutcome, Command, OperationRequest},
     GenerationState,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -68,10 +68,67 @@ struct Job {
     join: Option<JoinHandle<()>>,
 }
 
+/// Settings belong to the desktop owner; only validated fields are forwarded
+/// to the native worker. No user-controlled command-line flags are launched.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InferenceSettings {
+    pub backend: BackendMode,
+    pub context: u32,
+    pub max_new_tokens: u32,
+    pub threads: u32,
+    pub gpu_layers: u32,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BackendMode {
+    Cpu,
+    Auto,
+    Vulkan,
+}
+
+impl BackendMode {
+    fn worker_value(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Auto => "auto",
+            Self::Vulkan => "vulkan",
+        }
+    }
+}
+
+impl Default for InferenceSettings {
+    fn default() -> Self {
+        Self {
+            backend: BackendMode::Cpu,
+            context: 2048,
+            max_new_tokens: 128,
+            threads: 4,
+            gpu_layers: 1024,
+        }
+    }
+}
+
+impl InferenceSettings {
+    fn validated(self) -> Result<Self, String> {
+        if !(1024..=32768).contains(&self.context)
+            || !(1..=4096).contains(&self.max_new_tokens)
+            || self.max_new_tokens >= self.context
+            || !(1..=256).contains(&self.threads)
+            || !(1..=1024).contains(&self.gpu_layers)
+        {
+            return Err("Invalid inference settings".into());
+        }
+        Ok(self)
+    }
+}
+
 #[derive(Default)]
 struct State {
     model: Option<PathBuf>,
     job: Option<Job>,
+    settings: InferenceSettings,
 }
 
 #[derive(Default)]
@@ -115,6 +172,16 @@ fn fresh_id(label: &str) -> String {
 }
 
 impl LocalInference {
+    pub fn configure(&self, settings: InferenceSettings) -> Result<InferenceSettings, String> {
+        let settings = settings.validated()?;
+        let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
+        if state.job.is_some() {
+            return Err("Stop the active generation before changing settings".into());
+        }
+        state.settings = settings;
+        Ok(settings)
+    }
+
     pub fn available(&self) -> bool {
         let has_model = self.state.lock().is_ok_and(|s| s.model.is_some());
         has_model && worker_binary().is_ok()
@@ -174,13 +241,13 @@ impl LocalInference {
             stream_epoch: fresh_id("epoch"),
         };
         let cancelled = Arc::new(AtomicBool::new(false));
-        let model = {
+        let (model, settings) = {
             let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
             if state.job.is_some() { return Err("Another generation is active".into()); }
             let model = state.model.clone().ok_or("Select a GGUF first")?;
             valid_model(&model)?;
             state.job = Some(Job { id: id.clone(), cancelled: Arc::clone(&cancelled), join: None });
-            model
+            (model, state.settings)
         };
         let chat = match (|| -> Result<LocalChat, String> {
             let mut core = core.lock().map_err(|_| "core unavailable".to_owned())?;
@@ -201,9 +268,9 @@ impl LocalInference {
         };
         let runtime = Arc::clone(self);
         let id_for_thread = id.clone();
-        let launch = thread::Builder::new().name("drm-local-cpu".into()).spawn(move || {
+        let launch = thread::Builder::new().name("drm-local-worker".into()).spawn(move || {
             let mut chat = chat;
-            let result = run_worker(&model, &worker, &prompt, &cancelled, &mut chat, |fragment, seq| {
+            let result = run_worker(&model, &worker, &prompt, settings, &cancelled, &mut chat, |fragment, seq| {
                 let _ = app.emit("local-generation-delta", DeltaEvent {
                     generation_id: id_for_thread.generation_id.clone(),
                     session_id: id_for_thread.session_id.clone(),
@@ -319,8 +386,8 @@ impl Drop for Stage {
 }
 
 fn run_worker(
-    model: &Path, worker: &Path, prompt: &str, cancelled: &AtomicBool,
-    chat: &mut LocalChat,
+    model: &Path, worker: &Path, prompt: &str, settings: InferenceSettings,
+    cancelled: &AtomicBool, chat: &mut LocalChat,
     mut on_delta: impl FnMut(&str, &str) -> Result<(), String>,
 ) -> Result<(), String> {
     let stage = Stage::new(model, cancelled)?;
@@ -331,7 +398,12 @@ fn run_worker(
         .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .env("DRM_LOCAL_BACKEND", settings.backend.worker_value())
+        .env("DRM_LOCAL_CONTEXT", settings.context.to_string())
+        .env("DRM_LOCAL_OUTPUT_TOKENS", settings.max_new_tokens.to_string())
+        .env("DRM_LOCAL_THREADS", settings.threads.to_string())
+        .env("DRM_LOCAL_GPU_LAYERS", settings.gpu_layers.to_string());
     // Retain a clear worker environment in production. Forward only the
     // opt-in, absolute-path acceptance report used by Windows CI, otherwise
     // the worker cannot emit its separate engineering diagnostics.
@@ -351,7 +423,7 @@ fn run_worker(
     let mut scope_ok = false;
     let deadline = Instant::now() + Duration::from_secs(300);
     let result = drm_llm::pipe_transport::exchange_streamed_owned(
-        input, control, output, BUILD, prompt, 1, 128, deadline,
+        input, control, output, BUILD, prompt, 1, settings.max_new_tokens, deadline,
         || cancelled.load(Ordering::Acquire),
         |fragment| {
             let snapshot = chat.append(fragment).map_err(|e| format!("durable delta: {e:?}"))?;
@@ -421,7 +493,7 @@ pub fn verify_installed_cpu(
         }
         let mut text = String::new();
         let mut fragments = 0usize;
-        let result = run_worker(model, &worker, prompt, &cancelled, &mut chat, |fragment, _seq| {
+        let result = run_worker(model, &worker, prompt, InferenceSettings::default(), &cancelled, &mut chat, |fragment, _seq| {
             if !fragment.is_empty() {
                 text.push_str(fragment);
                 fragments += 1;

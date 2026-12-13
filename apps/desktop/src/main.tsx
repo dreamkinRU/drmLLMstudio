@@ -23,6 +23,7 @@ type SavedDialogue = { generationId:string; sessionId:string; prompt:string; tex
 type DialoguePage = { entries:SavedDialogue[]; nextCursor:string|null };
 type ActiveGeneration = CancelGenerationParams;
 type LocalModel = {name:string;sizeBytes:string;mode:string};
+type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTokens:number;threads:number;gpuLayers:number};
 type LocalDelta = {generationId:string;sessionId:string;streamEpoch:string;text:string;persistedSeq:string};
 type LocalTerminal = {generationId:string;sessionId:string;streamEpoch:string;state:string;error:string|null};
 type Page = "overview" | "settings";
@@ -56,6 +57,9 @@ function App(){
  const [activeGeneration,setActiveGeneration]=useState<ActiveGeneration|null>(null),[stopBusy,setStopBusy]=useState(false);
  const [modelPath,setModelPath]=useState(""),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
  const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
+ const [inferenceSettings,setInferenceSettings]=useState<InferenceSettings>({
+   backend:"auto",context:4096,maxNewTokens:512,threads:8,gpuLayers:1024
+ });
  const activeLocalRef=useRef<ActiveGeneration|null>(null);
  const startingLocalRef=useRef(false);
  const pendingLocalRef=useRef<Array<{kind:"delta";payload:LocalDelta}|{kind:"terminal";payload:LocalTerminal}>>([]);
@@ -144,6 +148,7 @@ function App(){
    setLiveText("");
    setDialogue(null);
    try {
+     await invoke<InferenceSettings>("configure_local_inference",{settings:inferenceSettings});
      const identity=await invoke<ActiveGeneration>("generate_local",{sessionId,prompt:promptText});
      if(!mounted.current)return;
      activeLocalRef.current=identity;
@@ -291,7 +296,7 @@ function App(){
  const refreshAction=<button onClick={()=>void refresh()} disabled={busy||status?.state!=="ready"}>{busy?"Чтение…":"Обновить"}</button>;
  const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Локальный CPU worker доступен (без AppContainer)":"Не подключён к интерфейсу"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
  const panels:Record<PanelId,ReactNode>={
- console:<Panel id="console" title={names.console} action={<span className="chip">{localModel?"Локальный CPU":"Выбор GGUF"}</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>{localModel?"Локальная модель выбрана. Запускайте генерацию в активной сессии.":"Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели."}</p></div><div className="model-picker" style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:8,margin:"10px 0"}}>
+ console:<Panel id="console" title={names.console} action={<span className="chip">{localModel?inferenceSettings.backend==="cpu"?"CPU":inferenceSettings.backend==="vulkan"?"Vulkan (запрошен)":"Авто: GPU/CPU":"Выбор GGUF"}</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>{localModel?"Локальная модель выбрана. Запускайте генерацию в активной сессии.":"Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели."}</p></div><div className="model-picker" style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:8,margin:"10px 0"}}>
    <label style={{flex:"1 1 270px"}}>Локальный файл GGUF
      <input style={{display:"block",width:"100%",minWidth:0}} aria-label="Путь к GGUF" value={modelPath}
        onChange={event=>setModelPath(event.target.value)} disabled={generating}
@@ -302,7 +307,44 @@ function App(){
    </button>
    <span className="muted">{localModel?localModel.name+" · "+gib(localModel.sizeBytes):"Укажите абсолютный путь к локальной модели"}</span>
  </div>
- <p className="muted">Product First: запуск локального CPU worker без AppContainer. Выбирайте только модели, которым доверяете.</p>
+ <div className="history-controls" aria-label="Настройки локальной генерации">
+   <label>Устройство
+     <select value={inferenceSettings.backend} disabled={generating}
+       onChange={event=>setInferenceSettings(old=>({...old,backend:event.target.value as InferenceSettings["backend"]}))}>
+       <option value="auto">Авто: Vulkan при наличии GPU</option>
+       <option value="cpu">Только CPU</option>
+       <option value="vulkan">Только Vulkan (ошибка, если недоступен)</option>
+     </select>
+   </label>
+   <label>Контекст
+     <select value={inferenceSettings.context} disabled={generating}
+       onChange={event=>setInferenceSettings(old=>({...old,context:Number(event.target.value)}))}>
+       <option value={2048}>2048</option><option value={4096}>4096</option><option value={8192}>8192</option>
+     </select>
+   </label>
+   <label>Максимум токенов
+     <select value={inferenceSettings.maxNewTokens} disabled={generating}
+       onChange={event=>setInferenceSettings(old=>({...old,maxNewTokens:Number(event.target.value)}))}>
+       <option value={128}>128</option><option value={256}>256</option>
+       <option value={512}>512</option><option value={1024}>1024</option>
+     </select>
+   </label>
+   <label>CPU-потоки
+     <select value={inferenceSettings.threads} disabled={generating}
+       onChange={event=>setInferenceSettings(old=>({...old,threads:Number(event.target.value)}))}>
+       <option value={4}>4</option><option value={8}>8</option>
+       <option value={12}>12</option><option value={16}>16</option><option value={24}>24</option>
+     </select>
+   </label>
+   <label>GPU-слои
+     <select value={inferenceSettings.gpuLayers} disabled={generating}
+       onChange={event=>setInferenceSettings(old=>({...old,gpuLayers:Number(event.target.value)}))}>
+       <option value={16}>16</option><option value={32}>32</option>
+       <option value={64}>64</option><option value={1024}>Все доступные</option>
+     </select>
+   </label>
+ </div>
+ <p className="muted">Режим «Авто» выбирает Vulkan только если реальное устройство обнаружено в нативном backend. Паспорт GPU не подтверждает использование VRAM. Product First без AppContainer: используйте доверенные GGUF.</p>
  <div className="history-controls"><select aria-label="Локальная сессия" disabled={generating} value={sessionId} onChange={e=>selectSession(e.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button onClick={()=>void createSession()} disabled={sessionsBusy||generating}>Новая сессия</button><button onClick={()=>void refreshSessions()} disabled={sessionsBusy}>{sessionsBusy?"Загрузка…":"Найти сессии"}</button><button onClick={()=>void loadHistory()} disabled={historyBusy||sessionId.trim()===""}>{historyBusy?"Чтение…":"История"}</button><button onClick={()=>void loadDialoguePage()} disabled={pageBusy||!sessionId}>{pageBusy?"Чтение…":"Диалоги"}</button></div>{history!==null&&<div className="history-list">{history.length===0?<p className="muted">В сессии пока нет генераций.</p>:<ul>{history.map(item=><li key={item.generationId}><button onClick={()=>void openDialogue(item.generationId)}>{item.generationId}</button> · {item.state} · seq {item.persistedSeq}</li>)}</ul>}{nextHistory&&<button disabled={historyBusy} onClick={()=>void loadHistory(nextHistory)}>Следующая страница</button>}</div>}{dialoguePage&&<section className="history-list" aria-label="Сохранённые диалоги">
    <h3>Диалоги из локальной базы</h3>
    {dialoguePage.entries.length===0?<p className="muted">Сохранённых диалогов нет.</p>:<ul>{dialoguePage.entries.map(item=><li key={item.generationId}><button onClick={()=>setDialogue(item)}>{item.prompt.slice(0,120)}</button> · {item.state}</li>)}</ul>}

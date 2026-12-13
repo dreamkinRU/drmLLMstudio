@@ -422,6 +422,14 @@ async fn select_local_model(
 }
 
 #[tauri::command]
+async fn configure_local_inference(
+    state: State<'_, Host>,
+    settings: local_inference::InferenceSettings,
+) -> Result<local_inference::InferenceSettings, String> {
+    state.1.configure(settings)
+}
+
+#[tauri::command]
 async fn generate_local(
     state: State<'_, Host>, app: tauri::AppHandle,
     session_id: String, prompt: String,
@@ -573,7 +581,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, select_local_model, generate_local])
+        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, select_local_model, configure_local_inference, generate_local])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {
