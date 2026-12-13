@@ -8,6 +8,17 @@ ACL = (HERE / 'native_acl_transaction.rs').read_text(encoding='utf-8')
 INJECT = (HERE / 'prepare_production_stdio_fixture.py').read_text(encoding='utf-8')
 
 
+class R1IntegrationTriggerReview(unittest.TestCase):
+    def test_native_r1_acceptance_tracks_g3_integration(self):
+        workflow = (HERE.parents[1] / '.github/workflows/r1-native-acceptance.yml').read_text(encoding='utf-8')
+        self.assertIn('integration/first-console-g3', workflow)
+        self.assertIn('main', workflow)
+        self.assertIn('tools/sandbox-compat/**', workflow)
+        self.assertIn('crates/drm-llm/**', workflow)
+        self.assertIn('DRM_R1_DISPOSABLE_ACL_PROBE: approved', workflow)
+        self.assertIn('GGML_CCACHE: "OFF"', workflow)
+
+
 class NativeIdentitySourceReview(unittest.TestCase):
     def test_drive_ancestors_do_not_block_unrelated_writers(self):
         start = PIN.index('fn open_directory(')
