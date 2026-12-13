@@ -6,6 +6,22 @@ use drm_contracts::{
 };
 use drm_storage::{Receipt, StorageError, StorageWorker, Terminal, Write};
 
+use std::sync::Arc;
+
+enum ChatStorage<'a> {
+    Borrowed(&'a StorageWorker),
+    Owned(Arc<StorageWorker>),
+}
+
+impl ChatStorage<'_> {
+    fn worker(&self) -> &StorageWorker {
+        match self {
+            Self::Borrowed(worker) => worker,
+            Self::Owned(worker) => worker.as_ref(),
+        }
+    }
+}
+
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DELTA_BYTES: usize = 64 * 1024;
 const MAX_SEQUENCE: u64 = 65_536;
@@ -50,7 +66,7 @@ struct Pending {
 /// synchronous trusted-host path; call off the UI thread. A storage error
 /// seals the object, so it cannot invent a success or retry an uncertain write.
 pub struct DurableChat<'a> {
-    storage: &'a StorageWorker,
+    storage: ChatStorage<'a>,
     id: String,
     epoch: String,
     through: Sequence,
@@ -66,6 +82,28 @@ impl<'a> DurableChat<'a> {
     /// stream epoch and immutable profile snapshot after policy authorization.
     pub fn start(
         storage: &'a StorageWorker,
+        caller: String,
+        id: String,
+        session: String,
+        epoch: String,
+        prompt: String,
+        profile_snapshot: String,
+    ) -> Result<Self, ChatError> {
+        Self::start_with_storage(
+            ChatStorage::Borrowed(storage),
+            Some(caller),
+            id,
+            session,
+            epoch,
+            prompt,
+            profile_snapshot,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_with_storage(
+        storage: ChatStorage<'a>,
+        caller: Option<String>,
         id: String,
         session: String,
         epoch: String,
@@ -79,12 +117,16 @@ impl<'a> DurableChat<'a> {
             return Err(ChatError::Limit);
         }
         commit(
-            storage,
-            Write::StartGeneration {
-                id: id.clone(),
-                session_id: session,
-                prompt,
-                snapshot: profile_snapshot,
+            storage.worker(),
+            match caller {
+                Some(caller_id) => Write::StartGenerationForOwner {
+                    caller_id,
+                    id: id.clone(),
+                    session_id: session,
+                    prompt,
+                    snapshot: profile_snapshot,
+                },
+                None => return Err(ChatError::Identity),
             },
         )?;
         Ok(Self {
@@ -111,7 +153,7 @@ impl<'a> DurableChat<'a> {
     }
 
     fn persist(&mut self, write: Write) -> Result<(), ChatError> {
-        if let Err(error) = commit(self.storage, write) {
+        if let Err(error) = commit(self.storage.worker(), write) {
             self.uncertain = error != ChatError::Storage(StorageError::Busy);
             return Err(error);
         }
@@ -224,6 +266,10 @@ impl<'a> DurableChat<'a> {
     /// and after draining available frames. Keeps the committed prefix.
     pub fn interrupt_after_scope_exit(&mut self) -> Result<(), ChatError> {
         self.require_open()?;
+        // A drained terminal can still be waiting for admission to the storage queue.
+        if self.pending.is_some_and(|p| p.through == self.through) {
+            return self.retry_terminal();
+        }
         self.persist(Write::Finish {
             generation_id: self.id.clone(),
             status: Terminal::Interrupted,
@@ -255,6 +301,50 @@ impl<'a> DurableChat<'a> {
             status: self.state,
             revision,
         })
+    }
+}
+
+impl DurableChat<'static> {
+    /// Trusted host owns a shared storage handle for the generation lifetime.
+    /// The host must drain coordinators before shutting down storage.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_for_owner(
+        storage: Arc<StorageWorker>,
+        caller: String,
+        id: String,
+        session: String,
+        epoch: String,
+        prompt: String,
+        profile_snapshot: String,
+    ) -> Result<Self, ChatError> {
+        Self::start_with_storage(
+            ChatStorage::Owned(storage),
+            Some(caller),
+            id,
+            session,
+            epoch,
+            prompt,
+            profile_snapshot,
+        )
+    }
+
+    pub fn start_owned(
+        storage: Arc<StorageWorker>,
+        id: String,
+        session: String,
+        epoch: String,
+        prompt: String,
+        profile_snapshot: String,
+    ) -> Result<Self, ChatError> {
+        Self::start_with_storage(
+            ChatStorage::Owned(storage),
+            None,
+            id,
+            session,
+            epoch,
+            prompt,
+            profile_snapshot,
+        )
     }
 }
 

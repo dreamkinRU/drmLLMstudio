@@ -50,5 +50,38 @@ const load = obj => el('file').handler({target:{files:[{
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_local_import(self):
+        scripts = HTML.read_text(encoding="utf-8").split("<script>")[1:]
+        script = "\n".join(s.split("</script>")[0] for s in scripts)
+        harness = r"""
+const assert=require('node:assert/strict');
+const elements={};
+global.document={getElementById(id){return elements[id] ||= {
+ rows:[], addEventListener(_,fn){this.handler=fn;},
+ replaceChildren(){this.rows=[];},
+ insertRow(){const row=[];this.rows.push(row);return {insertCell(){const cell={};row.push(cell);return cell;}};}
+};}};
+"""
+        checks = r"""
+const good={schema:1,valid:true,commit:'a'.repeat(40),tasks:{a:{status:'passed'}}};
+const load=obj=>el('local').handler({target:{files:[{size:100,text:async()=>JSON.stringify(obj)}]}});
+(async()=>{
+ await load(good);
+ assert.equal(el('localrows').rows[0][1].textContent,'passed');
+ await load({...good,valid:false});
+ assert.equal(el('localrows').rows.length,0);
+ assert.match(el('localstatus').textContent,/Inconsistent/);
+ let resolve;
+ const old=el('local').handler({target:{files:[{size:100,text:()=>new Promise(r=>resolve=r)}]}});
+ await load({...good,tasks:{b:{status:'passed'}}});
+ resolve(JSON.stringify(good));await old;
+ assert.equal(el('localrows').rows[0][0].textContent,'b');
+ await el('local').handler({target:{files:[]}});
+ assert.equal(el('localrows').rows.length,0);
+})().catch(err=>{console.error(err);process.exitCode=1;});
+"""
+        result=subprocess.run(["node","-e",harness+script+checks],capture_output=True,text=True,timeout=30)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+
 if __name__ == "__main__":
     unittest.main()

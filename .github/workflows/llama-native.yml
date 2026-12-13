@@ -2,10 +2,10 @@ name: Windows native llama candidate
 on:
   pull_request:
     branches: [main]
-    paths: ['tools/llama-native/**', 'tools/sandbox-compat/**', '.github/workflows/llama-native.yml', '.github/ci/**', 'tools/engineering/**', '.github/workflows/engineering-ci-evidence.yml', '.github/workflows/engineering-ci-final.yml']
+    paths: ['crates/drm-llm/**', 'crates/drm-composition/**', 'tools/llama-native/**', 'tools/sandbox-compat/**', '.github/workflows/llama-native.yml', '.github/ci/**', 'tools/engineering/**', '.github/workflows/engineering-ci-evidence.yml', '.github/workflows/engineering-ci-final.yml']
   push:
     branches: [main]
-    paths: ['tools/llama-native/**', 'tools/sandbox-compat/**', '.github/workflows/llama-native.yml', '.github/ci/**']
+    paths: ['crates/drm-llm/**', 'crates/drm-composition/**', 'tools/llama-native/**', 'tools/sandbox-compat/**', '.github/workflows/llama-native.yml', '.github/ci/**']
   workflow_dispatch:
     inputs:
       vulkan:
@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 45
     env:
       LLAMA_BUILD_SHARED_LIBS: "0"
+      GGML_CCACHE: "OFF"
       GGML_NATIVE: "OFF"
       CMAKE_BUILD_PARALLEL_LEVEL: "4"
       LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
@@ -117,6 +118,13 @@ jobs:
           cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
           cargo +1.100.1 build --release --locked --offline --features native-fixture --bin drm-sandbox-fixture
+      - name: Test component digest verification
+        working-directory: tools/sandbox-compat
+        run: python -m unittest test_verify_components
+      - name: Test production launcher validation against pinned backend
+        working-directory: tools/sandbox-compat
+        shell: bash
+        run: cargo +1.100.1 test --release --locked --offline -p sandboxrs-windows --lib drm_production_launcher
       - name: Verify and stage pinned reference bytes
         run: python prepare_reference.py
       - name: Real isolated CPU reference inference

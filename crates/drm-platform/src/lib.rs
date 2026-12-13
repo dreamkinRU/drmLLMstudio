@@ -139,3 +139,43 @@ mod tests {
 
 /// Content verification only; not a launch authorization or sandbox proof.
 pub mod trust;
+
+/// Opaque Windows account identity. Never log or expose through IPC.
+#[derive(Clone, Eq, PartialEq)]
+pub struct ProcessPrincipal(String);
+impl ProcessPrincipal {
+    /// For trusted persistence and equality only.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PrincipalError {
+    Unavailable,
+    InvalidToken,
+}
+
+#[cfg(windows)]
+mod windows_acl;
+
+/// Obtain the current process account, not an IPC-supplied identity.
+pub fn current_process_principal() -> Result<ProcessPrincipal, PrincipalError> {
+    #[cfg(windows)]
+    {
+        windows_acl::current()
+    }
+    #[cfg(not(windows))]
+    {
+        Err(PrincipalError::Unavailable)
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+#[test]
+fn principal_unavailable_on_non_windows() {
+    assert!(matches!(
+        current_process_principal(),
+        Err(PrincipalError::Unavailable)
+    ));
+}

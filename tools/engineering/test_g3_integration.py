@@ -1,0 +1,66 @@
+"""Protect the main cache boundaries and extra PR checks on the combined tree."""
+from pathlib import Path
+import re
+import unittest
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+
+
+def workflow(name):
+    return (WORKFLOWS / (name + ".yml")).read_text(encoding="utf-8")
+
+
+class IntegrationTests(unittest.TestCase):
+    def test_compiled_cache_requires_exact_revision_and_image(self):
+        for name in ("core-candidate", "desktop-candidate", "llama-native",
+                     "vulkan-candidate", "sandbox-compat"):
+            with self.subTest(workflow=name):
+                steps = re.split(r"^      - ", workflow(name), flags=re.M)
+                compiled = [step for step in steps if "key: drm-private-" in step]
+                self.assertTrue(compiled)
+                for step in compiled:
+                    self.assertRegex(step, r"key: drm-private-.*steps\..*\.outputs\..*"
+                                           r"-\$\{\{ github.ref \}\}-\$\{\{ github.sha \}\}\s*$")
+                    self.assertNotIn("restore-keys:", step)
+                    self.assertIn("/dv" if name == "vulkan-candidate" else "target", step)
+
+    def test_native_probes_only_restore_downloads(self):
+        for name in ("r1-native-acceptance", "cancel-webview"):
+            with self.subTest(workflow=name):
+                source = workflow(name)
+                self.assertIn("drm-shared-v1-windows-x64-cargo-", source)
+                self.assertIn("~/.cargo/registry/cache", source)
+                self.assertRegex(source, r"fetch .*--locked.*--offline")
+                self.assertNotIn("actions/cache/save", source)
+                self.assertNotIn("drm-private-", source)
+        self.assertIn("npm ci --prefer-offline", workflow("cancel-webview"))
+        for name in ("llama-native", "r1-native-acceptance", "vulkan-candidate"):
+            self.assertIn('GGML_CCACHE: "OFF"', workflow(name))
+
+    def test_extra_evidence_runs_on_main_pr(self):
+        for name in ("engineering-ab-cache", "cancel-webview", "r1-native-acceptance"):
+            with self.subTest(workflow=name):
+                self.assertRegex(workflow(name), r"(?m)^  pull_request:\n    branches: \[main[,\]]")
+
+    def test_desktop_installer_remains_release_locked(self):
+        """Installer is a diagnostic artifact, not proof of GGUF admission."""
+        import json
+        root = WORKFLOWS.parents[1]
+        config = json.loads((root / "apps/desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+        self.assertTrue(config["bundle"]["active"])
+        self.assertIn("nsis", config["bundle"]["targets"])
+        desktop = workflow("desktop-candidate")
+        self.assertIn("npm exec --yes --package=@tauri-apps/cli@2.8.4 -- tauri build --bundles nsis", desktop)
+        self.assertIn("npm ci --prefer-offline", desktop)
+        self.assertIn("drmLLMstudio-windows-diagnostic-installer", desktop)
+        self.assertIn("Diagnostic installer SHA256", desktop)
+
+    def test_inference_still_requires_verified_release_admission(self):
+        """Never bypass the trusted launcher with an arbitrary model path."""
+        root = WORKFLOWS.parents[1]
+        host = (root / "apps/desktop/src-tauri/src/main.rs").read_text(encoding="utf-8")
+        self.assertIn("ram_bytes: 0", host)
+        self.assertIn("inference_available: self.1.available()", host)
+        self.assertIn("mod local_inference;", host)
+        self.assertIn("prepare_protected_release", host)
+        self.assertNotIn("Command::Generate", host)

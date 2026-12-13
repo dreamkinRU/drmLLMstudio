@@ -9,7 +9,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "drmLLMstudio — диагностика",
+        "title": "drmLLMstudio — локальная генерация",
         "width": 1100,
         "height": 760,
         "minWidth": 640,
@@ -24,9 +24,15 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
     "icon": [
       "icons/icon.ico"
+    ],
+    "targets": [
+      "nsis"
+    ],
+    "externalBin": [
+      "binaries/drm-stdio-local-worker"
     ]
   }
 }

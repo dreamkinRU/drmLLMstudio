@@ -11,9 +11,13 @@ license = "Apache-2.0"
 [features]
 default = []
 reference-fixture = []
+# Explicit protected-launch integration candidate, not an enabled desktop worker.
+protected-worker = []
+local-worker = []
 vulkan = ["llama-cpp-2/vulkan", "llama-cpp-sys-2/vulkan"]
 
 [dependencies]
+drm-llm = { path = "../../crates/drm-llm" }
 llama-cpp-2 = { version = "=0.1.161", default-features = false }
 llama-cpp-sys-2 = { version = "=0.1.161", default-features = false }
 
@@ -21,3 +25,28 @@ llama-cpp-sys-2 = { version = "=0.1.161", default-features = false }
 name = "drm-llama-reference"
 path = "src/bin/drm-llama-reference.rs"
 required-features = ["reference-fixture"]
+
+# CI-only transport fixture, not a production worker or user-facing binary.
+[[bin]]
+name = "drm-stdio-fixture-worker"
+path = "src/bin/drm-stdio-fixture-worker.rs"
+required-features = ["reference-fixture"]
+
+# CI-only genuine decode over DRMF stdio; never distributed or enabled by default.
+[[bin]]
+name = "drm-stdio-real-worker"
+path = "src/bin/drm-stdio-real-worker.rs"
+required-features = ["reference-fixture"]
+
+# This binary must be launched only by a separately accepted Windows
+# AppContainer/Job broker. Not included in the default or reference builds.
+[[bin]]
+name = "drm-stdio-protected-worker"
+path = "src/bin/drm-stdio-protected-worker.rs"
+required-features = ["protected-worker"]
+
+# Explicit Product First local CPU process: no AppContainer claim.
+[[bin]]
+name = "drm-stdio-local-worker"
+path = "src/bin/drm-stdio-local-worker.rs"
+required-features = ["local-worker"]

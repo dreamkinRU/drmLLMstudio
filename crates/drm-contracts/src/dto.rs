@@ -15,6 +15,32 @@ pub struct GenerateParams {
     pub profile_id: String,
 }
 
+/// Cancellation is scoped to the authenticated session AND generation.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CancelGenerationParams {
+    pub session_id: String,
+    pub generation_id: String,
+    pub stream_epoch: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CancellationOutcome {
+    Requested,
+    AlreadyStopping,
+    AlreadyCompleted,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CancelGenerationResult {
+    pub generation_id: String,
+    pub outcome: CancellationOutcome,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LoadParams {
@@ -91,6 +117,8 @@ pub enum Command {
     Load(LoadParams),
     #[serde(rename = "inference.generate")]
     Generate(GenerateParams),
+    #[serde(rename = "inference.cancel_generation")]
+    CancelGeneration(CancelGenerationParams),
     #[serde(rename = "sessions.create")]
     CreateSession(CreateSessionParams),
     #[serde(rename = "sessions.get_generation")]
@@ -190,6 +218,9 @@ pub fn typescript_dtos() -> String {
     decls!(
         RegistrationMode,
         GenerateParams,
+        CancelGenerationParams,
+        CancellationOutcome,
+        CancelGenerationResult,
         LoadParams,
         RegisterParams,
         SettingsPatch,

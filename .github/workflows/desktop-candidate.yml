@@ -112,6 +112,20 @@ jobs:
         with:
           path: apps/desktop/src-tauri/target
           key: drm-private-v1-desktop-1.100.1-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
+      - name: Build real local GGUF CPU worker for NSIS
+        shell: bash
+        env:
+          LLAMA_BUILD_SHARED_LIBS: "0"
+          GGML_CCACHE: "OFF"
+          GGML_NATIVE: "OFF"
+          CMAKE_BUILD_PARALLEL_LEVEL: "4"
+          LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+        run: |
+          cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --offline --target x86_64-pc-windows-msvc ||
+            cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
+          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker --bin drm-stdio-local-worker
+          mkdir -p apps/desktop/src-tauri/binaries
+          cp tools/llama-native/target/release/drm-stdio-local-worker.exe apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe
       - name: Native integration tests
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 test --release --locked
@@ -123,6 +137,62 @@ jobs:
         run: |
           $p = Start-Process -FilePath "apps/desktop/src-tauri/target/release/drmLLMstudio.exe" -ArgumentList "--self-check" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Core diagnostic smoke failed: $($p.ExitCode)" }
+      - name: Build diagnostic NSIS installer (NOT release accepted)
+        working-directory: apps/desktop
+        shell: bash
+        run: npm exec --yes --package=@tauri-apps/cli@2.8.4 -- tauri build --bundles nsis
+      - name: Package diagnostic installer with SHA-256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force desktop-installer-artifact | Out-Null
+          $installers = @(Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' -File -ErrorAction Stop)
+          if ($installers.Count -ne 1) { throw "Expected exactly one diagnostic NSIS installer, found $($installers.Count)" }
+          Copy-Item -LiteralPath $installers[0].FullName -Destination desktop-installer-artifact/
+          $hash = (Get-FileHash $installers[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($installers[0].Name)" | Set-Content -Encoding ascii desktop-installer-artifact/SHA256SUMS.txt
+          Write-Host "Diagnostic installer SHA256: $hash"
+      - name: Install NSIS and accept real CPU GGUF, Stop and SQLite
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = @(Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' -File -ErrorAction Stop)
+          if ($installer.Count -ne 1) { throw 'Expected one NSIS setup' }
+          $installDir = Join-Path $env:RUNNER_TEMP ("drm-product-installed-" + $env:GITHUB_RUN_ID)
+          $model = Join-Path $env:RUNNER_TEMP 'drm-reference-acceptance.gguf'
+          $report = Join-Path $env:RUNNER_TEMP 'drm-product-acceptance.txt'
+          $url = 'https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf'
+          Invoke-WebRequest -Uri $url -OutFile $model -TimeoutSec 60
+          if ((Get-Item $model).Length -ne 1185376) { throw 'Reference GGUF size mismatch' }
+          if ((Get-FileHash $model -Algorithm SHA256).Hash.ToLowerInvariant() -ne '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b') {
+            throw 'Reference GGUF digest mismatch'
+          }
+          $setup = Start-Process -FilePath $installer[0].FullName -ArgumentList @('/S', "/D=$installDir") -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "NSIS installation failed: $($setup.ExitCode)" }
+          $desktop = Join-Path $installDir 'drmLLMstudio.exe'
+          $worker = Join-Path $installDir 'drm-stdio-local-worker.exe'
+          if (-not (Test-Path $desktop) -or -not (Test-Path $worker)) { throw 'Installed desktop or CPU worker missing' }
+          $diagnostic = Join-Path $env:RUNNER_TEMP 'drm-local-worker-stage.txt'
+          $env:DRM_LOCAL_ACCEPT_REPORT = $diagnostic
+          try {
+            $run = Start-Process -FilePath $desktop -ArgumentList @('--product-acceptance', $model, $report) -Wait -PassThru
+          } finally {
+            Remove-Item Env:DRM_LOCAL_ACCEPT_REPORT -ErrorAction SilentlyContinue
+          }
+          if (Test-Path $diagnostic) { Write-Host ('Worker diagnostic: ' + (Get-Content $diagnostic -Raw)) }
+          else { Write-Host 'Worker diagnostic: no terminal result before deadline' }
+          if (Test-Path $report) { Get-Content $report }
+          if ($run.ExitCode -ne 0) { throw "Installed Product First acceptance failed: $($run.ExitCode)" }
+          if (-not (Test-Path $report) -or -not ((Get-Content $report -Raw).StartsWith('PASS installed_cpu_gguf=1'))) {
+            throw 'Installed product acceptance marker missing'
+          }
+          Write-Host 'PASS: NSIS installed app, GGUF, stream, Stop acknowledgement and durable SQLite restart'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: drmLLMstudio-windows-diagnostic-installer
+          path: desktop-installer-artifact/
+          if-no-files-found: error
+          retention-days: 14
       - name: Package diagnostic build
         shell: pwsh
         run: |

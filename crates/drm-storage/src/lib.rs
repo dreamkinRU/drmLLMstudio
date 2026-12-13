@@ -9,6 +9,7 @@ use std::time::Duration;
 
 const SCHEMA: &str = include_str!("schema.sql");
 const HISTORY_INDEX: &str = "CREATE INDEX generations_by_session ON generations(session_id)";
+const OWNERSHIP_V3: &str = "ALTER TABLE sessions ADD COLUMN owner_id TEXT";
 const MAX_FIELD: usize = 1024 * 1024;
 const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
 const MAX_CHECKPOINTS: u64 = 65536;
@@ -26,6 +27,7 @@ pub enum StorageError {
     Conflict,
     Limit,
     Missing,
+    AccessDenied,
 }
 impl From<rusqlite::Error> for StorageError {
     fn from(_: rusqlite::Error) -> Self {
@@ -35,7 +37,7 @@ impl From<rusqlite::Error> for StorageError {
 pub type StorageResult<T> = Result<T, StorageError>;
 
 fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 128
+    !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)
 }
 fn valid_text(text: &str) -> bool {
     text.len() <= MAX_FIELD
@@ -53,6 +55,13 @@ pub enum Write {
         id: String,
     },
     StartGeneration {
+        id: String,
+        session_id: String,
+        prompt: String,
+        snapshot: String,
+    },
+    StartGenerationForOwner {
+        caller_id: String,
         id: String,
         session_id: String,
         prompt: String,
@@ -117,8 +126,17 @@ pub struct HistoryEntry {
 
 enum Envelope {
     Write(Write, SyncSender<StorageResult<Receipt>>),
-    ReadGeneration(String, SyncSender<StorageResult<GenerationRecord>>),
+    ListSessions {
+        caller_id: String,
+        reply: SyncSender<StorageResult<Vec<String>>>,
+    },
+    ReadGeneration {
+        caller_id: String,
+        id: String,
+        reply: SyncSender<StorageResult<GenerationRecord>>,
+    },
     ReadHistory {
+        caller_id: String,
         session_id: String,
         limit: u32,
         after: Option<String>,
@@ -141,6 +159,19 @@ impl Write {
                 prompt,
                 snapshot,
             } => valid_id(id) && valid_id(session_id) && valid_text(prompt) && valid_text(snapshot),
+            Self::StartGenerationForOwner {
+                caller_id,
+                id,
+                session_id,
+                prompt,
+                snapshot,
+            } => {
+                valid_id(caller_id)
+                    && valid_id(id)
+                    && valid_id(session_id)
+                    && valid_text(prompt)
+                    && valid_text(snapshot)
+            }
             Self::Checkpoint {
                 generation_id,
                 seq,
@@ -187,7 +218,7 @@ fn open(path: PathBuf) -> StorageResult<Connection> {
         tx.execute_batch(SCHEMA)?;
         tx.execute("INSERT INTO schema_migrations VALUES(1,?1)", [SCHEMA])?;
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-    } else if (1..=2).contains(&version) && app == APPLICATION_ID {
+    } else if (1..=3).contains(&version) && app == APPLICATION_ID {
         let definition: String = tx.query_row(
             "SELECT definition FROM schema_migrations WHERE version=1",
             [],
@@ -220,6 +251,20 @@ fn open(path: PathBuf) -> StorageResult<Connection> {
             return Err(StorageError::Incompatible);
         }
     }
+    if version < 3 {
+        tx.execute_batch(OWNERSHIP_V3)?;
+        tx.execute("INSERT INTO schema_migrations VALUES(3,?1)", [OWNERSHIP_V3])?;
+        tx.pragma_update(None, "user_version", 3)?;
+    } else {
+        let definition: String = tx.query_row(
+            "SELECT definition FROM schema_migrations WHERE version=3",
+            [],
+            |r| r.get(0),
+        )?;
+        if definition != OWNERSHIP_V3 {
+            return Err(StorageError::Incompatible);
+        }
+    }
     tx.commit()?;
     Ok(db)
 }
@@ -244,11 +289,22 @@ fn apply(db: &mut Connection, command: Write) -> StorageResult<Receipt> {
             ).optional()?;
             match existing {
                 Some((old, state)) if old == fingerprint && state == "succeeded" => {
+                    let owned: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND owner_id=?2)",
+                        params![id, caller_id],
+                        |r| r.get(0),
+                    )?;
+                    if !owned {
+                        return Err(StorageError::AccessDenied);
+                    }
                     Receipt::ExistingOperation { state }
                 }
                 Some(_) => return Err(StorageError::Conflict),
                 None => {
-                    tx.execute("INSERT INTO sessions(id) VALUES(?1)", [&id])?;
+                    tx.execute(
+                        "INSERT INTO sessions(id,owner_id) VALUES(?1,?2)",
+                        params![id, caller_id],
+                    )?;
                     tx.execute(
                         "INSERT INTO operations VALUES(?1,?2,?3,'succeeded')",
                         params![caller_id, operation_id, fingerprint],
@@ -257,12 +313,22 @@ fn apply(db: &mut Connection, command: Write) -> StorageResult<Receipt> {
                 }
             }
         }
-        Write::StartGeneration {
+        Write::StartGeneration { .. } => return Err(StorageError::AccessDenied),
+        Write::StartGenerationForOwner {
+            caller_id,
             id,
             session_id,
             prompt,
             snapshot,
         } => {
+            let owned: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND owner_id=?2)",
+                params![session_id, caller_id],
+                |r| r.get(0),
+            )?;
+            if !owned {
+                return Err(StorageError::AccessDenied);
+            }
             tx.execute("INSERT INTO generations(id,session_id,prompt,snapshot,state) VALUES(?1,?2,?3,?4,'created')",
                 params![id,session_id,prompt,snapshot])?;
             Receipt::Committed
@@ -338,8 +404,26 @@ fn apply(db: &mut Connection, command: Write) -> StorageResult<Receipt> {
     Ok(result)
 }
 
-fn read_generation(db: &mut Connection, id: String) -> StorageResult<GenerationRecord> {
+fn read_generation(
+    db: &mut Connection,
+    caller_id: &str,
+    id: String,
+) -> StorageResult<GenerationRecord> {
+    if !valid_id(caller_id) || !valid_id(&id) {
+        return Err(StorageError::InvalidInput);
+    }
     let tx = db.transaction()?;
+    // Check ownership on the same SQLite snapshot as the generation read.
+    // Unknown, foreign, and pre-v3 unowned records are never disclosed.
+    let owned: i64 = tx.query_row(
+        "SELECT count(*) FROM generations g JOIN sessions s ON s.id=g.session_id
+         WHERE g.id=?1 AND s.owner_id=?2",
+        params![id, caller_id],
+        |r| r.get(0),
+    )?;
+    if owned != 1 {
+        return Err(StorageError::AccessDenied);
+    }
     let (session_id, prompt, snapshot, state, last, bytes): (
         String,
         Option<String>,
@@ -416,29 +500,48 @@ fn read_generation(db: &mut Connection, id: String) -> StorageResult<GenerationR
     })
 }
 
+fn list_sessions(db: &mut Connection, caller_id: &str) -> StorageResult<Vec<String>> {
+    if !valid_id(caller_id) {
+        return Err(StorageError::InvalidInput);
+    }
+    let tx = db.transaction()?;
+    let mut sessions = Vec::new();
+    {
+        let mut statement =
+            tx.prepare("SELECT id FROM sessions WHERE owner_id=?1 ORDER BY id LIMIT 1024")?;
+        let mut rows = statement.query([caller_id])?;
+        while let Some(row) = rows.next()? {
+            sessions.push(row.get(0)?);
+        }
+    }
+    tx.commit()?;
+    Ok(sessions)
+}
+
 fn read_history(
     db: &mut Connection,
+    caller_id: &str,
     session_id: String,
     limit: u32,
     after: Option<&str>,
 ) -> StorageResult<Vec<HistoryEntry>> {
-    if !valid_id(&session_id) || !(1..=MAX_HISTORY).contains(&limit) {
+    if !valid_id(caller_id) || !valid_id(&session_id) || !(1..=MAX_HISTORY).contains(&limit) {
         return Err(StorageError::InvalidInput);
     }
     let tx = db.transaction()?;
-    let exists: i64 = tx.query_row(
-        "SELECT count(*) FROM sessions WHERE id=?1",
-        [&session_id],
+    let owned: i64 = tx.query_row(
+        "SELECT count(*) FROM sessions WHERE id=?1 AND owner_id=?2",
+        params![session_id, caller_id],
         |r| r.get(0),
     )?;
-    if exists == 0 {
-        return Err(StorageError::Missing);
+    if owned != 1 {
+        return Err(StorageError::AccessDenied);
     }
     let after_row: i64 = match after {
         Some(id) => tx
             .query_row(
-                "SELECT rowid FROM generations WHERE id=?1 AND session_id=?2",
-                params![id, session_id],
+                "SELECT rowid FROM generations WHERE id=?1 AND session_id=?2 AND EXISTS (SELECT 1 FROM sessions WHERE id=?2 AND owner_id=?3)",
+                params![id, session_id, caller_id],
                 |r| r.get(0),
             )
             .optional()?
@@ -499,10 +602,18 @@ impl StorageWorker {
                             Envelope::Write(write, reply) => {
                                 let _ = reply.send(apply(&mut db, write));
                             }
-                            Envelope::ReadGeneration(id, reply) => {
-                                let _ = reply.send(read_generation(&mut db, id));
+                            Envelope::ListSessions { caller_id, reply } => {
+                                let _ = reply.send(list_sessions(&mut db, &caller_id));
+                            }
+                            Envelope::ReadGeneration {
+                                caller_id,
+                                id,
+                                reply,
+                            } => {
+                                let _ = reply.send(read_generation(&mut db, &caller_id, id));
                             }
                             Envelope::ReadHistory {
+                                caller_id,
                                 session_id,
                                 limit,
                                 after,
@@ -510,6 +621,7 @@ impl StorageWorker {
                             } => {
                                 let _ = reply.send(read_history(
                                     &mut db,
+                                    &caller_id,
                                     session_id,
                                     limit,
                                     after.as_deref(),
@@ -553,19 +665,28 @@ impl StorageWorker {
         Ok(result)
     }
 
-    /// Nonblocking admission of a bounded read. Caller authorization is a host prerequisite.
+    /// Legacy read entry points are deny-default. A trusted host must supply a
+    /// verified principal using the explicitly scoped owned-read variants.
     pub fn query_generation(
         &self,
-        id: String,
+        _id: String,
     ) -> StorageResult<Receiver<StorageResult<GenerationRecord>>> {
-        if !valid_id(&id) {
+        Err(StorageError::AccessDenied)
+    }
+
+    /// Return only sessions associated with the trusted caller in the same DB snapshot.
+    pub fn list_sessions_owned(
+        &self,
+        caller_id: String,
+    ) -> StorageResult<Receiver<StorageResult<Vec<String>>>> {
+        if !valid_id(&caller_id) {
             return Err(StorageError::InvalidInput);
         }
         let (reply, result) = mpsc::sync_channel(1);
         self.sender
             .as_ref()
             .ok_or(StorageError::Closed)?
-            .try_send(Envelope::ReadGeneration(id, reply))
+            .try_send(Envelope::ListSessions { caller_id, reply })
             .map_err(|e| match e {
                 TrySendError::Full(_) => StorageError::Busy,
                 TrySendError::Disconnected(_) => StorageError::Closed,
@@ -573,25 +694,68 @@ impl StorageWorker {
         Ok(result)
     }
 
-    /// Nonblocking admission of a bounded session history read. Caller authorization is a host prerequisite.
+    pub fn query_generation_owned(
+        &self,
+        caller_id: String,
+        id: String,
+    ) -> StorageResult<Receiver<StorageResult<GenerationRecord>>> {
+        if !valid_id(&caller_id) || !valid_id(&id) {
+            return Err(StorageError::InvalidInput);
+        }
+        let (reply, result) = mpsc::sync_channel(1);
+        self.sender
+            .as_ref()
+            .ok_or(StorageError::Closed)?
+            .try_send(Envelope::ReadGeneration {
+                caller_id,
+                id,
+                reply,
+            })
+            .map_err(|e| match e {
+                TrySendError::Full(_) => StorageError::Busy,
+                TrySendError::Disconnected(_) => StorageError::Closed,
+            })?;
+        Ok(result)
+    }
+
     pub fn query_history(
         &self,
-        session_id: String,
-        limit: u32,
+        _session_id: String,
+        _limit: u32,
     ) -> StorageResult<Receiver<StorageResult<Vec<HistoryEntry>>>> {
-        self.query_history_after(session_id, limit, None)
+        Err(StorageError::AccessDenied)
     }
 
     pub fn query_history_after(
         &self,
+        _session_id: String,
+        _limit: u32,
+        _after: Option<String>,
+    ) -> StorageResult<Receiver<StorageResult<Vec<HistoryEntry>>>> {
+        Err(StorageError::AccessDenied)
+    }
+
+    pub fn query_history_owned(
+        &self,
+        caller_id: String,
+        session_id: String,
+        limit: u32,
+    ) -> StorageResult<Receiver<StorageResult<Vec<HistoryEntry>>>> {
+        self.query_history_after_owned(caller_id, session_id, limit, None)
+    }
+
+    pub fn query_history_after_owned(
+        &self,
+        caller_id: String,
         session_id: String,
         limit: u32,
         after: Option<String>,
     ) -> StorageResult<Receiver<StorageResult<Vec<HistoryEntry>>>> {
-        if after.as_ref().is_some_and(|id| !valid_id(id)) {
-            return Err(StorageError::InvalidInput);
-        }
-        if !valid_id(&session_id) || !(1..=MAX_HISTORY).contains(&limit) {
+        if !valid_id(&caller_id)
+            || !valid_id(&session_id)
+            || !(1..=MAX_HISTORY).contains(&limit)
+            || after.as_ref().is_some_and(|id| !valid_id(id))
+        {
             return Err(StorageError::InvalidInput);
         }
         let (reply, result) = mpsc::sync_channel(1);
@@ -599,6 +763,7 @@ impl StorageWorker {
             .as_ref()
             .ok_or(StorageError::Closed)?
             .try_send(Envelope::ReadHistory {
+                caller_id,
                 session_id,
                 limit,
                 after,
@@ -637,10 +802,19 @@ mod tests {
         open(PathBuf::from(":memory:")).unwrap()
     }
     fn start(db: &mut Connection) {
-        apply(db, Write::CreateSession { id: "s".into() }).unwrap();
         apply(
             db,
-            Write::StartGeneration {
+            Write::CreateSessionOnce {
+                caller_id: "alice".into(),
+                operation_id: "start-session".into(),
+                id: "s".into(),
+            },
+        )
+        .unwrap();
+        apply(
+            db,
+            Write::StartGenerationForOwner {
+                caller_id: "alice".into(),
                 id: "g".into(),
                 session_id: "s".into(),
                 prompt: "hello".into(),
@@ -650,11 +824,167 @@ mod tests {
         .unwrap();
     }
     #[test]
+    fn generation_write_requires_owner() {
+        let mut db = db();
+        start(&mut db);
+        for caller in ["bob", "alice"] {
+            let result = apply(
+                &mut db,
+                Write::StartGenerationForOwner {
+                    caller_id: caller.into(),
+                    id: "new-generation".into(),
+                    session_id: "s".into(),
+                    prompt: "p".into(),
+                    snapshot: "{}".into(),
+                },
+            );
+            if caller == "bob" {
+                assert!(matches!(result, Err(StorageError::AccessDenied)));
+            } else {
+                assert!(result.is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn ownership_is_atomic_and_legacy_is_not_claimed() {
+        let mut db = db();
+        apply(
+            &mut db,
+            Write::CreateSession {
+                id: "legacy".into(),
+            },
+        )
+        .unwrap();
+        let create = |caller: &str, id: &str| Write::CreateSessionOnce {
+            caller_id: caller.into(),
+            operation_id: "op".into(),
+            id: id.into(),
+        };
+        assert_eq!(
+            apply(&mut db, create("alice", "owned")),
+            Ok(Receipt::Committed)
+        );
+        assert!(apply(&mut db, create("bob", "owned")).is_err());
+        assert!(apply(&mut db, create("bob", "legacy")).is_err());
+        let owner = |id: &str| -> Option<String> {
+            db.query_row("SELECT owner_id FROM sessions WHERE id=?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(owner("owned").as_deref(), Some("alice"));
+        assert_eq!(owner("legacy"), None);
+        let count: i64 = db
+            .query_row(
+                "SELECT count(*) FROM operations WHERE caller_id='bob'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+    #[test]
+    fn owned_reads_deny_foreign_legacy_missing_and_cross_session_cursor() {
+        let mut db = db();
+        let create = |id: &str, owner: &str| Write::CreateSessionOnce {
+            caller_id: owner.into(),
+            operation_id: format!("create-{id}"),
+            id: id.into(),
+        };
+        apply(&mut db, create("alice-s", "alice")).unwrap();
+        apply(&mut db, create("bob-s", "bob")).unwrap();
+        apply(
+            &mut db,
+            Write::CreateSession {
+                id: "legacy".into(),
+            },
+        )
+        .unwrap();
+        for (generation, session) in [("alice-g", "alice-s"), ("bob-g", "bob-s")] {
+            apply(
+                &mut db,
+                Write::StartGenerationForOwner {
+                    caller_id: if session == "bob-s" { "bob" } else { "alice" }.into(),
+                    id: generation.into(),
+                    session_id: session.into(),
+                    prompt: "sensitive".into(),
+                    snapshot: "{}".into(),
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            read_history(&mut db, "alice", "alice-s".into(), 10, None)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            read_generation(&mut db, "alice", "alice-g".into())
+                .unwrap()
+                .prompt,
+            "sensitive"
+        );
+        for session in ["bob-s", "legacy", "unknown"] {
+            assert_eq!(
+                read_history(&mut db, "alice", session.into(), 10, None),
+                Err(StorageError::AccessDenied)
+            );
+        }
+        db.execute("INSERT INTO generations(id,session_id,prompt,snapshot,state) VALUES('legacy-g','legacy','legacy','{}','created')", []).unwrap();
+        for generation in ["bob-g", "legacy-g", "unknown"] {
+            assert_eq!(
+                read_generation(&mut db, "alice", generation.into()),
+                Err(StorageError::AccessDenied)
+            );
+        }
+        assert_eq!(
+            read_history(&mut db, "alice", "alice-s".into(), 10, Some("bob-g")),
+            Err(StorageError::Missing)
+        );
+        assert_eq!(
+            read_history(&mut db, "alice", "alice-s".into(), 10, Some("legacy-g")),
+            Err(StorageError::Missing)
+        );
+        assert_eq!(
+            read_history(&mut db, "bob", "bob-s".into(), 10, None)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            read_generation(&mut db, "bob", "bob-g".into())
+                .unwrap()
+                .prompt,
+            "sensitive"
+        );
+    }
+
+    #[test]
+    fn obsolete_read_api_is_always_denied() {
+        let worker = StorageWorker::start(PathBuf::from(":memory:")).unwrap();
+        assert!(matches!(
+            worker.query_generation("g".into()),
+            Err(StorageError::AccessDenied)
+        ));
+        assert!(matches!(
+            worker.query_history("s".into(), 10),
+            Err(StorageError::AccessDenied)
+        ));
+        assert!(matches!(
+            worker.query_history_after("s".into(), 10, None),
+            Err(StorageError::AccessDenied)
+        ));
+        worker.shutdown().unwrap();
+    }
+    #[test]
     fn foreign_key_and_transaction() {
         let mut db = db();
         assert!(apply(
             &mut db,
-            Write::StartGeneration {
+            Write::StartGenerationForOwner {
+                caller_id: "alice".into(),
                 id: "g".into(),
                 session_id: "missing".into(),
                 prompt: "p".into(),
@@ -710,7 +1040,11 @@ mod tests {
     fn worker_returns_committed_receipt() {
         let worker = StorageWorker::start(PathBuf::from(":memory:")).unwrap();
         let result = worker
-            .submit(Write::CreateSession { id: "s".into() })
+            .submit(Write::CreateSessionOnce {
+                caller_id: "alice".into(),
+                operation_id: "session-create".into(),
+                id: "s".into(),
+            })
             .unwrap();
         assert_eq!(result.recv().unwrap(), Ok(Receipt::Committed));
         worker.shutdown().unwrap();
@@ -754,7 +1088,8 @@ mod tests {
             Ok(Receipt::Committed)
         );
         worker
-            .submit(Write::StartGeneration {
+            .submit(Write::StartGenerationForOwner {
+                caller_id: "caller".into(),
                 id: "g".into(),
                 session_id: "s".into(),
                 prompt: "hello".into(),
@@ -789,7 +1124,7 @@ mod tests {
             Err(StorageError::Conflict)
         );
         let record = worker
-            .query_generation("g".into())
+            .query_generation_owned("caller".into(), "g".into())
             .unwrap()
             .recv()
             .unwrap()
@@ -827,7 +1162,7 @@ mod tests {
             .unwrap();
         old.pragma_update(None, "user_version", 1).unwrap();
         let tx = old.transaction().unwrap();
-        tx.execute_batch("INSERT INTO sessions VALUES('a'),('b')")
+        tx.execute_batch("INSERT INTO sessions(id) VALUES('a'),('b')")
             .unwrap();
         for n in 0..101 {
             for session in ["a", "b"] {
@@ -837,14 +1172,60 @@ mod tests {
         tx.commit().unwrap();
         drop(old);
         let mut migrated = open(path.clone()).unwrap();
-        let page = read_history(&mut migrated, "a".into(), 100, None).unwrap();
-        assert_eq!(page.len(), 100);
-        assert_eq!(page[99].generation_id, "a-99");
-        let next = read_history(&mut migrated, "a".into(), 100, Some("a-99")).unwrap();
-        assert_eq!(next.len(), 1);
-        assert_eq!(next[0].generation_id, "a-100");
+        // Pre-v3 rows remain unowned after migration and cannot be read.
         assert_eq!(
-            read_history(&mut migrated, "a".into(), 100, Some("b-99")),
+            read_history(&mut migrated, "alice", "a".into(), 100, None),
+            Err(StorageError::AccessDenied)
+        );
+        assert_eq!(
+            read_history(&mut migrated, "bob", "b".into(), 100, None),
+            Err(StorageError::AccessDenied)
+        );
+        let owner: Option<String> = migrated
+            .query_row("SELECT owner_id FROM sessions WHERE id='a'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(owner, None);
+        // Migration grants no owner to existing sessions. An explicitly
+        // owned session can still use the indexed pagination path.
+        apply(
+            &mut migrated,
+            Write::CreateSessionOnce {
+                caller_id: "alice".into(),
+                operation_id: "new-session".into(),
+                id: "owned".into(),
+            },
+        )
+        .unwrap();
+        for n in 0..101 {
+            apply(
+                &mut migrated,
+                Write::StartGenerationForOwner {
+                    caller_id: "alice".into(),
+                    id: format!("owned-{n}"),
+                    session_id: "owned".into(),
+                    prompt: "p".into(),
+                    snapshot: "s".into(),
+                },
+            )
+            .unwrap();
+        }
+        let page = read_history(&mut migrated, "alice", "owned".into(), 100, None).unwrap();
+        assert_eq!(page.len(), 100);
+        assert_eq!(page[99].generation_id, "owned-99");
+        let next = read_history(
+            &mut migrated,
+            "alice",
+            "owned".into(),
+            100,
+            Some("owned-99"),
+        )
+        .unwrap();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].generation_id, "owned-100");
+        assert_eq!(
+            read_history(&mut migrated, "alice", "owned".into(), 100, Some("b-99")),
             Err(StorageError::Missing)
         );
         let plan:String = migrated.query_row("EXPLAIN QUERY PLAN SELECT id,state,persisted_seq,bytes_written FROM generations WHERE session_id=?1 AND rowid>?3 ORDER BY rowid LIMIT ?2",params!["a",100,0],|r|r.get(3)).unwrap();
@@ -863,7 +1244,8 @@ mod tests {
         start(&mut db);
         apply(
             &mut db,
-            Write::StartGeneration {
+            Write::StartGenerationForOwner {
+                caller_id: "alice".into(),
                 id: "g2".into(),
                 session_id: "s".into(),
                 prompt: "second".into(),
@@ -888,7 +1270,7 @@ mod tests {
             },
         )
         .unwrap();
-        let entries = read_history(&mut db, "s".into(), 10, None).unwrap();
+        let entries = read_history(&mut db, "alice", "s".into(), 10, None).unwrap();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].generation_id, "g");
         assert_eq!(entries[0].state, GenerationState::Streaming);
@@ -897,31 +1279,66 @@ mod tests {
         assert_eq!(entries[1].generation_id, "g2");
         assert_eq!(entries[1].state, GenerationState::Completed);
         assert_eq!(entries[1].persisted_seq, Sequence::ZERO);
-        assert_eq!(read_history(&mut db, "s".into(), 1, None).unwrap().len(), 1);
         assert_eq!(
-            read_history(&mut db, "missing".into(), 10, None),
-            Err(StorageError::Missing)
+            read_history(&mut db, "alice", "s".into(), 1, None)
+                .unwrap()
+                .len(),
+            1
         );
         assert_eq!(
-            read_history(&mut db, "s".into(), 0, None),
+            read_history(&mut db, "alice", "missing".into(), 10, None),
+            Err(StorageError::AccessDenied)
+        );
+        assert_eq!(
+            read_history(&mut db, "alice", "s".into(), 0, None),
             Err(StorageError::InvalidInput)
         );
         assert_eq!(
-            read_history(&mut db, "s".into(), MAX_HISTORY + 1, None),
+            read_history(&mut db, "alice", "s".into(), MAX_HISTORY + 1, None),
             Err(StorageError::InvalidInput)
         );
     }
     #[test]
+    fn storage_rejects_control_characters_in_ids_and_history_cursors() {
+        let worker = StorageWorker::start(PathBuf::from(":memory:")).unwrap();
+        assert!(matches!(
+            worker.submit(Write::CreateSession {
+                id: "bad\nname".into()
+            }),
+            Err(StorageError::InvalidInput)
+        ));
+        assert!(matches!(
+            worker.query_history_after_owned(
+                "alice".into(),
+                "s".into(),
+                10,
+                Some("bad\nname".into())
+            ),
+            Err(StorageError::InvalidInput)
+        ));
+        assert!(matches!(
+            worker.query_generation_owned("alice".into(), "bad\u{0000}id".into()),
+            Err(StorageError::InvalidInput)
+        ));
+        worker.shutdown().unwrap();
+    }
+
+    #[test]
     fn worker_query_history_roundtrip() {
         let worker = StorageWorker::start(PathBuf::from(":memory:")).unwrap();
         worker
-            .submit(Write::CreateSession { id: "s".into() })
+            .submit(Write::CreateSessionOnce {
+                caller_id: "alice".into(),
+                operation_id: "session-create".into(),
+                id: "s".into(),
+            })
             .unwrap()
             .recv()
             .unwrap()
             .unwrap();
         worker
-            .submit(Write::StartGeneration {
+            .submit(Write::StartGenerationForOwner {
+                caller_id: "alice".into(),
                 id: "g".into(),
                 session_id: "s".into(),
                 prompt: "p".into(),
@@ -932,15 +1349,38 @@ mod tests {
             .unwrap()
             .unwrap();
         let entries = worker
-            .query_history("s".into(), 100)
+            .query_history_owned("alice".into(), "s".into(), 100)
             .unwrap()
             .recv()
             .unwrap()
             .unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].generation_id, "g");
+        let record = worker
+            .query_generation_owned("alice".into(), "g".into())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.prompt, "p");
+        assert_eq!(
+            worker
+                .query_history_owned("bob".into(), "s".into(), 10)
+                .unwrap()
+                .recv()
+                .unwrap(),
+            Err(StorageError::AccessDenied)
+        );
+        assert_eq!(
+            worker
+                .query_generation_owned("bob".into(), "g".into())
+                .unwrap()
+                .recv()
+                .unwrap(),
+            Err(StorageError::AccessDenied)
+        );
         assert!(matches!(
-            worker.query_history("s".into(), 0),
+            worker.query_history_owned("alice".into(), "s".into(), 0),
             Err(StorageError::InvalidInput)
         ));
         worker.shutdown().unwrap();

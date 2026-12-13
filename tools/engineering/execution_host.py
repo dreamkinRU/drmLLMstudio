@@ -22,6 +22,7 @@ class ExecutionHost:
 
     def approve(self, plan, ttl=60):
         """Call only after explicit approval in the trusted host UI."""
+        plan = copy.deepcopy(plan)
         layers(plan)
         scope = sorted({row["request"]["task"] for row in plan["tasks"]})
         with self._lock:
@@ -31,20 +32,26 @@ class ExecutionHost:
 
     def dispatch(self, message):
         """Return a Future for execution, immediate response for control."""
+        message = copy.deepcopy(message)
         with self._lock:
             if self._closed:
                 raise RuntimeError("host closed")
             params = message.get("params") if isinstance(message, dict) else None
-            if (isinstance(params, dict) and message.get("method") == "tools/call"
+            if (isinstance(params, dict) and message.get("jsonrpc") == "2.0"
+                    and type(message.get("id")) in (str, int)
+                    and message.get("method") == "tools/call"
                     and params.get("name") == "execute_plan"):
                 if self._pending is not None and not self._pending.done():
                     return {"jsonrpc":"2.0","id":message.get("id"),
                             "error":{"code":-32000,"message":"Host busy"}}
+                cancel = threading.Event()
+                pending = self._pool.submit(self._session.dispatch, message, cancel)
                 self._pending_id = message.get("id")
-                self._cancel = threading.Event()
-                self._pending = self._pool.submit(self._session.dispatch, copy.deepcopy(message), self._cancel)
-                return self._pending
-            if (isinstance(params, dict) and message.get("method") == "notifications/cancelled"
+                self._cancel = cancel
+                self._pending = pending
+                return pending
+            if (isinstance(params, dict) and message.get("jsonrpc") == "2.0"
+                    and message.get("method") == "notifications/cancelled"
                     and "id" not in message and self._cancel is not None
                     and self._pending is not None and not self._pending.done()
                     and type(params.get("requestId")) in (str, int)
@@ -56,16 +63,20 @@ class ExecutionHost:
         """Reject new work and request cancellation; return False if still running.
         A non-cooperative thread cannot be killed by this in-process host.
         """
-        if not math.isfinite(timeout) or timeout < 0:
+        if type(timeout) not in (int, float) or timeout < 0 or timeout > threading.TIMEOUT_MAX or not math.isfinite(timeout):
             raise ValueError("invalid shutdown timeout")
         with self._lock:
-            if not self._closed:
-                self._closed = True
-                if self._cancel is not None:
-                    self._cancel.set()
-                self._session.close()
-            pending = self._pending
-            self._pool.shutdown(wait=False, cancel_futures=True)
-        if pending is None:
+            try:
+                if not self._closed:
+                    self._closed = True
+                    if self._cancel is not None:
+                        self._cancel.set()
+                    self._session.close()
+                pending = self._pending
+            finally:
+                self._pool.shutdown(wait=False, cancel_futures=True)
+        if pending is None or pending.done():
             return True
-        return not wait([pending], timeout=timeout).not_done if not pending.done() else True
+        # Wait for completion without re-raising the worker's exception.
+        done, _ = wait([pending], timeout=timeout)
+        return pending in done or pending.done()
