@@ -91,7 +91,8 @@ fn worker_binary() -> Result<PathBuf, String> {
 
 fn valid_model(path: &Path) -> Result<fs::Metadata, String> {
     if !path.is_absolute()
-        || !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("gguf"))
+        || !path.extension().and_then(|x| x.to_str())
+            .is_some_and(|x| x.eq_ignore_ascii_case("gguf"))
     {
         return Err("Select an absolute .gguf file path".into());
     }

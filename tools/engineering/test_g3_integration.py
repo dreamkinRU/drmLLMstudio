@@ -60,5 +60,7 @@ class IntegrationTests(unittest.TestCase):
         root = WORKFLOWS.parents[1]
         host = (root / "apps/desktop/src-tauri/src/main.rs").read_text(encoding="utf-8")
         self.assertIn("ram_bytes: 0", host)
-        self.assertIn("inference_available: false", host)
+        self.assertIn("inference_available: self.1.available()", host)
+        self.assertIn("mod local_inference;", host)
+        self.assertIn("prepare_protected_release", host)
         self.assertNotIn("Command::Generate", host)

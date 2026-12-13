@@ -150,7 +150,7 @@ impl Host {
     }
 
     /// Local durable history read. Storage activates lazily on first use under
-    /// the OS app-data directory; the diagnostic window never starts inference.
+    /// the OS app-data directory; local CPU mode reuses the same owned sessions.
     fn history(&self, session_id: String, limit: u32, after: Option<String>) -> Result<Vec<HistoryItem>, String> {
         if session_id.is_empty()
             || session_id.len() > 128
@@ -186,9 +186,8 @@ impl Host {
         }
     }
 
-    /// Typed cancellation boundary. No trusted desktop generation has been admitted,
-    /// so the Core's deny-default policy refuses this request. A request never
-    /// claims cancellation until the worker and durable terminal are verified.
+    /// Local CPU stop requests use the owned session/epoch; protected generations
+    /// still use the Core deny-default policy. A request is not terminal proof.
     fn cancel_generation(
         &self, session_id: String, generation_id: String,
         stream_epoch: String, operation_id: String,

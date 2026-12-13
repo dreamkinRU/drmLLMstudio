@@ -117,7 +117,7 @@ try:
         expect(page.get_by_role("dialog")).to_be_visible()
         page.get_by_role("dialog").get_by_role("button", name="Обновить состояние", exact=True).click()
         expect(page.get_by_role("dialog")).not_to_be_visible()
-        expect(page.get_by_text("Доступен по данным Core; команды не подключены", exact=True)).to_be_visible()
+        expect(page.get_by_text("Локальный CPU worker доступен (без AppContainer)", exact=True)).to_be_visible()
         expect(page.get_by_label("Ввод сообщения недоступен")).to_be_disabled()
         expect(page.get_by_role("button", name="Отправить", exact=True)).to_be_disabled()
         expect(page.get_by_role("button", name="Остановить генерацию")).to_be_disabled()
