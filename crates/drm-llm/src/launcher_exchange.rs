@@ -3,6 +3,20 @@
 use crate::protocol::{Channel, Control, Frame, GenerationGate, TerminalState};
 use std::time::Instant;
 
+#[cfg(windows)]
+fn trace_host_acceptance(stage: &str) {
+    use std::io::Write as _;
+    if let Some(path) = std::env::var_os("DRM_LOCAL_ACCEPT_REPORT") {
+        if let Ok(mut report) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(report, "host.stage={stage}");
+        }
+    }
+}
+
 pub trait DeadlineTransport {
     fn send(&mut self, frame: Frame, deadline: Instant) -> Result<(), String>;
     fn receive(&mut self, channel: Channel, deadline: Instant) -> Result<Option<Frame>, String>;
@@ -51,17 +65,25 @@ pub fn exchange_with_delta(
         }
     };
     check()?;
+    #[cfg(windows)]
+    trace_host_acceptance("before_hello");
     transport.send(Frame::Control(gate.hello()), deadline)?;
+    #[cfg(windows)]
+    trace_host_acceptance("hello_sent");
     let Some(Frame::Control(ack)) = transport.receive(Channel::Control, deadline)? else {
         return Err("missing HelloAck".into());
     };
     gate.accept_ack(&ack).map_err(err)?;
+    #[cfg(windows)]
+    trace_host_acceptance("hello_ack_received");
     if let Err(e) = check() {
         gate.cancel();
         return Err(e);
     }
     let generate = gate.generate(prompt, tokens).map_err(err)?;
     transport.send(Frame::Control(generate), deadline)?;
+    #[cfg(windows)]
+    trace_host_acceptance("generate_sent");
     // The native worker closes its cancellation reader after terminal.
     // Read text until EOF independently of the terminal watermark.
     let mut output = String::new();

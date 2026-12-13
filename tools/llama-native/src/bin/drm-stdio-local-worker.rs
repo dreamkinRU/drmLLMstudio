@@ -19,12 +19,15 @@ unsafe extern "system" {
         handle: *mut c_void, buffer: *mut c_void, size: u32,
         read: *mut u32, available: *mut u32, left: *mut u32,
     ) -> i32;
+    fn ReadFile(
+        handle: *mut c_void, buffer: *mut c_void, size: u32,
+        read: *mut u32, overlapped: *mut c_void,
+    ) -> i32;
 }
 
 #[cfg(windows)]
 struct InterruptibleStdin {
     pipe: usize,
-    stdin: io::Stdin,
     closed: Arc<AtomicBool>,
 }
 
@@ -45,8 +48,23 @@ impl Read for InterruptibleStdin {
             };
             if ok == 0 { return Err(io::Error::last_os_error()); }
             if available != 0 {
-                let n = buf.len().min(available as usize);
-                return self.stdin.read(&mut buf[..n]);
+                // PeekNamedPipe observes this exact inherited pipe handle.
+                // Reading via std::io::stdin() instead can use a separate
+                // buffered/global stdin path and stall a framed DRMF Hello.
+                // ReadFile consumes only the verified available bytes.
+                let n = buf.len().min(available as usize).min(u32::MAX as usize) as u32;
+                let mut received = 0u32;
+                let read_ok = unsafe {
+                    ReadFile(
+                        self.pipe as *mut c_void,
+                        buf.as_mut_ptr().cast(),
+                        n,
+                        &mut received,
+                        ptr::null_mut(),
+                    )
+                };
+                if read_ok == 0 { return Err(io::Error::last_os_error()); }
+                return Ok(received as usize);
             }
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -65,7 +83,6 @@ fn serve() -> Result<(), String> {
     let closed = Arc::new(AtomicBool::new(false));
     let reader = InterruptibleStdin {
         pipe: pipe as usize,
-        stdin: io::stdin(),
         closed: Arc::clone(&closed),
     };
     let close_reader = move || closed.store(true, Ordering::Release);
