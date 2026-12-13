@@ -112,7 +112,31 @@ jobs:
         with:
           path: apps/desktop/src-tauri/target
           key: drm-private-v1-desktop-1.100.1-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
-      - name: Build real local GGUF CPU worker for NSIS
+      - name: Install pinned Vulkan SDK for Windows native worker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '1.4.363.1'
+          $sdk = "C:\VulkanSDK\$version"
+          $compiler = Join-Path $sdk 'Bin\glslc.exe'
+          if (-not (Test-Path $compiler)) {
+            $installer = Join-Path $env:RUNNER_TEMP 'drm-vulkan-sdk.exe'
+            $uri = "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe"
+            Invoke-WebRequest -Uri $uri -OutFile $installer -TimeoutSec 300
+            $expected = 'c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a'
+            if ((Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+              throw 'Pinned LunarG Vulkan SDK SHA256 mismatch'
+            }
+            $install = Start-Process -FilePath $installer -ArgumentList @(
+              '--accept-licenses', '--default-answer', '--confirm-command', 'install'
+            ) -Wait -PassThru
+            if ($install.ExitCode -ne 0) { throw "Vulkan SDK installation failed: $($install.ExitCode)" }
+          }
+          if (-not (Test-Path $compiler)) { throw 'Vulkan SDK shader compiler is missing' }
+          "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
+          "$sdk\Bin" >> $env:GITHUB_PATH
+          Write-Host "Vulkan SDK $version verified: GPU execution remains untested on hosted runner"
+      - name: Build native CPU/Vulkan GGUF worker for NSIS
         shell: bash
         env:
           LLAMA_BUILD_SHARED_LIBS: "0"
@@ -123,7 +147,7 @@ jobs:
         run: |
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
-          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker --bin drm-stdio-local-worker
+          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
           mkdir -p apps/desktop/src-tauri/binaries
           cp tools/llama-native/target/release/drm-stdio-local-worker.exe apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe
       - name: Native integration tests
