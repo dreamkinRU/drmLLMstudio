@@ -11,6 +11,7 @@
     "allow-create-session",
     "allow-read-history",
     "allow-read-generation",
+    "allow-read-dialogue-page",
     "allow-cancel-generation"
   ]
 }

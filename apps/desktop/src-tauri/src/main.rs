@@ -285,6 +285,59 @@ struct SavedDialogue {
     state: String,
 }
 
+/// Exact set of user-owned persisted generation IDs; no untrusted model access.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DialoguePage {
+    entries: Vec<SavedDialogue>,
+    next_cursor: Option<String>,
+}
+
+#[tauri::command]
+async fn read_dialogue_page(
+    state: State<'_, Host>,
+    session_id: String,
+    after: Option<String>,
+) -> Result<DialoguePage, String> {
+    let host = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // The Core's SQLite ownership check happens before each history read.
+        // Never reinterpret user-supplied generation IDs as a trust grant.
+        let history = host.history(session_id.clone(), 21, after)?;
+        let next_cursor = if history.len() > 20 {
+            Some(history[19].generation_id.clone())
+        } else {
+            None
+        };
+        let mut entries = Vec::with_capacity(history.len().min(20));
+        let mut core = host.0.lock().map_err(|_| "core unavailable")?;
+        for entry in history.into_iter().take(20) {
+            let request = OperationRequest {
+                contract_version: CONTRACT_VERSION.into(),
+                operation_id: "desktop-dialogue-page".into(),
+                request: Command::ReadGeneration(drm_contracts::dto::ReadGenerationParams {
+                    generation_id: entry.generation_id,
+                }),
+            };
+            let record = match core.submit_process_generation(request).map_err(|e| format!("{e:?}"))? {
+                CoreReply::Completed(CoreResult::HistoricalGeneration(record)) => record,
+                _ => return Err("unavailable generation record".into()),
+            };
+            if record.session_id != session_id {
+                return Err("generation session mismatch".into());
+            }
+            entries.push(SavedDialogue {
+                generation_id: record.id,
+                session_id: record.session_id,
+                prompt: record.prompt,
+                text: record.text,
+                state: format!("{:?}", record.state).to_ascii_lowercase(),
+            });
+        }
+        Ok(DialoguePage { entries, next_cursor })
+    }).await.map_err(|_| "dialogue page read failed".to_owned())?
+}
+
 #[tauri::command]
 async fn read_generation(state: State<'_, Host>, generation_id: String) -> Result<SavedDialogue, String> {
     if generation_id.is_empty() || generation_id.len() > 128 || generation_id.chars().any(char::is_control) {
@@ -413,7 +466,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, cancel_generation])
+        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {
