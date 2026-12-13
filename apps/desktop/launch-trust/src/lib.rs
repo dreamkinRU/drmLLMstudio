@@ -72,7 +72,7 @@ fn valid_component(component: &Component, name: Option<&str>) -> Result<()> {
     }
     Ok(())
 }
-fn approved(policy_bytes: &[u8], manifest_bytes: &[u8], sbom_bytes: &[u8]) -> Result<Manifest> {
+fn approved(policy_bytes: &[u8], manifest_bytes: &[u8], sbom_bytes: &[u8]) -> Result<(Manifest, DateTime<Utc>)> {
     let digest = TRUSTED_POLICY_DIGEST.ok_or(denied("no compiled trusted policy anchor"))?;
     let commit = TRUSTED_SOURCE_COMMIT.ok_or(denied("no compiled source commit anchor"))?;
     if !hex(digest, 64) || !hex(commit, 40) { return Err(denied("invalid compiled trust anchor")); }
@@ -87,7 +87,7 @@ fn approved(policy_bytes: &[u8], manifest_bytes: &[u8], sbom_bytes: &[u8]) -> Re
         || utc(&policy.revocation_checked_utc)? > now
         || utc(&policy.revocation_fresh_until_utc)? <= now
         || (utc(&policy.revocation_fresh_until_utc)? - utc(&policy.revocation_checked_utc)?)
-            .num_seconds() > 86400
+            > chrono::Duration::hours(24)
         || utc(&policy.revocation_fresh_until_utc)? <= utc(&policy.revocation_checked_utc)?
         || policy.approved_manifests.is_empty() || policy.approved_manifests.len() > 1024
         || policy.revoked_manifests.len() > 1024
@@ -121,7 +121,9 @@ fn approved(policy_bytes: &[u8], manifest_bytes: &[u8], sbom_bytes: &[u8]) -> Re
     for dll in &manifest.dlls {
         if !dll.name.to_ascii_lowercase().ends_with(".dll") { return Err(denied("unreviewed DLL name")); }
     }
-    Ok(manifest)
+    let valid_until = utc(&policy.expires_utc)?.min(utc(&policy.revocation_fresh_until_utc)?)
+        .min(utc(&manifest.expires_utc)?);
+    Ok((manifest, valid_until))
 }
 
 /// Portable preflight cannot mint a permit. The Windows-only issuer below owns
@@ -267,11 +269,11 @@ mod native {
     /// The issuer creates a NEW staging root, copies only manifest-approved bytes,
     /// pins every ancestor and component, and returns a non-cloneable capability.
     /// No ACL changes or subprocess launch occur here.
-    pub struct LaunchPermit(Staging, String, [u8; 32], [u8; 32]);
-    pub struct ProtectedSession(Staging, String, [u8; 32], [u8; 32]);
+    pub struct LaunchPermit(Staging, String, [u8; 32], [u8; 32], DateTime<Utc>);
+    pub struct ProtectedSession(Staging, String, [u8; 32], [u8; 32], DateTime<Utc>);
     impl LaunchPermit {
         pub fn consume(self) -> ProtectedSession {
-            ProtectedSession(self.0, self.1, self.2, self.3)
+            ProtectedSession(self.0, self.1, self.2, self.3, self.4)
         }
     }
     impl ProtectedSession {
@@ -280,7 +282,12 @@ mod native {
             (&self.1, &self.2, &self.3)
         }
         /// Must be called immediately before a trusted native AppContainer launch.
-        pub fn recheck_before_launch(&mut self) -> Result<()> { self.0.check() }
+        pub fn recheck_before_launch(&mut self) -> Result<()> {
+            if Utc::now() >= self.4 { return Err(denied("release authorization expired")); }
+            self.0.check()?;
+            if Utc::now() >= self.4 { return Err(denied("release authorization expired")); }
+            Ok(())
+        }
         /// Caller must retain the session through verified Job-wide exit and
         /// exact ACL restoration. Dropping it is NOT an OS security teardown.
     }
@@ -303,7 +310,7 @@ mod native {
         policy: &[u8], manifest: &[u8], sbom: &[u8],
         sources: &BTreeMap<String, PathBuf>, fresh_root: &Path,
     ) -> Result<LaunchPermit> {
-        let release = approved(policy, manifest, sbom)?;
+        let (release, valid_until) = approved(policy, manifest, sbom)?;
         if !fresh_root.is_absolute() { return Err(denied("absolute private staging path required")); }
         let expected: Vec<&Component> = std::iter::once(&release.worker)
             .chain(std::iter::once(&release.model)).chain(release.dlls.iter()).collect();
@@ -353,7 +360,9 @@ mod native {
             return Err(denied("unexpected staged entries"));
         }
         stage.check()?;
-        Ok(LaunchPermit(stage, release.build_id, decode(&release.worker.sha256), decode(&release.model.sha256)))
+        // Never issue an already-expired permit after a long model copy.
+        if Utc::now() >= valid_until { return Err(denied("release expired during staging")); }
+        Ok(LaunchPermit(stage, release.build_id, decode(&release.worker.sha256), decode(&release.model.sha256), valid_until))
     }
 }
 #[cfg(windows)]
