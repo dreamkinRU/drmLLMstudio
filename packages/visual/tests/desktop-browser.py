@@ -38,6 +38,23 @@ try:
         page.get_by_role("button",name="Обновить",exact=True).click()
         expect(page.get_by_text("Fixture CPU",exact=False).first).to_be_visible()
         expect(page.get_by_role("button",name="Отправить",exact=True)).to_be_disabled()
+        expect(page.get_by_role("button", name="Остановить генерацию")).to_be_disabled()
+        # The Stop control must not squeeze the other labels into broken words.
+        for width in (320, 390, 720, 800, 1024, 1100, 1440):
+            page.set_viewport_size({"width": width, "height": 900})
+            layout = page.locator(".history-controls button, .composer button").evaluate_all("""
+                buttons => buttons.map(button => {
+                  const label = document.createRange();
+                  label.selectNodeContents(button);
+                  const rect = button.getBoundingClientRect();
+                  const row = button.parentElement.getBoundingClientRect();
+                  return label.getClientRects().length === 1 &&
+                    button.scrollWidth <= button.clientWidth &&
+                    rect.left >= row.left - 1 && rect.right <= row.right + 1;
+                })
+            """)
+            assert layout == [True, True, True], (width, layout)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), width
         page.screenshot(path=str(OUT/"control-center-fixture.png"),full_page=True,animations="disabled")
         session = page.get_by_label("ID сессии")
         history = page.get_by_role("button", name="История", exact=True)
