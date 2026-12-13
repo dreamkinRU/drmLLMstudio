@@ -6,7 +6,7 @@ use llama_cpp_2::{
     context::params::LlamaContextParams,
     llama_backend::LlamaBackend,
     llama_batch::LlamaBatch,
-    model::{params::LlamaModelParams, LlamaModel},
+    model::{params::LlamaModelParams, LlamaChatMessage, LlamaModel},
     sampling::LlamaSampler,
     list_llama_ggml_backend_devices, LlamaBackendDeviceType,
 };
@@ -154,7 +154,27 @@ impl NativeBackend {
         if cancelled.load(Ordering::Acquire) {
             return Ok(Generation::cancelled(start.elapsed()));
         }
-        let tokens = model.vocab().tokenize(prompt.as_bytes(), true, false);
+        // A chat-tuned GGUF must receive its own embedded Jinja chat
+        // template, including the assistant prefix. Tokenizing the user's
+        // bare text as a completion caused unrelated continuation text
+        // (and sometimes exposed thinking tags) in Product First.
+        //
+        // Legacy completion fixtures with no template keep their existing
+        // raw-text behavior. A present but invalid template fails closed:
+        // silently falling back to completion is not an acceptable chat.
+        let (formatted_prompt, parse_special) = match model.chat_template(None) {
+            Ok(template) => {
+                let message = LlamaChatMessage::new("user".into(), prompt.to_owned())
+                    .map_err(|_| EngineError::Prompt)?;
+                let rendered = model.apply_chat_template(&template, &[message], true)
+                    .map_err(|_| EngineError::Prompt)?;
+                (rendered, true)
+            }
+            Err(_) => (prompt.to_owned(), false),
+        };
+        let tokens = model
+            .vocab()
+            .tokenize(formatted_prompt.as_bytes(), true, parse_special);
         if cancelled.load(Ordering::Acquire) {
             return Ok(Generation::cancelled(start.elapsed()));
         }
