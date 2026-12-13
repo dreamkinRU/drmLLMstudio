@@ -1014,7 +1014,7 @@ impl Core {
                     .storage
                     .as_ref()
                     .ok_or(CoreError::Storage)?
-                    .query_generation(p.generation_id)
+                    .query_generation_owned(caller.to_owned(), p.generation_id)
                     .map_err(CoreError::StorageFailure)?
                     .recv()
                     .map_err(|_| CoreError::Storage)?
@@ -1031,7 +1031,7 @@ impl Core {
                     .storage
                     .as_ref()
                     .ok_or(CoreError::Storage)?
-                    .query_history_after(p.session_id, p.limit, p.after)
+                    .query_history_after_owned(caller.to_owned(), p.session_id, p.limit, p.after)
                     .map_err(CoreError::StorageFailure)?
                     .recv()
                     .map_err(|_| CoreError::Storage)?
@@ -1245,7 +1245,11 @@ mod tests {
         c.start().unwrap();
         c.activate_storage(PathBuf::from(":memory:")).unwrap();
         let db = c.storage.as_ref().unwrap();
-        db.submit(Write::CreateSession { id: "s".into() })
+        db.submit(Write::CreateSessionOnce {
+            caller_id: "a".into(),
+            operation_id: "test-session".into(),
+            id: "s".into(),
+        })
             .unwrap()
             .recv()
             .unwrap()
@@ -1306,7 +1310,7 @@ mod tests {
             .storage
             .as_ref()
             .unwrap()
-            .query_generation("g".into())
+            .query_generation_owned("a".into(), "g".into())
             .unwrap()
             .recv()
             .unwrap()
@@ -1326,7 +1330,11 @@ mod tests {
         c.storage
             .as_ref()
             .unwrap()
-            .submit(Write::CreateSession { id: "s".into() })
+            .submit(Write::CreateSessionOnce {
+                caller_id: "a".into(),
+                operation_id: "test-session".into(),
+                id: "s".into(),
+            })
             .unwrap()
             .recv()
             .unwrap()
@@ -1388,7 +1396,11 @@ mod tests {
         c.storage
             .as_ref()
             .unwrap()
-            .submit(Write::CreateSession { id: "s".into() })
+            .submit(Write::CreateSessionOnce {
+                caller_id: "a".into(),
+                operation_id: "test-session".into(),
+                id: "s".into(),
+            })
             .unwrap()
             .recv()
             .unwrap()
@@ -1472,7 +1484,11 @@ mod tests {
         c.storage
             .as_ref()
             .unwrap()
-            .submit(Write::CreateSession { id: "s".into() })
+            .submit(Write::CreateSessionOnce {
+                caller_id: "a".into(),
+                operation_id: "test-session".into(),
+                id: "s".into(),
+            })
             .unwrap()
             .recv()
             .unwrap()
@@ -1539,7 +1555,7 @@ mod tests {
             .storage
             .as_ref()
             .unwrap()
-            .query_generation("g".into())
+            .query_generation_owned("a".into(), "g".into())
             .unwrap()
             .recv()
             .unwrap()
@@ -1559,7 +1575,11 @@ mod tests {
         c.storage
             .as_ref()
             .unwrap()
-            .submit(Write::CreateSession { id: "s".into() })
+            .submit(Write::CreateSessionOnce {
+                caller_id: "a".into(),
+                operation_id: "test-session".into(),
+                id: "s".into(),
+            })
             .unwrap()
             .recv()
             .unwrap()
@@ -1685,7 +1705,11 @@ mod tests {
         c.storage
             .as_ref()
             .unwrap()
-            .submit(Write::CreateSession { id: "s".into() })
+            .submit(Write::CreateSessionOnce {
+                caller_id: "a".into(),
+                operation_id: "test-session".into(),
+                id: "s".into(),
+            })
             .unwrap()
             .recv()
             .unwrap()
@@ -1935,7 +1959,11 @@ mod tests {
         c.storage
             .as_ref()
             .unwrap()
-            .submit(Write::CreateSession { id: "s".into() })
+            .submit(Write::CreateSessionOnce {
+                caller_id: "a".into(),
+                operation_id: "test-session".into(),
+                id: "s".into(),
+            })
             .unwrap()
             .recv()
             .unwrap()
@@ -1978,7 +2006,7 @@ mod tests {
             .storage
             .as_ref()
             .unwrap()
-            .query_generation("g".into())
+            .query_generation_owned("a".into(), "g".into())
             .unwrap()
             .recv()
             .unwrap()
@@ -2002,7 +2030,11 @@ mod tests {
         c.storage
             .as_ref()
             .unwrap()
-            .submit(Write::CreateSession { id: "s".into() })
+            .submit(Write::CreateSessionOnce {
+                caller_id: "a".into(),
+                operation_id: "test-session".into(),
+                id: "s".into(),
+            })
             .unwrap()
             .recv()
             .unwrap()
@@ -2045,7 +2077,7 @@ mod tests {
             .storage
             .as_ref()
             .unwrap()
-            .query_generation("g".into())
+            .query_generation_owned("a".into(), "g".into())
             .unwrap()
             .recv()
             .unwrap()
@@ -2071,7 +2103,11 @@ mod tests {
         c.storage
             .as_ref()
             .unwrap()
-            .submit(Write::CreateSession { id: "s".into() })
+            .submit(Write::CreateSessionOnce {
+                caller_id: "a".into(),
+                operation_id: "test-session".into(),
+                id: "s".into(),
+            })
             .unwrap()
             .recv()
             .unwrap()
@@ -2134,7 +2170,11 @@ mod tests {
         c.storage
             .as_ref()
             .unwrap()
-            .submit(Write::CreateSession { id: "s".into() })
+            .submit(Write::CreateSessionOnce {
+                caller_id: "a".into(),
+                operation_id: "test-session".into(),
+                id: "s".into(),
+            })
             .unwrap()
             .recv()
             .unwrap()
@@ -2177,7 +2217,7 @@ mod tests {
             .storage
             .as_ref()
             .unwrap()
-            .query_generation("g".into())
+            .query_generation_owned("a".into(), "g".into())
             .unwrap()
             .recv()
             .unwrap()
@@ -2201,7 +2241,11 @@ mod tests {
         c.storage
             .as_ref()
             .unwrap()
-            .submit(Write::CreateSession { id: "s".into() })
+            .submit(Write::CreateSessionOnce {
+                caller_id: "a".into(),
+                operation_id: "test-session".into(),
+                id: "s".into(),
+            })
             .unwrap()
             .recv()
             .unwrap()
@@ -2312,7 +2356,7 @@ mod tests {
             .storage
             .as_ref()
             .unwrap()
-            .query_generation("g".into())
+            .query_generation_owned("a".into(), "g".into())
             .unwrap()
             .recv()
             .unwrap()
