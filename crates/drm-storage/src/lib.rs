@@ -161,8 +161,13 @@ impl Write {
                 session_id,
                 prompt,
                 snapshot,
-            } => valid_id(caller_id) && valid_id(id) && valid_id(session_id)
-                && valid_text(prompt) && valid_text(snapshot),
+            } => {
+                valid_id(caller_id)
+                    && valid_id(id)
+                    && valid_id(session_id)
+                    && valid_text(prompt)
+                    && valid_text(snapshot)
+            }
             Self::Checkpoint {
                 generation_id,
                 seq,
@@ -858,7 +863,7 @@ mod tests {
             apply(
                 &mut db,
                 Write::StartGenerationForOwner {
-                caller_id: (if session == "bob-s" { "bob" } else { "alice" }).into(),
+                    caller_id: if session == "bob-s" { "bob" } else { "alice" }.into(),
                     id: generation.into(),
                     session_id: session.into(),
                     prompt: "sensitive".into(),
@@ -885,6 +890,7 @@ mod tests {
                 Err(StorageError::AccessDenied)
             );
         }
+        db.execute("INSERT INTO generations(id,session_id,prompt,snapshot,state) VALUES('legacy-g','legacy','legacy','{}','created')", []).unwrap();
         for generation in ["bob-g", "legacy-g", "unknown"] {
             assert_eq!(
                 read_generation(&mut db, "alice", generation.into()),
@@ -1154,7 +1160,7 @@ mod tests {
             apply(
                 &mut migrated,
                 Write::StartGenerationForOwner {
-                caller_id: "alice".into(),
+                    caller_id: "alice".into(),
                     id: format!("owned-{n}"),
                     session_id: "owned".into(),
                     prompt: "p".into(),

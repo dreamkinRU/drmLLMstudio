@@ -249,7 +249,15 @@ impl Core {
         profile: String,
         resources: drm_resources::Request,
     ) -> Result<(), CoreError> {
-        self.admit_generation_inner(Some("a".into()), id, session, epoch, prompt, profile, resources)
+        self.admit_generation_inner(
+            Some("a".into()),
+            id,
+            session,
+            epoch,
+            prompt,
+            profile,
+            resources,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -276,10 +284,21 @@ impl Core {
             .map_err(|_| CoreError::Resources)?;
         let chat = match caller {
             Some(caller) => durable_chat::DurableChat::start_for_owner(
-                Arc::clone(storage), caller, id.clone(), session, epoch, prompt, profile,
+                Arc::clone(storage),
+                caller,
+                id.clone(),
+                session,
+                epoch,
+                prompt,
+                profile,
             ),
             None => durable_chat::DurableChat::start_owned(
-                Arc::clone(storage), id.clone(), session, epoch, prompt, profile,
+                Arc::clone(storage),
+                id.clone(),
+                session,
+                epoch,
+                prompt,
+                profile,
             ),
         }
         .map_err(CoreError::Chat)?;

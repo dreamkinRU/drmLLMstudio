@@ -317,7 +317,15 @@ impl DurableChat<'static> {
         prompt: String,
         profile_snapshot: String,
     ) -> Result<Self, ChatError> {
-        Self::start_with_storage(ChatStorage::Owned(storage), Some(caller), id, session, epoch, prompt, profile_snapshot)
+        Self::start_with_storage(
+            ChatStorage::Owned(storage),
+            Some(caller),
+            id,
+            session,
+            epoch,
+            prompt,
+            profile_snapshot,
+        )
     }
 
     pub fn start_owned(
