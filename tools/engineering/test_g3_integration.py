@@ -50,7 +50,8 @@ class IntegrationTests(unittest.TestCase):
         self.assertTrue(config["bundle"]["active"])
         self.assertIn("nsis", config["bundle"]["targets"])
         desktop = workflow("desktop-candidate")
-        self.assertIn("tauri build --bundles nsis --locked", desktop)
+        self.assertIn("npx --no-install tauri build --bundles nsis", desktop)
+        self.assertIn("npm ci --prefer-offline", desktop)
         self.assertIn("drmLLMstudio-windows-diagnostic-installer", desktop)
         self.assertIn("Diagnostic installer SHA256", desktop)
 

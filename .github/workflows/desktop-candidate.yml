@@ -126,7 +126,10 @@ jobs:
       - name: Build diagnostic NSIS installer (NOT release accepted)
         working-directory: apps/desktop/src-tauri
         shell: bash
-        run: cargo +1.100.1 tauri build --bundles nsis --locked
+        run: |
+          cd ../
+          npm ci --prefer-offline
+          npx --no-install tauri build --bundles nsis
       - name: Package diagnostic installer with SHA-256
         shell: pwsh
         run: |
