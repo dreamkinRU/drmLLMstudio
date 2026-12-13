@@ -27,6 +27,7 @@ try:
           (window.fixtureCalls ||= []).push(cmd);
           if (cmd === 'read_status') return {state:'ready',modelRequired:false,inferenceAvailable:!!window.fixtureInference};
           if (cmd === 'read_hardware') return {cpu:'Fixture CPU',logicalCpus:8,ramTotalBytes:'17179869184',ramAvailableBytes:'8589934592',gpus:[{name:'Fixture GPU',dedicatedBytes:'4294967296',software:false}],os:'Fixture OS',architecture:'x86_64'};
+          if (cmd === 'list_sessions') return ['A','B','C','D','E'];
           if (cmd === 'read_history') {
             (window.historyArgs ||= []).push(args);
             return new Promise((resolve,reject) => {
@@ -60,15 +61,17 @@ try:
                     rect.left >= row.left - 1 && rect.right <= row.right + 1;
                 })
             """)
-            assert layout == [True, True, True], (width, layout)
+            assert layout == [True] * 5, (width, layout)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), width
         page.screenshot(path=str(OUT/"control-center-fixture.png"),full_page=True,animations="disabled")
-        session = page.get_by_label("ID сессии")
+        page.get_by_role("button", name="Найти сессии").click()
+        session = page.get_by_label("Локальная сессия")
+        expect(session.locator("option")).to_have_count(6)
         history = page.get_by_role("button", name="История", exact=True)
-        session.fill("A")
+        session.select_option("A")
         history.click()
         page.wait_for_function("window.historyReads?.length === 1")
-        session.fill("B")
+        session.select_option("B")
         history.click()
         page.wait_for_function("window.historyReads?.length === 2")
         page.evaluate("window.historyReads[1]([{generationId:'answer-B',state:'completed',persistedSeq:'2'}])")
@@ -76,7 +79,7 @@ try:
         page.evaluate("window.historyReads[0]([{generationId:'late-A',state:'completed',persistedSeq:'1'}])")
         expect(page.get_by_text("late-A",exact=False)).to_have_count(0)
         expect(page.get_by_text("answer-B",exact=False)).to_be_visible()
-        session.fill("C")
+        session.select_option("C")
         expect(page.get_by_text("answer-B",exact=False)).to_have_count(0)
         history.click()
         page.wait_for_function("window.historyReads.length === 3")
@@ -88,10 +91,10 @@ try:
         page.evaluate("window.historyReads[3]([{generationId:'page-100',state:'completed',persistedSeq:'1'}])")
         expect(page.get_by_text("page-100 ·",exact=False)).to_be_visible()
         expect(page.get_by_role("button",name="Следующая страница")).to_have_count(0)
-        session.fill("D")
+        session.select_option("D")
         history.click()
         page.wait_for_function("window.historyReads.length === 5")
-        session.fill("E")
+        session.select_option("E")
         history.click()
         page.wait_for_function("window.historyReads.length === 6")
         page.evaluate("window.historyReads[5]([{generationId:'answer-E',state:'completed',persistedSeq:'1'}])")
@@ -113,7 +116,7 @@ try:
         expect(page.get_by_label("Ввод сообщения недоступен")).to_be_disabled()
         expect(page.get_by_role("button", name="Отправить", exact=True)).to_be_disabled()
         expect(page.get_by_role("button", name="Остановить генерацию")).to_be_disabled()
-        assert set(page.evaluate("window.fixtureCalls")) <= {"read_status", "read_hardware", "read_history"}
+        assert set(page.evaluate("window.fixtureCalls")) <= {"read_status", "read_hardware", "read_history", "list_sessions"}
         page.keyboard.press("Control+k")
         expect(page.get_by_role("dialog")).to_be_visible()
         page.keyboard.press("Escape")
