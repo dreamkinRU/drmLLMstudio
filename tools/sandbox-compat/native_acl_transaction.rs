@@ -344,11 +344,36 @@ impl NativeAclTransaction {
         }
         #[cfg(feature = "drm-native-fixture")]
         eprintln!("r1.acl.exact_profile_sid=pass targets={}", self.snapshots.len());
+        #[cfg(feature = "drm-native-fixture")]
+        if std::env::var("DRM_STDIO_SCENARIO").as_deref() == Ok("post-grant-rw") {
+            use std::io::Write;
+            let path = self.root.join("rw/post-grant-rw.marker");
+            let mut file = OpenOptions::new().write(true).create_new(true)
+                .open(&path).map_err(|e| e.to_string())?;
+            file.write_all(b"disposable post-grant fixture").map_err(|e| e.to_string())?;
+            file.sync_all().map_err(|e| e.to_string())?;
+            drop(file);
+            let file = open_acl(&path)?;
+            let (_, _, bytes, _) = read_descriptor(&file)?;
+            eprintln!("r1.acl.post_grant_rw_created=1 package_allow={}", has_package_allow(&bytes, sid)?);
+            // Fixture-only synthetic package SID, never a user SID.
+            let package = sid.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join("");
+            eprintln!("r1.acl.fixture_package_hex={package}");
+            return self.check_inventory();
+        }
         Ok(())
     }
     pub(crate) fn restore_or_abort(&mut self) {
         if let Err(error) = self.restore() {
             eprintln!("R1 native ACL transaction must quarantine stage: {error}");
+            // Dedicated fixture contract only: no unwinding, no normal return.
+            #[cfg(feature = "drm-native-fixture")]
+            if std::env::var("DRM_STDIO_SCENARIO").as_deref() == Ok("post-grant-rw")
+                && error.contains("RW inventory changed after ACL snapshot")
+            {
+                eprintln!("r1.acl.fixture_fatal_exit=73");
+                std::process::exit(73);
+            }
             std::process::abort();
         }
     }

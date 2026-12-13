@@ -96,6 +96,68 @@ try {
         }
         Write-Output "production_stdio.acl_scenario_readback=$scenario pass"
     }
+    # Separate exclusive stage using the existing staging helper under a fresh
+    # runner-temp child. Never reuse the nine-scenario stage.
+    $isolated = Join-Path $env:RUNNER_TEMP ("drm-post-grant-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
+    if (Test-Path -LiteralPath $isolated) { throw 'Post-grant stage parent exists' }
+    New-Item -ItemType Directory -Path $isolated -ErrorAction Stop | Out-Null
+    $savedTemp = $env:RUNNER_TEMP
+    try {
+        $env:RUNNER_TEMP = $isolated
+        $fault = (python tools/sandbox-compat/stage_production_stdio.py | ConvertFrom-Json)
+        if ($LASTEXITCODE -ne 0 -or -not $fault.stage) { throw 'Post-grant staging failed' }
+    } finally { $env:RUNNER_TEMP = $savedTemp }
+    $env:DRM_STDIO_STAGE = $fault.stage
+    $env:DRM_STDIO_WORKER_SHA256 = $fault.worker_sha256
+    $env:DRM_STDIO_SCENARIO = 'post-grant-rw'
+    $faultBefore = @{}
+    foreach ($item in @(Get-Item -LiteralPath $fault.stage) + @(Get-ChildItem -LiteralPath $fault.stage -Force -Recurse)) {
+        $faultBefore[$item.FullName] = (Get-Acl -LiteralPath $item.FullName).Sddl
+    }
+    $stderr = Join-Path $isolated 'stderr.txt'
+    $stdout = Join-Path $isolated 'stdout.txt'
+    try {
+        $proc = Start-Process -FilePath $hostExe -PassThru -NoNewWindow -RedirectStandardError $stderr -RedirectStandardOutput $stdout
+        if (-not $proc.WaitForExit(60000)) {
+            try { $proc.Kill(); if (-not $proc.WaitForExit(10000)) { throw 'Host exit unconfirmed' } }
+            catch { throw 'Host termination unconfirmed; discard hosted runner; no cleanup' }
+            throw 'Post-grant host timed out and was terminated; no acceptance'
+        }
+        $log = Get-Content -LiteralPath $stderr -Raw
+        # Explicit fixture fatal exit; production abort remains unchanged.
+        if ($proc.ExitCode -ne 73 -or $log -notmatch 'r1\.acl\.fixture_fatal_exit=73' -or $log -notmatch 'r1\.acl\.post_grant_rw_created=1 package_allow=(true|false)' -or
+            $log -notmatch 'R1 native ACL transaction must quarantine stage:.*RW inventory changed after ACL snapshot') {
+            throw 'Expected abort and inventory quarantine evidence missing'
+        }
+        $residual = Join-Path $fault.stage 'rw/post-grant-rw.marker'
+        if (-not (Test-Path -LiteralPath $residual -PathType Leaf)) { throw 'Residual marker missing' }
+        $residualAcl = Get-Acl -LiteralPath $residual
+        $sidMatch = [regex]::Matches($log, 'r1\.acl\.fixture_package_hex=([0-9a-f]{80})')
+        if ($sidMatch.Count -ne 1) { throw 'Missing unique fixture package identity' }
+        $sidBytes = [Convert]::FromHexString($sidMatch[0].Groups[1].Value)
+        $expectedSid = [System.Security.Principal.SecurityIdentifier]::new($sidBytes, 0)
+        $raw = [System.Security.AccessControl.RawSecurityDescriptor]::new($residualAcl.Sddl)
+        if ($null -eq $raw.DiscretionaryAcl) { throw 'Residual DACL absent' }
+        $exact = @($raw.DiscretionaryAcl | Where-Object {
+            $_.AceType -eq [System.Security.AccessControl.AceType]::AccessAllowed -and
+            $_.SecurityIdentifier.Equals($expectedSid) -and $_.AccessMask -ne 0 -and
+            -not ($_.AceFlags -band [System.Security.AccessControl.AceFlags]::InheritOnly)
+        }).Count -gt 0
+        $observed = [regex]::Matches($log, 'post_grant_rw_created=1 package_allow=(true|false)')
+        if ($observed.Count -ne 1 -or $exact -ne ($observed[0].Groups[1].Value -eq 'true')) {
+            throw 'Independent residual package ACE differs from pre-exit observation'
+        }
+        Write-Output "production_stdio.post_grant_residual_exact_package_allow=$exact"
+        foreach ($path in $faultBefore.Keys) {
+            $after = (Get-Acl -LiteralPath $path).Sddl
+            if ($after -cne $faultBefore[$path]) { throw 'Known-target ACL mismatch; retain stage' }
+        }
+        Write-Output 'production_stdio.post_grant_fatal_denial_observed=pass'
+    } finally {
+        Write-Warning "Retained isolated stage (not access-isolated): $($fault.stage)"
+        $env:DRM_STDIO_STAGE = $record.stage
+        $env:DRM_STDIO_WORKER_SHA256 = $record.worker_sha256
+    }
     [System.Environment]::SetEnvironmentVariable('DRM_STDIO_SCENARIO', $null, 'Process')
     Write-Output "production_stdio.acl_known_target_readback=pass"
     Write-Output "production_stdio.acl_recursive_inventory_readback=pass"

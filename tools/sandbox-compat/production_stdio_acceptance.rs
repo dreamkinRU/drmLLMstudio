@@ -11,7 +11,7 @@ const PROMPT: &str = "DRM protected transport smoke";
 
 pub(crate) fn run(root: &Path, worker_sha: [u8; 32], model_sha: [u8; 32]) -> Result<(), String> {
     let scenario = std::env::var("DRM_STDIO_SCENARIO").unwrap_or_else(|_| "all".into());
-    if !matches!(scenario.as_str(), "all" | "hardlink" | "external-hardlink" | "inventory" | "partial-grant" | "worker-digest" | "model-digest" | "precancel" | "build" | "success") {
+    if !matches!(scenario.as_str(), "all" | "hardlink" | "external-hardlink" | "inventory" | "post-grant-rw" | "partial-grant" | "worker-digest" | "model-digest" | "precancel" | "build" | "success") {
         return Err("unknown acceptance scenario".into());
     }
     let marker = root.join("rw/stdio-fixture.marker");
@@ -94,6 +94,15 @@ pub(crate) fn run(root: &Path, worker_sha: [u8; 32], model_sha: [u8; 32]) -> Res
         drop(model_guard);
         drop(worker_guard);
         println!("production_stdio.new_rw_inventory_rejection=pass");
+    }
+
+    // Dedicated disposable subprocess; never include in "all".
+    if scenario == "post-grant-rw" {
+        let result = super::drm_production_launcher::launch_verified(
+            root, identity, memory, timeout, worker_sha, model_sha,
+            BUILD, PROMPT, 1, 1, || false,
+        );
+        return Err(format!("post-grant fixture returned instead of aborting: {result:?}"));
     }
 
     if scenario == "partial-grant" || scenario == "all" {
