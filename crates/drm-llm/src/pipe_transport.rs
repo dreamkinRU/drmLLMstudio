@@ -126,9 +126,14 @@ impl DeadlineTransport for PipeTransport<'_> {
             if (self.cancelled)() {
                 return Err("exchange cancelled".into());
             }
-            match self.text.recv_timeout(remaining(deadline)?.min(Duration::from_millis(20))) {
+            match self
+                .text
+                .recv_timeout(remaining(deadline)?.min(Duration::from_millis(20)))
+            {
                 Ok(frame) => return frame,
-                Err(RecvTimeoutError::Disconnected) => return Err("text reader disconnected".into()),
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err("text reader disconnected".into())
+                }
                 Err(RecvTimeoutError::Timeout) => {}
             }
             if self.pending_terminal.is_none() {
@@ -160,7 +165,11 @@ mod tests {
     #[test]
     fn terminal_closes_host_input_before_waiting_for_real_text_eof() {
         use crate::protocol::{Capability, Control, TerminalState, VERSION};
-        use std::{io::Read, net::{TcpListener, TcpStream}, time::Duration};
+        use std::{
+            io::Read,
+            net::{TcpListener, TcpStream},
+            time::Duration,
+        };
 
         fn pair() -> (TcpStream, TcpStream) {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -171,39 +180,66 @@ mod tests {
         let (host_input, mut worker_input) = pair();
         let (host_control, mut worker_control) = pair();
         let (host_text, mut worker_text) = pair();
-        worker_input.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        worker_input
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
         let worker = thread::spawn(move || {
             assert!(matches!(
                 read_frame(&mut worker_input, Channel::Control).unwrap(),
                 Some(Frame::Control(Control::Hello { .. }))
             ));
-            write_frame(&mut worker_control, Channel::Control,
+            write_frame(
+                &mut worker_control,
+                Channel::Control,
                 &Frame::Control(Control::HelloAck {
-                    version: VERSION, build_id: "trusted".into(),
+                    version: VERSION,
+                    build_id: "trusted".into(),
                     capabilities: vec![Capability::Generate, Capability::Cancel],
-                })).unwrap();
+                }),
+            )
+            .unwrap();
             use std::io::Write;
             worker_control.flush().unwrap();
             assert!(matches!(
                 read_frame(&mut worker_input, Channel::Control).unwrap(),
                 Some(Frame::Control(Control::Generate { .. }))
             ));
-            write_frame(&mut worker_text, Channel::Text,
-                &Frame::Text { generation_id: 1, sequence: 1, text: "answer".into() }).unwrap();
+            write_frame(
+                &mut worker_text,
+                Channel::Text,
+                &Frame::Text {
+                    generation_id: 1,
+                    sequence: 1,
+                    text: "answer".into(),
+                },
+            )
+            .unwrap();
             worker_text.flush().unwrap();
-            write_frame(&mut worker_control, Channel::Control,
+            write_frame(
+                &mut worker_control,
+                Channel::Control,
                 &Frame::Control(Control::Terminal {
-                    generation_id: 1, through_sequence: 1,
+                    generation_id: 1,
+                    through_sequence: 1,
                     state: TerminalState::Completed,
-                })).unwrap();
+                }),
+            )
+            .unwrap();
             worker_control.flush().unwrap();
             // The worker cannot close stdout until the host closes input.
             assert!(worker_input.read(&mut [0u8; 1]).unwrap() == 0);
         });
         let result = exchange_streamed_owned(
-            host_input, host_control, host_text, "trusted", "prompt", 1, 8,
+            host_input,
+            host_control,
+            host_text,
+            "trusted",
+            "prompt",
+            1,
+            8,
             Instant::now() + Duration::from_secs(3),
-            || false, |_| Ok(()),
+            || false,
+            |_| Ok(()),
             |_| worker.join().map_err(|_| "worker panicked".to_string()),
         );
         assert_eq!(result, Ok("answer".into()));
