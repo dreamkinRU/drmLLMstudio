@@ -304,16 +304,7 @@ fn apply(db: &mut Connection, command: Write) -> StorageResult<Receipt> {
                 }
             }
         }
-        Write::StartGeneration {
-            id,
-            session_id,
-            prompt,
-            snapshot,
-        } => {
-            tx.execute("INSERT INTO generations(id,session_id,prompt,snapshot,state) VALUES(?1,?2,?3,?4,'created')",
-                params![id,session_id,prompt,snapshot])?;
-            Receipt::Committed
-        }
+        Write::StartGeneration { .. } => return Err(StorageError::AccessDenied),
         Write::StartGenerationForOwner {
             caller_id,
             id,
@@ -772,7 +763,8 @@ mod tests {
         .unwrap();
         apply(
             db,
-            Write::StartGeneration {
+            Write::StartGenerationForOwner {
+                caller_id: "alice".into(),
                 id: "g".into(),
                 session_id: "s".into(),
                 prompt: "hello".into(),
@@ -862,11 +854,11 @@ mod tests {
         for (generation, session) in [
             ("alice-g", "alice-s"),
             ("bob-g", "bob-s"),
-            ("legacy-g", "legacy"),
         ] {
             apply(
                 &mut db,
-                Write::StartGeneration {
+                Write::StartGenerationForOwner {
+                caller_id: (if session == "bob-s" { "bob" } else { "alice" }).into(),
                     id: generation.into(),
                     session_id: session.into(),
                     prompt: "sensitive".into(),
@@ -943,7 +935,8 @@ mod tests {
         let mut db = db();
         assert!(apply(
             &mut db,
-            Write::StartGeneration {
+            Write::StartGenerationForOwner {
+                caller_id: "alice".into(),
                 id: "g".into(),
                 session_id: "missing".into(),
                 prompt: "p".into(),
@@ -1047,7 +1040,8 @@ mod tests {
             Ok(Receipt::Committed)
         );
         worker
-            .submit(Write::StartGeneration {
+            .submit(Write::StartGenerationForOwner {
+                caller_id: "caller".into(),
                 id: "g".into(),
                 session_id: "s".into(),
                 prompt: "hello".into(),
@@ -1159,7 +1153,8 @@ mod tests {
         for n in 0..101 {
             apply(
                 &mut migrated,
-                Write::StartGeneration {
+                Write::StartGenerationForOwner {
+                caller_id: "alice".into(),
                     id: format!("owned-{n}"),
                     session_id: "owned".into(),
                     prompt: "p".into(),
@@ -1201,7 +1196,8 @@ mod tests {
         start(&mut db);
         apply(
             &mut db,
-            Write::StartGeneration {
+            Write::StartGenerationForOwner {
+                caller_id: "alice".into(),
                 id: "g2".into(),
                 session_id: "s".into(),
                 prompt: "second".into(),
@@ -1293,7 +1289,8 @@ mod tests {
             .unwrap()
             .unwrap();
         worker
-            .submit(Write::StartGeneration {
+            .submit(Write::StartGenerationForOwner {
+                caller_id: "alice".into(),
                 id: "g".into(),
                 session_id: "s".into(),
                 prompt: "p".into(),

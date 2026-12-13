@@ -239,7 +239,7 @@ impl Core {
 
     /// Internal admission primitive; caller must already be authorized and
     /// supply a trusted resource estimate. Not an IPC entry point.
-    #[allow(dead_code)]
+    #[cfg(test)]
     fn admit_generation(
         &mut self,
         id: String,
@@ -249,7 +249,7 @@ impl Core {
         profile: String,
         resources: drm_resources::Request,
     ) -> Result<(), CoreError> {
-        self.admit_generation_inner(None, id, session, epoch, prompt, profile, resources)
+        self.admit_generation_inner(Some("a".into()), id, session, epoch, prompt, profile, resources)
     }
 
     #[allow(clippy::too_many_arguments)]

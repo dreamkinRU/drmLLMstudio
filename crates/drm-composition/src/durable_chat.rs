@@ -82,6 +82,7 @@ impl<'a> DurableChat<'a> {
     /// stream epoch and immutable profile snapshot after policy authorization.
     pub fn start(
         storage: &'a StorageWorker,
+        caller: String,
         id: String,
         session: String,
         epoch: String,
@@ -90,7 +91,7 @@ impl<'a> DurableChat<'a> {
     ) -> Result<Self, ChatError> {
         Self::start_with_storage(
             ChatStorage::Borrowed(storage),
-            None,
+            Some(caller),
             id,
             session,
             epoch,
@@ -125,12 +126,7 @@ impl<'a> DurableChat<'a> {
                     prompt,
                     snapshot: profile_snapshot,
                 },
-                None => Write::StartGeneration {
-                    id: id.clone(),
-                    session_id: session,
-                    prompt,
-                    snapshot: profile_snapshot,
-                },
+                None => return Err(ChatError::Identity),
             },
         )?;
         Ok(Self {

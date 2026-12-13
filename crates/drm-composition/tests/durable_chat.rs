@@ -20,6 +20,7 @@ fn database() -> StorageWorker {
 fn start(db: &StorageWorker) -> DurableChat<'_> {
     DurableChat::start(
         db,
+        "fixture-owner".into(),
         "g".into(),
         "s".into(),
         "epoch".into(),
@@ -431,8 +432,9 @@ fn process_exit_after_checkpoint_keeps_only_the_confirmed_prefix() {
 fn owned_coordinator_keeps_storage_alive_until_terminal() {
     use std::sync::Arc;
     let db = Arc::new(database());
-    let mut chat = DurableChat::start_owned(
+    let mut chat = DurableChat::start_for_owner(
         Arc::clone(&db),
+        "fixture-owner".into(),
         "g".into(),
         "s".into(),
         "epoch".into(),
