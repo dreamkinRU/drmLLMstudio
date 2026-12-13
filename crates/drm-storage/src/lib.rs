@@ -507,9 +507,8 @@ fn list_sessions(db: &mut Connection, caller_id: &str) -> StorageResult<Vec<Stri
     let tx = db.transaction()?;
     let mut sessions = Vec::new();
     {
-        let mut statement = tx.prepare(
-            "SELECT id FROM sessions WHERE owner_id=?1 ORDER BY id LIMIT 1024",
-        )?;
+        let mut statement =
+            tx.prepare("SELECT id FROM sessions WHERE owner_id=?1 ORDER BY id LIMIT 1024")?;
         let mut rows = statement.query([caller_id])?;
         while let Some(row) = rows.next()? {
             sessions.push(row.get(0)?);

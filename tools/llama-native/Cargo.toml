@@ -37,8 +37,8 @@ name = "drm-stdio-real-worker"
 path = "src/bin/drm-stdio-real-worker.rs"
 required-features = ["reference-fixture"]
 
-// This binary must be launched only by a separately accepted Windows
-// AppContainer/Job broker. Not included in the default or reference builds.
+# This binary must be launched only by a separately accepted Windows
+# AppContainer/Job broker. Not included in the default or reference builds.
 [[bin]]
 name = "drm-stdio-protected-worker"
 path = "src/bin/drm-stdio-protected-worker.rs"
