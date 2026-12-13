@@ -90,6 +90,7 @@ impl<'a> DurableChat<'a> {
     ) -> Result<Self, ChatError> {
         Self::start_with_storage(
             ChatStorage::Borrowed(storage),
+            None,
             id,
             session,
             epoch,
@@ -98,8 +99,10 @@ impl<'a> DurableChat<'a> {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start_with_storage(
         storage: ChatStorage<'a>,
+        caller: Option<String>,
         id: String,
         session: String,
         epoch: String,
@@ -114,11 +117,20 @@ impl<'a> DurableChat<'a> {
         }
         commit(
             storage.worker(),
-            Write::StartGeneration {
-                id: id.clone(),
-                session_id: session,
-                prompt,
-                snapshot: profile_snapshot,
+            match caller {
+                Some(caller_id) => Write::StartGenerationForOwner {
+                    caller_id,
+                    id: id.clone(),
+                    session_id: session,
+                    prompt,
+                    snapshot: profile_snapshot,
+                },
+                None => Write::StartGeneration {
+                    id: id.clone(),
+                    session_id: session,
+                    prompt,
+                    snapshot: profile_snapshot,
+                },
             },
         )?;
         Ok(Self {
@@ -299,6 +311,19 @@ impl<'a> DurableChat<'a> {
 impl DurableChat<'static> {
     /// Trusted host owns a shared storage handle for the generation lifetime.
     /// The host must drain coordinators before shutting down storage.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_for_owner(
+        storage: Arc<StorageWorker>,
+        caller: String,
+        id: String,
+        session: String,
+        epoch: String,
+        prompt: String,
+        profile_snapshot: String,
+    ) -> Result<Self, ChatError> {
+        Self::start_with_storage(ChatStorage::Owned(storage), Some(caller), id, session, epoch, prompt, profile_snapshot)
+    }
+
     pub fn start_owned(
         storage: Arc<StorageWorker>,
         id: String,
@@ -309,6 +334,7 @@ impl DurableChat<'static> {
     ) -> Result<Self, ChatError> {
         Self::start_with_storage(
             ChatStorage::Owned(storage),
+            None,
             id,
             session,
             epoch,

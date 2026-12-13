@@ -60,6 +60,13 @@ pub enum Write {
         prompt: String,
         snapshot: String,
     },
+    StartGenerationForOwner {
+        caller_id: String,
+        id: String,
+        session_id: String,
+        prompt: String,
+        snapshot: String,
+    },
     Checkpoint {
         generation_id: String,
         seq: Sequence,
@@ -148,6 +155,14 @@ impl Write {
                 prompt,
                 snapshot,
             } => valid_id(id) && valid_id(session_id) && valid_text(prompt) && valid_text(snapshot),
+            Self::StartGenerationForOwner {
+                caller_id,
+                id,
+                session_id,
+                prompt,
+                snapshot,
+            } => valid_id(caller_id) && valid_id(id) && valid_id(session_id)
+                && valid_text(prompt) && valid_text(snapshot),
             Self::Checkpoint {
                 generation_id,
                 seq,
@@ -295,6 +310,25 @@ fn apply(db: &mut Connection, command: Write) -> StorageResult<Receipt> {
             prompt,
             snapshot,
         } => {
+            tx.execute("INSERT INTO generations(id,session_id,prompt,snapshot,state) VALUES(?1,?2,?3,?4,'created')",
+                params![id,session_id,prompt,snapshot])?;
+            Receipt::Committed
+        }
+        Write::StartGenerationForOwner {
+            caller_id,
+            id,
+            session_id,
+            prompt,
+            snapshot,
+        } => {
+            let owned: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND owner_id=?2)",
+                params![session_id, caller_id],
+                |r| r.get(0),
+            )?;
+            if !owned {
+                return Err(StorageError::AccessDenied);
+            }
             tx.execute("INSERT INTO generations(id,session_id,prompt,snapshot,state) VALUES(?1,?2,?3,?4,'created')",
                 params![id,session_id,prompt,snapshot])?;
             Receipt::Committed
@@ -747,6 +781,29 @@ mod tests {
         )
         .unwrap();
     }
+    #[test]
+    fn generation_write_requires_owner() {
+        let mut db = db();
+        start(&mut db);
+        for caller in ["bob", "alice"] {
+            let result = apply(
+                &mut db,
+                Write::StartGenerationForOwner {
+                    caller_id: caller.into(),
+                    id: "new-generation".into(),
+                    session_id: "s".into(),
+                    prompt: "p".into(),
+                    snapshot: "{}".into(),
+                },
+            );
+            if caller == "bob" {
+                assert!(matches!(result, Err(StorageError::AccessDenied)));
+            } else {
+                assert!(result.is_ok());
+            }
+        }
+    }
+
     #[test]
     fn ownership_is_atomic_and_legacy_is_not_claimed() {
         let mut db = db();

@@ -226,7 +226,8 @@ impl Core {
             .recv()
             .map_err(|_| CoreError::Storage)?
             .map_err(CoreError::StorageFailure)?;
-        self.admit_generation(
+        self.admit_generation_inner(
+            Some(caller.to_owned()),
             launch.generation_id.clone(),
             params.session_id.clone(),
             launch.epoch.clone(),
@@ -248,6 +249,20 @@ impl Core {
         profile: String,
         resources: drm_resources::Request,
     ) -> Result<(), CoreError> {
+        self.admit_generation_inner(None, id, session, epoch, prompt, profile, resources)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn admit_generation_inner(
+        &mut self,
+        caller: Option<String>,
+        id: String,
+        session: String,
+        epoch: String,
+        prompt: String,
+        profile: String,
+        resources: drm_resources::Request,
+    ) -> Result<(), CoreError> {
         if self.status().state != RuntimeState::Ready {
             return Err(CoreError::Lifecycle);
         }
@@ -259,14 +274,14 @@ impl Core {
             .resources
             .reserve(resources)
             .map_err(|_| CoreError::Resources)?;
-        let chat = durable_chat::DurableChat::start_owned(
-            Arc::clone(storage),
-            id.clone(),
-            session,
-            epoch,
-            prompt,
-            profile,
-        )
+        let chat = match caller {
+            Some(caller) => durable_chat::DurableChat::start_for_owner(
+                Arc::clone(storage), caller, id.clone(), session, epoch, prompt, profile,
+            ),
+            None => durable_chat::DurableChat::start_owned(
+                Arc::clone(storage), id.clone(), session, epoch, prompt, profile,
+            ),
+        }
         .map_err(CoreError::Chat)?;
         self.generations.insert(
             id,
