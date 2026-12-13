@@ -435,7 +435,7 @@ pub fn verify_installed_cpu(
         }
         let expected = if stop_after_first_delta {
             if !cancelled.load(Ordering::Acquire)
-                || !matches!(&result, Err(error) if error == "exchange cancelled") {
+                || !matches!(&result, Err(error) if error == "exchange cancelled" || error == "exchange cancelled or expired") {
                 return Err(format!("Stop did not terminate DRMF generation: {result:?}"));
             }
             GenerationState::Cancelled
