@@ -27,6 +27,11 @@ class PinnedReleaseEvidence:
     source_commit: str
     manifest_sha256: str
     policy_sha256: str
+    # Extract exclusively from an externally approved release manifest, never
+    # from arbitrary user paths or a worker-provided self-declared digest.
+    worker_sha256: str
+    model_sha256: str
+    dll_sha256: tuple[tuple[str, str], ...]
     identities: tuple[FileIdentity, ...]
     acl_identities: tuple[tuple[str, FileIdentity], ...]
     root: Path
@@ -68,7 +73,10 @@ def stage_and_pin_release(policy_bytes: bytes, manifest_bytes: bytes,
             release_id=release.release_id, build_id=release.build_id,
             source_commit=release.source_commit,
             manifest_sha256=release.approved_manifest_sha256,
-            policy_sha256=policy.policy_sha256, identities=pins.component_identities,
+            policy_sha256=policy.policy_sha256,
+            worker_sha256=release.worker.sha256, model_sha256=release.model.sha256,
+            dll_sha256=tuple((item.name, item.sha256) for item in release.dlls),
+            identities=pins.component_identities,
             acl_identities=pins.acl_identities, root=stage.root)
         yield evidence
     # No automatic deletion: it would be unsafe after ACL/profile/process effects.

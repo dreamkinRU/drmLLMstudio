@@ -87,6 +87,17 @@ class NativeIdentitySourceReview(unittest.TestCase):
 
 
 
+class TrustedGGUFEvidenceContract(unittest.TestCase):
+    def test_digest_source_is_verified_manifest_not_untrusted_request(self):
+        binding = (HERE / 'trust_binding.py').read_text(encoding='utf-8')
+        self.assertIn('worker_sha256=release.worker.sha256', binding)
+        self.assertIn('model_sha256=release.model.sha256', binding)
+        self.assertIn('for item in release.dlls', binding)
+        self.assertIn('trusted_policy_sha256=trusted_policy_sha256', binding)
+        self.assertIn('pin_inventory(stage.root, components, with_acl_identities=True)', binding)
+        self.assertIn('No automatic deletion:', binding)
+
+
 class ProtectedWorkerCompileContract(unittest.TestCase):
     def test_native_ci_compiles_protected_worker_without_launching_it(self):
         workflow = (HERE.parents[1] / '.github/workflows/r1-native-acceptance.yml').read_text(encoding='utf-8')

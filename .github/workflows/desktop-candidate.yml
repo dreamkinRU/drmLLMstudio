@@ -124,11 +124,9 @@ jobs:
           $p = Start-Process -FilePath "apps/desktop/src-tauri/target/release/drmLLMstudio.exe" -ArgumentList "--self-check" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Core diagnostic smoke failed: $($p.ExitCode)" }
       - name: Build diagnostic NSIS installer (NOT release accepted)
-        working-directory: apps/desktop/src-tauri
+        working-directory: apps/desktop
         shell: bash
-        run: |
-          cd ../
-          npm exec --yes --package=@tauri-apps/cli@2.8.4 -- tauri build --bundles nsis
+        run: npm exec --yes --package=@tauri-apps/cli@2.8.4 -- tauri build --bundles nsis
       - name: Package diagnostic installer with SHA-256
         shell: pwsh
         run: |
