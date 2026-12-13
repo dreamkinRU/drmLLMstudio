@@ -3,7 +3,7 @@
 //! launch, signed release or security gate PASS. Never execute arbitrary argv.
 use drm_composition::{Core, LocalChat};
 use drm_contracts::{
-    dto::{CancelGenerationResult, CancellationOutcome, Command, OperationRequest},
+    dto::{CancelGenerationParams, CancelGenerationResult, CancellationOutcome, Command, OperationRequest},
     GenerationState,
 };
 use serde::Serialize;
@@ -203,7 +203,16 @@ impl LocalInference {
         let id_for_thread = id.clone();
         let launch = thread::Builder::new().name("drm-local-cpu".into()).spawn(move || {
             let mut chat = chat;
-            let result = run_worker(&model, &worker, &prompt, &cancelled, &app, &id_for_thread, &mut chat);
+            let result = run_worker(&model, &worker, &prompt, &cancelled, &mut chat, |fragment, seq| {
+                let _ = app.emit("local-generation-delta", DeltaEvent {
+                    generation_id: id_for_thread.generation_id.clone(),
+                    session_id: id_for_thread.session_id.clone(),
+                    stream_epoch: id_for_thread.stream_epoch.clone(),
+                    text: fragment.to_owned(),
+                    persisted_seq: seq.to_owned(),
+                });
+                Ok(())
+            });
             let state = if result.is_ok() {
                 GenerationState::Completed
             } else if cancelled.load(Ordering::Acquire) {
@@ -311,7 +320,8 @@ impl Drop for Stage {
 
 fn run_worker(
     model: &Path, worker: &Path, prompt: &str, cancelled: &AtomicBool,
-    app: &AppHandle, id: &StartedGeneration, chat: &mut LocalChat,
+    chat: &mut LocalChat,
+    mut on_delta: impl FnMut(&str, &str) -> Result<(), String>,
 ) -> Result<(), String> {
     let stage = Stage::new(model, cancelled)?;
     if cancelled.load(Ordering::Acquire) { return Err("generation cancelled".into()); }
@@ -330,14 +340,7 @@ fn run_worker(
         || cancelled.load(Ordering::Acquire),
         |fragment| {
             let snapshot = chat.append(fragment).map_err(|e| format!("durable delta: {e:?}"))?;
-            let _ = app.emit("local-generation-delta", DeltaEvent {
-                generation_id: id.generation_id.clone(),
-                session_id: id.session_id.clone(),
-                stream_epoch: id.stream_epoch.clone(),
-                text: fragment.to_owned(),
-                persisted_seq: snapshot.persisted_through_seq.to_string(),
-            });
-            Ok(())
+            on_delta(fragment, &snapshot.persisted_through_seq.to_string())
         },
         |completed| {
             if completed {
@@ -370,4 +373,79 @@ fn run_worker(
     if !scope_ok { return Err("CPU worker exited without a successful terminal".into()); }
     if result.is_empty() { return Err("model generated no text".into()); }
     Ok(())
+}
+
+/// Headless installed-product acceptance. Uses the identical staged CPU worker,
+/// DRMF streaming and Core-owned SQLite path as the Desktop command, but never
+/// treats the fixture as a public release or a graphical UI test.
+pub fn verify_installed_cpu(
+    core: &Arc<Mutex<Core>>, model: &Path,
+) -> Result<Vec<(String, String, String)>, String> {
+    valid_model(model)?;
+    let worker = worker_binary()?;
+    let runtime = LocalInference::default();
+    runtime.select_model(model.display().to_string())?;
+    let mut records = Vec::new();
+    for stop_after_first_delta in [false, true] {
+        let identity = StartedGeneration {
+            generation_id: fresh_id("accept"),
+            session_id: "product-acceptance".into(),
+            stream_epoch: fresh_id("epoch"),
+        };
+        let prompt = "Once upon a time";
+        let mut chat = core.lock().map_err(|_| "core unavailable")?
+            .start_process_local_chat(
+                identity.generation_id.clone(), identity.session_id.clone(),
+                identity.stream_epoch.clone(), prompt.into(),
+            ).map_err(|e| format!("SQLite admission: {e:?}"))?;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if stop_after_first_delta {
+            runtime.state.lock().map_err(|_| "local state unavailable")?.job = Some(Job {
+                id: identity.clone(), cancelled: Arc::clone(&cancelled), join: None,
+            });
+        }
+        let mut text = String::new();
+        let mut fragments = 0usize;
+        let result = run_worker(model, &worker, prompt, &cancelled, &mut chat, |fragment, _seq| {
+            if !fragment.is_empty() {
+                text.push_str(fragment);
+                fragments += 1;
+            }
+            if stop_after_first_delta && fragments == 1 {
+                let request = OperationRequest {
+                    contract_version: drm_contracts::CONTRACT_VERSION.into(),
+                    operation_id: "accept-stop".into(),
+                    request: Command::CancelGeneration(CancelGenerationParams {
+                        generation_id: identity.generation_id.clone(),
+                        session_id: identity.session_id.clone(),
+                        stream_epoch: identity.stream_epoch.clone(),
+                    }),
+                };
+                let acknowledgement = runtime.cancel(&request)?
+                    .ok_or("Stop was not routed to the active local generation")?;
+                if !matches!(acknowledgement.outcome, CancellationOutcome::Requested) {
+                    return Err("Stop was not acknowledged".into());
+                }
+            }
+            Ok(())
+        });
+        runtime.clear(&identity.generation_id);
+        if fragments == 0 || text.trim().is_empty() {
+            return Err(format!("CPU model generated no persisted fragments: {result:?}"));
+        }
+        let expected = if stop_after_first_delta {
+            if !cancelled.load(Ordering::Acquire)
+                || !matches!(&result, Err(error) if error == "exchange cancelled") {
+                return Err(format!("Stop did not terminate DRMF generation: {result:?}"));
+            }
+            GenerationState::Cancelled
+        } else {
+            result?;
+            GenerationState::Completed
+        };
+        chat.finish(expected).map_err(|e| format!("SQLite terminal: {e:?}"))?;
+        records.push((identity.generation_id, text,
+            format!("{expected:?}").to_ascii_lowercase()));
+    }
+    Ok(records)
 }

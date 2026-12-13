@@ -499,7 +499,74 @@ fn check_history_database(path: PathBuf) -> Result<(), String> {
     Ok(())
 }
 
+fn installed_product_acceptance(model: PathBuf) -> Result<String, String> {
+    let mut index = 0u32;
+    let dir = loop {
+        let path = std::env::temp_dir().join(format!("drm-product-check-{}-{index}", std::process::id()));
+        match std::fs::create_dir(&path) {
+            Ok(()) => break path,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                index = index.checked_add(1).ok_or("acceptance directories exhausted")?;
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    let result = (|| -> Result<String, String> {
+        let database = dir.join("history.sqlite3");
+        let host = Host::new()?;
+        host.0.lock().map_err(|_| "core unavailable")?.activate_storage(database.clone())
+            .map_err(|e| format!("{e:?}"))?;
+        host.touch_session("product-acceptance")?;
+        let records = local_inference::verify_installed_cpu(&host.0, &model)?;
+        host.stop()?;
+        drop(host);
+
+        let reopened = Host::new()?;
+        reopened.0.lock().map_err(|_| "core unavailable")?.activate_storage(database)
+            .map_err(|e| format!("{e:?}"))?;
+        let history = reopened.history("product-acceptance".into(), 10, None)?;
+        if history.len() != records.len() { return Err("SQLite history count after restart mismatch".into()); }
+        for (generation_id, text, state) in &records {
+            if !history.iter().any(|entry| &entry.generation_id == generation_id && &entry.state == state) {
+                return Err("SQLite history state mismatch".into());
+            }
+            let request = OperationRequest {
+                contract_version: CONTRACT_VERSION.into(),
+                operation_id: "accept-read".into(),
+                request: Command::ReadGeneration(drm_contracts::dto::ReadGenerationParams {
+                    generation_id: generation_id.clone(),
+                }),
+            };
+            let record = match reopened.0.lock().map_err(|_| "core unavailable")?
+                .submit_process_generation(request).map_err(|e| format!("SQLite read: {e:?}"))? {
+                CoreReply::Completed(CoreResult::HistoricalGeneration(record)) => record,
+                _ => return Err("SQLite record missing after restart".into()),
+            };
+            if &record.text != text || record.prompt != "Once upon a time"
+                || format!("{:?}", record.state).to_ascii_lowercase() != *state {
+                return Err("SQLite durable content mismatch".into());
+            }
+        }
+        reopened.stop()?;
+        Ok(format!("PASS installed_cpu_gguf=1 streaming_fragments=1 stop_ack=1 sqlite_reopen=1 generations={}", records.len()))
+    })();
+    let cleanup = std::fs::remove_dir_all(dir).map_err(|e| e.to_string());
+    match (result, cleanup) {
+        (Ok(summary), Ok(())) => Ok(summary),
+        (Err(error), _) => Err(error),
+        (_, Err(error)) => Err(error),
+    }
+}
+
 fn main() {
+    let args: Vec<_> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|arg| arg.to_str() == Some("--product-acceptance")) {
+        if args.len() != 4 { std::process::exit(2); }
+        let result = installed_product_acceptance(PathBuf::from(&args[2]));
+        let report = match &result { Ok(value) => value.clone(), Err(error) => format!("FAIL {error}") };
+        let saved = std::fs::write(&args[3], format!("{report}\\n")).is_ok();
+        std::process::exit(if saved && result.is_ok() { 0 } else { 1 });
+    }
     if std::env::args().nth(1).as_deref() == Some("--self-check") {
         std::process::exit(if self_check().is_ok() { 0 } else { 1 });
     }
