@@ -1,0 +1,365 @@
+//! Product First: actual CPU GGUF generation in a separate *local* process.
+//! The user explicitly selects the GGUF. This is not a trusted AppContainer
+//! launch, signed release or security gate PASS. Never execute arbitrary argv.
+use drm_composition::{Core, LocalChat};
+use drm_contracts::{
+    dto::{CancelGenerationResult, CancellationOutcome, Command, OperationRequest},
+    GenerationState,
+};
+use serde::Serialize;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::{Command as ProcessCommand, Stdio},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tauri::{AppHandle, Emitter};
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+const BUILD: &str = "drm-protected-stdio-v1";
+const WORKER: &str = "drm-stdio-local-worker.exe";
+const LIMIT_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub name: String,
+    pub size_bytes: String,
+    pub mode: &'static str,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartedGeneration {
+    pub generation_id: String,
+    pub session_id: String,
+    pub stream_epoch: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeltaEvent {
+    generation_id: String,
+    session_id: String,
+    stream_epoch: String,
+    text: String,
+    persisted_seq: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TerminalEvent {
+    generation_id: String,
+    session_id: String,
+    stream_epoch: String,
+    state: String,
+    error: Option<String>,
+}
+
+struct Job {
+    id: StartedGeneration,
+    cancelled: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct State {
+    model: Option<PathBuf>,
+    job: Option<Job>,
+}
+
+#[derive(Default)]
+pub struct LocalInference {
+    state: Mutex<State>,
+}
+
+fn worker_binary() -> Result<PathBuf, String> {
+    if !cfg!(windows) { return Err("Local CPU worker is Windows-only".into()); }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let worker = exe.with_file_name(WORKER);
+    if !worker.is_file() {
+        return Err("CPU worker is missing from this installation".into());
+    }
+    Ok(worker)
+}
+
+fn valid_model(path: &Path) -> Result<fs::Metadata, String> {
+    if !path.is_absolute()
+        || !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("gguf"))
+    {
+        return Err("Select an absolute .gguf file path".into());
+    }
+    let info = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !info.file_type().is_file() || !(64..=LIMIT_BYTES).contains(&info.len()) {
+        return Err("GGUF must be a regular file between 64 bytes and 32 GiB".into());
+    }
+    Ok(info)
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)
+}
+
+fn fresh_id(label: &str) -> String {
+    let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH)
+        .unwrap_or_default().as_nanos();
+    format!("{label}-{nanos:x}-{:x}-{n:x}", std::process::id())
+}
+
+impl LocalInference {
+    pub fn available(&self) -> bool {
+        let has_model = self.state.lock().is_ok_and(|s| s.model.is_some());
+        has_model && worker_binary().is_ok()
+    }
+
+    pub fn select_model(&self, path: String) -> Result<ModelInfo, String> {
+        let selected = PathBuf::from(path);
+        let info = valid_model(&selected)?;
+        worker_binary()?;
+        let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
+        if state.job.is_some() {
+            return Err("Stop the active generation before changing models".into());
+        }
+        let name = selected.file_name()
+            .and_then(|v| v.to_str())
+            .ok_or("Invalid model filename")?.to_owned();
+        state.model = Some(selected);
+        Ok(ModelInfo { name, size_bytes: info.len().to_string(), mode: "local-cpu" })
+    }
+
+    pub fn cancel(
+        &self, request: &OperationRequest,
+    ) -> Result<Option<CancelGenerationResult>, String> {
+        let Command::CancelGeneration(params) = &request.request else { return Ok(None); };
+        let state = self.state.lock().map_err(|_| "runtime unavailable")?;
+        let Some(job) = state.job.as_ref() else { return Ok(None); };
+        if job.id.generation_id != params.generation_id
+            || job.id.session_id != params.session_id
+            || job.id.stream_epoch != params.stream_epoch
+        {
+            return Err("generation does not belong to the requested session and epoch".into());
+        }
+        job.cancelled.store(true, Ordering::Release);
+        Ok(Some(CancelGenerationResult {
+            generation_id: job.id.generation_id.clone(),
+            outcome: CancellationOutcome::Requested,
+        }))
+    }
+
+    pub fn start(
+        self: &Arc<Self>,
+        core: Arc<Mutex<Core>>,
+        app: AppHandle,
+        session_id: String,
+        prompt: String,
+    ) -> Result<StartedGeneration, String> {
+        if !cfg!(windows) { return Err("Local CPU generation requires Windows".into()); }
+        if !valid_id(&session_id) || prompt.trim().is_empty()
+            || prompt.len() > 128 * 1024
+        {
+            return Err("Invalid session or prompt".into());
+        }
+        let worker = worker_binary()?;
+        let id = StartedGeneration {
+            generation_id: fresh_id("gen"),
+            session_id,
+            stream_epoch: fresh_id("epoch"),
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let model = {
+            let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
+            if state.job.is_some() { return Err("Another generation is active".into()); }
+            let model = state.model.clone().ok_or("Select a GGUF first")?;
+            valid_model(&model)?;
+            state.job = Some(Job { id: id.clone(), cancelled: Arc::clone(&cancelled), join: None });
+            model
+        };
+        let chat = match core.lock().map_err(|_| "core unavailable")
+            .and_then(|mut core| {
+                if !core.storage_active() {
+                    return Err("Create or select a local session first".into());
+                }
+                core.start_process_local_chat(
+                    id.generation_id.clone(), id.session_id.clone(),
+                    id.stream_epoch.clone(), prompt.clone(),
+                ).map_err(|e| format!("{e:?}"))
+            })
+        {
+            Ok(chat) => chat,
+            Err(error) => {
+                self.clear(&id.generation_id);
+                return Err(error);
+            }
+        };
+        let runtime = Arc::clone(self);
+        let id_for_thread = id.clone();
+        let launch = thread::Builder::new().name("drm-local-cpu".into()).spawn(move || {
+            let mut chat = chat;
+            let result = run_worker(&model, &worker, &prompt, &cancelled, &app, &id_for_thread, &mut chat);
+            let state = if result.is_ok() {
+                GenerationState::Completed
+            } else if cancelled.load(Ordering::Acquire) {
+                GenerationState::Cancelled
+            } else {
+                GenerationState::Failed
+            };
+            let terminal = chat.finish(state);
+            let error = result.err().or_else(|| terminal.err().map(|e| format!("SQLite: {e:?}")));
+            let final_state = if terminal.is_err() { "failed".to_owned() } else {
+                format!("{state:?}").to_ascii_lowercase()
+            };
+            let _ = app.emit("local-generation-terminal", TerminalEvent {
+                generation_id: id_for_thread.generation_id.clone(),
+                session_id: id_for_thread.session_id.clone(),
+                stream_epoch: id_for_thread.stream_epoch.clone(),
+                state: final_state,
+                error,
+            });
+            runtime.clear(&id_for_thread.generation_id);
+        });
+        match launch {
+            Ok(join) => {
+                let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
+                if let Some(job) = &mut state.job {
+                    if job.id.generation_id == id.generation_id { job.join = Some(join); }
+                }
+                Ok(id)
+            }
+            Err(error) => {
+                self.clear(&id.generation_id);
+                Err(format!("worker thread start failed: {error}"))
+            }
+        }
+    }
+
+    fn clear(&self, generation: &str) {
+        if let Ok(mut state) = self.state.lock() {
+            if state.job.as_ref().is_some_and(|job| job.id.generation_id == generation) {
+                // A finished thread may drop its own JoinHandle; never join self.
+                state.job.take();
+            }
+        }
+    }
+
+    pub fn stop_all(&self) -> Result<(), String> {
+        let join = {
+            let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
+            state.job.as_mut().and_then(|job| {
+                job.cancelled.store(true, Ordering::Release);
+                job.join.take()
+            })
+        };
+        if let Some(join) = join {
+            join.join().map_err(|_| "local worker thread failed")?;
+        }
+        Ok(())
+    }
+}
+
+struct Stage(PathBuf);
+
+impl Stage {
+    fn new(model: &Path, cancelled: &AtomicBool) -> Result<Self, String> {
+        let path = std::env::temp_dir().join(fresh_id("drm-local-stage"));
+        fs::create_dir(&path).map_err(|e| e.to_string())?;
+        let stage = Stage(path);
+        let ro = stage.0.join("ro");
+        let rw = stage.0.join("rw");
+        fs::create_dir(&ro).map_err(|e| e.to_string())?;
+        fs::create_dir(&rw).map_err(|e| e.to_string())?;
+        let mut source = File::open(model).map_err(|e| e.to_string())?;
+        let destination = ro.join("model.gguf");
+        let mut target = OpenOptions::new().write(true).create_new(true)
+            .open(&destination).map_err(|e| e.to_string())?;
+        let mut buffer = vec![0u8; 1024 * 1024];
+        loop {
+            if cancelled.load(Ordering::Acquire) {
+                return Err("generation cancelled during staging".into());
+            }
+            let n = source.read(&mut buffer).map_err(|e| e.to_string())?;
+            if n == 0 { break; }
+            target.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
+        }
+        target.sync_all().map_err(|e| e.to_string())?;
+        let mut permissions = target.metadata().map_err(|e| e.to_string())?.permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(destination, permissions).map_err(|e| e.to_string())?;
+        Ok(stage)
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run_worker(
+    model: &Path, worker: &Path, prompt: &str, cancelled: &AtomicBool,
+    app: &AppHandle, id: &StartedGeneration, chat: &mut LocalChat,
+) -> Result<(), String> {
+    let stage = Stage::new(model, cancelled)?;
+    if cancelled.load(Ordering::Acquire) { return Err("generation cancelled".into()); }
+    let mut child = ProcessCommand::new(worker)
+        .current_dir(stage.0.join("rw"))
+        .env_clear()
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn().map_err(|e| format!("CPU worker launch: {e}"))?;
+    let input = child.stdin.take().ok_or("missing worker stdin")?;
+    let output = child.stdout.take().ok_or("missing worker stdout")?;
+    let control = child.stderr.take().ok_or("missing worker control")?;
+    let mut scope_ok = false;
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let result = drm_llm::pipe_transport::exchange_streamed_owned(
+        input, control, output, BUILD, prompt, 1, 128, deadline,
+        || cancelled.load(Ordering::Acquire),
+        |fragment| {
+            let snapshot = chat.append(fragment).map_err(|e| format!("durable delta: {e:?}"))?;
+            let _ = app.emit("local-generation-delta", DeltaEvent {
+                generation_id: id.generation_id.clone(),
+                session_id: id.session_id.clone(),
+                stream_epoch: id.stream_epoch.clone(),
+                text: fragment.to_owned(),
+                persisted_seq: snapshot.persisted_through_seq.to_string(),
+            });
+            Ok(())
+        },
+        |completed| {
+            if completed {
+                let until = Instant::now() + Duration::from_secs(5);
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            scope_ok = status.success();
+                            return Ok(());
+                        }
+                        Ok(None) if Instant::now() < until => {
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            // The local worker is a single direct child. Do not report Job
+            // containment; always reap it before dropping staging files.
+            let _ = child.kill();
+            match child.wait() {
+                Ok(_) => Ok(()),
+                Err(_) => {
+                    // Scoped readers must never outlive an unreaped process.
+                    std::process::abort();
+                }
+            }
+        },
+    )?;
+    if !scope_ok { return Err("CPU worker exited without a successful terminal".into()); }
+    if result.is_empty() { return Err("model generated no text".into()); }
+    Ok(())
+}

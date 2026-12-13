@@ -11,10 +11,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, State};
 
+mod local_inference;
+
 const CALLER: &str = "desktop-diagnostics";
 
 #[derive(Clone)]
-struct Host(Arc<Mutex<Core>>);
+struct Host(Arc<Mutex<Core>>, Arc<local_inference::LocalInference>);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,7 +64,7 @@ impl Host {
             core.configure_grant(CALLER, action, Scope::Global, Some(Grant::Allow))
                 .map_err(|e| format!("{e:?}"))?;
         }
-        Ok(Self(Arc::new(Mutex::new(core))))
+        Ok(Self(Arc::new(Mutex::new(core)), Arc::new(local_inference::LocalInference::default())))
     }
 
     fn query(&self, command: Command) -> Result<CoreResult, String> {
@@ -102,7 +104,7 @@ impl Host {
             CoreResult::Status(value) => Ok(Status {
                 state: format!("{:?}", value.state).to_ascii_lowercase(),
                 model_required: value.model_required,
-                inference_available: false,
+                inference_available: self.1.available(),
             }),
             _ => Err("unexpected status response".into()),
         }
@@ -205,6 +207,9 @@ impl Host {
                 session_id, generation_id, stream_epoch,
             }),
         };
+        if let Some(result) = self.1.cancel(&request)? {
+            return Ok(result);
+        }
         let mut core = self.0.lock().map_err(|_| "core unavailable")?;
         match core.submit(CALLER, request).map_err(|error| format!("{error:?}"))? {
             CoreReply::Completed(CoreResult::Cancellation(result)) => Ok(result),
@@ -247,6 +252,7 @@ impl Host {
     }
 
     fn stop(&self) -> Result<(), String> {
+        self.1.stop_all()?;
         self.0.lock().map_err(|_| "core unavailable")?
             .shutdown().map_err(|e| format!("{e:?}"))
     }
@@ -405,6 +411,28 @@ async fn cancel_generation(
     .map_err(|_| "cancellation task failed".to_owned())?
 }
 
+/// User-selected local file: this is explicitly a Product First CPU mode,
+/// NOT an approved protected AppContainer release.
+#[tauri::command]
+async fn select_local_model(
+    state: State<'_, Host>, path: String,
+) -> Result<local_inference::ModelInfo, String> {
+    let runtime = Arc::clone(&state.1);
+    tauri::async_runtime::spawn_blocking(move || runtime.select_model(path))
+        .await.map_err(|_| "model selection task failed".to_owned())?
+}
+
+#[tauri::command]
+async fn generate_local(
+    state: State<'_, Host>, app: tauri::AppHandle,
+    session_id: String, prompt: String,
+) -> Result<local_inference::StartedGeneration, String> {
+    let runtime = Arc::clone(&state.1);
+    let core = Arc::clone(&state.0);
+    tauri::async_runtime::spawn_blocking(move || runtime.start(core, app, session_id, prompt))
+        .await.map_err(|_| "local inference task failed".to_owned())?
+}
+
 fn self_check() -> Result<(), String> {
     // Atomically claim a private directory, including across simultaneous checks.
     let mut index = 0u32;
@@ -479,7 +507,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation])
+        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, select_local_model, generate_local])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {

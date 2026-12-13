@@ -30,6 +30,9 @@
     ],
     "targets": [
       "nsis"
+    ],
+    "externalBin": [
+      "binaries/drm-stdio-local-worker"
     ]
   }
 }
