@@ -9,6 +9,7 @@ use std::time::Duration;
 
 const SCHEMA: &str = include_str!("schema.sql");
 const HISTORY_INDEX: &str = "CREATE INDEX generations_by_session ON generations(session_id)";
+const OWNERSHIP_V3: &str = "ALTER TABLE sessions ADD COLUMN owner_id TEXT";
 const MAX_FIELD: usize = 1024 * 1024;
 const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
 const MAX_CHECKPOINTS: u64 = 65536;
@@ -187,7 +188,7 @@ fn open(path: PathBuf) -> StorageResult<Connection> {
         tx.execute_batch(SCHEMA)?;
         tx.execute("INSERT INTO schema_migrations VALUES(1,?1)", [SCHEMA])?;
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-    } else if (1..=2).contains(&version) && app == APPLICATION_ID {
+    } else if (1..=3).contains(&version) && app == APPLICATION_ID {
         let definition: String = tx.query_row(
             "SELECT definition FROM schema_migrations WHERE version=1",
             [],
@@ -220,6 +221,20 @@ fn open(path: PathBuf) -> StorageResult<Connection> {
             return Err(StorageError::Incompatible);
         }
     }
+    if version < 3 {
+        tx.execute_batch(OWNERSHIP_V3)?;
+        tx.execute("INSERT INTO schema_migrations VALUES(3,?1)", [OWNERSHIP_V3])?;
+        tx.pragma_update(None, "user_version", 3)?;
+    } else {
+        let definition: String = tx.query_row(
+            "SELECT definition FROM schema_migrations WHERE version=3",
+            [],
+            |r| r.get(0),
+        )?;
+        if definition != OWNERSHIP_V3 {
+            return Err(StorageError::Incompatible);
+        }
+    }
     tx.commit()?;
     Ok(db)
 }
@@ -248,7 +263,10 @@ fn apply(db: &mut Connection, command: Write) -> StorageResult<Receipt> {
                 }
                 Some(_) => return Err(StorageError::Conflict),
                 None => {
-                    tx.execute("INSERT INTO sessions(id) VALUES(?1)", [&id])?;
+                    tx.execute(
+                        "INSERT INTO sessions(id,owner_id) VALUES(?1,?2)",
+                        params![id, caller_id],
+                    )?;
                     tx.execute(
                         "INSERT INTO operations VALUES(?1,?2,?3,'succeeded')",
                         params![caller_id, operation_id, fingerprint],
@@ -650,6 +668,31 @@ mod tests {
         .unwrap();
     }
     #[test]
+    fn ownership_is_atomic_and_legacy_is_not_claimed() {
+        let mut db = db();
+        apply(&mut db, Write::CreateSession { id: "legacy".into() }).unwrap();
+        let create = |caller: &str, id: &str| Write::CreateSessionOnce {
+            caller_id: caller.into(),
+            operation_id: "op".into(),
+            id: id.into(),
+        };
+        assert_eq!(apply(&mut db, create("alice", "owned")), Ok(Receipt::Committed));
+        assert!(apply(&mut db, create("bob", "owned")).is_err());
+        assert!(apply(&mut db, create("bob", "legacy")).is_err());
+        let owner = |id: &str| -> Option<String> {
+            db.query_row("SELECT owner_id FROM sessions WHERE id=?1", [id], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(owner("owned").as_deref(), Some("alice"));
+        assert_eq!(owner("legacy"), None);
+        let count: i64 = db.query_row(
+            "SELECT count(*) FROM operations WHERE caller_id='bob'",
+            [],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(count, 0);
+    }
+    #[test]
     fn foreign_key_and_transaction() {
         let mut db = db();
         assert!(apply(
@@ -827,7 +870,7 @@ mod tests {
             .unwrap();
         old.pragma_update(None, "user_version", 1).unwrap();
         let tx = old.transaction().unwrap();
-        tx.execute_batch("INSERT INTO sessions VALUES('a'),('b')")
+        tx.execute_batch("INSERT INTO sessions(id) VALUES('a'),('b')")
             .unwrap();
         for n in 0..101 {
             for session in ["a", "b"] {
