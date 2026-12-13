@@ -147,6 +147,11 @@ jobs:
           # Ninja avoids Visual Studio's per-probe Debug PDB contention.
           CMAKE_GENERATOR: "Ninja"
           CMAKE_BUILD_PARALLEL_LEVEL: "1"
+          # MSVC Debug /Zi creates a nested compiler-probe PDB that fails
+          # with C1041 even when /FS is on. /Z7 writes debug records into
+          # object files instead and is inherited by nested CMake projects.
+          CMAKE_C_FLAGS_DEBUG: "/Od /Ob0 /MDd /Z7"
+          CMAKE_CXX_FLAGS_DEBUG: "/Od /Ob0 /MDd /Z7"
           LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
         run: |
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --offline --target x86_64-pc-windows-msvc ||
