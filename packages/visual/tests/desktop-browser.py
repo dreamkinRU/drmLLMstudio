@@ -28,6 +28,7 @@ try:
           if (cmd === 'read_status') return {state:'ready',modelRequired:false,inferenceAvailable:!!window.fixtureInference};
           if (cmd === 'read_hardware') return {cpu:'Fixture CPU',logicalCpus:8,ramTotalBytes:'17179869184',ramAvailableBytes:'8589934592',gpus:[{name:'Fixture GPU',dedicatedBytes:'4294967296',software:false}],os:'Fixture OS',architecture:'x86_64'};
           if (cmd === 'list_sessions') return ['A','B','C','D','E'];
+          if (cmd === 'read_dialogue_page') return {entries:[{generationId:'dialogue-A',sessionId:args.sessionId,prompt:'Fixture prompt',text:'Fixture reply',state:'completed'}],nextCursor:null};
           if (cmd === 'read_history') {
             (window.historyArgs ||= []).push(args);
             return new Promise((resolve,reject) => {
@@ -61,7 +62,7 @@ try:
                     rect.left >= row.left - 1 && rect.right <= row.right + 1;
                 })
             """)
-            assert layout == [True] * 5, (width, layout)
+            assert layout == [True] * 6, (width, layout)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), width
         page.screenshot(path=str(OUT/"control-center-fixture.png"),full_page=True,animations="disabled")
         page.get_by_role("button", name="Найти сессии").click()
@@ -79,7 +80,11 @@ try:
         page.evaluate("window.historyReads[0]([{generationId:'late-A',state:'completed',persistedSeq:'1'}])")
         expect(page.get_by_text("late-A",exact=False)).to_have_count(0)
         expect(page.get_by_text("answer-B",exact=False)).to_be_visible()
+        page.get_by_role("button", name="Диалоги", exact=True).click()
+        page.get_by_role("button", name="Fixture prompt", exact=True).click()
+        expect(page.get_by_text("Fixture reply", exact=True)).to_be_visible()
         session.select_option("C")
+        expect(page.get_by_text("Fixture reply", exact=True)).to_have_count(0)
         expect(page.get_by_text("answer-B",exact=False)).to_have_count(0)
         history.click()
         page.wait_for_function("window.historyReads.length === 3")
@@ -116,7 +121,7 @@ try:
         expect(page.get_by_label("Ввод сообщения недоступен")).to_be_disabled()
         expect(page.get_by_role("button", name="Отправить", exact=True)).to_be_disabled()
         expect(page.get_by_role("button", name="Остановить генерацию")).to_be_disabled()
-        assert set(page.evaluate("window.fixtureCalls")) <= {"read_status", "read_hardware", "read_history", "list_sessions"}
+        assert set(page.evaluate("window.fixtureCalls")) <= {"read_status", "read_hardware", "read_history", "list_sessions", "read_dialogue_page"}
         page.keyboard.press("Control+k")
         expect(page.get_by_role("dialog")).to_be_visible()
         page.keyboard.press("Escape")
