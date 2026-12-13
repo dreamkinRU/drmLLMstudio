@@ -139,13 +139,8 @@ impl Host {
             core.activate_storage(dir.join("history.sqlite3"))
                 .map_err(|e| format!("{e:?}"))?;
         }
-        core.configure_grant(
-            CALLER,
-            Action::ReadHistory,
-            Scope::Resource(session_id.clone()),
-            Some(Grant::Allow),
-        )
-        .map_err(|e| format!("{e:?}"))?;
+        // IPC session identifiers are not proof of ownership.
+        // Only trusted host configuration may grant history access.
         let request = OperationRequest {
             contract_version: CONTRACT_VERSION.into(),
             operation_id: "desktop-history".into(),
@@ -286,6 +281,21 @@ fn self_check() -> Result<(), String> {
     result.and(cleanup)
 }
 
+// Used only by the isolated diagnostic self-check, never by IPC.
+fn grant_fixture_history(host: &Host) -> Result<(), String> {
+    let mut core = host.0.lock().map_err(|_| "core unavailable")?;
+    for session in ["second", "self-check"] {
+        core.configure_grant(
+            CALLER,
+            Action::ReadHistory,
+            Scope::Resource(session.into()),
+            Some(Grant::Allow),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
+}
+
 fn check_history_database(path: PathBuf) -> Result<(), String> {
     let host = Host::new()?;
     host.0.lock().map_err(|_| "core unavailable")?.activate_storage(path.clone())
@@ -300,6 +310,12 @@ fn check_history_database(path: PathBuf) -> Result<(), String> {
     }
     host.touch_session("second")?;
     host.touch_session("self-check")?;
+    // The private self-check database has only fixture-owned sessions.
+    grant_fixture_history(&host)?;
+    host.touch_session("ungranted")?;
+    if host.history("ungranted".into(), 10, None).is_ok() {
+        return Err("ungranted session history accepted".into());
+    }
     if !host.history("second".into(), 10, None)?.is_empty() {
         return Err("unexpected second session history".into());
     }
@@ -312,6 +328,10 @@ fn check_history_database(path: PathBuf) -> Result<(), String> {
     let reopened = Host::new()?;
     reopened.0.lock().map_err(|_| "core unavailable")?.activate_storage(path)
         .map_err(|e| format!("{e:?}"))?;
+    if reopened.history("self-check".into(), 10, None).is_ok() {
+        return Err("history granted implicitly after reopen".into());
+    }
+    grant_fixture_history(&reopened)?;
     for session in ["second", "self-check"] {
         if !reopened.history(session.into(), 10, None)?.is_empty() {
             return Err("unexpected reopened history".into());
