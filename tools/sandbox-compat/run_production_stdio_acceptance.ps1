@@ -96,7 +96,7 @@ try {
         }
         Write-Output "production_stdio.acl_scenario_readback=$scenario pass"
     }
-    Remove-Item Env:DRM_STDIO_SCENARIO
+    [System.Environment]::SetEnvironmentVariable('DRM_STDIO_SCENARIO', $null, 'Process')
     Write-Output "production_stdio.acl_known_target_readback=pass"
     Write-Output "production_stdio.acl_recursive_inventory_readback=pass"
     # Scope exit does not prove ACL restoration. Retain the stage even on success.
