@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import type { CSSProperties, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { CancelGenerationParams, CancelGenerationResult } from "../../../packages/contracts/enums.generated";
 import { fresh, validateConfig, geometryAudit, filterEvents, percentile, evaluateCandidate } from "../../../packages/visual/runtime.mjs";
 import type { Config, Finding, Level, PanelId } from "../../../packages/visual/runtime.mjs";
@@ -21,6 +22,9 @@ type HistoryItem = { generationId: string; state: string; persistedSeq: string }
 type SavedDialogue = { generationId:string; sessionId:string; prompt:string; text:string; state:string };
 type DialoguePage = { entries:SavedDialogue[]; nextCursor:string|null };
 type ActiveGeneration = CancelGenerationParams;
+type LocalModel = {name:string;sizeBytes:string;mode:string};
+type LocalDelta = {generationId:string;sessionId:string;streamEpoch:string;text:string;persistedSeq:string};
+type LocalTerminal = {generationId:string;sessionId:string;streamEpoch:string;state:string;error:string|null};
 type Page = "overview" | "settings";
 const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
 const gib = (value:string|null|undefined) => value == null || !Number.isFinite(Number(value)) || Number(value)<0 ? "Неизвестно" : (Number(value)/1073741824).toFixed(2)+" GiB";
@@ -50,6 +54,9 @@ function App(){
  // No active generation is admitted by this desktop. Only an authenticated
  // future generation path may set the identity and enable Stop.
  const [activeGeneration,setActiveGeneration]=useState<ActiveGeneration|null>(null),[stopBusy,setStopBusy]=useState(false);
+ const [modelPath,setModelPath]=useState(""),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
+ const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
+ const activeLocalRef=useRef<ActiveGeneration|null>(null);
  const shell=useRef<HTMLDivElement>(null),seq=useRef(0),inflight=useRef(false),mounted=useRef(true),paletteDialog=useRef<HTMLDialogElement>(null);
  const effective=preview?draft:active;
  const effectiveOverrides=preview?draftOverrides:overrides;
@@ -110,10 +117,82 @@ function App(){
      if(mounted.current&&pageRequest.current===request)notify("error","Core","Не удалось загрузить диалоги: "+String(error));
    } finally {if(mounted.current&&pageRequest.current===request)setPageBusy(false);}
  }
+ async function connectModel(){
+   if(modelBusy||generating||!modelPath.trim())return;
+   setModelBusy(true);
+   try {
+     const info=await invoke<LocalModel>("select_local_model",{path:modelPath.trim()});
+     if(mounted.current){
+       setLocalModel(info);
+       notify("info","GGUF","Выбран "+info.name+". Загрузка произойдёт при запуске генерации.");
+       await refreshStatus();
+     }
+   }catch(error){
+     if(mounted.current){
+       setLocalModel(null);
+       notify("error","GGUF","Не удалось выбрать модель: "+String(error));
+     }
+   }finally{if(mounted.current)setModelBusy(false);}
+ }
+ async function startGeneration(){
+   if(generating||!localModel||!sessionId||!promptText.trim()||status?.inferenceAvailable!==true)return;
+   setGenerating(true);
+   setLiveText("");
+   setDialogue(null);
+   try {
+     const identity=await invoke<ActiveGeneration>("generate_local",{sessionId,prompt:promptText});
+     if(!mounted.current)return;
+     activeLocalRef.current=identity;
+     setActiveGeneration(identity);
+     notify("info","GGUF","Генерация началась: "+identity.generationId);
+   }catch(error){
+     if(mounted.current){
+       setGenerating(false);
+       notify("error","GGUF","Запуск отклонён: "+String(error));
+     }
+   }
+ }
+ // The real Tauri event bridge is not present in the browser fixture.
+ // Never display fabricated output; only committed DRMF deltas are emitted.
+ useEffect(()=>{
+   const internal=(window as unknown as {__TAURI_INTERNALS__?:{transformCallback?:unknown}}).__TAURI_INTERNALS__;
+   if(typeof internal?.transformCallback!=="function")return;
+   let closed=false;
+   let unlisten:(()=>void)[]=[];
+   void Promise.all([
+     listen<LocalDelta>("local-generation-delta",event=>{
+       const id=activeLocalRef.current;
+       if(id && event.payload.generationId===id.generationId
+         && event.payload.sessionId===id.sessionId
+         && event.payload.streamEpoch===id.streamEpoch){
+         setLiveText(previous=>previous+event.payload.text);
+       }
+     }),
+     listen<LocalTerminal>("local-generation-terminal",event=>{
+       const id=activeLocalRef.current;
+       if(!id||event.payload.generationId!==id.generationId
+         ||event.payload.sessionId!==id.sessionId
+         ||event.payload.streamEpoch!==id.streamEpoch)return;
+       activeLocalRef.current=null;
+       setActiveGeneration(null);
+       setGenerating(false);
+       if(event.payload.error){
+         notify("error","GGUF",event.payload.state+": "+event.payload.error);
+       }else{
+         notify("info","GGUF","Генерация: "+event.payload.state);
+       }
+     })
+   ]).then(handles=>{
+     if(closed)handles.forEach(unsub=>unsub());
+     else unlisten=handles;
+   }).catch(error=>{if(!closed)notify("error","GGUF","Подписка на поток: "+String(error));});
+   return()=>{closed=true;unlisten.forEach(unsub=>unsub());};
+ },[notify]);
  const historyRequest=useRef(0);
  const sessionRequest=useRef(0);
  const [nextHistory,setNextHistory]=useState<string|null>(null);
  function selectSession(id:string){
+   if(generating)return;
    historyRequest.current++;
    dialogueRequest.current++;
    pageRequest.current++;
@@ -149,7 +228,11 @@ function App(){
        ...generation,operationId:"stop-"+(++seq.current)
      });
      if(result.generationId!==generation.generationId)throw Error("cancellation identity mismatch");
-     if(result.outcome==="cancelled"||result.outcome==="already_completed")setActiveGeneration(null);
+     if(result.outcome==="cancelled"||result.outcome==="already_completed"){
+       activeLocalRef.current=null;
+       setActiveGeneration(null);
+       setGenerating(false);
+     }
      notify("info","Core","Результат отмены: "+result.outcome);
    }catch(error){
      notify("error","Core","Отмена отклонена: "+String(error));
@@ -183,13 +266,37 @@ function App(){
  const skin=effective.skin; const p=skin.palette;
  const style={"--bg":p.bg,"--panel":p.panel,"--text":p.text,"--muted":p.muted,"--accent":p.accent,"--ok":p.ok,"--warn":p.warn,"--error":p.error,"--font-size":skin.fontSize+"px","--font":skin.font==="mono"?"Consolas, monospace":skin.font==="sans"?"Arial, sans-serif":"Segoe UI, system-ui, sans-serif","--padding":effective.component.cardPadding+"px","--radius":effective.component.cardRadius+"px"} as CSSProperties;
  const refreshAction=<button onClick={()=>void refresh()} disabled={busy||status?.state!=="ready"}>{busy?"Чтение…":"Обновить"}</button>;
- const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Доступен по данным Core; команды не подключены":"Не подключён к интерфейсу"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
+ const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Локальный CPU worker доступен (без AppContainer)":"Не подключён к интерфейсу"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
  const panels:Record<PanelId,ReactNode>={
- console:<Panel id="console" title={names.console} action={<span className="chip">Диагностика</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели.</p></div><div className="history-controls"><select aria-label="Локальная сессия" value={sessionId} onChange={e=>selectSession(e.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button onClick={()=>void createSession()} disabled={sessionsBusy}>Новая сессия</button><button onClick={()=>void refreshSessions()} disabled={sessionsBusy}>{sessionsBusy?"Загрузка…":"Найти сессии"}</button><button onClick={()=>void loadHistory()} disabled={historyBusy||sessionId.trim()===""}>{historyBusy?"Чтение…":"История"}</button><button onClick={()=>void loadDialoguePage()} disabled={pageBusy||!sessionId}>{pageBusy?"Чтение…":"Диалоги"}</button></div>{history!==null&&<div className="history-list">{history.length===0?<p className="muted">В сессии пока нет генераций.</p>:<ul>{history.map(item=><li key={item.generationId}><button onClick={()=>void openDialogue(item.generationId)}>{item.generationId}</button> · {item.state} · seq {item.persistedSeq}</li>)}</ul>}{nextHistory&&<button disabled={historyBusy} onClick={()=>void loadHistory(nextHistory)}>Следующая страница</button>}</div>}{dialoguePage&&<section className="history-list" aria-label="Сохранённые диалоги">
+ console:<Panel id="console" title={names.console} action={<span className="chip">{localModel?"Локальный CPU":"Выбор GGUF"}</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>{localModel?"Локальная модель выбрана. Запускайте генерацию в активной сессии.":"Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели."}</p></div><div className="model-picker" style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:8,margin:"10px 0"}}>
+   <label style={{flex:"1 1 270px"}}>Локальный файл GGUF
+     <input style={{display:"block",width:"100%",minWidth:0}} aria-label="Путь к GGUF" value={modelPath}
+       onChange={event=>setModelPath(event.target.value)} disabled={generating}
+       placeholder="C:\Models\model.gguf" />
+   </label>
+   <button onClick={()=>void connectModel()} disabled={modelBusy||generating||!modelPath.trim()}>
+     {modelBusy?"Проверка…":"Подключить GGUF"}
+   </button>
+   <span className="muted">{localModel?localModel.name+" · "+gib(localModel.sizeBytes):"Укажите абсолютный путь к локальной модели"}</span>
+ </div>
+ <p className="muted">Product First: запуск локального CPU worker без AppContainer. Выбирайте только модели, которым доверяете.</p>
+ <div className="history-controls"><select aria-label="Локальная сессия" disabled={generating} value={sessionId} onChange={e=>selectSession(e.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button onClick={()=>void createSession()} disabled={sessionsBusy||generating}>Новая сессия</button><button onClick={()=>void refreshSessions()} disabled={sessionsBusy}>{sessionsBusy?"Загрузка…":"Найти сессии"}</button><button onClick={()=>void loadHistory()} disabled={historyBusy||sessionId.trim()===""}>{historyBusy?"Чтение…":"История"}</button><button onClick={()=>void loadDialoguePage()} disabled={pageBusy||!sessionId}>{pageBusy?"Чтение…":"Диалоги"}</button></div>{history!==null&&<div className="history-list">{history.length===0?<p className="muted">В сессии пока нет генераций.</p>:<ul>{history.map(item=><li key={item.generationId}><button onClick={()=>void openDialogue(item.generationId)}>{item.generationId}</button> · {item.state} · seq {item.persistedSeq}</li>)}</ul>}{nextHistory&&<button disabled={historyBusy} onClick={()=>void loadHistory(nextHistory)}>Следующая страница</button>}</div>}{dialoguePage&&<section className="history-list" aria-label="Сохранённые диалоги">
    <h3>Диалоги из локальной базы</h3>
    {dialoguePage.entries.length===0?<p className="muted">Сохранённых диалогов нет.</p>:<ul>{dialoguePage.entries.map(item=><li key={item.generationId}><button onClick={()=>setDialogue(item)}>{item.prompt.slice(0,120)}</button> · {item.state}</li>)}</ul>}
    {dialoguePage.nextCursor&&<button disabled={pageBusy} onClick={()=>void loadDialoguePage(dialoguePage.nextCursor)}>{pageBusy?"Чтение…":"Ещё диалоги"}</button>}
- </section>}{dialogue&&<article className="history-list"><h3>Сохранённый диалог</h3><strong>Запрос</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.prompt}</p><strong>Ответ</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.text}</p><small>{dialogue.state}</small></article>}<div className="composer"><textarea disabled placeholder="Ввод станет доступен после подключения движка" aria-label="Ввод сообщения недоступен"/><button disabled>Отправить</button><button onClick={()=>void stopGeneration()} disabled={!activeGeneration||stopBusy||status?.inferenceAvailable!==true} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></Panel>,
+ </section>}{dialogue&&<article className="history-list"><h3>Сохранённый диалог</h3><strong>Запрос</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.prompt}</p><strong>Ответ</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.text}</p><small>{dialogue.state}</small></article>}{(generating||liveText)&&<article className="history-list" aria-live="polite">
+   <h3>{generating?"Генерация ответа…":"Ответ модели"}</h3>
+   <p style={{whiteSpace:"pre-wrap"}}>{liveText||"Загрузка модели и обработка запроса…"}</p>
+ </article>}
+ <div className="composer">
+   <textarea value={promptText} onChange={event=>setPromptText(event.target.value)}
+     disabled={!localModel||!sessionId||generating||status?.inferenceAvailable!==true}
+     aria-label={localModel&&sessionId&&status?.inferenceAvailable===true?"Ввод сообщения":"Ввод сообщения недоступен"}
+     placeholder={localModel?"Введите вопрос для GGUF":"Выберите локальный GGUF и сессию"}/>
+   <button onClick={()=>void startGeneration()}
+     disabled={!localModel||!sessionId||!promptText.trim()||generating||status?.inferenceAvailable!==true}>
+     {generating?"Генерация…":"Отправить"}
+   </button><button onClick={()=>void stopGeneration()} disabled={!activeGeneration||stopBusy||status?.inferenceAvailable!==true} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></Panel>,
  hardware:<Panel id="hardware" title={effective.workspace.mergeResources?"Ресурсы и система":names.hardware} action={refreshAction}><HardwareDetails hardware={hardware}/>{effective.workspace.mergeResources&&!effective.workspace.hidden.includes("status")&&<><hr/>{systemDetails}</>}</Panel>,
  status:<Panel id="system" title={names.status}>{systemDetails}</Panel>,
  plugins:<Panel id="plugins" title={names.plugins}><div className="plugin-row"><div><strong>drmRender</strong><small>Профиль Visual: {active.render.profile}</small></div><span className="chip">DOM / SVG</span></div><div className="plugin-row"><div><strong>drmEvolutionEngine</strong><small>Изолированное сравнение конфигураций</small></div><span className="chip">Лаборатория</span></div><button onClick={()=>openSettings("performance")}>Performance Inspector</button><RenderMonitor ram={ram} sample={hardware} mode={active.render.profile}/><p className="muted">drmRender: реальные поверхности в этой панели. drmEvolutionEngine: только лабораторный адаптер; live host не подключён.</p></Panel>};

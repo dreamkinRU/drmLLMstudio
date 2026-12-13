@@ -9,7 +9,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "drmLLMstudio — диагностика",
+        "title": "drmLLMstudio — локальная генерация",
         "width": 1100,
         "height": 760,
         "minWidth": 640,
