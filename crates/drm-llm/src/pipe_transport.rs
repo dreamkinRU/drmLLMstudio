@@ -2,11 +2,11 @@
 //! before joining the I/O threads, so blocked OS pipe operations are released.
 use crate::{
     launcher_exchange::DeadlineTransport,
-    protocol::{read_frame, write_frame, Channel, Frame},
+    protocol::{read_frame, write_frame, Channel, Control, Frame},
 };
 use std::{
     io::{Read, Write},
-    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError},
     thread,
     time::{Duration, Instant},
 };
@@ -19,6 +19,7 @@ pub struct PipeTransport<'a> {
     input: Option<SyncSender<Outgoing>>,
     control: Receiver<Incoming>,
     text: Receiver<Incoming>,
+    pending_terminal: Option<Incoming>,
 }
 
 fn reader<R: Read>(mut pipe: R, channel: Channel, tx: SyncSender<Incoming>) {
@@ -59,6 +60,7 @@ impl PipeTransport<'_> {
             input: Some(input_tx),
             control: control_rx,
             text: text_rx,
+            pending_terminal: None,
         }
     }
 }
@@ -109,11 +111,41 @@ impl DeadlineTransport for PipeTransport<'_> {
         wait_cancelled(&rx, deadline, self.cancelled)?
     }
     fn receive(&mut self, channel: Channel, deadline: Instant) -> Incoming {
-        let rx = match channel {
-            Channel::Control => &self.control,
-            Channel::Text => &self.text,
-        };
-        wait_cancelled(rx, deadline, self.cancelled)?
+        if channel == Channel::Control {
+            if let Some(terminal) = self.pending_terminal.take() {
+                return terminal;
+            }
+            return wait_cancelled(&self.control, deadline, self.cancelled)?;
+        }
+        // The worker writes Terminal on an independent control pipe, then
+        // waits for host stdin EOF before exiting. Waiting for stdout EOF
+        // *before* closing stdin deadlocks both sides, even after decoding.
+        // On Terminal, close only host input; keep draining text until its
+        // real EOF, then validate the exact Terminal watermark upstream.
+        loop {
+            if (self.cancelled)() {
+                return Err("exchange cancelled".into());
+            }
+            match self.text.recv_timeout(remaining(deadline)?.min(Duration::from_millis(20))) {
+                Ok(frame) => return frame,
+                Err(RecvTimeoutError::Disconnected) => return Err("text reader disconnected".into()),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            if self.pending_terminal.is_none() {
+                match self.control.try_recv() {
+                    Ok(frame @ Ok(Some(Frame::Control(Control::Terminal { .. })))) => {
+                        self.pending_terminal = Some(frame);
+                        // Releases the owned writer thread's stdin handle.
+                        self.input.take();
+                    }
+                    Ok(_) => return Err("unexpected control before text EOF".into()),
+                    Err(TryRecvError::Disconnected) => {
+                        return Err("control reader disconnected".into());
+                    }
+                    Err(TryRecvError::Empty) => {}
+                }
+            }
+        }
     }
     fn close_input(&mut self) -> Result<(), String> {
         self.input.take();
@@ -125,6 +157,58 @@ impl DeadlineTransport for PipeTransport<'_> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+    #[test]
+    fn terminal_closes_host_input_before_waiting_for_real_text_eof() {
+        use crate::protocol::{Capability, Control, TerminalState, VERSION};
+        use std::{io::Read, net::{TcpListener, TcpStream}, time::Duration};
+
+        fn pair() -> (TcpStream, TcpStream) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            (client, server)
+        }
+        let (host_input, mut worker_input) = pair();
+        let (host_control, mut worker_control) = pair();
+        let (host_text, mut worker_text) = pair();
+        worker_input.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let worker = thread::spawn(move || {
+            assert!(matches!(
+                read_frame(&mut worker_input, Channel::Control).unwrap(),
+                Some(Frame::Control(Control::Hello { .. }))
+            ));
+            write_frame(&mut worker_control, Channel::Control,
+                &Frame::Control(Control::HelloAck {
+                    version: VERSION, build_id: "trusted".into(),
+                    capabilities: vec![Capability::Generate, Capability::Cancel],
+                })).unwrap();
+            use std::io::Write;
+            worker_control.flush().unwrap();
+            assert!(matches!(
+                read_frame(&mut worker_input, Channel::Control).unwrap(),
+                Some(Frame::Control(Control::Generate { .. }))
+            ));
+            write_frame(&mut worker_text, Channel::Text,
+                &Frame::Text { generation_id: 1, sequence: 1, text: "answer".into() }).unwrap();
+            worker_text.flush().unwrap();
+            write_frame(&mut worker_control, Channel::Control,
+                &Frame::Control(Control::Terminal {
+                    generation_id: 1, through_sequence: 1,
+                    state: TerminalState::Completed,
+                })).unwrap();
+            worker_control.flush().unwrap();
+            // The worker cannot close stdout until the host closes input.
+            assert!(worker_input.read(&mut [0u8; 1]).unwrap() == 0);
+        });
+        let result = exchange_streamed_owned(
+            host_input, host_control, host_text, "trusted", "prompt", 1, 8,
+            Instant::now() + Duration::from_secs(3),
+            || false, |_| Ok(()),
+            |_| worker.join().map_err(|_| "worker panicked".to_string()),
+        );
+        assert_eq!(result, Ok("answer".into()));
+    }
+
     #[test]
     fn independent_channels_and_expired_deadline() {
         let mut bytes = Vec::new();
