@@ -1009,6 +1009,19 @@ impl Core {
             .map_err(|_| CoreError::Policy(PolicyError::Denied))
     }
 
+    /// Return only durable sessions owned by the authenticated OS principal.
+    pub fn list_process_sessions(&self) -> Result<Vec<String>, CoreError> {
+        let caller = Self::process_principal()?;
+        self.storage
+            .as_ref()
+            .ok_or(CoreError::Storage)?
+            .list_sessions_owned(caller)
+            .map_err(CoreError::StorageFailure)?
+            .recv()
+            .map_err(|_| CoreError::Storage)?
+            .map_err(CoreError::StorageFailure)
+    }
+
     /// Local history authorization is scoped to one request and one OS account.
     pub fn submit_process_history(
         &mut self,

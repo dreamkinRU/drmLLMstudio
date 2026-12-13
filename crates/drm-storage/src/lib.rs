@@ -126,6 +126,10 @@ pub struct HistoryEntry {
 
 enum Envelope {
     Write(Write, SyncSender<StorageResult<Receipt>>),
+    ListSessions {
+        caller_id: String,
+        reply: SyncSender<StorageResult<Vec<String>>>,
+    },
     ReadGeneration {
         caller_id: String,
         id: String,
@@ -496,6 +500,25 @@ fn read_generation(
     })
 }
 
+fn list_sessions(db: &mut Connection, caller_id: &str) -> StorageResult<Vec<String>> {
+    if !valid_id(caller_id) {
+        return Err(StorageError::InvalidInput);
+    }
+    let tx = db.transaction()?;
+    let mut sessions = Vec::new();
+    {
+        let mut statement = tx.prepare(
+            "SELECT id FROM sessions WHERE owner_id=?1 ORDER BY id LIMIT 1024",
+        )?;
+        let mut rows = statement.query([caller_id])?;
+        while let Some(row) = rows.next()? {
+            sessions.push(row.get(0)?);
+        }
+    }
+    tx.commit()?;
+    Ok(sessions)
+}
+
 fn read_history(
     db: &mut Connection,
     caller_id: &str,
@@ -580,6 +603,9 @@ impl StorageWorker {
                             Envelope::Write(write, reply) => {
                                 let _ = reply.send(apply(&mut db, write));
                             }
+                            Envelope::ListSessions { caller_id, reply } => {
+                                let _ = reply.send(list_sessions(&mut db, &caller_id));
+                            }
                             Envelope::ReadGeneration {
                                 caller_id,
                                 id,
@@ -647,6 +673,26 @@ impl StorageWorker {
         _id: String,
     ) -> StorageResult<Receiver<StorageResult<GenerationRecord>>> {
         Err(StorageError::AccessDenied)
+    }
+
+    /// Return only sessions associated with the trusted caller in the same DB snapshot.
+    pub fn list_sessions_owned(
+        &self,
+        caller_id: String,
+    ) -> StorageResult<Receiver<StorageResult<Vec<String>>>> {
+        if !valid_id(&caller_id) {
+            return Err(StorageError::InvalidInput);
+        }
+        let (reply, result) = mpsc::sync_channel(1);
+        self.sender
+            .as_ref()
+            .ok_or(StorageError::Closed)?
+            .try_send(Envelope::ListSessions { caller_id, reply })
+            .map_err(|e| match e {
+                TrySendError::Full(_) => StorageError::Busy,
+                TrySendError::Disconnected(_) => StorageError::Closed,
+            })?;
+        Ok(result)
     }
 
     pub fn query_generation_owned(

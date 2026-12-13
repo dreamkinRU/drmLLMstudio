@@ -114,6 +114,26 @@ impl Host {
         }
     }
 
+    /// List sessions for the authenticated local Windows account only.
+    fn sessions(&self) -> Result<Vec<String>, String> {
+        let mut core = self.0.lock().map_err(|_| "core unavailable")?;
+        Self::ensure_storage(&mut core)?;
+        core.list_process_sessions().map_err(|e| format!("{e:?}"))
+    }
+
+    fn ensure_storage(core: &mut Core) -> Result<(), String> {
+        if !core.storage_active() {
+            let base = std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir);
+            let dir = base.join("drmLLMstudio");
+            std::fs::create_dir_all(&dir).map_err(|_| "storage directory unavailable")?;
+            core.activate_storage(dir.join("history.sqlite3"))
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        Ok(())
+    }
+
     /// Local durable history read. Storage activates lazily on first use under
     /// the OS app-data directory; the diagnostic window never starts inference.
     fn history(&self, session_id: String, limit: u32, after: Option<String>) -> Result<Vec<HistoryItem>, String> {
@@ -130,15 +150,7 @@ impl Host {
             return Err("invalid history request".into());
         }
         let mut core = self.0.lock().map_err(|_| "core unavailable")?;
-        if !core.storage_active() {
-            let base = std::env::var_os("APPDATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir);
-            let dir = base.join("drmLLMstudio");
-            std::fs::create_dir_all(&dir).map_err(|_| "storage directory unavailable")?;
-            core.activate_storage(dir.join("history.sqlite3"))
-                .map_err(|e| format!("{e:?}"))?;
-        }
+        Self::ensure_storage(&mut core)?;
         // IPC session identifiers are not proof of ownership.
         // Only trusted host configuration may grant history access.
         let request = OperationRequest {
@@ -241,6 +253,13 @@ async fn read_hardware(state: State<'_, Host>) -> Result<Hardware, String> {
 }
 
 #[tauri::command]
+async fn list_sessions(state: State<'_, Host>) -> Result<Vec<String>, String> {
+    let host = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || host.sessions())
+        .await.map_err(|_| "diagnostic task failed".to_owned())?
+}
+
+#[tauri::command]
 async fn read_history(
     state: State<'_, Host>,
     session_id: String,
@@ -299,6 +318,10 @@ fn check_history_database(path: PathBuf) -> Result<(), String> {
     }
     host.touch_session("second")?;
     host.touch_session("self-check")?;
+    if host.0.lock().map_err(|_| "core unavailable")?.list_process_sessions()
+        .map_err(|e| format!("{e:?}"))? != vec!["second".to_owned(), "self-check".to_owned()] {
+        return Err("owned session listing mismatch".into());
+    }
     // Owned sessions are authorized only for the current process account.
     if !host.history("second".into(), 10, None)?.is_empty() {
         return Err("unexpected second session history".into());
@@ -337,7 +360,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware, read_history, cancel_generation])
+        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, read_history, cancel_generation])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {
