@@ -79,25 +79,29 @@ impl LocalChat {
     /// Each published fragment has already been committed to SQLite.
     pub fn append(&mut self, fragment: &str) -> Result<drm_contracts::dto::Snapshot, CoreError> {
         let next = self.through.checked_next().ok_or(CoreError::Lifecycle)?;
-        self.chat.accept_delta(drm_contracts::dto::Delta {
-            generation_id: self.generation.clone(),
-            stream_epoch: self.epoch.clone(),
-            seq: next,
-            append_utf8: fragment.to_owned(),
-        }).map_err(CoreError::Chat)?;
+        self.chat
+            .accept_delta(drm_contracts::dto::Delta {
+                generation_id: self.generation.clone(),
+                stream_epoch: self.epoch.clone(),
+                seq: next,
+                append_utf8: fragment.to_owned(),
+            })
+            .map_err(CoreError::Chat)?;
         self.through = next;
         self.chat.snapshot().map_err(CoreError::Chat)
     }
 
     /// May only be called after the host has reaped the local worker process.
     pub fn finish(&mut self, state: drm_contracts::GenerationState) -> Result<(), CoreError> {
-        self.chat.accept_terminal(
-            &self.generation, &self.epoch, self.through, state,
-        ).map_err(CoreError::Chat)
+        self.chat
+            .accept_terminal(&self.generation, &self.epoch, self.through, state)
+            .map_err(CoreError::Chat)
     }
 
     pub fn interrupt_after_scope_exit(&mut self) -> Result<(), CoreError> {
-        self.chat.interrupt_after_scope_exit().map_err(CoreError::Chat)
+        self.chat
+            .interrupt_after_scope_exit()
+            .map_err(CoreError::Chat)
     }
 }
 
@@ -264,7 +268,10 @@ impl Core {
         self.policy
             .consume(auth, &caller, &request, &revision, now)
             .map_err(CoreError::Policy)?;
-        let record = self.storage.as_ref().ok_or(CoreError::Storage)?
+        let record = self
+            .storage
+            .as_ref()
+            .ok_or(CoreError::Storage)?
             .query_generation_owned(caller, id.clone())
             .map_err(CoreError::StorageFailure)?
             .recv()
@@ -304,11 +311,20 @@ impl Core {
         let caller = Self::process_principal()?;
         let storage = Arc::clone(self.storage.as_ref().ok_or(CoreError::Storage)?);
         let chat = durable_chat::DurableChat::start_for_owner(
-            storage, caller, generation.clone(), session, epoch.clone(), prompt,
+            storage,
+            caller,
+            generation.clone(),
+            session,
+            epoch.clone(),
+            prompt,
             "local-cpu-gguf-v1".into(),
-        ).map_err(CoreError::Chat)?;
+        )
+        .map_err(CoreError::Chat)?;
         Ok(LocalChat {
-            chat, generation, epoch, through: drm_contracts::Sequence::ZERO,
+            chat,
+            generation,
+            epoch,
+            through: drm_contracts::Sequence::ZERO,
         })
     }
 
@@ -471,8 +487,10 @@ impl Core {
     pub fn generation_negotiated(&self, id: &str) -> Result<bool, CoreError> {
         let active = self.generations.get(id).ok_or(CoreError::Lifecycle)?;
         Ok(active.drmf.as_ref().is_some_and(|transport| {
-            transport.gate.is_negotiated() && !transport.gate.is_dispatched()
-                && !active.scope_exited && transport.eof == [false, false]
+            transport.gate.is_negotiated()
+                && !transport.gate.is_dispatched()
+                && !active.scope_exited
+                && transport.eof == [false, false]
         }))
     }
 
@@ -1201,7 +1219,12 @@ impl Core {
             .recv()
             .map_err(|_| CoreError::Storage)?
             .map_err(CoreError::StorageFailure)?;
-        self.configure_grant(&caller, Action::ReadGeneration, scope.clone(), Some(Grant::Allow))?;
+        self.configure_grant(
+            &caller,
+            Action::ReadGeneration,
+            scope.clone(),
+            Some(Grant::Allow),
+        )?;
         let result = self.submit(&caller, request);
         self.configure_grant(&caller, Action::ReadGeneration, scope, None)?;
         result

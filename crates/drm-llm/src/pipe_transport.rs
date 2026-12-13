@@ -169,11 +169,21 @@ pub fn exchange_owned(
     cleanup: impl FnOnce(bool) -> Result<(), String>,
 ) -> Result<String, String> {
     exchange_streamed_owned(
-        input, control, text, build, prompt, generation, tokens, deadline,
-        cancelled, |_| Ok(()), cleanup,
+        input,
+        control,
+        text,
+        build,
+        prompt,
+        generation,
+        tokens,
+        deadline,
+        cancelled,
+        |_| Ok(()),
+        cleanup,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn exchange_streamed_owned(
     input: impl Write + Send,
     control: impl Read + Send,

@@ -18,9 +18,19 @@ pub fn exchange(
     deadline: Instant,
     cancelled: impl Fn() -> bool,
 ) -> Result<String, String> {
-    exchange_with_delta(transport, build, prompt, generation, tokens, deadline, cancelled, |_| Ok(()))
+    exchange_with_delta(
+        transport,
+        build,
+        prompt,
+        generation,
+        tokens,
+        deadline,
+        cancelled,
+        |_| Ok(()),
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn exchange_with_delta(
     transport: &mut impl DeadlineTransport,
     build: &str,
