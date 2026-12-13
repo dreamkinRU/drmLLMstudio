@@ -37,7 +37,7 @@ def main():
             event.set()
             result,dest=run(plan,Path.cwd(),output,1,policy=policy,cancel=event,cgroup_parent=parent)
             outcomes=list(dest.rglob("resource-outcome.json"))
-            if result["valid"] or len(outcomes)!=1 or json.loads(outcomes[0].read_text())["status"]!="cancelled":
+            if result["valid"] or result["tasks"]["gateway"]!={"status":"cancelled"} or outcomes or list(dest.glob("task-*")):
                 raise RuntimeError("cancelled workload was not rejected")
 
 if __name__=="__main__":

@@ -33,3 +33,22 @@ class CgroupTests(unittest.TestCase):
                         p.kill()
                         p.wait()
             self.assertFalse(group.exists())
+
+class OptimizedBootstrapTests(unittest.TestCase):
+    def test_membership_check_survives_optimization(self):
+        import cgroup_limits
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            group = Path(directory)
+            (group / "cgroup.procs").write_text("")
+            command = cgroup_limits.wrapped_command(group, [sys.executable, "-c", "raise SystemExit(99)"])
+            # Replace membership read with a deterministic mismatch after the write.
+            command[2] = command[2].replace("open(sys.argv[1]).read().split()", "[]")
+            command.insert(1, "-O")
+            result = subprocess.run(command, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"cgroup membership not established", result.stderr)
+

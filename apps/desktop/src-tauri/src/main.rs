@@ -121,6 +121,11 @@ impl Host {
             || session_id.len() > 128
             || session_id.chars().any(char::is_control)
             || !(1..=1024).contains(&limit)
+            || after.as_ref().is_some_and(|cursor| {
+                cursor.is_empty()
+                    || cursor.len() > 128
+                    || cursor.chars().any(char::is_control)
+            })
         {
             return Err("invalid history request".into());
         }
@@ -161,6 +166,12 @@ impl Host {
 
     /// Idempotent local session creation for the diagnostic self-check.
     fn touch_session(&self, session_id: &str) -> Result<(), String> {
+        if session_id.is_empty()
+            || session_id.len() > 128
+            || session_id.chars().any(char::is_control)
+        {
+            return Err("invalid session id".into());
+        }
         let mut core = self.0.lock().map_err(|_| "core unavailable")?;
         core.configure_grant(
             CALLER,
@@ -234,7 +245,7 @@ fn self_check() -> Result<(), String> {
 
 fn check_history_database(path: PathBuf) -> Result<(), String> {
     let host = Host::new()?;
-    host.0.lock().map_err(|_| "core unavailable")?.activate_storage(path)
+    host.0.lock().map_err(|_| "core unavailable")?.activate_storage(path.clone())
         .map_err(|e| format!("{e:?}"))?;
     let status = host.status()?;
     if status.state != "ready" || status.model_required || status.inference_available {
@@ -254,6 +265,24 @@ fn check_history_database(path: PathBuf) -> Result<(), String> {
         return Err("unexpected self-check history".into());
     }
     host.stop()?;
+    drop(host);
+    let reopened = Host::new()?;
+    reopened.0.lock().map_err(|_| "core unavailable")?.activate_storage(path)
+        .map_err(|e| format!("{e:?}"))?;
+    for session in ["second", "self-check"] {
+        if !reopened.history(session.into(), 10, None)?.is_empty() {
+            return Err("unexpected reopened history".into());
+        }
+    }
+    if reopened.history("missing".into(), 10, None).is_ok() {
+        return Err("missing session unexpectedly exists after reopen".into());
+    }
+    for (session, limit) in [("", 10), ("self-check", 0), ("self-check", 1025), ("bad\nname", 10)] {
+        if reopened.history(session.into(), limit, None).is_ok() {
+            return Err("invalid history request accepted".into());
+        }
+    }
+    reopened.stop()?;
     Ok(())
 }
 
@@ -280,6 +309,24 @@ mod tests {
     #[test]
     fn actual_core_diagnostic_path() {
         self_check().unwrap();
+    }
+    #[test]
+    fn diagnostic_history_rejects_invalid_cursors() {
+        let host = Host::new().unwrap();
+        let too_long = "a".repeat(129);
+        for cursor in ["", "bad\nname", too_long.as_str()] {
+            assert!(host.history("s".into(), 10, Some(cursor.into())).is_err());
+        }
+        host.stop().unwrap();
+    }
+    #[test]
+    fn diagnostic_session_creation_rejects_invalid_identifiers() {
+        let host = Host::new().unwrap();
+        let too_long = "a".repeat(129);
+        for session in ["", "bad\nname", too_long.as_str()] {
+            assert!(host.touch_session(session).is_err());
+        }
+        host.stop().unwrap();
     }
     #[test]
     fn diagnostic_host_has_no_write_commands() {
