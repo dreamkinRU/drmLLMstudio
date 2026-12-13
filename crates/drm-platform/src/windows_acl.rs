@@ -3,15 +3,14 @@ use crate::trust::VerifyError;
 use crate::{PrincipalError, ProcessPrincipal};
 use std::ffi::c_void;
 use std::fs::File;
+use std::mem::{size_of, size_of_val};
 use std::os::windows::io::AsRawHandle;
 use std::ptr;
-use std::mem::{size_of, size_of_val};
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE},
     Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER},
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
-
 
 #[link(name = "advapi32")]
 extern "system" {
@@ -258,7 +257,8 @@ fn parse_sid(bytes: &[u8]) -> Result<ProcessPrincipal, PrincipalError> {
 }
 
 fn bounded_sid(bytes: &[u8], address: usize) -> Result<ProcessPrincipal, PrincipalError> {
-    let offset = address.checked_sub(bytes.as_ptr() as usize)
+    let offset = address
+        .checked_sub(bytes.as_ptr() as usize)
         .ok_or(PrincipalError::InvalidToken)?;
     if offset < size_of::<TOKEN_USER>() {
         return Err(PrincipalError::InvalidToken);
@@ -294,9 +294,15 @@ fn query_token(token: &OwnedToken) -> Result<ProcessPrincipal, PrincipalError> {
     let mut returned = 0u32;
     // SAFETY: writable buffer of capacity bytes, valid owned token and length output.
     unsafe {
-        GetTokenInformation(token.0, TokenUser, Some(words.as_mut_ptr().cast()),
-            capacity as u32, &mut returned)
-    }.map_err(|_| PrincipalError::Unavailable)?;
+        GetTokenInformation(
+            token.0,
+            TokenUser,
+            Some(words.as_mut_ptr().cast()),
+            capacity as u32,
+            &mut returned,
+        )
+    }
+    .map_err(|_| PrincipalError::Unavailable)?;
     let len = returned as usize;
     validate_length(len, capacity)?;
     // SAFETY: buffer is initialized, aligned for TOKEN_USER (pointer alignment),
@@ -320,8 +326,12 @@ mod principal_tests {
     use super::*;
     #[test]
     fn rejects_invalid_and_truncated_sid() {
-        for bytes in [&[][..], &[2, 0, 0, 0, 0, 0, 0, 0], &[1, 16, 0, 0, 0, 0, 0, 0],
-            &[1, 1, 0, 0, 0, 0, 0, 0]] {
+        for bytes in [
+            &[][..],
+            &[2, 0, 0, 0, 0, 0, 0, 0],
+            &[1, 16, 0, 0, 0, 0, 0, 0],
+            &[1, 1, 0, 0, 0, 0, 0, 0],
+        ] {
             assert!(parse_sid(bytes).is_err());
         }
     }
@@ -368,10 +378,7 @@ mod principal_tests {
             }
         }
         let dropped = std::cell::Cell::new(false);
-        let result = with_token(
-            || Ok(Probe(&dropped)),
-            |_| Err(PrincipalError::Unavailable),
-        );
+        let result = with_token(|| Ok(Probe(&dropped)), |_| Err(PrincipalError::Unavailable));
         assert!(matches!(result, Err(PrincipalError::Unavailable)));
         assert!(dropped.get());
     }
