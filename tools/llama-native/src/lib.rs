@@ -207,7 +207,14 @@ impl NativeBackend {
             ctx.decode(&mut batch).map_err(|_| EngineError::Decode)?;
         }
         let prefill = start.elapsed();
-        let mut sampler = LlamaSampler::greedy();
+        // Greedy decoding is deterministic but tends to amplify repeated
+        // thinking / low-probability completions in low-bit quantized models.
+        // Use the native distribution sampler for conversational GGUF. The
+        // sampler remains fully inside the one-shot admitted worker.
+        let mut sampler = LlamaSampler::chain_simple([
+            LlamaSampler::temp(0.7),
+            LlamaSampler::dist(0),
+        ]);
         let mut bytes = Vec::new();
         let mut emitted = 0usize;
         let mut generated = 0u32;
