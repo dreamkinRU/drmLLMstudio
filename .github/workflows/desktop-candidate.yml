@@ -142,23 +142,20 @@ jobs:
           LLAMA_BUILD_SHARED_LIBS: "0"
           GGML_CCACHE: "OFF"
           GGML_NATIVE: "OFF"
-          # The upstream Vulkan shader generator uses a nested CMake
-          # compiler probe. VS2026 Debug cl.exe fails there with PDB C1041.
-          # Ninja avoids Visual Studio's per-probe Debug PDB contention.
+          # Ninja avoids VS2026-generated per-project PDBs, but upstream
+          # nested shader-configure probes still fail C1041. A short staging
+          # path reduces the nested absolute PDB path length, which exceeds
+          # MSVC tool limits in the default deeply nested Cargo target dir.
           CMAKE_GENERATOR: "Ninja"
           CMAKE_BUILD_PARALLEL_LEVEL: "1"
-          # Nested shader generator CMake configure still used /Zi. Passing
-          # Debug flags through a Git Bash environment is not reliable with
-          # cmake-rs and the upstream ExternalProject. Instead choose Release
-          # for nested probes; the parent is already a Release build.
-          CMAKE_BUILD_TYPE: "Release"
+          CARGO_TARGET_DIR: 'C:\drm-vk-target'
           LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
         run: |
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
           cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
           mkdir -p apps/desktop/src-tauri/binaries
-          cp tools/llama-native/target/release/drm-stdio-local-worker.exe apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe
+          cp 'C:/drm-vk-target/release/drm-stdio-local-worker.exe' apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe
       - name: Native integration tests
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 test --release --locked
