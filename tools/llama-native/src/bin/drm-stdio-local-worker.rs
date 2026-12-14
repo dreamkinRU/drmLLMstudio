@@ -91,15 +91,18 @@ fn serve() -> Result<(), String> {
     // explicitly set by the installed-product acceptance harness only.
     let diagnostic = std::env::var_os("DRM_LOCAL_ACCEPT_REPORT")
         .map(std::path::PathBuf::from);
-    let result = drm_llama_native::serve_protected_staged_cpu(
+    let result = drm_llama_native::serve_local_staged(
         reader, close_reader, &mut io::stdout(), &mut io::stderr(),
     );
     if let Some(path) = diagnostic {
         // This is a local engineering trace; model path and prompt are not logged.
-        let _ = std::fs::write(path, match &result {
-            Ok(()) => "worker=complete".to_owned(),
-            Err(error) => format!("worker=failed stage={error}"),
-        });
+        use std::io::Write as _;
+        if let Ok(mut report) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(report, "{}", match &result {
+                Ok(()) => "worker=complete".to_owned(),
+                Err(error) => format!("worker=failed stage={error}"),
+            });
+        }
     }
     result
 }
