@@ -163,6 +163,47 @@ try:
         expect(page.get_by_role("heading",name="Universal Workspace Composer")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), "Forced-colors overflow"
         page.screenshot(path=str(OUT/"settings-forced-colors-fixture.png"),full_page=True,animations="disabled")
+
+        # Explicit UI->Tauri IPC regression: the old fixture never admitted
+        # model selection, so it could not catch missing configure permissions.
+        # This is simulated IPC only, not a claim of real model inference.
+        ipc_page = browser.new_page(viewport={"width": 900, "height": 700})
+        ipc_page.add_init_script("""window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
+          (window.ipcCalls ||= []).push({cmd,args});
+          if (cmd === 'read_status') return {state:'ready', modelRequired:false, inferenceAvailable:true};
+          if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
+          if (cmd === 'create_session') return 'ipc-session';
+          if (cmd === 'configure_local_inference') {
+            if (window.fixtureRejectConfigure) throw Error('Fixture IPC denied');
+            return args.settings;
+          }
+          if (cmd === 'generate_local') return {generationId:'fixture-generation',sessionId:'ipc-session',streamEpoch:'fixture-epoch'};
+          throw Error('Unexpected IPC fixture command: '+cmd);
+        }}; window.fixtureRejectConfigure = true;""")
+        ipc_page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
+        ipc_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
+        ipc_page.get_by_role("button",name="Подключить GGUF").click()
+        expect(ipc_page.get_by_text("fixture.gguf",exact=False).first).to_be_visible()
+        ipc_page.get_by_role("button",name="Новая сессия").click()
+        expect(ipc_page.get_by_label("Локальная сессия")).to_have_value("ipc-session")
+        ipc_page.get_by_label("Ввод сообщения",exact=True).fill("Проверь IPC")
+        send = ipc_page.get_by_role("button",name="Отправить",exact=True)
+        send.click()
+        expect(ipc_page.get_by_role("alert")).to_contain_text("Fixture IPC denied")
+        assert not ipc_page.evaluate("window.ipcCalls.some(x=>x.cmd==='generate_local')"), "Generation dispatched after denied configuration"
+        ipc_page.evaluate("window.fixtureRejectConfigure=false")
+        send.click()
+        ipc_page.wait_for_function("window.ipcCalls.some(x=>x.cmd==='generate_local')")
+        calls = ipc_page.evaluate("window.ipcCalls.filter(x=>['configure_local_inference','generate_local'].includes(x.cmd))")
+        assert [x["cmd"] for x in calls] == [
+            "configure_local_inference","configure_local_inference","generate_local"
+        ], calls
+        assert calls[-1]["args"]["sessionId"] == "ipc-session", calls
+        assert calls[-1]["args"]["prompt"] == "Проверь IPC", calls
+        assert calls[-2]["args"]["settings"]["backend"] == "auto", calls
+        expect(ipc_page.get_by_role("alert")).to_have_count(0)
+        expect(ipc_page.get_by_text("Генерация ответа…")).to_be_visible()
+        ipc_page.close()
         assert not errors, errors
         print("PASS: desktop React fixture; screenshots are not native/real telemetry evidence; Chromium",browser.version)
         browser.close()
