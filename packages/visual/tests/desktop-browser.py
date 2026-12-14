@@ -183,6 +183,13 @@ try:
         }}; window.fixtureRejectConfigure = true; window.fixtureInference = true;""")
         ipc_page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
         expect(ipc_page.get_by_role("button",name="Подключить GGUF")).to_be_disabled()
+        expect(ipc_page.get_by_text("Локальный механизм доступен; модель и GPU не проверены",exact=True)).to_be_visible()
+        ipc_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
+        ipc_page.get_by_role("button",name="Подключить GGUF").click()
+        expect(ipc_page.get_by_text("fixture.gguf",exact=False).first).to_be_visible()
+        # Editing the path invalidates the previously selected model. No stale Send.
+        ipc_page.get_by_label("Путь к GGUF").fill("C:/models/other.gguf")
+        expect(ipc_page.get_by_role("button",name="Отправить",exact=True)).to_be_disabled()
         ipc_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
         ipc_page.get_by_role("button",name="Подключить GGUF").click()
         expect(ipc_page.get_by_text("fixture.gguf",exact=False).first).to_be_visible()

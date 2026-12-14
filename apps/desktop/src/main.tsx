@@ -56,7 +56,7 @@ function App(){
  // No active generation is admitted by this desktop. Only an authenticated
  // future generation path may set the identity and enable Stop.
  const [activeGeneration,setActiveGeneration]=useState<ActiveGeneration|null>(null),[stopBusy,setStopBusy]=useState(false);
- const [modelPath,setModelPath]=useState("E:\\_AI\\_LLM\\"),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
+ const [modelPath,setModelPath]=useState("E:\\_AI\\_LLM\\"),[selectedModelPath,setSelectedModelPath]=useState(""),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
  const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
  const [nativeMetrics,setNativeMetrics]=useState<string|null>(null);
  const [generationError,setGenerationError]=useState<string|null>(null);
@@ -132,6 +132,7 @@ function App(){
    const path=modelPath.trim();
    if(!/\.gguf$/i.test(path)){
      setLocalModel(null);
+     setSelectedModelPath("");
      setGenerationError("Укажите полный путь к файлу .gguf, а не каталог моделей.");
      return;
    }
@@ -140,18 +141,22 @@ function App(){
      const info=await invoke<LocalModel>("select_local_model",{path});
      if(mounted.current){
        setLocalModel(info);
+       setSelectedModelPath(path);
+       setGenerationError(null);
        notify("info","GGUF","Выбран "+info.name+". Загрузка произойдёт при запуске генерации.");
        await refreshStatus();
      }
    }catch(error){
      if(mounted.current){
        setLocalModel(null);
+       setSelectedModelPath("");
+       setGenerationError("Не удалось выбрать модель: "+String(error));
        notify("error","GGUF","Не удалось выбрать модель: "+String(error));
      }
    }finally{if(mounted.current)setModelBusy(false);}
  }
  async function startGeneration(){
-   if(generationStartingRef.current||generating||!localModel||!promptText.trim())return;
+   if(generationStartingRef.current||generating||!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim())return;
    generationStartingRef.current=true;
    startingLocalRef.current=true;
    pendingLocalRef.current=[];
@@ -335,12 +340,12 @@ function App(){
  const skin=effective.skin; const p=skin.palette;
  const style={"--bg":p.bg,"--panel":p.panel,"--text":p.text,"--muted":p.muted,"--accent":p.accent,"--ok":p.ok,"--warn":p.warn,"--error":p.error,"--font-size":skin.fontSize+"px","--font":skin.font==="mono"?"Consolas, monospace":skin.font==="sans"?"Arial, sans-serif":"Segoe UI, system-ui, sans-serif","--padding":effective.component.cardPadding+"px","--radius":effective.component.cardRadius+"px"} as CSSProperties;
  const refreshAction=<button onClick={()=>void refresh()} disabled={busy||status?.state!=="ready"}>{busy?"Чтение…":"Обновить"}</button>;
- const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Локальный CPU worker доступен (без AppContainer)":"Не подключён к интерфейсу"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
+ const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Локальный механизм доступен; модель и GPU не проверены":"Локальный механизм недоступен"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
  const panels:Record<PanelId,ReactNode>={
- console:<Panel id="console" title={names.console} action={<span className="chip">{localModel?inferenceSettings.backend==="cpu"?"CPU":inferenceSettings.backend==="vulkan"?"Vulkan (запрошен)":"Авто: GPU/CPU":"Выбор GGUF"}</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>{localModel?"Локальная модель выбрана. Запускайте генерацию в активной сессии.":"Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели."}</p></div><div className="model-picker" style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:8,margin:"10px 0"}}>
+ console:<Panel id="console" title={names.console} action={<span className="chip">{localModel?inferenceSettings.backend==="cpu"?"CPU":inferenceSettings.backend==="vulkan"?"Vulkan (запрошен)":"Авто: GPU/CPU":"Выбор GGUF"}</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>{localModel?"Локальная модель выбрана. Отправьте запрос; новая сессия создаётся автоматически.":"Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели."}</p></div><div className="model-picker" style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:8,margin:"10px 0"}}>
    <label style={{flex:"1 1 270px"}}>Локальный файл GGUF
      <input style={{display:"block",width:"100%",minWidth:0}} aria-label="Путь к GGUF" value={modelPath}
-       onChange={event=>setModelPath(event.target.value)} disabled={generating}
+       onChange={event=>{setModelPath(event.target.value);setLocalModel(null);setSelectedModelPath("");}} disabled={generating||modelBusy}
        placeholder="E:\\_AI\\_LLM\\model.gguf" />
    </label>
    <button onClick={()=>void connectModel()} disabled={modelBusy||generating||!/\.gguf$/i.test(modelPath.trim())}>
@@ -402,7 +407,7 @@ function App(){
      aria-label={localModel?"Ввод сообщения":"Ввод сообщения недоступен"}
      placeholder={localModel?"Введите вопрос для GGUF":"Выберите локальный GGUF"}/>
    <button onClick={()=>void startGeneration()}
-     disabled={!localModel||!promptText.trim()||generating}>
+     disabled={!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim()||generating}>
      {generating?"Генерация…":"Отправить"}
    </button><button onClick={()=>void stopGeneration()} disabled={!activeGeneration||stopBusy} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></Panel>,
  hardware:<Panel id="hardware" title={effective.workspace.mergeResources?"Ресурсы и система":names.hardware} action={refreshAction}><HardwareDetails hardware={hardware}/>{effective.workspace.mergeResources&&!effective.workspace.hidden.includes("status")&&<><hr/>{systemDetails}</>}</Panel>,
