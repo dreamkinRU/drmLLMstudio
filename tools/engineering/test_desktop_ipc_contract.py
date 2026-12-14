@@ -1,0 +1,46 @@
+"""Reject missing Tauri IPC registrations before expensive Windows native builds.
+
+Static consistency check only; desktop compilation and runtime acceptance are separate.
+"""
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+TAURI = ROOT / "apps" / "desktop" / "src-tauri"
+SOURCE = (TAURI / "src" / "main.rs").read_text(encoding="utf-8")
+BUILD = (TAURI / "build.rs").read_text(encoding="utf-8")
+CAP = json.loads((TAURI / "capabilities" / "diagnostics.json").read_text(encoding="utf-8"))
+FRONTEND = (ROOT / "apps" / "desktop" / "src" / "main.tsx").read_text(encoding="utf-8")
+
+def command_names(source: str, pattern: str) -> list[str]:
+    match = re.search(pattern, source, re.DOTALL)
+    if not match:
+        raise AssertionError(f"Unable to parse command list: {pattern}")
+    return re.findall(r"[a-z][a-z0-9_]*", match.group(1))
+
+handlers = command_names(SOURCE, r"tauri::generate_handler!\\[(.*?)\\]")
+manifest = re.search(r"AppManifest::new\\(\\)\\.commands\\(&\\[(.*?)\\]\\)", BUILD, re.DOTALL)
+assert manifest, "Tauri AppManifest command registration missing"
+registered = re.findall(r'"([a-z][a-z0-9_]*)"', manifest.group(1))
+assert len(handlers) == len(set(handlers)), "Duplicate Tauri handler"
+assert len(registered) == len(set(registered)), "Duplicate AppManifest command"
+assert set(registered) == set(handlers), (
+    f"Mismatch: manifest missing {set(handlers)-set(registered)}, "
+    f"unhandled {set(registered)-set(handlers)}"
+)
+permissions = CAP["permissions"]
+assert CAP["windows"] == ["main"], "Unexpected window permission scope"
+assert len(permissions) == len(set(permissions)), "Duplicate desktop capability"
+expected = {"allow-" + name.replace("_", "-") for name in handlers}
+assert set(permissions) == expected, (
+    f"Capabilities missing {expected-set(permissions)}, "
+    f"unexpected {set(permissions)-expected}"
+)
+assert 'invoke<InferenceSettings>("configure_local_inference"' in FRONTEND, (
+    "Frontend must configure inference through the scoped Tauri command"
+)
+assert 'invoke<ActiveGeneration>("generate_local"' in FRONTEND, (
+    "Frontend generation command changed without updating this guard"
+)
+print(f"PASS static Tauri IPC contract: {len(handlers)} scoped commands")

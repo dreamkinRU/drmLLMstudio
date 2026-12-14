@@ -35,6 +35,9 @@ jobs:
           cmake --version
           if (Get-Command clang -ErrorAction SilentlyContinue) { clang --version }
           Write-Host "Windows SDK environment: $env:WindowsSDKVersion"
+      - name: Validate desktop Tauri IPC permissions and command manifest
+        shell: bash
+        run: python tools/engineering/test_desktop_ipc_contract.py
       - name: Set npm cache directory
         shell: pwsh
         run: '"npm_config_cache=$env:RUNNER_TEMP/drm-npm-cache" >> $env:GITHUB_ENV'

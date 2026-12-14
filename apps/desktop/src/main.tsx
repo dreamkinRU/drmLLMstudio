@@ -59,6 +59,7 @@ function App(){
  const [modelPath,setModelPath]=useState(""),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
  const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
  const [nativeMetrics,setNativeMetrics]=useState<string|null>(null);
+ const [generationError,setGenerationError]=useState<string|null>(null);
  const [inferenceSettings,setInferenceSettings]=useState<InferenceSettings>({
    backend:"auto",context:4096,maxNewTokens:512,threads:8,gpuLayers:1024
  });
@@ -149,6 +150,7 @@ function App(){
    setGenerating(true);
    setLiveText("");
    setNativeMetrics(null);
+   setGenerationError(null);
    setDialogue(null);
    try {
      await invoke<InferenceSettings>("configure_local_inference",{settings:inferenceSettings});
@@ -170,6 +172,7 @@ function App(){
    }catch(error){
      if(mounted.current){
        setGenerating(false);
+       setGenerationError("Запуск отклонён: "+String(error));
        notify("error","GGUF","Запуск отклонён: "+String(error));
      }
    }finally{
@@ -211,8 +214,10 @@ function App(){
    activeLocalRef.current=null;
    setActiveGeneration(null);
    setGenerating(false);
-   if(payload.error)notify("error","GGUF",payload.state+": "+payload.error);
-   else notify("info","GGUF","Генерация: "+payload.state);
+   if(payload.error){
+     setGenerationError(payload.state+": "+payload.error);
+     notify("error","GGUF",payload.state+": "+payload.error);
+   }else notify("info","GGUF","Генерация: "+payload.state);
  },[matchesLocal,notify]);
  useEffect(()=>{
    const internal=(window as unknown as {__TAURI_INTERNALS__?:{transformCallback?:unknown}}).__TAURI_INTERNALS__;
@@ -226,7 +231,10 @@ function App(){
    ]).then(handles=>{
      if(closed)handles.forEach(unsub=>unsub());
      else unlisten=handles;
-   }).catch(error=>{if(!closed)notify("error","GGUF","Подписка на поток: "+String(error));});
+   }).catch(error=>{if(!closed){
+     setGenerationError("Подписка на поток: "+String(error));
+     notify("error","GGUF","Подписка на поток: "+String(error));
+   }});
    return()=>{closed=true;unlisten.forEach(unsub=>unsub());};
  },[notify,deliverDelta,deliverMetrics,deliverTerminal]);
  const historyRequest=useRef(0);
@@ -362,11 +370,12 @@ function App(){
    <h3>Диалоги из локальной базы</h3>
    {dialoguePage.entries.length===0?<p className="muted">Сохранённых диалогов нет.</p>:<ul>{dialoguePage.entries.map(item=><li key={item.generationId}><button onClick={()=>setDialogue(item)}>{item.prompt.slice(0,120)}</button> · {item.state}</li>)}</ul>}
    {dialoguePage.nextCursor&&<button disabled={pageBusy} onClick={()=>void loadDialoguePage(dialoguePage.nextCursor)}>{pageBusy?"Чтение…":"Ещё диалоги"}</button>}
- </section>}{dialogue&&<article className="history-list"><h3>Сохранённый диалог</h3><strong>Запрос</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.prompt}</p><strong>Ответ</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.text}</p><small>{dialogue.state}</small></article>}{(generating||liveText)&&<article className="history-list" aria-live="polite">
+ </section>}{dialogue&&<article className="history-list"><h3>Сохранённый диалог</h3><strong>Запрос</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.prompt}</p><strong>Ответ</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.text}</p><small>{dialogue.state}</small></article>}{(generating||liveText||nativeMetrics)&&<article className="history-list" aria-live="polite">
    <h3>{generating?"Генерация ответа…":"Ответ модели"}</h3>
-   <p style={{whiteSpace:"pre-wrap"}}>{liveText||"Загрузка модели и обработка запроса…"}</p>
+   <p style={{whiteSpace:"pre-wrap"}}>{liveText||(generating?"Загрузка модели и обработка запроса…":"Текст ответа не получен.")}</p>
    {nativeMetrics&&<pre className="native-metrics" aria-label="Фактические метрики декодирования">{nativeMetrics}</pre>}
  </article>}
+ {generationError&&<p role="alert" className="history-list">{generationError}</p>}
  <div className="composer">
    <textarea value={promptText} onChange={event=>setPromptText(event.target.value)}
      disabled={!localModel||!sessionId||generating||status?.inferenceAvailable!==true}
