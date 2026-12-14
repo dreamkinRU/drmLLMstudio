@@ -19,8 +19,8 @@ def command_names(source: str, pattern: str) -> list[str]:
         raise AssertionError(f"Unable to parse command list: {pattern}")
     return re.findall(r"[a-z][a-z0-9_]*", match.group(1))
 
-handlers = command_names(SOURCE, r"tauri::generate_handler!\\[(.*?)\\]")
-manifest = re.search(r"AppManifest::new\\(\\)\\.commands\\(&\\[(.*?)\\]\\)", BUILD, re.DOTALL)
+handlers = command_names(SOURCE, r"tauri::generate_handler!\[(.*?)\]")
+manifest = re.search(r"AppManifest::new\(\)\.commands\(&\[(.*?)\]\)", BUILD, re.DOTALL)
 assert manifest, "Tauri AppManifest command registration missing"
 registered = re.findall(r'"([a-z][a-z0-9_]*)"', manifest.group(1))
 assert len(handlers) == len(set(handlers)), "Duplicate Tauri handler"
