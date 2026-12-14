@@ -361,7 +361,15 @@ struct Stage(PathBuf);
 
 impl Stage {
     fn new(model: &Path, cancelled: &AtomicBool, on_metrics: &mut impl FnMut(&str)) -> Result<Self, String> {
-        let path = std::env::temp_dir().join(fresh_id("drm-local-stage"));
+        Self::new_at(model, cancelled, on_metrics, std::env::temp_dir().join(fresh_id("drm-local-stage")))
+    }
+
+    fn new_at(
+        model: &Path,
+        cancelled: &AtomicBool,
+        on_metrics: &mut impl FnMut(&str),
+        path: PathBuf,
+    ) -> Result<Self, String> {
         fs::create_dir(&path).map_err(|e| e.to_string())?;
         let stage = Stage(path);
         let ro = stage.0.join("ro");
@@ -393,11 +401,51 @@ impl Stage {
         }
         if copied != total { return Err("GGUF size changed during staging".into()); }
         target.sync_all().map_err(|e| format!("staging sync: {e}"))?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err("generation cancelled during staging".into());
+        }
         on_metrics(&format!("stage=staged bytes={copied} total={total}"));
         let mut permissions = target.metadata().map_err(|e| e.to_string())?.permissions();
         permissions.set_readonly(true);
         fs::set_permissions(destination, permissions).map_err(|e| e.to_string())?;
+        // A stop can arrive after the final read or from a progress callback.
+        // Never hand the staged model to the worker in that case; Drop cleans it.
+        if cancelled.load(Ordering::Acquire) {
+            return Err("generation cancelled during staging".into());
+        }
         Ok(stage)
+    }
+}
+
+
+#[cfg(test)]
+mod stage_regressions {
+    use super::*;
+
+    #[test]
+    fn cancellation_after_final_staging_metrics_rejects_and_removes_copy() {
+        let root = std::env::temp_dir().join(fresh_id("drm-stage-regression"));
+        fs::create_dir(&root).expect("create isolated fixture directory");
+        let model = root.join("fixture.gguf");
+        fs::write(&model, vec![0x47u8; 128]).expect("write isolated fixture");
+        let stage_dir = root.join("stage");
+        let cancelled = AtomicBool::new(false);
+        let mut saw_final_stage = false;
+
+        let result = Stage::new_at(&model, &cancelled, &mut |event| {
+            if event.starts_with("stage=staged bytes=") {
+                saw_final_stage = true;
+                cancelled.store(true, Ordering::Release);
+            }
+        }, stage_dir.clone());
+
+        assert!(saw_final_stage, "copy must reach final staging callback");
+        assert!(
+            matches!(result, Err(ref e) if e == "generation cancelled during staging"),
+            "cancellation after EOF must prevent worker admission"
+        );
+        assert!(!stage_dir.exists(), "staged GGUF must be removed after cancellation");
+        fs::remove_dir_all(root).expect("clean isolated fixture");
     }
 }
 
