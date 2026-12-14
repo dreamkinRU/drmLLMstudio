@@ -1,0 +1,21 @@
+{
+  "W1": {
+    "head": "2473794be248a3e07536d59802ae6e3b577a32a9",
+    "remaining": [
+      "process isolation",
+      "CI"
+    ]
+  },
+  "W2": {
+    "head": "46ad5a56117dfde7d05cb52a22f36e65a75b6f0b",
+    "remaining": [
+      "token attribution",
+      "empty cycles",
+      "streaming",
+      "CI"
+    ]
+  },
+  "W3": "pending",
+  "W4": "pending",
+  "W5": "pending"
+}

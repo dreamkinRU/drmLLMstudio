@@ -1,0 +1,1 @@
+D24 batch 8: 9 reads succeeded; this commit is operation 80.
