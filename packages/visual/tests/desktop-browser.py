@@ -170,7 +170,7 @@ try:
         ipc_page = browser.new_page(viewport={"width": 900, "height": 700})
         ipc_page.add_init_script("""window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
           (window.ipcCalls ||= []).push({cmd,args});
-          if (cmd === 'read_status') return {state:'ready', modelRequired:false, inferenceAvailable:true};
+          if (cmd === 'read_status') return {state:'ready', modelRequired:false, inferenceAvailable:window.fixtureInference!==false};
           if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
           if (cmd === 'create_session') return 'ipc-session';
           if (cmd === 'configure_local_inference') {
@@ -178,18 +178,21 @@ try:
             return args.settings;
           }
           if (cmd === 'generate_local') return {generationId:'fixture-generation',sessionId:'ipc-session',streamEpoch:'fixture-epoch'};
+          if (cmd === 'cancel_generation') return {generationId:args.generationId,outcome:'cancelled'};
           throw Error('Unexpected IPC fixture command: '+cmd);
-        }}; window.fixtureRejectConfigure = true;""")
+        }}; window.fixtureRejectConfigure = true; window.fixtureInference = true;""")
         ipc_page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
+        expect(ipc_page.get_by_role("button",name="Подключить GGUF")).to_be_disabled()
         ipc_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
         ipc_page.get_by_role("button",name="Подключить GGUF").click()
         expect(ipc_page.get_by_text("fixture.gguf",exact=False).first).to_be_visible()
-        ipc_page.get_by_role("button",name="Новая сессия").click()
-        expect(ipc_page.get_by_label("Локальная сессия")).to_have_value("ipc-session")
         ipc_page.get_by_label("Ввод сообщения",exact=True).fill("Проверь IPC")
         send = ipc_page.get_by_role("button",name="Отправить",exact=True)
         send.click()
         expect(ipc_page.get_by_role("alert")).to_contain_text("Fixture IPC denied")
+        expect(ipc_page.get_by_label("Локальная сессия")).to_have_value("ipc-session")
+        expect(ipc_page.get_by_label("Ввод сообщения",exact=True)).to_have_value("Проверь IPC")
+        assert len(ipc_page.evaluate("window.ipcCalls.filter(x=>x.cmd==='create_session')")) == 1
         assert not ipc_page.evaluate("window.ipcCalls.some(x=>x.cmd==='generate_local')"), "Generation dispatched after denied configuration"
         ipc_page.evaluate("window.fixtureRejectConfigure=false")
         send.click()
@@ -203,6 +206,12 @@ try:
         assert calls[-2]["args"]["settings"]["backend"] == "auto", calls
         expect(ipc_page.get_by_role("alert")).to_have_count(0)
         expect(ipc_page.get_by_text("Генерация ответа…")).to_be_visible()
+        ipc_page.evaluate("window.fixtureInference=false")
+        ipc_page.get_by_role("button",name="Статус",exact=True).click()
+        expect(ipc_page.get_by_role("button",name="Остановить генерацию")).to_be_enabled()
+        ipc_page.get_by_role("button",name="Остановить генерацию").click()
+        assert len(ipc_page.evaluate("window.ipcCalls.filter(x=>x.cmd==='cancel_generation')")) == 1
+        expect(ipc_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
         ipc_page.close()
         assert not errors, errors
         print("PASS: desktop React fixture; screenshots are not native/real telemetry evidence; Chromium",browser.version)

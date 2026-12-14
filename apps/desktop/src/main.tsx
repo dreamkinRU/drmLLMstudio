@@ -56,7 +56,7 @@ function App(){
  // No active generation is admitted by this desktop. Only an authenticated
  // future generation path may set the identity and enable Stop.
  const [activeGeneration,setActiveGeneration]=useState<ActiveGeneration|null>(null),[stopBusy,setStopBusy]=useState(false);
- const [modelPath,setModelPath]=useState(""),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
+ const [modelPath,setModelPath]=useState("E:\\_AI\\_LLM\\"),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
  const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
  const [nativeMetrics,setNativeMetrics]=useState<string|null>(null);
  const [generationError,setGenerationError]=useState<string|null>(null);
@@ -65,6 +65,7 @@ function App(){
  });
  const activeLocalRef=useRef<ActiveGeneration|null>(null);
  const startingLocalRef=useRef(false);
+ const generationStartingRef=useRef(false);
  const pendingLocalRef=useRef<Array<{kind:"delta";payload:LocalDelta}|{kind:"metrics";payload:NativeMetrics}|{kind:"terminal";payload:LocalTerminal}>>([]);
  const shell=useRef<HTMLDivElement>(null),seq=useRef(0),inflight=useRef(false),mounted=useRef(true),paletteDialog=useRef<HTMLDialogElement>(null);
  const effective=preview?draft:active;
@@ -128,9 +129,15 @@ function App(){
  }
  async function connectModel(){
    if(modelBusy||generating||!modelPath.trim())return;
+   const path=modelPath.trim();
+   if(!/\.gguf$/i.test(path)){
+     setLocalModel(null);
+     setGenerationError("Укажите полный путь к файлу .gguf, а не каталог моделей.");
+     return;
+   }
    setModelBusy(true);
    try {
-     const info=await invoke<LocalModel>("select_local_model",{path:modelPath.trim()});
+     const info=await invoke<LocalModel>("select_local_model",{path});
      if(mounted.current){
        setLocalModel(info);
        notify("info","GGUF","Выбран "+info.name+". Загрузка произойдёт при запуске генерации.");
@@ -144,7 +151,8 @@ function App(){
    }finally{if(mounted.current)setModelBusy(false);}
  }
  async function startGeneration(){
-   if(generating||!localModel||!sessionId||!promptText.trim()||status?.inferenceAvailable!==true)return;
+   if(generationStartingRef.current||generating||!localModel||!promptText.trim())return;
+   generationStartingRef.current=true;
    startingLocalRef.current=true;
    pendingLocalRef.current=[];
    setGenerating(true);
@@ -153,8 +161,17 @@ function App(){
    setGenerationError(null);
    setDialogue(null);
    try {
+     let sendSessionId=sessionId.trim();
+     if(!sendSessionId){
+       sendSessionId=await invoke<string>("create_session",{sessionId:crypto.randomUUID()});
+       if(!sendSessionId)throw Error("Core вернул пустой идентификатор сессии");
+       if(!mounted.current)return;
+       setSessions(previous=>Array.from(new Set([...(previous??[]),sendSessionId])).sort());
+       selectSession(sendSessionId);
+     }
      await invoke<InferenceSettings>("configure_local_inference",{settings:inferenceSettings});
-     const identity=await invoke<ActiveGeneration>("generate_local",{sessionId,prompt:promptText});
+     if(!mounted.current)return;
+     const identity=await invoke<ActiveGeneration>("generate_local",{sessionId:sendSessionId,prompt:promptText});
      if(!mounted.current)return;
      activeLocalRef.current=identity;
      setActiveGeneration(identity);
@@ -171,12 +188,15 @@ function App(){
      }
    }catch(error){
      if(mounted.current){
+       activeLocalRef.current=null;
+       setActiveGeneration(null);
        setGenerating(false);
        setGenerationError("Запуск отклонён: "+String(error));
        notify("error","GGUF","Запуск отклонён: "+String(error));
      }
    }finally{
      startingLocalRef.current=false;
+     generationStartingRef.current=false;
      pendingLocalRef.current=[];
    }
  }
@@ -270,7 +290,7 @@ function App(){
  }
  async function stopGeneration(){
    const generation=activeGeneration;
-   if(!generation||stopBusy||status?.inferenceAvailable!==true)return;
+   if(!generation||stopBusy)return;
    setStopBusy(true);
    try{
      const result=await invoke<CancelGenerationResult>("cancel_generation",{
@@ -321,9 +341,9 @@ function App(){
    <label style={{flex:"1 1 270px"}}>Локальный файл GGUF
      <input style={{display:"block",width:"100%",minWidth:0}} aria-label="Путь к GGUF" value={modelPath}
        onChange={event=>setModelPath(event.target.value)} disabled={generating}
-       placeholder="C:\Models\model.gguf" />
+       placeholder="E:\\_AI\\_LLM\\model.gguf" />
    </label>
-   <button onClick={()=>void connectModel()} disabled={modelBusy||generating||!modelPath.trim()}>
+   <button onClick={()=>void connectModel()} disabled={modelBusy||generating||!/\.gguf$/i.test(modelPath.trim())}>
      {modelBusy?"Проверка…":"Подключить GGUF"}
    </button>
    <span className="muted">{localModel?localModel.name+" · "+gib(localModel.sizeBytes):"Укажите абсолютный путь к локальной модели"}</span>
@@ -378,13 +398,13 @@ function App(){
  {generationError&&<p role="alert" className="history-list">{generationError}</p>}
  <div className="composer">
    <textarea value={promptText} onChange={event=>setPromptText(event.target.value)}
-     disabled={!localModel||!sessionId||generating||status?.inferenceAvailable!==true}
-     aria-label={localModel&&sessionId&&status?.inferenceAvailable===true?"Ввод сообщения":"Ввод сообщения недоступен"}
-     placeholder={localModel?"Введите вопрос для GGUF":"Выберите локальный GGUF и сессию"}/>
+     disabled={!localModel||generating}
+     aria-label={localModel?"Ввод сообщения":"Ввод сообщения недоступен"}
+     placeholder={localModel?"Введите вопрос для GGUF":"Выберите локальный GGUF"}/>
    <button onClick={()=>void startGeneration()}
-     disabled={!localModel||!sessionId||!promptText.trim()||generating||status?.inferenceAvailable!==true}>
+     disabled={!localModel||!promptText.trim()||generating}>
      {generating?"Генерация…":"Отправить"}
-   </button><button onClick={()=>void stopGeneration()} disabled={!activeGeneration||stopBusy||status?.inferenceAvailable!==true} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></Panel>,
+   </button><button onClick={()=>void stopGeneration()} disabled={!activeGeneration||stopBusy} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></Panel>,
  hardware:<Panel id="hardware" title={effective.workspace.mergeResources?"Ресурсы и система":names.hardware} action={refreshAction}><HardwareDetails hardware={hardware}/>{effective.workspace.mergeResources&&!effective.workspace.hidden.includes("status")&&<><hr/>{systemDetails}</>}</Panel>,
  status:<Panel id="system" title={names.status}>{systemDetails}</Panel>,
  plugins:<Panel id="plugins" title={names.plugins}><div className="plugin-row"><div><strong>drmRender</strong><small>Профиль Visual: {active.render.profile}</small></div><span className="chip">DOM / SVG</span></div><div className="plugin-row"><div><strong>drmEvolutionEngine</strong><small>Изолированное сравнение конфигураций</small></div><span className="chip">Лаборатория</span></div><button onClick={()=>openSettings("performance")}>Performance Inspector</button><RenderMonitor ram={ram} sample={hardware} mode={active.render.profile}/><p className="muted">drmRender: реальные поверхности в этой панели. drmEvolutionEngine: только лабораторный адаптер; live host не подключён.</p></Panel>};

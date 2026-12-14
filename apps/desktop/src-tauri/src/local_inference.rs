@@ -309,6 +309,7 @@ impl LocalInference {
             let final_state = if terminal_failed { "failed".to_owned() } else {
                 format!("{state:?}").to_ascii_lowercase()
             };
+            runtime.clear(&id_for_thread.generation_id);
             let _ = app.emit("local-generation-terminal", TerminalEvent {
                 generation_id: id_for_thread.generation_id.clone(),
                 session_id: id_for_thread.session_id.clone(),
@@ -316,7 +317,6 @@ impl LocalInference {
                 state: final_state,
                 error,
             });
-            runtime.clear(&id_for_thread.generation_id);
         });
         match launch {
             Ok(join) => {
@@ -360,7 +360,7 @@ impl LocalInference {
 struct Stage(PathBuf);
 
 impl Stage {
-    fn new(model: &Path, cancelled: &AtomicBool) -> Result<Self, String> {
+    fn new(model: &Path, cancelled: &AtomicBool, on_metrics: &mut impl FnMut(&str)) -> Result<Self, String> {
         let path = std::env::temp_dir().join(fresh_id("drm-local-stage"));
         fs::create_dir(&path).map_err(|e| e.to_string())?;
         let stage = Stage(path);
@@ -368,7 +368,11 @@ impl Stage {
         let rw = stage.0.join("rw");
         fs::create_dir(&ro).map_err(|e| e.to_string())?;
         fs::create_dir(&rw).map_err(|e| e.to_string())?;
-        let mut source = File::open(model).map_err(|e| e.to_string())?;
+        let mut source = File::open(model).map_err(|e| format!("staging source: {e}"))?;
+        let total = source.metadata().map_err(|e| format!("staging metadata: {e}"))?.len();
+        let mut copied = 0u64;
+        let mut last_report = Instant::now();
+        on_metrics(&format!("stage=staging bytes=0 total={total}"));
         let destination = ro.join("model.gguf");
         let mut target = OpenOptions::new().write(true).create_new(true)
             .open(&destination).map_err(|e| e.to_string())?;
@@ -379,9 +383,17 @@ impl Stage {
             }
             let n = source.read(&mut buffer).map_err(|e| e.to_string())?;
             if n == 0 { break; }
-            target.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
+            target.write_all(&buffer[..n]).map_err(|e| format!("staging write at {copied}/{total} bytes: {e}"))?;
+            copied += n as u64;
+            if copied > total { return Err("GGUF size changed during staging".into()); }
+            if last_report.elapsed() >= Duration::from_secs(1) {
+                on_metrics(&format!("stage=staging bytes={copied} total={total}"));
+                last_report = Instant::now();
+            }
         }
-        target.sync_all().map_err(|e| e.to_string())?;
+        if copied != total { return Err("GGUF size changed during staging".into()); }
+        target.sync_all().map_err(|e| format!("staging sync: {e}"))?;
+        on_metrics(&format!("stage=staged bytes={copied} total={total}"));
         let mut permissions = target.metadata().map_err(|e| e.to_string())?.permissions();
         permissions.set_readonly(true);
         fs::set_permissions(destination, permissions).map_err(|e| e.to_string())?;
@@ -407,7 +419,7 @@ fn run_worker(
     mut on_delta: impl FnMut(&str, &str) -> Result<(), String>,
     mut on_metrics: impl FnMut(&str),
 ) -> Result<(), String> {
-    let stage = Stage::new(model, cancelled)?;
+    let stage = Stage::new(model, cancelled, &mut on_metrics)?;
     if cancelled.load(Ordering::Acquire) { return Err("generation cancelled".into()); }
     let mut command = ProcessCommand::new(worker);
     command
@@ -431,12 +443,17 @@ fn run_worker(
         }
         command.env("DRM_LOCAL_ACCEPT_REPORT", path);
     }
+    on_metrics("stage=worker_spawn");
     let mut child = command
         .spawn()
         .map_err(|e| format!("CPU worker launch: {e}"))?;
-    let input = child.stdin.take().ok_or("missing worker stdin")?;
-    let output = child.stdout.take().ok_or("missing worker stdout")?;
-    let control = child.stderr.take().ok_or("missing worker control")?;
+    let (Some(input), Some(output), Some(control)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        if child.wait().is_err() { std::process::abort(); }
+        return Err("worker pipes missing".into());
+    };
+    on_metrics("stage=worker_spawned awaiting_model_and_first_delta");
+    let mut first_delta = true;
     let mut scope_ok = false;
     let deadline = Instant::now() + Duration::from_secs(300);
     let result = drm_llm::pipe_transport::exchange_streamed_owned(
@@ -444,6 +461,10 @@ fn run_worker(
         || cancelled.load(Ordering::Acquire),
         |fragment| {
             let snapshot = chat.append(fragment).map_err(|e| format!("durable delta: {e:?}"))?;
+            if first_delta && !fragment.is_empty() {
+                first_delta = false;
+                on_metrics("stage=first_persisted_delta");
+            }
             on_delta(fragment, &snapshot.persisted_through_seq.to_string())
         },
         |completed| {

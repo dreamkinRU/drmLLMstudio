@@ -438,6 +438,10 @@ fn run_drmf_generation(
     if let Ok(ref generation) = result {
         write_generation_metrics(profile, generation);
     }
+    #[cfg(windows)]
+    if let Err(ref error) = result {
+        local_acceptance_phase(&format!("decode_failed_{error:?}"));
+    }
     let state = match result {
         Err(_) => TerminalState::Failed,
         Ok(generation)
@@ -697,6 +701,28 @@ pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
     text: &mut impl std::io::Write,
     control: &mut impl std::io::Write,
 ) -> Result<(), String> {
+    serve_staged_worker(reader, close_reader, text, control, false)
+}
+
+/// Local user-process worker; not a protected launch or isolation claim.
+#[cfg(windows)]
+pub fn serve_local_staged<R: std::io::Read + Send>(
+    reader: R,
+    close_reader: impl FnOnce(),
+    text: &mut impl std::io::Write,
+    control: &mut impl std::io::Write,
+) -> Result<(), String> {
+    serve_staged_worker(reader, close_reader, text, control, true)
+}
+
+#[cfg(windows)]
+fn serve_staged_worker<R: std::io::Read + Send>(
+    reader: R,
+    close_reader: impl FnOnce(),
+    text: &mut impl std::io::Write,
+    control: &mut impl std::io::Write,
+    local: bool,
+) -> Result<(), String> {
     use std::fs;
 
     // The launcher stages a read-only model beside an isolated writable
@@ -726,7 +752,12 @@ pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
     let mut engine =
         NativeBackend::initialize().map_err(|e| format!("backend: {e:?}"))?;
     local_acceptance_phase("backend_ready");
-    let profile = local_worker_profile(&engine)?;
+    let profile = if local {
+        local_worker_profile(&engine)?
+    } else {
+        Profile { placement: Placement::Cpu, context: 2048, batch: 128,
+            threads: 4, output_tokens: 128 }
+    };
     match profile.placement {
         Placement::Cpu => local_acceptance_phase("placement_cpu"),
         Placement::Vulkan { .. } => local_acceptance_phase("placement_vulkan"),
@@ -741,11 +772,14 @@ pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
     let model = LlamaModel::load_from_file(&engine.backend, &model_path, &params)
         .map_err(|e| format!("staged GGUF load: {e:?}"))?;
     local_acceptance_phase("model_loaded");
-    serve_admitted_cpu(
+    // The CPU-only protected entry point must not reject a valid local Vulkan
+    // profile after the GPU model has already been loaded.
+    let admitted = GenerationControl::new(1).map_err(|e| format!("admission: {e:?}"))?;
+    run_admitted_worker(
         &engine,
         &model,
         profile,
-        1,
+        &admitted,
         reader,
         "drm-protected-stdio-v1",
         close_guard.0.take().expect("reader close callback"),
