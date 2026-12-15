@@ -168,8 +168,10 @@ try:
         # model selection, so it could not catch missing configure permissions.
         # This is simulated IPC only, not a claim of real model inference.
         ipc_page = browser.new_page(viewport={"width": 900, "height": 700})
-        ipc_page.add_init_script("""window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
+        ipc_page.add_init_script("""window.__TAURI_INTERNALS__ = {transformCallback: (()=>{let id=0;return ()=>++id;})(), unregisterCallback:()=>{}, invoke: async (cmd, args) => {
           (window.ipcCalls ||= []).push({cmd,args});
+          if (cmd === 'plugin:event|listen') return 1;
+          if (cmd === 'plugin:event|unlisten') return null;
           if (cmd === 'read_status') return {state:'ready', modelRequired:false, inferenceAvailable:window.fixtureInference!==false};
           if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
           if (cmd === 'create_session') return 'ipc-session';
@@ -219,6 +221,94 @@ try:
         ipc_page.get_by_role("button",name="Остановить генерацию").click()
         assert len(ipc_page.evaluate("window.ipcCalls.filter(x=>x.cmd==='cancel_generation')")) == 1
         expect(ipc_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
+
+        # P0 stream regressions use mocked Tauri callbacks only; no real GGUF.
+        # The bridge stores listeners so a terminal can arrive before generate_local resolves.
+        stream_page = browser.new_page(viewport={"width": 900, "height": 700})
+        stream_page.add_init_script("""(() => {
+          const callbacks = new Map(), listeners = new Map();
+          let nextId = 0;
+          window.__TAURI_INTERNALS__ = {
+            transformCallback: fn => { const id = ++nextId; callbacks.set(id, fn); return id; },
+            unregisterCallback: id => callbacks.delete(id),
+            invoke: async (cmd, args = {}) => {
+              (window.streamCalls ||= []).push({cmd,args});
+              if (cmd === 'plugin:event|listen') {
+                listeners.set(args.event, args.handler);
+                return ++nextId;
+              }
+              if (cmd === 'plugin:event|unlisten') return null;
+              if (cmd === 'read_status') return {state:'ready', modelRequired:false, inferenceAvailable:true};
+              if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
+              if (cmd === 'create_session') return 'stream-session';
+              if (cmd === 'configure_local_inference') return args.settings;
+              if (cmd === 'generate_local') {
+                const identity = {generationId:'stream-generation',sessionId:'stream-session',streamEpoch:'stream-epoch'};
+                window.streamIdentity = identity;
+                return new Promise(resolve => { window.completeStreamInvoke = () => resolve(identity); });
+              }
+              throw Error('Unexpected stream fixture command: '+cmd);
+            }
+          };
+          window.emitStream = (event, payload) => {
+            const id = listeners.get(event); const fn = callbacks.get(id);
+            if (!fn) throw Error('No registered stream listener for '+event);
+            fn({event,id:0,payload});
+          };
+          window.streamListeners = () => Array.from(listeners.keys());
+          window.streamCalls = [];
+        })();""")
+        stream_page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
+        stream_page.wait_for_function("window.streamListeners().length === 3")
+        stream_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
+        stream_page.get_by_role("button",name="Подключить GGUF").click()
+        stream_page.get_by_label("Ввод сообщения",exact=True).fill("Quick terminal")
+        stream_page.get_by_role("button",name="Отправить",exact=True).click()
+        stream_page.wait_for_function("typeof window.completeStreamInvoke === 'function'")
+        # A burst of >512 metrics must not silently discard the terminal.
+        stream_page.evaluate("""() => {
+          for (let i=0;i<513;i++) window.emitStream('local-generation-metrics',{
+            generationId:'stream-generation',sessionId:'stream-session',
+            streamEpoch:'stream-epoch',report:'fixture-metric-'+i
+          });
+          window.emitStream('local-generation-terminal',{...window.streamIdentity,state:'completed',error:null});
+          window.completeStreamInvoke();
+        }""")
+        expect(stream_page.get_by_text("Генерация ответа…",exact=True)).to_have_count(0)
+        expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
+        assert stream_page.evaluate("window.streamCalls.filter(x=>x.cmd==='generate_local').length") == 1
+        stream_page.close()
+
+        # Failed stream subscription must surface an actionable error and
+        # must not silently dispatch a generation with no event listeners.
+        denied_page = browser.new_page(viewport={"width": 900, "height": 700})
+        denied_page.add_init_script("""(() => {
+          let nextId = 0;
+          window.__TAURI_INTERNALS__ = {
+            transformCallback: () => ++nextId,
+            unregisterCallback: () => {},
+            invoke: async (cmd, args = {}) => {
+              (window.deniedStreamCalls ||= []).push(cmd);
+              if (cmd === 'plugin:event|listen') throw Error('Fixture stream subscription denied');
+              if (cmd === 'read_status') return {state:'ready',modelRequired:false,inferenceAvailable:true};
+              if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
+              if (cmd === 'create_session') return 'denied-session';
+              if (cmd === 'configure_local_inference') return args.settings;
+              if (cmd === 'generate_local') throw Error('Generation must not be sent without subscription');
+              throw Error('Unexpected denied-stream command: '+cmd);
+            }
+          };
+          window.deniedStreamCalls = [];
+        })();""")
+        denied_page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
+        expect(denied_page.get_by_role("alert")).to_contain_text("Fixture stream subscription denied")
+        denied_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
+        denied_page.get_by_role("button",name="Подключить GGUF").click()
+        denied_page.get_by_label("Ввод сообщения",exact=True).fill("Should not send")
+        denied_page.get_by_role("button",name="Отправить",exact=True).click()
+        expect(denied_page.get_by_role("alert")).to_contain_text("Поток событий не подключён")
+        assert "generate_local" not in denied_page.evaluate("window.deniedStreamCalls")
+        denied_page.close()
         ipc_page.close()
         assert not errors, errors
         print("PASS: desktop React fixture; screenshots are not native/real telemetry evidence; Chromium",browser.version)
