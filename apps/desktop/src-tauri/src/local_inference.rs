@@ -461,13 +461,45 @@ impl Drop for Stage {
     }
 }
 
+/// Distinguish cancellation from a DRMF failure without claiming that the
+/// native model load succeeded. No text is ever written to binary stderr.
+fn classify_exchange_failure(cancelled: bool, saw_delta: bool) -> &'static str {
+    if cancelled {
+        "cancelled"
+    } else if saw_delta {
+        "drmf_after_first_delta"
+    } else {
+        "model_load_or_drmf_handshake"
+    }
+}
+
+#[cfg(test)]
+mod exchange_failure_regressions {
+    use super::classify_exchange_failure;
+
+    #[test]
+    fn pre_delta_failure_never_claims_successful_model_load() {
+        assert_eq!(
+            classify_exchange_failure(false, false),
+            "model_load_or_drmf_handshake"
+        );
+        assert_eq!(
+            classify_exchange_failure(false, true),
+            "drmf_after_first_delta"
+        );
+        assert_eq!(classify_exchange_failure(true, true), "cancelled");
+    }
+}
+
 fn run_worker(
     model: &Path, worker: &Path, prompt: &str, settings: InferenceSettings,
     cancelled: &AtomicBool, chat: &mut LocalChat,
     mut on_delta: impl FnMut(&str, &str) -> Result<(), String>,
     mut on_metrics: impl FnMut(&str),
 ) -> Result<(), String> {
-    let stage = Stage::new(model, cancelled, &mut on_metrics)?;
+    on_metrics("stage=staging_start");
+    let stage = Stage::new(model, cancelled, &mut on_metrics)
+        .map_err(|error| format!("stage=staging_failed: {error}"))?;
     if cancelled.load(Ordering::Acquire) { return Err("generation cancelled".into()); }
     let mut command = ProcessCommand::new(worker);
     command
@@ -494,13 +526,15 @@ fn run_worker(
     on_metrics("stage=worker_spawn");
     let mut child = command
         .spawn()
-        .map_err(|e| format!("CPU worker launch: {e}"))?;
+        .map_err(|e| format!("stage=worker_spawn_failed: {e}"))?;
     let (Some(input), Some(output), Some(control)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         if child.wait().is_err() { std::process::abort(); }
         return Err("worker pipes missing".into());
     };
     on_metrics("stage=worker_spawned awaiting_model_and_first_delta");
+    // The local worker loads its GGUF before the first DRMF generation delta.
+    // Only the native worker may attest to a completed model load.
     let mut first_delta = true;
     let mut scope_ok = false;
     let deadline = Instant::now() + Duration::from_secs(300);
@@ -548,9 +582,20 @@ fn run_worker(
             on_metrics(&report);
         }
     }
-    let result = result?;
-    if !scope_ok { return Err("CPU worker exited without a successful terminal".into()); }
-    if result.is_empty() { return Err("model generated no text".into()); }
+    let result = result.map_err(|error| {
+        let stage = classify_exchange_failure(
+            cancelled.load(Ordering::Acquire),
+            !first_delta,
+        );
+        format!("stage={stage}: {error}")
+    })?;
+    if !scope_ok {
+        return Err("stage=worker_exit: CPU worker exited without a successful terminal".into());
+    }
+    if result.is_empty() {
+        return Err("stage=empty_generation: model generated no text".into());
+    }
+    on_metrics("stage=terminal_success");
     Ok(())
 }
 
