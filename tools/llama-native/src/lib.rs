@@ -753,7 +753,10 @@ fn serve_staged_worker<R: std::io::Read + Send>(
         NativeBackend::initialize().map_err(|e| format!("backend: {e:?}"))?;
     local_acceptance_phase("backend_ready");
     let profile = if local {
-        local_worker_profile(&engine)?
+        local_worker_profile(&engine).map_err(|error| {
+            local_acceptance_phase("profile_failed");
+            error
+        })?
     } else {
         Profile { placement: Placement::Cpu, context: 2048, batch: 128,
             threads: 4, output_tokens: 128 }
@@ -766,11 +769,18 @@ fn serve_staged_worker<R: std::io::Read + Send>(
     engine.backend.void_logs();
     let params = engine
         .model_params(profile)
-        .map_err(|e| format!("profile: {e:?}"))?
+        .map_err(|e| {
+            local_acceptance_phase("model_params_failed");
+            format!("profile: {e:?}")
+        })?
         .with_use_mmap(false)
         .with_use_mlock(false);
+    local_acceptance_phase("model_load_started");
     let model = LlamaModel::load_from_file(&engine.backend, &model_path, &params)
-        .map_err(|e| format!("staged GGUF load: {e:?}"))?;
+        .map_err(|e| {
+            local_acceptance_phase("model_load_failed");
+            format!("staged GGUF load: {e:?}")
+        })?;
     local_acceptance_phase("model_loaded");
     // The CPU-only protected entry point must not reject a valid local Vulkan
     // profile after the GPU model has already been loaded.
@@ -1382,6 +1392,32 @@ mod generation_control_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_settings_reject_invalid_gpu_layer_bounds() {
+        let baseline = Profile {
+            placement: Placement::Cpu,
+            context: 4096,
+            batch: 128,
+            threads: 8,
+            output_tokens: 512,
+        };
+        assert!(baseline.validate().is_ok());
+        assert_eq!(
+            Profile {
+                placement: Placement::Vulkan { device_index: 0, layers: 0 },
+                ..baseline
+            }.validate().unwrap_err(),
+            EngineError::Profile
+        );
+        assert_eq!(
+            Profile {
+                placement: Placement::Vulkan { device_index: 0, layers: 1025 },
+                ..baseline
+            }.validate().unwrap_err(),
+            EngineError::Profile
+        );
+    }
     fn profile() -> Profile {
         Profile { placement: Placement::Cpu, context: 2048, batch: 256, threads: 8, output_tokens: 64 }
     }
