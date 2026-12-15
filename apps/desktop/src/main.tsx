@@ -66,6 +66,7 @@ function App(){
  const activeLocalRef=useRef<ActiveGeneration|null>(null);
  const startingLocalRef=useRef(false);
  const generationStartingRef=useRef(false);
+ const streamReadyRef=useRef(false);
  const pendingLocalRef=useRef<Array<{kind:"delta";payload:LocalDelta}|{kind:"metrics";payload:NativeMetrics}|{kind:"terminal";payload:LocalTerminal}>>([]);
  const shell=useRef<HTMLDivElement>(null),seq=useRef(0),inflight=useRef(false),mounted=useRef(true),paletteDialog=useRef<HTMLDialogElement>(null);
  const effective=preview?draft:active;
@@ -157,6 +158,7 @@ function App(){
  }
  async function startGeneration(){
    if(generationStartingRef.current||generating||!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim())return;
+   if(!streamReadyRef.current){setGenerationError("Поток событий не подключён. Перезапустите приложение.");return;}
    generationStartingRef.current=true;
    startingLocalRef.current=true;
    pendingLocalRef.current=[];
@@ -230,7 +232,7 @@ function App(){
  const deliverTerminal=useCallback((payload:LocalTerminal)=>{
    const identity=activeLocalRef.current;
    if(!identity){
-     if(startingLocalRef.current&&pendingLocalRef.current.length<512){
+     if(startingLocalRef.current){
        pendingLocalRef.current.push({kind:"terminal",payload});
      }
      return;
@@ -255,12 +257,12 @@ function App(){
      listen<LocalTerminal>("local-generation-terminal",event=>deliverTerminal(event.payload))
    ]).then(handles=>{
      if(closed)handles.forEach(unsub=>unsub());
-     else unlisten=handles;
+     else {unlisten=handles;streamReadyRef.current=true;}
    }).catch(error=>{if(!closed){
      setGenerationError("Подписка на поток: "+String(error));
      notify("error","GGUF","Подписка на поток: "+String(error));
    }});
-   return()=>{closed=true;unlisten.forEach(unsub=>unsub());};
+   return()=>{closed=true;streamReadyRef.current=false;unlisten.forEach(unsub=>unsub());};
  },[notify,deliverDelta,deliverMetrics,deliverTerminal]);
  const historyRequest=useRef(0);
  const sessionRequest=useRef(0);
