@@ -861,6 +861,40 @@ impl<F: FnOnce()> Drop for CloseOnDrop<F> {
 mod generation_control_tests {
     use super::*;
 
+    /// A Windows pipe may deliver a Cancel frame one byte at a time.
+    /// Complete framing must cancel; a truncated frame must fail closed.
+    #[test]
+    fn fragmented_cancel_frame_is_bounded_and_fails_closed_on_truncation() {
+        use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError};
+        use std::io::{self, Read};
+
+        struct OneByteReader<'a>(&'a [u8]);
+        impl Read for OneByteReader<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if buf.is_empty() || self.0.is_empty() { return Ok(0); }
+                buf[0] = self.0[0];
+                self.0 = &self.0[1..];
+                Ok(1)
+            }
+        }
+
+        let mut frame = Vec::new();
+        write_frame(
+            &mut frame, Channel::Control,
+            &Frame::Control(Control::Cancel { generation_id: 7 }),
+        ).unwrap();
+
+        for truncated in [false, true] {
+            let admitted = GenerationControl::new(7).unwrap();
+            let input = if truncated { &frame[..frame.len() - 1] } else { frame.as_slice() };
+            let result = receive_drmf_cancellation(
+                &admitted, &mut OneByteReader(input), &AtomicBool::new(false),
+            );
+            assert_eq!(result, if truncated { Err(ProtocolError::Truncated) } else { Ok(()) });
+            assert!(admitted.cancelled.load(Ordering::Acquire));
+        }
+    }
+
     #[test]
     fn socket_shutdown_unblocks_framed_control_reader() {
         use std::net::{TcpListener, TcpStream, Shutdown};
