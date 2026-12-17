@@ -99,7 +99,7 @@ function App(){
      }).catch(error=>{
        if(!open||!mounted.current)return;
        setLocalModel(null);setSelectedModelPath("");
-       notify("warn","GGUF","Предыдущий файл модели недоступен: "+String(error));
+       notify("warning","GGUF","Предыдущий файл модели недоступен: "+String(error));
      });
    }
    void invoke<ModelCandidate[]>("list_local_models",{directory:readLocalPreference("modelDirectory","E:\\_AI\\_LLM\\")}).then(found=>{
