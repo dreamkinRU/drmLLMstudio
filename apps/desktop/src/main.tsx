@@ -29,6 +29,14 @@ type LocalDelta = {generationId:string;sessionId:string;streamEpoch:string;text:
 type LocalTerminal = {generationId:string;sessionId:string;streamEpoch:string;state:string;error:string|null};
 type NativeMetrics = {generationId:string;sessionId:string;streamEpoch:string;report:string};
 type Page = "overview" | "settings";
+function readLocalPreference(key:string, fallback:string):string {
+  try {return window.localStorage.getItem("drmLLMstudio."+key)||fallback;}
+  catch {return fallback;}
+}
+function saveLocalPreference(key:string,value:string):void {
+  try {window.localStorage.setItem("drmLLMstudio."+key,value);}
+  catch {/* A denied WebView storage must never block local inference. */}
+}
 const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
 const gib = (value:string|null|undefined) => value == null || !Number.isFinite(Number(value)) || Number(value)<0 ? "Неизвестно" : (Number(value)/1073741824).toFixed(2)+" GiB";
 function usage(h:Hardware|null) {
@@ -57,8 +65,8 @@ function App(){
  // No active generation is admitted by this desktop. Only an authenticated
  // future generation path may set the identity and enable Stop.
  const [activeGeneration,setActiveGeneration]=useState<ActiveGeneration|null>(null),[stopBusy,setStopBusy]=useState(false);
- const [modelPath,setModelPath]=useState(""),[selectedModelPath,setSelectedModelPath]=useState(""),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
- const [modelDirectory,setModelDirectory]=useState("E:\\_AI\\_LLM\\"),[modelCandidates,setModelCandidates]=useState<ModelCandidate[]>([]),[modelScanBusy,setModelScanBusy]=useState(false);
+ const [modelPath,setModelPath]=useState(()=>readLocalPreference("lastModel","")),[selectedModelPath,setSelectedModelPath]=useState(""),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
+ const [modelDirectory,setModelDirectory]=useState(()=>readLocalPreference("modelDirectory","E:\\_AI\\_LLM\\")),[modelCandidates,setModelCandidates]=useState<ModelCandidate[]>([]),[modelScanBusy,setModelScanBusy]=useState(false);
  const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
  const [nativeMetrics,setNativeMetrics]=useState<string|null>(null);
  const [generationError,setGenerationError]=useState<string|null>(null);
@@ -74,6 +82,31 @@ function App(){
  const effective=preview?draft:active;
  const effectiveOverrides=preview?draftOverrides:overrides;
  const notify=useCallback((level:Level,source:string,message:string)=>{if(!mounted.current)return;const item={id:++seq.current,time:new Date().toLocaleTimeString("ru-RU"),level,source,message};setEvents(old=>[item,...old].slice(0,200))},[]);
+ useEffect(()=>{saveLocalPreference("modelDirectory",modelDirectory)},[modelDirectory]);
+ useEffect(()=>{if(selectedModelPath)saveLocalPreference("lastModel",selectedModelPath)},[selectedModelPath]);
+ // Restore only the user's previously chosen path. Browsers without native
+ // Tauri IPC do not try to connect or show synthetic successful model loads.
+ useEffect(()=>{
+   const internal=(window as unknown as {__TAURI_INTERNALS__?:{transformCallback?:unknown}}).__TAURI_INTERNALS__;
+   if(typeof internal?.transformCallback!=="function")return;
+   let open=true;
+   const previous=readLocalPreference("lastModel","");
+   if(previous&&/\.gguf$/i.test(previous)){
+     void invoke<LocalModel>("select_local_model",{path:previous}).then(info=>{
+       if(!open||!mounted.current)return;
+       setModelPath(previous);setSelectedModelPath(previous);setLocalModel(info);
+       notify("info","GGUF","Восстановлен выбранный файл "+info.name+" (загрузка при генерации).");
+     }).catch(error=>{
+       if(!open||!mounted.current)return;
+       setLocalModel(null);setSelectedModelPath("");
+       notify("warn","GGUF","Предыдущий файл модели недоступен: "+String(error));
+     });
+   }
+   void invoke<ModelCandidate[]>("list_local_models",{directory:readLocalPreference("modelDirectory","E:\\_AI\\_LLM\\")}).then(found=>{
+     if(open&&mounted.current)setModelCandidates(found);
+   }).catch(()=>{/* Manual scan reports actionable folder errors. */});
+   return ()=>{open=false;};
+ },[notify]);
  const refreshStatus=useCallback(async()=>{try{const result=await invoke<Status>("read_status");if(mounted.current){setStatus(result);notify("info","Core","Состояние ядра: "+result.state)}}catch{notify("error","Core","Не удалось получить состояние ядра")}},[notify]);
  useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false;sessionRequest.current++;historyRequest.current++}},[refreshStatus]);
  async function createSession(){
@@ -421,14 +454,16 @@ function App(){
  </section>}{dialogue&&<article className="history-list"><h3>Сохранённый диалог</h3><strong>Запрос</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.prompt}</p><strong>Ответ</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.text}</p><small>{dialogue.state}</small></article>}{(generating||liveText||nativeMetrics)&&<article className="history-list" aria-live="polite">
    <h3>{generating?"Генерация ответа…":"Ответ модели"}</h3>
    <p style={{whiteSpace:"pre-wrap"}}>{liveText||(generating?"Загрузка модели и обработка запроса…":"Текст ответа не получен.")}</p>
+   {!!liveText&&!generating&&<button type="button" onClick={()=>{void (async()=>{try{await navigator.clipboard.writeText(liveText);notify("info","GGUF","Ответ скопирован.");}catch(error){notify("error","GGUF","Не удалось скопировать: "+String(error));}})()}}>Скопировать ответ</button>}
    {nativeMetrics&&<pre className="native-metrics" aria-label="Фактические метрики декодирования">{nativeMetrics}</pre>}
  </article>}
  {generationError&&<p role="alert" className="history-list">{generationError}</p>}
  <div className="composer">
    <textarea value={promptText} onChange={event=>setPromptText(event.target.value)}
+     onKeyDown={event=>{if(event.key==="Enter"&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();void startGeneration();}}}
      disabled={!localModel||generating}
      aria-label={localModel?"Ввод сообщения":"Ввод сообщения недоступен"}
-     placeholder={localModel?"Введите вопрос для GGUF":"Выберите локальный GGUF"}/>
+     placeholder={localModel?"Введите вопрос для GGUF · Enter — отправить, Shift+Enter — новая строка":"Выберите локальный GGUF"}/>
    <button onClick={()=>void startGeneration()}
      disabled={!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim()||generating}>
      {generating?"Генерация…":"Отправить"}
