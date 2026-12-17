@@ -23,6 +23,7 @@ type SavedDialogue = { generationId:string; sessionId:string; prompt:string; tex
 type DialoguePage = { entries:SavedDialogue[]; nextCursor:string|null };
 type ActiveGeneration = CancelGenerationParams;
 type LocalModel = {name:string;sizeBytes:string;mode:string};
+type ModelCandidate = {name:string;path:string;sizeBytes:string};
 type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTokens:number;threads:number;gpuLayers:number};
 type LocalDelta = {generationId:string;sessionId:string;streamEpoch:string;text:string;persistedSeq:string};
 type LocalTerminal = {generationId:string;sessionId:string;streamEpoch:string;state:string;error:string|null};
@@ -56,7 +57,8 @@ function App(){
  // No active generation is admitted by this desktop. Only an authenticated
  // future generation path may set the identity and enable Stop.
  const [activeGeneration,setActiveGeneration]=useState<ActiveGeneration|null>(null),[stopBusy,setStopBusy]=useState(false);
- const [modelPath,setModelPath]=useState("E:\\_AI\\_LLM\\"),[selectedModelPath,setSelectedModelPath]=useState(""),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
+ const [modelPath,setModelPath]=useState(""),[selectedModelPath,setSelectedModelPath]=useState(""),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
+ const [modelDirectory,setModelDirectory]=useState("E:\\_AI\\_LLM\\"),[modelCandidates,setModelCandidates]=useState<ModelCandidate[]>([]),[modelScanBusy,setModelScanBusy]=useState(false);
  const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
  const [nativeMetrics,setNativeMetrics]=useState<string|null>(null);
  const [generationError,setGenerationError]=useState<string|null>(null);
@@ -128,9 +130,18 @@ function App(){
      if(mounted.current&&pageRequest.current===request)notify("error","Core","Не удалось загрузить диалоги: "+String(error));
    } finally {if(mounted.current&&pageRequest.current===request)setPageBusy(false);}
  }
- async function connectModel(){
-   if(modelBusy||generating||!modelPath.trim())return;
-   const path=modelPath.trim();
+ async function scanLocalModels(){
+   if(modelScanBusy||generating||!modelDirectory.trim())return;
+   setModelScanBusy(true);
+   try{
+     const found=await invoke<ModelCandidate[]>("list_local_models",{directory:modelDirectory.trim()});
+     if(mounted.current){setModelCandidates(found);setGenerationError(found.length?null:"В выбранном каталоге файлы GGUF не найдены.");notify("info","GGUF","Найдено моделей: "+found.length);}
+   }catch(error){if(mounted.current){setModelCandidates([]);setGenerationError("Не удалось прочитать каталог моделей: "+String(error));}}
+   finally{if(mounted.current)setModelScanBusy(false);}
+ }
+ async function connectModel(selectedPath?:string){
+   if(modelBusy||generating||!(selectedPath??modelPath).trim())return;
+   const path=(selectedPath??modelPath).trim();
    if(!/\.gguf$/i.test(path)){
      setLocalModel(null);
      setSelectedModelPath("");
@@ -344,7 +355,17 @@ function App(){
  const refreshAction=<button onClick={()=>void refresh()} disabled={busy||status?.state!=="ready"}>{busy?"Чтение…":"Обновить"}</button>;
  const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Локальный механизм доступен; модель и GPU не проверены":"Локальный механизм недоступен"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
  const panels:Record<PanelId,ReactNode>={
- console:<Panel id="console" title={names.console} action={<span className="chip">{localModel?inferenceSettings.backend==="cpu"?"CPU":inferenceSettings.backend==="vulkan"?"Vulkan (запрошен)":"Авто: GPU/CPU":"Выбор GGUF"}</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>{localModel?"Локальная модель выбрана. Отправьте запрос; новая сессия создаётся автоматически.":"Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели."}</p></div><div className="model-picker" style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:8,margin:"10px 0"}}>
+ console:<Panel id="console" title={names.console} action={<span className="chip">{localModel?inferenceSettings.backend==="cpu"?"CPU":inferenceSettings.backend==="vulkan"?"Vulkan (запрошен)":"Авто: GPU/CPU":"Выбор GGUF"}</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>{localModel?"Локальная модель выбрана. Отправьте запрос; новая сессия создаётся автоматически.":"Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели."}</p></div><div className="model-discovery" style={{display:"grid",gap:8,margin:"12px 0",gridTemplateColumns:"minmax(0,1fr) auto"}}>
+   <label>Каталог моделей GGUF<input style={{display:"block",width:"100%"}} aria-label="Каталог моделей" value={modelDirectory} onChange={event=>setModelDirectory(event.target.value)} disabled={generating||modelScanBusy}/></label>
+   <button onClick={()=>void scanLocalModels()} disabled={modelScanBusy||generating||!modelDirectory.trim()}>{modelScanBusy?"Поиск…":"Найти GGUF"}</button>
+   <select style={{gridColumn:"1 / -1",width:"100%"}} aria-label="Найденные модели GGUF" value={modelCandidates.some(item=>item.path===modelPath)?modelPath:""} disabled={modelScanBusy||modelBusy||generating||!modelCandidates.length}
+     onChange={event=>{const path=event.target.value;if(!path)return;setModelPath(path);setLocalModel(null);setSelectedModelPath("");void connectModel(path);}}>
+     <option value="">{modelCandidates.length?"Выберите модель из списка":"Модели пока не найдены"}</option>
+     {modelCandidates.map(item=><option key={item.path} value={item.path}>{item.name} · {gib(item.sizeBytes)}</option>)}
+   </select>
+   <small className="muted" style={{gridColumn:"1 / -1"}}>Поиск в каталоге и двух уровнях вложенности. Выбор из списка сразу подключает файл, без ручного ввода полного пути.</small>
+ </div>
+ <div className="model-picker" style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:8,margin:"10px 0"}}>
    <label style={{flex:"1 1 270px"}}>Локальный файл GGUF
      <input style={{display:"block",width:"100%",minWidth:0}} aria-label="Путь к GGUF" value={modelPath}
        onChange={event=>{setModelPath(event.target.value);setLocalModel(null);setSelectedModelPath("");}} disabled={generating||modelBusy}

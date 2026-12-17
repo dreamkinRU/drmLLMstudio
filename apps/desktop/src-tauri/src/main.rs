@@ -410,6 +410,61 @@ async fn cancel_generation(
     .map_err(|_| "cancellation task failed".to_owned())?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelCandidate {
+    name: String,
+    path: String,
+    size_bytes: String,
+}
+
+/// List only local regular GGUF files without following symlinks.
+/// Read-only, bounded enumeration; no model is loaded during discovery.
+fn discover_model_files(directory: String) -> Result<Vec<ModelCandidate>, String> {
+    let root = PathBuf::from(directory.trim());
+    if !root.is_absolute() {
+        return Err("Укажите абсолютный путь к каталогу GGUF".into());
+    }
+    let metadata = std::fs::symlink_metadata(&root).map_err(|e| format!("Каталог моделей: {e}"))?;
+    if !metadata.file_type().is_dir() {
+        return Err("Путь к моделям не является обычным каталогом".into());
+    }
+    let mut stack = vec![(root, 0u8)];
+    let mut files = Vec::new();
+    let mut visited = 0usize;
+    'scan: while let Some((folder, depth)) = stack.pop() {
+        for entry in std::fs::read_dir(&folder).map_err(|e| format!("Чтение каталога {}: {e}", folder.display()))? {
+            visited += 1;
+            if visited > 20_000 { return Err("Слишком много файлов в каталоге моделей (лимит 20000)".into()); }
+            let entry = entry.map_err(|e| format!("Список моделей: {e}"))?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            if kind.is_symlink() { continue; }
+            if kind.is_dir() {
+                if depth < 2 { stack.push((entry.path(), depth + 1)); }
+                continue;
+            }
+            if !kind.is_file() || !entry.path().extension().and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("gguf")) { continue; }
+            let size = entry.metadata().map_err(|e| e.to_string())?.len();
+            if !(64..=32 * 1024 * 1024 * 1024u64).contains(&size) { continue; }
+            files.push(ModelCandidate {
+                name: entry.file_name().to_string_lossy().to_string(),
+                path: entry.path().to_string_lossy().to_string(),
+                size_bytes: size.to_string(),
+            });
+            if files.len() == 256 { break 'scan; }
+        }
+    }
+    files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.path.cmp(&b.path)));
+    Ok(files)
+}
+
+#[tauri::command]
+async fn list_local_models(directory: String) -> Result<Vec<ModelCandidate>, String> {
+    tauri::async_runtime::spawn_blocking(move || discover_model_files(directory))
+        .await.map_err(|e| format!("Поиск GGUF: {e}"))?
+}
+
 /// User-selected local file: this is explicitly a Product First CPU mode,
 /// NOT an approved protected AppContainer release.
 #[tauri::command]
@@ -581,7 +636,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, select_local_model, configure_local_inference, generate_local])
+        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {
@@ -594,6 +649,20 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gguf_discovery_is_read_only_and_ignores_symlinks() {
+        let root = std::env::temp_dir().join(format!("drm-gguf-discovery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("nested")).unwrap();
+        std::fs::write(root.join("nested").join("sample.GGUF"), vec![0u8; 128]).unwrap();
+        std::fs::write(root.join("other.txt"), vec![0u8; 128]).unwrap();
+        let models = discover_model_files(root.to_string_lossy().to_string()).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].name, "sample.GGUF");
+        assert_eq!(models[0].size_bytes, "128");
+        assert!(discover_model_files(root.join("other.txt").to_string_lossy().to_string()).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn actual_core_diagnostic_path() {
         self_check().unwrap();

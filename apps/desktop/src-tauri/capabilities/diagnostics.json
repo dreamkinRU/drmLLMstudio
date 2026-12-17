@@ -13,6 +13,7 @@
     "allow-read-generation",
     "allow-read-dialogue-page",
     "allow-cancel-generation",
+    "allow-list-local-models",
     "allow-select-local-model",
     "allow-configure-local-inference",
     "allow-generate-local"
