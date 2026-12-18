@@ -1,6 +1,7 @@
 //! Explicit on-demand GitHub Releases check; no background requests or downloaded code execution.
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
+use std::os::windows::process::CommandExt;
 
 const ZIP_NAME: &str = "drmLLMstudio-Portable.zip";
 const SHA_NAME: &str = "drmLLMstudio-Portable.zip.sha256";
@@ -70,6 +71,7 @@ pub fn update(app: &tauri::AppHandle) -> Result<UpdateResult, String> {
             "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; (Invoke-RestMethod -Uri '{}' -Headers @{{'User-Agent'='drmLLMstudio-Portable';'Accept'='application/vnd.github+json'}} -TimeoutSec 20) | ConvertTo-Json -Depth 10 -Compress",
             API
         ))
+        .creation_flags(0x0800_0000)
         .output()
         .map_err(|e| format!("Не удалось проверить GitHub Releases: {e}"))?;
     if !output.status.success() {
@@ -79,8 +81,10 @@ pub fn update(app: &tauri::AppHandle) -> Result<UpdateResult, String> {
         .map_err(|_| "Неверный ответ GitHub Releases")?;
     let result = update_check(release, &app.package_info().version.to_string())?;
     if result.status == "available" {
-        std::process::Command::new("cmd.exe")
-            .args(["/C", "start", "", RELEASES])
+        std::process::Command::new("rundll32.exe")
+            .arg("url.dll,FileProtocolHandler")
+            .arg(RELEASES)
+            .creation_flags(0x0800_0000)
             .spawn().map_err(|e| format!("Не удалось открыть GitHub Releases: {e}"))?;
     }
     Ok(result)
