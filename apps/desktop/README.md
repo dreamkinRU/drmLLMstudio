@@ -44,3 +44,7 @@ The script builds the native GGUF worker, copies it to Tauri's target-triple ext
 The default workspace is Chat, with local GGUF settings and worker-observed runtime telemetry. The engineering control center remains available from Overview. Auto prioritizes available Vulkan memory and attempts lower placements if model load fails; explicit Vulkan does not silently select CPU. The model stays loaded across successful turns with unchanged settings, while Stop, errors, model/settings changes and exit reap the resident process. A new per-turn context is built from owned completed SQLite history. No protected AppContainer acceptance or physical GPU PASS is implied.
 
 Portable candidate: extract the entire diagnostic build archive and keep `drmLLMstudio.exe` and `drm-stdio-local-worker.exe` in the same folder. Windows WebView2 is required. Verify both SHA-256 hashes. Only the Portable ZIP is distributed. No NSIS installer is built. Product acceptance on the owner's physical GPU remains outstanding.
+
+## Обновление Portable одной кнопкой
+
+Кнопка «Обновить приложение» выполняет проверку последнего опубликованного GitHub Release только по нажатию. При наличии более новой стабильной версии открывается официальная страница Release с Portable ZIP и SHA-256; автоматическая замена EXE намеренно не производится, пока не реализована и не принята безопасная проверка скачанного пакета. Для текущей версии GitHub Release может отсутствовать: в этом случае показывается понятная ошибка. История в %APPDATA%/drmLLMstudio и файлы GGUF не затрагиваются.

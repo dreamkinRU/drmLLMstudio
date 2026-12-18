@@ -29,6 +29,7 @@ type LocalDelta = {generationId:string;sessionId:string;streamEpoch:string;text:
 type LocalTerminal = {generationId:string;sessionId:string;streamEpoch:string;state:string;error:string|null};
 type NativeMetrics = {generationId:string;sessionId:string;streamEpoch:string;report:string};
 type Page = "chat" | "overview" | "settings";
+type UpdateResult = { status:string; message:string; version:string|null };
 function readLocalPreference(key:string, fallback:string):string {
   try {return window.localStorage.getItem("drmLLMstudio."+key)||fallback;}
   catch {return fallback;}
@@ -69,6 +70,7 @@ function App(){
  const [modelDirectory,setModelDirectory]=useState(()=>readLocalPreference("modelDirectory","E:\\_AI\\_LLM\\")),[modelCandidates,setModelCandidates]=useState<ModelCandidate[]>([]),[modelScanBusy,setModelScanBusy]=useState(false);
  const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
  const [nativeMetrics,setNativeMetrics]=useState<string|null>(null);
+ const [updateBusy,setUpdateBusy]=useState(false),[updateMessage,setUpdateMessage]=useState<string|null>(null);
  const [generationError,setGenerationError]=useState<string|null>(null);
  const [modelSettingsOpen,setModelSettingsOpen]=useState(true);
  const [livePrompt,setLivePrompt]=useState("");
@@ -396,6 +398,20 @@ function App(){
      if(mounted.current)setStopBusy(false);
    }
  }
+ async function updatePortable(){
+   if(updateBusy||generating)return;
+   setUpdateBusy(true);setUpdateMessage("Проверка обновления Portable…");
+   try{
+     const result=await invoke<UpdateResult>("update_portable");
+     if(!mounted.current)return;
+     setUpdateMessage(result.message);
+     notify("info","Portable",result.message);
+   }catch(error){
+     if(!mounted.current)return;
+     const message="Обновление не выполнено: "+String(error);
+     setUpdateMessage(message);notify("warning","Portable",message);
+   }finally{if(mounted.current)setUpdateBusy(false);}
+ }
  const refresh=useCallback(async()=>{if(inflight.current)return;inflight.current=true;setBusy(true);try{const result=await invoke<Hardware>("read_hardware");if(mounted.current){setHardware(result);notify("info","Core","Аппаратный паспорт получен")}}catch{notify("error","Core","Аппаратный паспорт недоступен")}finally{inflight.current=false;if(mounted.current)setBusy(false)}},[notify]);
  useEffect(()=>{
    if(page!=="chat"||!generating||status?.state!=="ready")return;
@@ -422,7 +438,7 @@ function App(){
    const result=evaluateCandidate(direct,batched);setBenchmark({direct:percentile(direct,.5),batched:percentile(batched,.5),...result});notify("info","Visual","Лабораторный тест завершён; конфигурация не изменена");
   }catch(e){notify("warning","Visual",e instanceof Error?e.message:"Испытание не выполнено")}finally{if(mounted.current)setMeasuring(false)}
  }
- const commands=[{name:"Чат",run:()=>setPage("chat")},{name:"Обзор",run:()=>setPage("overview")},{name:"Настройки",run:()=>openSettings()},{name:"Обновить состояние",run:()=>void refreshStatus()},{name:"Аппаратный паспорт",run:()=>void refresh(),disabled:busy||status?.state!=="ready"},{name:"Уведомления",run:()=>setDrawer(v=>!v)},{name:"Консоль событий",run:()=>setConsoleOpen(v=>!v)},{name:"Аудит оформления",run:()=>{openSettings("accessibility");inspect(effective,true)}},{name:"Производительность",run:()=>openSettings("performance")}];
+ const commands=[{name:"Обновить приложение",run:()=>void updatePortable(),disabled:updateBusy||generating},{name:"Чат",run:()=>setPage("chat")},{name:"Обзор",run:()=>setPage("overview")},{name:"Настройки",run:()=>openSettings()},{name:"Обновить состояние",run:()=>void refreshStatus()},{name:"Аппаратный паспорт",run:()=>void refresh(),disabled:busy||status?.state!=="ready"},{name:"Уведомления",run:()=>setDrawer(v=>!v)},{name:"Консоль событий",run:()=>setConsoleOpen(v=>!v)},{name:"Аудит оформления",run:()=>{openSettings("accessibility");inspect(effective,true)}},{name:"Производительность",run:()=>openSettings("performance")}];
  const visibleEvents=filterEvents(events,active.notifications);
  const ram=usage(hardware);
  const skin=effective.skin; const p=skin.palette;
@@ -548,14 +564,14 @@ function App(){
  status:<Panel id="system" title={names.status}>{systemDetails}</Panel>,
  plugins:<Panel id="plugins" title={names.plugins}><div className="plugin-row"><div><strong>drmRender</strong><small>Профиль Visual: {active.render.profile}</small></div><span className="chip">DOM / SVG</span></div><div className="plugin-row"><div><strong>drmEvolutionEngine</strong><small>Изолированное сравнение конфигураций</small></div><span className="chip">Лаборатория</span></div><button onClick={()=>openSettings("performance")}>Performance Inspector</button><RenderMonitor ram={ram} sample={hardware} mode={active.render.profile}/><p className="muted">drmRender: реальные поверхности в этой панели. drmEvolutionEngine: только лабораторный адаптер; live host не подключён.</p></Panel>};
  return <div ref={shell} className={"visual-shell density-"+skin.density+(skin.motion?" motion":"")+(effective.render.profile==="economy"?" economy":"")} style={style}>
-  <header className="topbar"><div className="brand"><div className="logo" aria-hidden="true">drm</div><div><h1>drmLLMstudio</h1><p>Local AI platform</p></div></div><span className="branch-label">0.1.0 · candidate</span><button className="search" onClick={()=>{setQuery("");setPaletteOpen(true)}}>⌕ Поиск команд <kbd>Ctrl+K</kbd></button><button onClick={()=>setDrawer(v=>!v)} aria-expanded={drawer}>Уведомления <span className="count">{visibleEvents.filter(e=>e.level!=="info").length}</span></button><button onClick={()=>openSettings()}>Настройки</button></header>
+  <header className="topbar"><div className="brand"><div className="logo" aria-hidden="true">drm</div><div><h1>drmLLMstudio</h1><p>Local AI platform</p></div></div><span className="branch-label">0.1.0 · Portable</span><button type="button" onClick={()=>void updatePortable()} disabled={updateBusy||generating} title="Проверить обновление Portable и открыть страницу релиза">{updateBusy?"Проверка…":"Обновить приложение"}</button><button className="search" onClick={()=>{setQuery("");setPaletteOpen(true)}}>⌕ Поиск команд <kbd>Ctrl+K</kbd></button><button onClick={()=>setDrawer(v=>!v)} aria-expanded={drawer}>Уведомления <span className="count">{visibleEvents.filter(e=>e.level!=="info").length}</span></button><button onClick={()=>openSettings()}>Настройки</button></header>
   <div className="workspace"><aside className="sidebar" aria-label="Навигация"><span className="eyebrow">Рабочее пространство</span><nav><button aria-current={page==="chat"?"page":undefined} onClick={()=>setPage("chat")}>▣ Чат</button><button aria-current={page==="overview"?"page":undefined} onClick={()=>setPage("overview")}>◈ Обзор</button><button onClick={()=>{setPage("overview");void refresh()}} disabled={status?.state!=="ready"||busy}>▤ Ресурсы</button><button onClick={()=>openSettings("performance")}>◫ Производительность</button><button onClick={()=>openSettings("layout")}>⊞ Компоновка</button><button onClick={()=>openSettings("accessibility")}>✓ Аудит</button><button aria-current={page==="settings"?"page":undefined} onClick={()=>openSettings()}>⚙ Настройки</button></nav><div className="side-bottom"><span className="status-dot" data-ready={status?.state==="ready"}/> {status?.state==="ready"?"Core ready":"Core status unknown"}<small>Локальная генерация</small></div></aside>
   <main className="content"><div className="page-title"><div><span className="eyebrow">Visual control system</span><h2>{page==="chat"?"Чат":page==="overview"?"Центр управления":"Настройки интерфейса"}</h2><p>{page==="chat"?"Локальные модели и диалоги":page==="overview"?"Состояние, ресурсы и рабочие инструменты":"Оформление, компоненты и политика работы"}</p></div><div className="page-actions">{page!=="settings"?<><span className="chip">{status?.state==="ready"?"Ядро готово":status?.state??"Нет данных"}</span><button onClick={()=>void refreshStatus()}>Статус</button></>:<><button onClick={()=>setPreview(v=>!v)} aria-pressed={preview}>{preview?"Закрыть preview":"Предпросмотр"}</button><button onClick={apply} className="primary" disabled={applying}>Применить</button></>}</div></div>
   {page==="chat"?chatWorkspace:page==="overview"?<><div className="metrics"><Metric name="Runtime" value={status?.state??"—"} detail="Состояние Core"/><Metric name="CPU" value={hardware?.logicalCpus??"—"} detail={hardware?"Логических ядер":"Паспорт не запрошен"}/><Metric name="RAM" value={gib(hardware?.ramTotalBytes)} detail={ram===null?"Нет снимка":"Занято "+ram.toFixed(1)+"%"} progress={ram}/><Metric name="GPU" value={hardware?.gpus?.length??"—"} detail="Число адаптеров"/><Metric name="LLM" value={status?.inferenceAvailable?"Доступен":"—"} detail="Генерация не подключена"/></div>
   <div className="panel-grid">{effective.workspace.order.filter(id=>!effective.workspace.hidden.includes(id)&&!(effective.workspace.mergeResources&&id==="status"&&!effective.workspace.hidden.includes("hardware"))).map(id=><div className="panel-slot" key={id} style={{"--padding":resolveComponent(effective.component,effectiveOverrides,id).cardPadding+"px","--radius":resolveComponent(effective.component,effectiveOverrides,id).cardRadius+"px"} as CSSProperties}>{panels[id]}</div>)}</div></>:<Settings overrides={draftOverrides} setOverrides={setDraftOverrides} activeOverrides={overrides} tab={tab} setTab={setTab} draft={draft} setDraft={setDraft} active={active} findings={findings} audit={()=>inspect(draft,preview)} message={message} setMessage={setMessage} restore={restore} canRestore={previous!==null} reset={reset} measuring={measuring} benchmark={benchmark} measure={()=>void measure()}/>}
   </main>{drawer&&<aside className="notification-drawer" aria-label="Уведомления"><div className="section-title"><h2>Требует внимания</h2><button onClick={()=>setDrawer(false)} aria-label="Закрыть уведомления">×</button></div><div aria-live="polite">{visibleEvents.length===0?<p className="muted">Нет событий по выбранной политике.</p>:visibleEvents.map(e=><article className={"event "+e.level} key={e.id}><small>{e.time} · {e.source} · {e.level}</small><p>{e.message}</p></article>)}</div></aside>}</div>
   <section className="watchdog"><button className="console-toggle" aria-expanded={consoleOpen} onClick={()=>setConsoleOpen(v=>!v)}>{consoleOpen?"▾":"▸"} Консоль / События <span className="muted">{events.length}</span></button>{consoleOpen&&<div className="event-log" role="log" aria-live="polite">{events.length===0?<p>Нет событий.</p>:events.map(e=><div key={e.id} className={e.level}><time>{e.time}</time> <b>{e.level.toUpperCase()}</b> [{e.source}] {e.message}</div>)}</div>}</section>
-  <footer><span>drmLLMstudio · 0.1.0 candidate</span><span>{preview?"Предпросмотр":skin.name} · {effective.workspace.profile}</span><span>Core: {status?.state??"unavailable"}</span></footer>
+  <footer><span>drmLLMstudio · 0.1.0 Portable</span><span role="status" aria-live="polite">{updateMessage??"Обновление только по нажатию"}</span><span>{preview?"Предпросмотр":skin.name} · {effective.workspace.profile}</span><span>Core: {status?.state??"unavailable"}</span></footer>
   <dialog ref={paletteDialog} onClose={e=>{if(!e.currentTarget.open)setPaletteOpen(false)}} onCancel={()=>setPaletteOpen(false)}><div className="section-title"><h2>Палитра команд</h2><button onClick={()=>setPaletteOpen(false)} aria-label="Закрыть палитру">×</button></div><input autoFocus aria-label="Поиск команды" placeholder="Поиск локальной команды" value={query} onChange={e=>setQuery(e.target.value)}/><div className="command-list">{commands.filter(c=>c.name.toLowerCase().includes(query.toLowerCase())).map(c=><button key={c.name} disabled={c.disabled} onClick={()=>{setPaletteOpen(false);c.run()}}>{c.name}</button>)}</div><p className="muted">Только действия интерфейса и разрешённые read-only запросы.</p></dialog>
  </div>;
 }

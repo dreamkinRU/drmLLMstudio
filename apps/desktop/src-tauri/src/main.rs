@@ -13,6 +13,7 @@ use tauri::{Manager, State};
 
 mod local_inference;
 mod resident_worker;
+mod portable_update;
 
 const CALLER: &str = "desktop-diagnostics";
 
@@ -496,6 +497,12 @@ async fn generate_local(
         .await.map_err(|_| "local inference task failed".to_owned())?
 }
 
+#[tauri::command]
+async fn update_portable(app: tauri::AppHandle) -> Result<portable_update::UpdateResult, String> {
+    tauri::async_runtime::spawn_blocking(move || portable_update::update(&app))
+        .await.map_err(|_| "Portable update check failed".to_owned())?
+}
+
 fn self_check() -> Result<(), String> {
     // Atomically claim a private directory, including across simultaneous checks.
     let mut index = 0u32;
@@ -637,7 +644,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local])
+        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, update_portable])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {

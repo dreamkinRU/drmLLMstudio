@@ -16,6 +16,7 @@
     "allow-list-local-models",
     "allow-select-local-model",
     "allow-configure-local-inference",
-    "allow-generate-local"
+    "allow-generate-local",
+    "allow-update-portable"
   ]
 }
