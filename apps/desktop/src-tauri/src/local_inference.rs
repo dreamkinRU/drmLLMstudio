@@ -359,6 +359,15 @@ impl LocalInference {
 
 struct Stage(PathBuf);
 
+#[cfg(windows)]
+fn open_local_model(path: &Path) -> Result<File, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    valid_model(path)?;
+    // FILE_SHARE_READ only: keep the original file read-only and deny writes/deletion while decoding.
+    OpenOptions::new().read(true).share_mode(1).open(path)
+        .map_err(|e| format!("open selected GGUF: {e}"))
+}
+
 impl Stage {
     fn new(model: &Path, cancelled: &AtomicBool, on_metrics: &mut impl FnMut(&str)) -> Result<Self, String> {
         Self::new_at(model, cancelled, on_metrics, std::env::temp_dir().join(fresh_id("drm-local-stage")))
@@ -497,7 +506,18 @@ fn run_worker(
     mut on_delta: impl FnMut(&str, &str) -> Result<(), String>,
     mut on_metrics: impl FnMut(&str),
 ) -> Result<(), String> {
-    on_metrics("stage=staging_start");
+    #[cfg(windows)]
+    let _model_guard = open_local_model(model)?;
+    #[cfg(windows)]
+    let stage = {
+        let path = std::env::temp_dir().join(fresh_id("drm-local-stage"));
+        fs::create_dir(&path).map_err(|e| e.to_string())?;
+        let stage = Stage(path);
+        fs::create_dir(stage.0.join("rw")).map_err(|e| e.to_string())?;
+        on_metrics("stage=direct_model_read");
+        stage
+    };
+    #[cfg(not(windows))]
     let stage = Stage::new(model, cancelled, &mut on_metrics)
         .map_err(|error| format!("stage=staging_failed: {error}"))?;
     if cancelled.load(Ordering::Acquire) { return Err("generation cancelled".into()); }
@@ -513,6 +533,8 @@ fn run_worker(
         .env("DRM_LOCAL_OUTPUT_TOKENS", settings.max_new_tokens.to_string())
         .env("DRM_LOCAL_THREADS", settings.threads.to_string())
         .env("DRM_LOCAL_GPU_LAYERS", settings.gpu_layers.to_string());
+    #[cfg(windows)]
+    command.env("DRM_LOCAL_MODEL_PATH", model);
     // Retain a clear worker environment in production. Forward only the
     // opt-in, absolute-path acceptance report used by Windows CI, otherwise
     // the worker cannot emit its separate engineering diagnostics.
@@ -577,11 +599,9 @@ fn run_worker(
             }
         },
     );
-    if let Ok(report) = fs::read_to_string(stage.0.join("rw").join("generation-metrics.txt")) {
-        if report.len() <= 2048 {
-            on_metrics(&report);
-        }
-    }
+    let report = fs::read_to_string(stage.0.join("rw").join("generation-metrics.txt"))
+        .ok().filter(|report| report.len() <= 2048);
+    if let Some(ref report) = report { on_metrics(report); }
     let result = result.map_err(|error| {
         let stage = classify_exchange_failure(
             cancelled.load(Ordering::Acquire),
@@ -595,7 +615,11 @@ fn run_worker(
     if result.is_empty() {
         return Err("stage=empty_generation: model generated no text".into());
     }
-    on_metrics("stage=terminal_success");
+    if let Some(report) = report {
+        on_metrics(&format!("stage=terminal_success\n{report}"));
+    } else {
+        on_metrics("stage=terminal_success");
+    }
     Ok(())
 }
 

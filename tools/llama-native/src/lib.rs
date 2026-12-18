@@ -726,8 +726,8 @@ fn serve_staged_worker<R: std::io::Read + Send>(
     use std::fs;
 
     // The launcher stages a read-only model beside an isolated writable
-    // working directory. No model path, profile or build identity is accepted
-    // from argv, environment, an untrusted frontend or the DRMF request.
+    // working directory. Protected workers accept no model path from the
+    // environment; local workers may use the host-selected absolute GGUF.
     let mut close_guard = CloseOnDrop(Some(close_reader));
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     if cwd.file_name().and_then(|part| part.to_str()) != Some("rw")
@@ -736,7 +736,18 @@ fn serve_staged_worker<R: std::io::Read + Send>(
         return Err("untrusted native worker layout".into());
     }
     let root = cwd.parent().ok_or("missing staged model root")?;
-    let model_path = root.join("ro").join("model.gguf");
+    let direct = if local { std::env::var_os("DRM_LOCAL_MODEL_PATH") } else { None };
+    let model_path = match direct {
+        Some(path) => {
+            let path = std::path::PathBuf::from(path);
+            if !path.is_absolute() || !path.extension().and_then(|v| v.to_str())
+                .is_some_and(|v| v.eq_ignore_ascii_case("gguf")) {
+                return Err("invalid local model path".into());
+            }
+            path
+        }
+        None => root.join("ro").join("model.gguf"),
+    };
     let metadata = fs::symlink_metadata(&model_path).map_err(|e| e.to_string())?;
     if !metadata.file_type().is_file()
         || metadata.len() < drm_llm::gguf::HEADER_BYTES as u64
@@ -745,8 +756,8 @@ fn serve_staged_worker<R: std::io::Read + Send>(
         return Err("invalid staged model".into());
     }
 
-    // Only bounded, host-selected settings are admitted. The process receives
-    // neither a GGUF path nor an arbitrary launcher command from the UI.
+    // Only bounded, host-selected settings are admitted. The local user-process
+    // worker may read the host-selected GGUF; protected workers ignore that path.
     // CPU is the backward-compatible default for isolated CI fixtures.
     local_acceptance_phase("staging_verified");
     let mut engine =
