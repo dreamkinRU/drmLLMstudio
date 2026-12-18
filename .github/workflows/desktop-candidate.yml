@@ -139,7 +139,7 @@ jobs:
           "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
           "$sdk\Bin" >> $env:GITHUB_PATH
           Write-Host "Vulkan SDK $version verified: GPU execution remains untested on hosted runner"
-      - name: Build native CPU/Vulkan GGUF worker for NSIS
+      - name: Build native CPU/Vulkan GGUF worker for Portable
         shell: bash
         env:
           LLAMA_BUILD_SHARED_LIBS: "0"
@@ -170,28 +170,14 @@ jobs:
         run: |
           $p = Start-Process -FilePath "apps/desktop/src-tauri/target/release/drmLLMstudio.exe" -ArgumentList "--self-check" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Core diagnostic smoke failed: $($p.ExitCode)" }
-      - name: Build diagnostic NSIS installer (NOT release accepted)
-        working-directory: apps/desktop
-        shell: bash
-        run: npm exec --yes --package=@tauri-apps/cli@2.8.4 -- tauri build --bundles nsis
-      - name: Package diagnostic installer with SHA-256
+      - name: Accept real GGUF, Stop and SQLite from Portable folder
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force desktop-installer-artifact | Out-Null
-          $installers = @(Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' -File -ErrorAction Stop)
-          if ($installers.Count -ne 1) { throw "Expected exactly one diagnostic NSIS installer, found $($installers.Count)" }
-          Copy-Item -LiteralPath $installers[0].FullName -Destination desktop-installer-artifact/
-          $hash = (Get-FileHash $installers[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $($installers[0].Name)" | Set-Content -Encoding ascii desktop-installer-artifact/SHA256SUMS.txt
-          Write-Host "Diagnostic installer SHA256: $hash"
-      - name: Install NSIS and accept real CPU GGUF, Stop and SQLite
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $installer = @(Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' -File -ErrorAction Stop)
-          if ($installer.Count -ne 1) { throw 'Expected one NSIS setup' }
-          $installDir = Join-Path $env:RUNNER_TEMP ("drm-product-installed-" + $env:GITHUB_RUN_ID)
+          $installDir = Join-Path $env:RUNNER_TEMP ("drm-product-portable-" + $env:GITHUB_RUN_ID)
+          New-Item -ItemType Directory -Force $installDir | Out-Null
+          Copy-Item apps/desktop/src-tauri/target/release/drmLLMstudio.exe $installDir/
+          Copy-Item apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe (Join-Path $installDir 'drm-stdio-local-worker.exe')
           $model = Join-Path $env:RUNNER_TEMP 'drm-reference-acceptance.gguf'
           $report = Join-Path $env:RUNNER_TEMP 'drm-product-acceptance.txt'
           $url = 'https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf'
@@ -200,36 +186,23 @@ jobs:
           if ((Get-FileHash $model -Algorithm SHA256).Hash.ToLowerInvariant() -ne '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b') {
             throw 'Reference GGUF digest mismatch'
           }
-          $setup = Start-Process -FilePath $installer[0].FullName -ArgumentList @('/S', "/D=$installDir") -Wait -PassThru
-          if ($setup.ExitCode -ne 0) { throw "NSIS installation failed: $($setup.ExitCode)" }
-          $desktop = Join-Path $installDir 'drmLLMstudio.exe'
-          $worker = Join-Path $installDir 'drm-stdio-local-worker.exe'
-          if (-not (Test-Path $desktop) -or -not (Test-Path $worker)) { throw 'Installed desktop or CPU worker missing' }
           $diagnostic = Join-Path $env:RUNNER_TEMP 'drm-local-worker-stage.txt'
           $env:DRM_LOCAL_ACCEPT_REPORT = $diagnostic
           try {
-            $run = Start-Process -FilePath $desktop -ArgumentList @('--product-acceptance', $model, $report) -Wait -PassThru
+            $run = Start-Process -FilePath (Join-Path $installDir 'drmLLMstudio.exe') -ArgumentList @('--product-acceptance', $model, $report) -Wait -PassThru
           } finally {
             Remove-Item Env:DRM_LOCAL_ACCEPT_REPORT -ErrorAction SilentlyContinue
           }
           if (Test-Path $diagnostic) { Write-Host ('Worker diagnostic: ' + (Get-Content $diagnostic -Raw)) }
-          else { Write-Host 'Worker diagnostic: no terminal result before deadline' }
           if (Test-Path $report) { Get-Content $report }
-          if ($run.ExitCode -ne 0) { throw "Installed Product First acceptance failed: $($run.ExitCode)" }
-          if (-not (Test-Path $report) -or -not ((Get-Content $report -Raw).StartsWith('PASS installed_cpu_gguf=1'))) {
-            throw 'Installed product acceptance marker missing'
-          }
+          if ($run.ExitCode -ne 0) { throw "Portable Product First acceptance failed: $($run.ExitCode)" }
+          if (-not (Test-Path $report) -or -not ((Get-Content $report -Raw).StartsWith('PASS installed_cpu_gguf=1'))) { throw 'Portable product acceptance marker missing' }
           if (-not ((Get-Content $report -Raw).Contains('warm_model_reuse=1'))) { throw 'Resident warm reuse evidence missing' }
-          Write-Host 'PASS: NSIS installed app, GGUF, resident warm reuse, stream, Stop acknowledgement and durable SQLite restart'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: drmLLMstudio-windows-diagnostic-installer
-          path: desktop-installer-artifact/
-          if-no-files-found: error
-          retention-days: 14
-      - name: Package diagnostic build
+          Write-Host 'PASS: Portable app, GGUF, resident warm reuse, stream, Stop and durable SQLite restart'
+      - name: Package Portable folder with SHA-256
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force desktop-artifact | Out-Null
           Copy-Item apps/desktop/src-tauri/target/release/drmLLMstudio.exe desktop-artifact/
           Copy-Item apps/desktop/README.md desktop-artifact/README.md
@@ -238,8 +211,11 @@ jobs:
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
           } | Set-Content -Encoding ascii desktop-artifact/SHA256SUMS.txt
+          Compress-Archive -Path desktop-artifact/* -DestinationPath drmLLMstudio-Portable.zip -Force
+          $zipHash = (Get-FileHash drmLLMstudio-Portable.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$zipHash  drmLLMstudio-Portable.zip" | Set-Content -Encoding ascii drmLLMstudio-Portable.zip.sha256
           Get-Content desktop-artifact/SHA256SUMS.txt
-          Write-Host "SHA256: $((Get-FileHash desktop-artifact/drmLLMstudio.exe -Algorithm SHA256).Hash.ToLowerInvariant())"
+          Get-Content drmLLMstudio-Portable.zip.sha256
       - name: Observe executable PE metadata
         shell: pwsh
         run: |
@@ -249,7 +225,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: drmLLMstudio-windows-diagnostic
-          path: desktop-artifact/
+          name: drmLLMstudio-Portable
+          path: |
+            drmLLMstudio-Portable.zip
+            drmLLMstudio-Portable.zip.sha256
           if-no-files-found: error
           retention-days: 14

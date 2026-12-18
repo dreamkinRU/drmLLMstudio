@@ -12,7 +12,7 @@ $triple = "x86_64-pc-windows-msvc"
 $workerName = "drm-stdio-local-worker-$triple.exe"
 $workerDir = Join-Path $tauri "binaries"
 $workerOut = Join-Path $workerDir $workerName
-$installerDir = Join-Path $tauri "target/release/bundle/nsis"
+
 $dist = Join-Path $desktop "dist-local"
 
 function Require-Command([string]$Name) {
@@ -64,21 +64,30 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Frontend build failed: $LASTEXITCODE" }
     python scripts/make_icon.py
     if ($LASTEXITCODE -ne 0) { throw "Icon generation failed: $LASTEXITCODE" }
-    Write-Host "Building NSIS installer..."
-    npm exec --yes --package=@tauri-apps/cli@2.8.4 -- tauri build --bundles nsis
-    if ($LASTEXITCODE -ne 0) { throw "Tauri NSIS build failed: $LASTEXITCODE" }
+    Write-Host "Building Portable executable..."
+    Push-Location src-tauri
+    try {
+      cargo +1.100.1 build --release --locked
+      if ($LASTEXITCODE -ne 0) { throw "Portable desktop build failed: $LASTEXITCODE" }
+    } finally { Pop-Location }
   } finally { Pop-Location }
 
-  $installers = @(Get-ChildItem $installerDir -Filter "*.exe" -File)
-  if ($installers.Count -ne 1) { throw "Expected exactly one NSIS installer, found $($installers.Count)" }
-  New-Item -ItemType Directory -Force $dist | Out-Null
-  $destination = Join-Path $dist $installers[0].Name
-  Copy-Item -Force $installers[0].FullName $destination
-  $hash = (Get-FileHash $destination -Algorithm SHA256).Hash.ToLowerInvariant()
-  "$hash  $($installers[0].Name)" | Set-Content -Encoding ascii (Join-Path $dist "SHA256SUMS.txt")
+  $portable = Join-Path $dist "drmLLMstudio-Portable.zip"
+  $folder = Join-Path $dist "Portable"
+  New-Item -ItemType Directory -Force $folder | Out-Null
+  Copy-Item -Force (Join-Path $target "release/drmLLMstudio.exe") $folder
+  Copy-Item -Force $workerOut (Join-Path $folder "drm-stdio-local-worker.exe")
+  Copy-Item -Force (Join-Path $desktop "README.md") $folder
+  Get-ChildItem $folder -Filter "*.exe" -File | Sort-Object Name | ForEach-Object {
+    $sha = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$sha  $($_.Name)"
+  } | Set-Content -Encoding ascii (Join-Path $folder "SHA256SUMS.txt")
+  Compress-Archive -Path (Join-Path $folder "*") -DestinationPath $portable -Force
+  $hash = (Get-FileHash $portable -Algorithm SHA256).Hash.ToLowerInvariant()
+  "$hash  drmLLMstudio-Portable.zip" | Set-Content -Encoding ascii (Join-Path $dist "drmLLMstudio-Portable.zip.sha256")
   Write-Host ""
   Write-Host "BUILD COMPLETE" -ForegroundColor Green
-  Write-Host "Installer: $destination"
-  Write-Host "SHA256:    $hash"
-  Write-Host "Backend:   $Backend (GPU execution still requires hardware acceptance)"
+  Write-Host "Portable ZIP: $portable"
+  Write-Host "SHA256:       $hash"
+  Write-Host "Backend:      $Backend (GPU execution still requires hardware acceptance)"
 } finally { Pop-Location }

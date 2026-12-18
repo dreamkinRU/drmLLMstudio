@@ -1,6 +1,6 @@
 # drmLLMstudio — v0.1.0 desktop candidate
 
-Windows 10/11, Tauri 2 and a resident local GGUF worker. This Draft candidate requires the new Windows build and product acceptance; prior installer evidence belongs to prior revisions. The local worker is distinct from the protected staged runtime. See the [runtime design and acceptance limits](../../docs/engineering/PRODUCT_RESIDENT_V010.md).
+Windows 10/11, Tauri 2 and a resident local GGUF worker. This Draft candidate requires the new Windows build and product acceptance; earlier installer results are historical; this revision ships Portable only. The local worker is distinct from the protected staged runtime. See the [runtime design and acceptance limits](../../docs/engineering/PRODUCT_RESIDENT_V010.md).
 
 ## Historical diagnostic-shell baseline
 
@@ -22,7 +22,7 @@ Windows-only testing by owner direction; previous Linux evidence remains valid f
 
 The corrected 476-package desktop Cargo.lock and npm lock are captured from actual hosted builds. [Windows test job](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48217279266/job/148008233125): 2 native integration tests passed with the aligned Tauri family, executable build was cancelled by superseding CI changes. Final executable/artifact still requires verification. Cargo dependencies are fetched and saved before compiling, so a later compile error does not discard downloaded libraries. Target caches are per workspace and runner image (skipped if image identity unavailable), not per commit. GitHub-hosted cache restores still transfer compressed data, and eviction/runner updates require cold builds. No self-hosted runner configured.
 
-## Build a Windows NSIS installer locally
+## Build a Windows Portable package locally
 
 From PowerShell at the repository root (or invoke the script by its path):
 
@@ -36,11 +36,11 @@ $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 .\apps\desktop\build-local.ps1 -Backend Vulkan
 ```
 
-The script builds the native GGUF worker, copies it to Tauri's target-triple external-binary path, installs the locked npm dependencies, builds the frontend and NSIS package, then copies the installer and SHA-256 manifest to `apps/desktop/dist-local/`. It requires Windows x64, Visual Studio C++ Build Tools with the Windows SDK, Node version pinned in `.github/ci/environment.json`, Python, Rust 1.100.1 MSVC, CMake and Ninja. Vulkan mode additionally requires the pinned Vulkan SDK and LLVM/libclang. A successful Vulkan build proves backend compilation, not execution on a physical GPU.
+The script builds the native GGUF worker, copies it to Tauri's target-triple external-binary path, installs the locked npm dependencies, builds the frontend and native Portable executable, then packages the application and worker as one ZIP with SHA-256 manifest to `apps/desktop/dist-local/`. It requires Windows x64, Visual Studio C++ Build Tools with the Windows SDK, Node version pinned in `.github/ci/environment.json`, Python, Rust 1.100.1 MSVC, CMake and Ninja. Vulkan mode additionally requires the pinned Vulkan SDK and LLVM/libclang. A successful Vulkan build proves backend compilation, not execution on a physical GPU.
 
 
 ## Product First v0.1.0 resident candidate
 
 The default workspace is Chat, with local GGUF settings and worker-observed runtime telemetry. The engineering control center remains available from Overview. Auto prioritizes available Vulkan memory and attempts lower placements if model load fails; explicit Vulkan does not silently select CPU. The model stays loaded across successful turns with unchanged settings, while Stop, errors, model/settings changes and exit reap the resident process. A new per-turn context is built from owned completed SQLite history. No protected AppContainer acceptance or physical GPU PASS is implied.
 
-Portable candidate: extract the entire diagnostic build archive and keep `drmLLMstudio.exe` and `drm-stdio-local-worker.exe` in the same folder. Windows WebView2 is required. Verify both SHA-256 hashes. The NSIS archive contains the installer. Both are release candidates pending native and owner hardware acceptance.
+Portable candidate: extract the entire diagnostic build archive and keep `drmLLMstudio.exe` and `drm-stdio-local-worker.exe` in the same folder. Windows WebView2 is required. Verify both SHA-256 hashes. Only the Portable ZIP is distributed. No NSIS installer is built. Product acceptance on the owner's physical GPU remains outstanding.
