@@ -186,3 +186,8 @@ G2-01 source regression: [job 151095541352](https://github.com/dreamkinRU/drmLLM
 ## Product First resident candidate v0.1.0 — separate local scope
 
 See [resident candidate handoff](PRODUCT_RESIDENT_V010.md). This explicitly local, user-selected GGUF path does not change protected staged DRMF admission or establish a trusted release. New Windows and physical GPU evidence pending; existing R1 gates remain unchanged.
+
+
+## PR #193 Portable-only candidate — 2026-12-19
+
+At [starting HEAD 9eda381e](https://github.com/dreamkinRU/drmLLMstudio/commit/9eda381e8ae304dca1030a3baa711e0443d9c619), owner requested the local Product First Portable ZIP and one-click update instead of NSIS. See [candidate scope and acceptance limits](PRODUCT_RESIDENT_V010.md). No protected release permit, trust/ACL or native hardware evidence is added; R1 SEC-01/TRUST-01/CHAT-06 gates unchanged. Static IPC and packaging source checks are not Windows or update E2E acceptance. Draft and main preserved; owner release approval pending.

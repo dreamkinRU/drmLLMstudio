@@ -141,6 +141,7 @@ struct State {
     job: Option<Job>,
     settings: InferenceSettings,
     stopping: bool,
+    updating: bool,
 }
 
 #[derive(Default)]
@@ -185,13 +186,27 @@ pub(super) fn fresh_id(label: &str) -> String {
 }
 
 impl LocalInference {
+    /// Hold admission closed while the explicitly requested update is prepared.
+    pub fn begin_update(&self) -> Result<(), String> {
+        let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
+        if state.stopping || state.updating || state.job.is_some() {
+            return Err("Завершите генерацию перед обновлением".into());
+        }
+        state.updating = true;
+        Ok(())
+    }
+
+    pub fn end_update(&self) {
+        if let Ok(mut state) = self.state.lock() { state.updating = false; }
+    }
+
     pub fn configure(&self, settings: InferenceSettings) -> Result<InferenceSettings, String> {
         let settings = settings.validated()?;
         let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
         if state.job.is_some() {
             return Err("Stop the active generation before changing settings".into());
         }
-        if state.stopping { return Err("runtime is shutting down".into()); }
+        if state.stopping || state.updating { return Err("runtime is shutting down or updating".into()); }
         if state.settings != settings {
             self.resident.lock().map_err(|_| "resident runtime unavailable")?.take();
         }
@@ -215,7 +230,7 @@ impl LocalInference {
         let name = selected.file_name()
             .and_then(|v| v.to_str())
             .ok_or("Invalid model filename")?.to_owned();
-        if state.stopping { return Err("runtime is shutting down".into()); }
+        if state.stopping || state.updating { return Err("runtime is shutting down or updating".into()); }
         if state.model.as_ref() != Some(&selected) {
             self.resident.lock().map_err(|_| "resident runtime unavailable")?.take();
         }
@@ -264,7 +279,7 @@ impl LocalInference {
         let cancelled = Arc::new(AtomicBool::new(false));
         let (model, settings) = {
             let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
-            if state.stopping { return Err("runtime is shutting down".into()); }
+            if state.stopping || state.updating { return Err("runtime is shutting down or updating".into()); }
             if state.job.is_some() { return Err("Another generation is active".into()); }
             let model = state.model.clone().ok_or("Select a GGUF first")?;
             valid_model(&model)?;
@@ -523,6 +538,23 @@ impl Stage {
     }
 }
 
+
+#[cfg(test)]
+mod update_admission_regressions {
+    use super::*;
+
+    #[test]
+    fn updating_blocks_other_updates_and_settings_until_released() {
+        let runtime = LocalInference::default();
+        runtime.begin_update().unwrap();
+        assert!(runtime.begin_update().is_err());
+        assert!(runtime.configure(InferenceSettings::default()).is_err());
+        runtime.end_update();
+        assert!(runtime.configure(InferenceSettings::default()).is_ok());
+        runtime.begin_update().unwrap();
+        runtime.end_update();
+    }
+}
 
 #[cfg(test)]
 mod stage_regressions {

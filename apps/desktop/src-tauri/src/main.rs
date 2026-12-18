@@ -26,6 +26,8 @@ struct Status {
     state: String,
     model_required: bool,
     inference_available: bool,
+    app_version: Option<String>,
+    update_result: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -107,6 +109,8 @@ impl Host {
                 state: format!("{:?}", value.state).to_ascii_lowercase(),
                 model_required: value.model_required,
                 inference_available: self.1.available(),
+                app_version: None,
+                update_result: None,
             }),
             _ => Err("unexpected status response".into()),
         }
@@ -260,9 +264,14 @@ impl Host {
 }
 
 #[tauri::command]
-async fn read_status(state: State<'_, Host>) -> Result<Status, String> {
+async fn read_status(state: State<'_, Host>, app: tauri::AppHandle) -> Result<Status, String> {
     let host = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || host.status())
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut status = host.status()?;
+        status.app_version = Some(app.package_info().version.to_string());
+        status.update_result = portable_update::last_result();
+        Ok(status)
+    })
         .await.map_err(|_| "diagnostic task failed".to_owned())?
 }
 
@@ -498,9 +507,20 @@ async fn generate_local(
 }
 
 #[tauri::command]
-async fn update_portable(app: tauri::AppHandle) -> Result<portable_update::UpdateResult, String> {
-    tauri::async_runtime::spawn_blocking(move || portable_update::update(&app))
-        .await.map_err(|_| "Portable update check failed".to_owned())?
+async fn update_portable(state: State<'_, Host>, app: tauri::AppHandle) -> Result<portable_update::UpdateResult, String> {
+    let runtime = Arc::clone(&state.1);
+    runtime.begin_update()?;
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || portable_update::update(&handle))
+        .await.map_err(|_| "Portable update task failed".to_owned()).and_then(|r| r);
+    if result.as_ref().is_ok_and(|r| r.status == "staged") {
+        // The helper waits for the process to exit before touching either EXE.
+        // Tauri's Exit handler shuts down the resident worker and Core.
+        app.exit(0);
+    } else {
+        runtime.end_update();
+    }
+    result
 }
 
 fn self_check() -> Result<(), String> {

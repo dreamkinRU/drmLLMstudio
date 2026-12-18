@@ -42,18 +42,21 @@ class IntegrationTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 self.assertRegex(workflow(name), r"(?m)^  pull_request:\n    branches: \[main[,\]]")
 
-    def test_desktop_installer_remains_release_locked(self):
-        """Installer is a diagnostic artifact, not proof of GGUF admission."""
+    def test_desktop_portable_remains_release_locked(self):
+        """Portable replaces NSIS by owner decision, not protected GGUF admission."""
         import json
         root = WORKFLOWS.parents[1]
         config = json.loads((root / "apps/desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
-        self.assertTrue(config["bundle"]["active"])
-        self.assertIn("nsis", config["bundle"]["targets"])
+        self.assertFalse(config["bundle"]["active"])
+        self.assertEqual(config["bundle"]["targets"], [])
         desktop = workflow("desktop-candidate")
-        self.assertIn("npm exec --yes --package=@tauri-apps/cli@2.8.4 -- tauri build --bundles nsis", desktop)
+        self.assertNotIn("--bundles nsis", desktop)
         self.assertIn("npm ci --prefer-offline", desktop)
-        self.assertIn("drmLLMstudio-windows-diagnostic-installer", desktop)
-        self.assertIn("Diagnostic installer SHA256", desktop)
+        self.assertIn("name: drmLLMstudio-Portable", desktop)
+        self.assertIn("drmLLMstudio-Portable.zip.sha256", desktop)
+        self.assertIn("Expand-VerifiedPortable", desktop)
+        self.assertIn("--self-check", desktop)
+        self.assertIn("test_portable_update.ps1", desktop)
 
     def test_inference_still_requires_verified_release_admission(self):
         """Never bypass the trusted launcher with an arbitrary model path."""
