@@ -1,7 +1,9 @@
 //! Product First: actual CPU GGUF generation in a separate *local* process.
 //! The user explicitly selects the GGUF. This is not a trusted AppContainer
 //! launch, signed release or security gate PASS. Never execute arbitrary argv.
-use drm_composition::{Core, LocalChat};
+use drm_composition::{Core, CoreReply, CoreResult, LocalChat};
+use drm_llm::local_wire::{Turn, MAX_HISTORY, MAX_PROMPT_BYTES};
+use crate::resident_worker::ResidentWorker;
 use drm_contracts::{
     dto::{CancelGenerationParams, CancelGenerationResult, CancellationOutcome, Command, OperationRequest},
     GenerationState,
@@ -79,7 +81,7 @@ struct Job {
 
 /// Settings belong to the desktop owner; only validated fields are forwarded
 /// to the native worker. No user-controlled command-line flags are launched.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InferenceSettings {
     pub backend: BackendMode,
@@ -89,7 +91,7 @@ pub struct InferenceSettings {
     pub gpu_layers: u32,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BackendMode {
     Cpu,
@@ -98,7 +100,7 @@ pub enum BackendMode {
 }
 
 impl BackendMode {
-    fn worker_value(self) -> &'static str {
+    pub(super) fn worker_value(self) -> &'static str {
         match self {
             Self::Cpu => "cpu",
             Self::Auto => "auto",
@@ -138,11 +140,13 @@ struct State {
     model: Option<PathBuf>,
     job: Option<Job>,
     settings: InferenceSettings,
+    stopping: bool,
 }
 
 #[derive(Default)]
 pub struct LocalInference {
     state: Mutex<State>,
+    resident: Mutex<Option<ResidentWorker>>,
 }
 
 fn worker_binary() -> Result<PathBuf, String> {
@@ -173,7 +177,7 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)
 }
 
-fn fresh_id(label: &str) -> String {
+pub(super) fn fresh_id(label: &str) -> String {
     let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH)
         .unwrap_or_default().as_nanos();
@@ -186,6 +190,10 @@ impl LocalInference {
         let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
         if state.job.is_some() {
             return Err("Stop the active generation before changing settings".into());
+        }
+        if state.stopping { return Err("runtime is shutting down".into()); }
+        if state.settings != settings {
+            self.resident.lock().map_err(|_| "resident runtime unavailable")?.take();
         }
         state.settings = settings;
         Ok(settings)
@@ -207,8 +215,12 @@ impl LocalInference {
         let name = selected.file_name()
             .and_then(|v| v.to_str())
             .ok_or("Invalid model filename")?.to_owned();
+        if state.stopping { return Err("runtime is shutting down".into()); }
+        if state.model.as_ref() != Some(&selected) {
+            self.resident.lock().map_err(|_| "resident runtime unavailable")?.take();
+        }
         state.model = Some(selected);
-        Ok(ModelInfo { name, size_bytes: info.len().to_string(), mode: "local-cpu" })
+        Ok(ModelInfo { name, size_bytes: info.len().to_string(), mode: "local-resident" })
     }
 
     pub fn cancel(
@@ -252,21 +264,24 @@ impl LocalInference {
         let cancelled = Arc::new(AtomicBool::new(false));
         let (model, settings) = {
             let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
+            if state.stopping { return Err("runtime is shutting down".into()); }
             if state.job.is_some() { return Err("Another generation is active".into()); }
             let model = state.model.clone().ok_or("Select a GGUF first")?;
             valid_model(&model)?;
             state.job = Some(Job { id: id.clone(), cancelled: Arc::clone(&cancelled), join: None });
             (model, state.settings)
         };
-        let chat = match (|| -> Result<LocalChat, String> {
+        let (chat, history) = match (|| -> Result<(LocalChat, Vec<Turn>), String> {
             let mut core = core.lock().map_err(|_| "core unavailable".to_owned())?;
             if !core.storage_active() {
                 return Err("Create or select a local session first".into());
             }
-            core.start_process_local_chat(
+            let history = conversation_history(&mut core, &id.session_id, &prompt)?;
+            let chat = core.start_process_local_chat(
                 id.generation_id.clone(), id.session_id.clone(),
                 id.stream_epoch.clone(), prompt.clone(),
-            ).map_err(|e| format!("{e:?}"))
+            ).map_err(|e| format!("{e:?}"))?;
+            Ok((chat, history))
         })()
         {
             Ok(chat) => chat,
@@ -279,7 +294,7 @@ impl LocalInference {
         let id_for_thread = id.clone();
         let launch = thread::Builder::new().name("drm-local-worker".into()).spawn(move || {
             let mut chat = chat;
-            let result = run_worker(&model, &worker, &prompt, settings, &cancelled, &mut chat, |fragment, seq| {
+            let result = runtime.run_resident(&model, &worker, &prompt, history, settings, &cancelled, &mut chat, |fragment, seq| {
                 let _ = app.emit("local-generation-delta", DeltaEvent {
                     generation_id: id_for_thread.generation_id.clone(),
                     session_id: id_for_thread.session_id.clone(),
@@ -303,7 +318,14 @@ impl LocalInference {
             } else {
                 GenerationState::Failed
             };
-            let terminal_error = chat.finish(state).err().map(|e| format!("SQLite: {e:?}"));
+            let terminal_error = if result.is_ok() {
+                chat.finish_resident_turn()
+            } else {
+                chat.finish(state)
+            }.err().map(|e| format!("SQLite: {e:?}"));
+            if terminal_error.is_some() {
+                if let Ok(mut resident) = runtime.resident.lock() { resident.take(); }
+            }
             let terminal_failed = terminal_error.is_some();
             let error = result.err().or(terminal_error);
             let final_state = if terminal_failed { "failed".to_owned() } else {
@@ -345,6 +367,7 @@ impl LocalInference {
     pub fn stop_all(&self) -> Result<(), String> {
         let join = {
             let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
+            state.stopping = true;
             state.job.as_mut().and_then(|job| {
                 job.cancelled.store(true, Ordering::Release);
                 job.join.take()
@@ -353,14 +376,88 @@ impl LocalInference {
         if let Some(join) = join {
             join.join().map_err(|_| "local worker thread failed")?;
         }
+        self.resident.lock().map_err(|_| "resident runtime unavailable")?.take();
+        Ok(())
+    }
+
+    fn run_resident(
+        &self, model: &Path, worker: &Path, prompt: &str, history: Vec<Turn>,
+        settings: InferenceSettings, cancelled: &AtomicBool, chat: &mut LocalChat,
+        delta: impl FnMut(&str, &str) -> Result<(), String>,
+        mut metrics: impl FnMut(&str),
+    ) -> Result<(), String> {
+        if cancelled.load(Ordering::Acquire) { return Err("stage=cancelled: exchange cancelled".into()); }
+        let mut cached = self.resident.lock().map_err(|_| "resident runtime unavailable")?.take();
+        let mut resident = if cached.as_mut().is_some_and(|current| current.alive()) {
+            cached.take().expect("checked resident")
+        } else {
+            drop(cached);
+            ResidentWorker::spawn(model, worker, settings)?
+        };
+        resident.prepare(cancelled, &mut metrics)?;
+        resident.generate(prompt, history, cancelled, chat, delta, &mut metrics)?;
+        // The success-only terminal is behind every delta; the worker is idle
+        // with no per-turn context. Errors return before caching, invoking Drop.
+        *self.resident.lock().map_err(|_| "resident runtime unavailable")? = Some(resident);
         Ok(())
     }
 }
 
-struct Stage(PathBuf);
+/// Read only completed, owned turns through existing Core policy gates. History
+/// is chronological in storage. Keep the latest bounded pairs, not oldest ones.
+fn conversation_history(core: &mut Core, session_id: &str, prompt: &str) -> Result<Vec<Turn>, String> {
+    use drm_contracts::dto::{ReadGenerationParams, ReadHistoryParams};
+    let mut ids = std::collections::VecDeque::new();
+    let mut after = None;
+    for page in 0..128 {
+        let request = OperationRequest {
+            contract_version: drm_contracts::CONTRACT_VERSION.into(),
+            operation_id: fresh_id("context-history"),
+            request: Command::ReadHistory(ReadHistoryParams {
+                session_id: session_id.into(), limit: 128, after: after.clone(),
+            }),
+        };
+        let entries = match core.submit_process_history(request).map_err(|e| format!("history: {e:?}"))? {
+            CoreReply::Completed(CoreResult::History(entries)) => entries,
+            _ => return Err("unexpected history response".into()),
+        };
+        for entry in &entries {
+            if entry.state == GenerationState::Completed {
+                if ids.len() == MAX_HISTORY { ids.pop_front(); }
+                ids.push_back(entry.generation_id.clone());
+            }
+        }
+        if entries.len() < 128 { break; }
+        if page == 127 { return Err("Session history exceeds context scan limit; start a new session".into()); }
+        after = entries.last().map(|entry| entry.generation_id.clone());
+    }
+    let mut bytes = prompt.len();
+    let mut history = Vec::new();
+    for generation_id in ids.into_iter().rev() {
+        let request = OperationRequest {
+            contract_version: drm_contracts::CONTRACT_VERSION.into(),
+            operation_id: fresh_id("context-turn"),
+            request: Command::ReadGeneration(ReadGenerationParams { generation_id }),
+        };
+        let record = match core.submit_process_generation(request).map_err(|e| format!("history turn: {e:?}"))? {
+            CoreReply::Completed(CoreResult::HistoricalGeneration(record)) => record,
+            _ => return Err("unexpected context response".into()),
+        };
+        if record.session_id != session_id { return Err("context session identity mismatch".into()); }
+        if record.state != GenerationState::Completed || record.prompt.is_empty() || record.text.is_empty() { continue; }
+        let Some(next) = bytes.checked_add(record.prompt.len()).and_then(|n| n.checked_add(record.text.len())) else { break; };
+        if next > MAX_PROMPT_BYTES { break; }
+        bytes = next;
+        history.push(Turn { user: record.prompt, assistant: record.text });
+    }
+    history.reverse();
+    Ok(history)
+}
+
+pub(super) struct Stage(pub(super) PathBuf);
 
 #[cfg(windows)]
-fn open_local_model(path: &Path) -> Result<File, String> {
+pub(super) fn open_local_model(path: &Path) -> Result<File, String> {
     use std::os::windows::fs::OpenOptionsExt;
     valid_model(path)?;
     // FILE_SHARE_READ only: keep the original file read-only and deny writes/deletion while decoding.
@@ -623,8 +720,8 @@ fn run_worker(
     Ok(())
 }
 
-/// Headless installed-product acceptance. Uses the identical staged CPU worker,
-/// DRMF streaming and Core-owned SQLite path as the Desktop command, but never
+/// Headless installed-product acceptance. Uses the identical resident CPU worker,
+/// ordered local streaming and Core-owned SQLite path as the Desktop command, but never
 /// treats the fixture as a public release or a graphical UI test.
 pub fn verify_installed_cpu(
     core: &Arc<Mutex<Core>>, model: &Path,
@@ -641,11 +738,18 @@ pub fn verify_installed_cpu(
             stream_epoch: fresh_id("epoch"),
         };
         let prompt = "Once upon a time";
-        let mut chat = core.lock().map_err(|_| "core unavailable")?
-            .start_process_local_chat(
+        let (mut chat, history) = {
+            let mut core = core.lock().map_err(|_| "core unavailable")?;
+            let history = conversation_history(&mut core, &identity.session_id, prompt)?;
+            if history.len() != usize::from(stop_after_first_delta) {
+                return Err("owned context history mismatch".into());
+            }
+            let chat = core.start_process_local_chat(
                 identity.generation_id.clone(), identity.session_id.clone(),
                 identity.stream_epoch.clone(), prompt.into(),
             ).map_err(|e| format!("SQLite admission: {e:?}"))?;
+            (chat, history)
+        };
         let cancelled = Arc::new(AtomicBool::new(false));
         if stop_after_first_delta {
             runtime.state.lock().map_err(|_| "local state unavailable")?.job = Some(Job {
@@ -654,7 +758,8 @@ pub fn verify_installed_cpu(
         }
         let mut text = String::new();
         let mut fragments = 0usize;
-        let result = run_worker(model, &worker, prompt, InferenceSettings::default(), &cancelled, &mut chat, |fragment, _seq| {
+        let mut warm = false;
+        let result = runtime.run_resident(model, &worker, prompt, history, InferenceSettings::default(), &cancelled, &mut chat, |fragment, _seq| {
             if !fragment.is_empty() {
                 text.push_str(fragment);
                 fragments += 1;
@@ -676,24 +781,27 @@ pub fn verify_installed_cpu(
                 }
             }
             Ok(())
-        }, |_| {});
+        }, |report| { if report.contains("warm_model=1") { warm = true; } });
         runtime.clear(&identity.generation_id);
+        if warm != stop_after_first_delta { return Err("resident warm/cold acceptance mismatch".into()); }
         if fragments == 0 || text.trim().is_empty() {
             return Err(format!("CPU model generated no persisted fragments: {result:?}"));
         }
         let expected = if stop_after_first_delta {
             if !cancelled.load(Ordering::Acquire)
                 || !matches!(&result, Err(error) if error == "stage=cancelled: exchange cancelled" || error == "stage=cancelled: exchange cancelled or expired") {
-                return Err(format!("Stop did not terminate DRMF generation: {result:?}"));
+                return Err(format!("Stop did not terminate resident generation: {result:?}"));
             }
             GenerationState::Cancelled
         } else {
             result?;
             GenerationState::Completed
         };
-        chat.finish(expected).map_err(|e| format!("SQLite terminal: {e:?}"))?;
+        if expected == GenerationState::Completed { chat.finish_resident_turn() }
+        else { chat.finish(expected) }.map_err(|e| format!("SQLite terminal: {e:?}"))?;
         records.push((identity.generation_id, text,
             format!("{expected:?}").to_ascii_lowercase()));
     }
+    runtime.stop_all()?;
     Ok(records)
 }

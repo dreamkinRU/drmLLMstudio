@@ -28,7 +28,7 @@ type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTok
 type LocalDelta = {generationId:string;sessionId:string;streamEpoch:string;text:string;persistedSeq:string};
 type LocalTerminal = {generationId:string;sessionId:string;streamEpoch:string;state:string;error:string|null};
 type NativeMetrics = {generationId:string;sessionId:string;streamEpoch:string;report:string};
-type Page = "overview" | "settings";
+type Page = "chat" | "overview" | "settings";
 function readLocalPreference(key:string, fallback:string):string {
   try {return window.localStorage.getItem("drmLLMstudio."+key)||fallback;}
   catch {return fallback;}
@@ -55,7 +55,7 @@ function HardwareDetails({hardware}:{hardware:Hardware|null}) {
   return <div className="hardware-detail"><dl><dt>CPU</dt><dd>{hardware.cpu??"Неизвестно"} · логических ядер: {hardware.logicalCpus??"—"}</dd><dt>RAM</dt><dd>{gib(hardware.ramAvailableBytes)} доступно / {gib(hardware.ramTotalBytes)}</dd><dt>ОС / архитектура</dt><dd>{hardware.os??"Неизвестно"} / {hardware.architecture}</dd></dl><h3>Графические адаптеры</h3>{hardware.gpus===null?<p className="muted">Данные недоступны</p>:hardware.gpus.length===0?<p>Адаптеры не обнаружены</p>:<ul>{hardware.gpus.map((g,i)=><li key={i}>{g.name} · {gib(g.dedicatedBytes)} выделено{g.software?" · программный адаптер":""}</li>)}</ul>}<p className="muted">Паспорт оборудования, не текущая загрузка GPU/VRAM.</p></div>;
 }
 function App(){
- const [page,setPage]=useState<Page>("overview"),[tab,setTab]=useState("appearance"),[active,setActive]=useState<Config>(fresh),[draft,setDraft]=useState<Config>(fresh),[previous,setPrevious]=useState<Config|null>(null);
+ const [page,setPage]=useState<Page>("chat"),[tab,setTab]=useState("appearance"),[active,setActive]=useState<Config>(fresh),[draft,setDraft]=useState<Config>(fresh),[previous,setPrevious]=useState<Config|null>(null);
  const [overrides,setOverrides]=useState<Overrides>(emptyOverrides),[draftOverrides,setDraftOverrides]=useState<Overrides>(emptyOverrides),[previousOverrides,setPreviousOverrides]=useState<Overrides>(emptyOverrides);
  const [preview,setPreview]=useState(false),[applying,setApplying]=useState(false),[findings,setFindings]=useState<Finding[]>([]),[message,setMessage]=useState("Настройки действуют в текущем сеансе.");
  const [status,setStatus]=useState<Status|null>(null),[hardware,setHardware]=useState<Hardware|null>(null),[busy,setBusy]=useState(false),[events,setEvents]=useState<Event[]>([]);
@@ -70,6 +70,12 @@ function App(){
  const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
  const [nativeMetrics,setNativeMetrics]=useState<string|null>(null);
  const [generationError,setGenerationError]=useState<string|null>(null);
+ const [modelSettingsOpen,setModelSettingsOpen]=useState(true);
+ const [livePrompt,setLivePrompt]=useState("");
+ const [liveGenerationId,setLiveGenerationId]=useState("");
+ const [telemetryOpen,setTelemetryOpen]=useState(true);
+ const threadRef=useRef<HTMLDivElement>(null);
+ useLayoutEffect(()=>{const thread=threadRef.current;if(thread)thread.scrollTop=thread.scrollHeight;},[liveText,livePrompt,page]);
  const [inferenceSettings,setInferenceSettings]=useState<InferenceSettings>({
    backend:"auto",context:4096,maxNewTokens:512,threads:8,gpuLayers:1024
  });
@@ -94,7 +100,7 @@ function App(){
    if(previous&&/\.gguf$/i.test(previous)){
      void invoke<LocalModel>("select_local_model",{path:previous}).then(info=>{
        if(!open||!mounted.current)return;
-       setModelPath(previous);setSelectedModelPath(previous);setLocalModel(info);
+       setModelPath(previous);setSelectedModelPath(previous);setLocalModel(info);setModelSettingsOpen(false);
        notify("info","GGUF","Восстановлен выбранный файл "+info.name+" (загрузка при генерации).");
      }).catch(error=>{
        if(!open||!mounted.current)return;
@@ -191,6 +197,8 @@ function App(){
        setModelPath(path);
        setLocalModel(info);
        setSelectedModelPath(path);
+       setNativeMetrics(null);
+       if(page==="chat")setModelSettingsOpen(false);
        setGenerationError(null);
        notify("info","GGUF","Выбран "+info.name+". Загрузка произойдёт при запуске генерации.");
        await refreshStatus();
@@ -212,6 +220,7 @@ function App(){
    pendingLocalRef.current=[];
    setGenerating(true);
    setLiveText("");
+   setLivePrompt("");setLiveGenerationId("");
    setNativeMetrics(null);
    setGenerationError(null);
    setDialogue(null);
@@ -265,14 +274,21 @@ function App(){
    const identity=activeLocalRef.current;
    if(identity&&matchesLocal(identity,payload)){
      setLiveText(previous=>previous+payload.text);
-   }else if(startingLocalRef.current&&pendingLocalRef.current.length<512){
+   }else if(startingLocalRef.current&&pendingLocalRef.current.length<8192){
      pendingLocalRef.current.push({kind:"delta",payload});
    }
  },[matchesLocal]);
  const deliverMetrics=useCallback((payload:NativeMetrics)=>{
    const identity=activeLocalRef.current;
    if(identity&&matchesLocal(identity,payload)){
-     setNativeMetrics(payload.report);
+     setNativeMetrics(old=>{
+        if(!payload.report.includes("="))return payload.report;
+        const fields=new Map<string,string>();
+        for(const report of [old??"",payload.report])for(const line of report.split("\n")){
+          const i=line.indexOf("=");if(i>0)fields.set(line.slice(0,i),line.slice(i+1));
+        }
+        return Array.from(fields,([key,value])=>key+"="+value).join("\n");
+      });
    }else if(startingLocalRef.current&&pendingLocalRef.current.length<512){
      pendingLocalRef.current.push({kind:"metrics",payload});
    }
@@ -324,6 +340,7 @@ function App(){
    setPageBusy(false);
    setDialogue(null);
    setSessionId(id);
+   setLivePrompt("");setLiveText("");setLiveGenerationId("");
    setHistory(null);
    setNextHistory(null);
    setHistoryBusy(false);
@@ -343,6 +360,17 @@ function App(){
      if(current())setHistoryBusy(false);
    }
  }
+ useEffect(()=>{
+   if(page!=="chat"||!sessionId||generating){setPageBusy(false);return;}
+   const request=++pageRequest.current;
+   setPageBusy(true);
+   void invoke<DialoguePage>("read_dialogue_page",{sessionId,after:null}).then(result=>{
+     if(mounted.current&&pageRequest.current===request)setDialoguePage(result);
+   }).catch(error=>{
+     if(mounted.current&&pageRequest.current===request)notify("error","Core","Диалоги недоступны: "+String(error));
+   }).finally(()=>{if(mounted.current&&pageRequest.current===request)setPageBusy(false)});
+   return ()=>{pageRequest.current++};
+ },[page,sessionId,generating,notify]);
  async function stopGeneration(){
    const generation=activeGeneration;
    if(!generation||stopBusy)return;
@@ -365,6 +393,12 @@ function App(){
    }
  }
  const refresh=useCallback(async()=>{if(inflight.current)return;inflight.current=true;setBusy(true);try{const result=await invoke<Hardware>("read_hardware");if(mounted.current){setHardware(result);notify("info","Core","Аппаратный паспорт получен")}}catch{notify("error","Core","Аппаратный паспорт недоступен")}finally{inflight.current=false;if(mounted.current)setBusy(false)}},[notify]);
+ useEffect(()=>{
+   if(page!=="chat"||!generating||status?.state!=="ready")return;
+   void refresh();
+   const timer=window.setInterval(()=>{if(!document.hidden)void refresh()},2000);
+   return ()=>window.clearInterval(timer);
+ },[page,generating,status?.state,refresh]);
  useEffect(()=>{if(!active.behavior.autoRefresh||status?.state!=="ready")return;const timer=window.setInterval(()=>{if(!document.hidden)void refresh()},active.behavior.interval*1000);return()=>window.clearInterval(timer)},[active.behavior,refresh,status?.state]);
  useEffect(()=>{const key=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setPaletteOpen(v=>!v)}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[]);
  useEffect(()=>{const d=paletteDialog.current;if(!d)return;if(paletteOpen&&!d.open)d.showModal();if(!paletteOpen&&d.open)d.close()},[paletteOpen]);
@@ -384,15 +418,14 @@ function App(){
    const result=evaluateCandidate(direct,batched);setBenchmark({direct:percentile(direct,.5),batched:percentile(batched,.5),...result});notify("info","Visual","Лабораторный тест завершён; конфигурация не изменена");
   }catch(e){notify("warning","Visual",e instanceof Error?e.message:"Испытание не выполнено")}finally{if(mounted.current)setMeasuring(false)}
  }
- const commands=[{name:"Обзор",run:()=>setPage("overview")},{name:"Настройки",run:()=>openSettings()},{name:"Обновить состояние",run:()=>void refreshStatus()},{name:"Аппаратный паспорт",run:()=>void refresh(),disabled:busy||status?.state!=="ready"},{name:"Уведомления",run:()=>setDrawer(v=>!v)},{name:"Консоль событий",run:()=>setConsoleOpen(v=>!v)},{name:"Аудит оформления",run:()=>{openSettings("accessibility");inspect(effective,true)}},{name:"Производительность",run:()=>openSettings("performance")}];
+ const commands=[{name:"Чат",run:()=>setPage("chat")},{name:"Обзор",run:()=>setPage("overview")},{name:"Настройки",run:()=>openSettings()},{name:"Обновить состояние",run:()=>void refreshStatus()},{name:"Аппаратный паспорт",run:()=>void refresh(),disabled:busy||status?.state!=="ready"},{name:"Уведомления",run:()=>setDrawer(v=>!v)},{name:"Консоль событий",run:()=>setConsoleOpen(v=>!v)},{name:"Аудит оформления",run:()=>{openSettings("accessibility");inspect(effective,true)}},{name:"Производительность",run:()=>openSettings("performance")}];
  const visibleEvents=filterEvents(events,active.notifications);
  const ram=usage(hardware);
  const skin=effective.skin; const p=skin.palette;
  const style={"--bg":p.bg,"--panel":p.panel,"--text":p.text,"--muted":p.muted,"--accent":p.accent,"--ok":p.ok,"--warn":p.warn,"--error":p.error,"--font-size":skin.fontSize+"px","--font":skin.font==="mono"?"Consolas, monospace":skin.font==="sans"?"Arial, sans-serif":"Segoe UI, system-ui, sans-serif","--padding":effective.component.cardPadding+"px","--radius":effective.component.cardRadius+"px"} as CSSProperties;
  const refreshAction=<button onClick={()=>void refresh()} disabled={busy||status?.state!=="ready"}>{busy?"Чтение…":"Обновить"}</button>;
  const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Локальный механизм доступен; модель и GPU не проверены":"Локальный механизм недоступен"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
- const panels:Record<PanelId,ReactNode>={
- console:<Panel id="console" title={names.console} action={<span className="chip">{localModel?inferenceSettings.backend==="cpu"?"CPU":inferenceSettings.backend==="vulkan"?"Vulkan (запрошен)":"Авто: GPU/CPU":"Выбор GGUF"}</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>{localModel?"Локальная модель выбрана. Отправьте запрос; новая сессия создаётся автоматически.":"Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели."}</p></div><div className="model-discovery" style={{display:"grid",gap:8,margin:"12px 0",gridTemplateColumns:"minmax(0,1fr) auto"}}>
+ const modelSetup=<><div className="model-discovery" style={{display:"grid",gap:8,margin:"12px 0",gridTemplateColumns:"minmax(0,1fr) auto"}}>
    <label>Каталог моделей GGUF<input style={{display:"block",width:"100%"}} aria-label="Каталог моделей" value={modelDirectory} onChange={event=>setModelDirectory(event.target.value)} disabled={generating||modelScanBusy}/></label>
    <button onClick={()=>void scanLocalModels()} disabled={modelScanBusy||generating||!modelDirectory.trim()}>{modelScanBusy?"Поиск…":"Найти GGUF"}</button>
    <select style={{gridColumn:"1 / -1",width:"100%"}} aria-label="Найденные модели GGUF" value={modelCandidates.some(item=>item.path===modelPath)?modelPath:""} disabled={modelScanBusy||modelBusy||generating||!modelCandidates.length}
@@ -450,8 +483,9 @@ function App(){
      </select>
    </label>
  </div>
- <p className="muted">Режим «Авто» выбирает Vulkan только если реальное устройство обнаружено в нативном backend. Паспорт GPU не подтверждает использование VRAM. Product First без AppContainer: используйте доверенные GGUF.</p>
- <div className="history-controls"><select aria-label="Локальная сессия" disabled={generating} value={sessionId} onChange={e=>selectSession(e.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button onClick={()=>void createSession()} disabled={sessionsBusy||generating}>Новая сессия</button><button onClick={()=>void refreshSessions()} disabled={sessionsBusy}>{sessionsBusy?"Загрузка…":"Найти сессии"}</button><button onClick={()=>void loadHistory()} disabled={historyBusy||sessionId.trim()===""}>{historyBusy?"Чтение…":"История"}</button><button onClick={()=>void loadDialoguePage()} disabled={pageBusy||!sessionId}>{pageBusy?"Чтение…":"Диалоги"}</button></div>{history!==null&&<div className="history-list">{history.length===0?<p className="muted">В сессии пока нет генераций.</p>:<ul>{history.map(item=><li key={item.generationId}><button onClick={()=>void openDialogue(item.generationId)}>{item.generationId}</button> · {item.state} · seq {item.persistedSeq}</li>)}</ul>}{nextHistory&&<button disabled={historyBusy} onClick={()=>void loadHistory(nextHistory)}>Следующая страница</button>}</div>}{dialoguePage&&<section className="history-list" aria-label="Сохранённые диалоги">
+ <p className="muted">Режим «Авто» выбирает Vulkan только если реальное устройство обнаружено в нативном backend. Паспорт GPU не подтверждает использование VRAM. Product First без AppContainer: используйте доверенные GGUF.</p></>;
+ const sessionControls=<><div className="history-controls"><select aria-label="Локальная сессия" disabled={generating} value={sessionId} onChange={e=>selectSession(e.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button onClick={()=>void createSession()} disabled={sessionsBusy||generating}>Новая сессия</button><button onClick={()=>void refreshSessions()} disabled={sessionsBusy}>{sessionsBusy?"Загрузка…":"Найти сессии"}</button><button onClick={()=>void loadHistory()} disabled={historyBusy||sessionId.trim()===""}>{historyBusy?"Чтение…":"История"}</button><button onClick={()=>void loadDialoguePage()} disabled={pageBusy||!sessionId}>{pageBusy?"Чтение…":"Диалоги"}</button></div></>;
+ const historyDetails=<>{history!==null&&<div className="history-list">{history.length===0?<p className="muted">В сессии пока нет генераций.</p>:<ul>{history.map(item=><li key={item.generationId}><button onClick={()=>void openDialogue(item.generationId)}>{item.generationId}</button> · {item.state} · seq {item.persistedSeq}</li>)}</ul>}{nextHistory&&<button disabled={historyBusy} onClick={()=>void loadHistory(nextHistory)}>Следующая страница</button>}</div>}{dialoguePage&&<section className="history-list" aria-label="Сохранённые диалоги">
    <h3>Диалоги из локальной базы</h3>
    {dialoguePage.entries.length===0?<p className="muted">Сохранённых диалогов нет.</p>:<ul>{dialoguePage.entries.map(item=><li key={item.generationId}><button onClick={()=>setDialogue(item)}>{item.prompt.slice(0,120)}</button> · {item.state}</li>)}</ul>}
    {dialoguePage.nextCursor&&<button disabled={pageBusy} onClick={()=>void loadDialoguePage(dialoguePage.nextCursor)}>{pageBusy?"Чтение…":"Ещё диалоги"}</button>}
@@ -461,8 +495,8 @@ function App(){
    {!!liveText&&!generating&&<button type="button" onClick={()=>{void (async()=>{try{await navigator.clipboard.writeText(liveText);notify("info","GGUF","Ответ скопирован.");}catch(error){notify("error","GGUF","Не удалось скопировать: "+String(error));}})()}}>Скопировать ответ</button>}
    {nativeMetrics&&<pre className="native-metrics" aria-label="Фактические метрики декодирования">{nativeMetrics}</pre>}
  </article>}
- {generationError&&<p role="alert" className="history-list">{generationError}</p>}
- <div className="composer">
+ {generationError&&<p role="alert" className="history-list">{generationError}</p>}</>;
+ const composer=<><div className="composer">
    <textarea value={promptText} onChange={event=>setPromptText(event.target.value)}
      onKeyDown={event=>{if(event.key==="Enter"&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();void startGeneration();}}}
      disabled={!localModel||generating}
@@ -471,19 +505,53 @@ function App(){
    <button onClick={()=>void startGeneration()}
      disabled={!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim()||generating}>
      {generating?"Генерация…":"Отправить"}
-   </button><button onClick={()=>void stopGeneration()} disabled={!activeGeneration||stopBusy} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></Panel>,
+   </button><button onClick={()=>void stopGeneration()} disabled={!activeGeneration||stopBusy} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></>;
+ const metricsFields=Object.fromEntries((nativeMetrics??"").split("\n").filter(line=>line.indexOf("=")>0).map(line=>[line.slice(0,line.indexOf("=")),line.slice(line.indexOf("=")+1)]));
+ const metricStage:Record<string,string>={backend_initialization:"Инициализация backend",model_loading:"Загрузка GGUF",model_load_failed:"Ошибка загрузки",model_loaded:"Модель загружена",model_reused:"Модель уже в памяти",prefill:"Обработка контекста",decoding:"Генерация"};
+ const gpuFree=Number(metricsFields.gpu_free_bytes),gpuTotal=Number(metricsFields.gpu_total_bytes);
+ const gpuUsed=Number.isFinite(gpuTotal)&&gpuTotal>0&&Number.isFinite(gpuFree)&&gpuFree>=0&&gpuFree<=gpuTotal ? gpuTotal-gpuFree:null;
+ const threadEntries=dialoguePage?.entries??[];
+ const chatSessionControls=<div className="history-controls"><select aria-label="Локальная сессия" disabled={generating} value={sessionId} onChange={event=>selectSession(event.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button disabled={sessionsBusy||generating} onClick={()=>void createSession()}>Новая сессия</button><button disabled={sessionsBusy||generating} onClick={()=>void refreshSessions()}>{sessionsBusy?"Поиск…":"Найти сессии"}</button><button disabled={pageBusy||!sessionId||generating} onClick={()=>void loadDialoguePage()}>Обновить диалог</button></div>;
+ const chatWorkspace=<div className="chat-workspace">
+   <div className="chat-main">
+     <Panel id="chat-model" title={localModel?localModel.name:"Выбор локальной модели"} action={<button onClick={()=>setModelSettingsOpen(v=>!v)} aria-expanded={modelSettingsOpen||!localModel}>{modelSettingsOpen?"Свернуть":"Настроить модель"}</button>}>
+       {localModel&&<div className="model-summary"><span>{gib(localModel.sizeBytes)} · {inferenceSettings.backend==="auto"?"Auto":inferenceSettings.backend==="vulkan"?"Vulkan":"CPU"}</span><small>{metricsFields.stage?metricStage[metricsFields.stage]??metricsFields.stage:"Готова к загрузке"}</small></div>}
+       {(modelSettingsOpen||!localModel)&&modelSetup}
+     </Panel>
+     <Panel id="chat-thread" title="Диалог" action={<span className="chip">{sessionId?"Локальная сессия":"Новый разговор"}</span>}>
+       {chatSessionControls}
+       <div ref={threadRef} className="chat-thread" role="log" aria-label="Сообщения диалога">
+         {threadEntries.map(entry=><div key={entry.generationId} className="chat-turn"><article className="chat-message user"><small>Вы</small><p>{entry.prompt}</p></article><article className="chat-message assistant"><small>Модель · {entry.state}</small><p>{entry.text||"Ответ отсутствует"}</p></article></div>)}
+         {dialoguePage?.nextCursor&&<button disabled={pageBusy} onClick={()=>void loadDialoguePage(dialoguePage.nextCursor)}>Ещё сообщения</button>}
+         {livePrompt&&!threadEntries.some(entry=>entry.generationId===liveGenerationId)&&<div className="chat-turn"><article className="chat-message user"><small>Вы</small><p>{livePrompt}</p></article><article className="chat-message assistant"><small>{generating?"Генерация ответа…":"Модель"}</small><p>{liveText||(generating?"Обработка запроса…":"Ответ отсутствует")}</p></article></div>}
+         {threadEntries.length===0&&!livePrompt&&<div className="chat-welcome"><h3>{localModel?"Начните разговор":"Выберите локальную GGUF"}</h3><p>История хранится на этом компьютере.</p></div>}
+       </div>
+       {generationError&&<p role="alert" className="chat-error">{generationError}</p>}
+       {!!liveText&&!generating&&<button onClick={()=>void navigator.clipboard.writeText(liveText).catch(error=>notify("error","GGUF",String(error)))}>Скопировать ответ</button>}
+       {composer}
+     </Panel>
+   </div>
+   <aside className="chat-resources">
+     <Panel id="chat-metrics" title="Runtime" action={<button onClick={()=>setTelemetryOpen(v=>!v)} aria-expanded={telemetryOpen}>{telemetryOpen?"Скрыть":"Показать"}</button>}>
+       {telemetryOpen&&<><dl><dt>Этап</dt><dd>{metricStage[metricsFields.stage]??(metricsFields.stage||"Ожидание")}</dd><dt>Backend</dt><dd>{metricsFields.backend??"—"}</dd><dt>Устройство</dt><dd>{metricsFields.device||"—"}</dd><dt>VRAM устройства</dt><dd>{gpuUsed===null?"—":gib(String(gpuUsed))+" / "+gib(String(gpuTotal))}</dd><dt>GPU-слои (запрошено)</dt><dd>{metricsFields.gpu_layers_requested??"—"}</dd><dt>Слоёв в модели</dt><dd>{metricsFields.model_layers??"—"}</dd><dt>Токенов/с</dt><dd>{metricsFields.tokens_per_second??"—"}</dd><dt>Токены ответа</dt><dd>{metricsFields.generated_tokens??"—"}</dd><dt>История (пар)</dt><dd>{metricsFields.history_turns_used??"—"}</dd><dt>Загрузка GGUF</dt><dd>{metricsFields.warm_model==="1"?"Повторно используется":metricsFields.model_load_ms?metricsFields.model_load_ms+" мс":"—"}</dd></dl><small>VRAM — занятая память всего устройства, не отдельного процесса. Неизмеренные показатели не выводятся.</small></>}
+     </Panel>
+     <Panel id="chat-hardware" title="Ресурсы" action={refreshAction}><HardwareDetails hardware={hardware}/></Panel>
+   </aside>
+ </div>;
+ const panels:Record<PanelId,ReactNode>={
+ console:<Panel id="console" title={names.console} action={<span className="chip">{localModel?inferenceSettings.backend==="cpu"?"CPU":inferenceSettings.backend==="vulkan"?"Vulkan (запрошен)":"Авто: GPU/CPU":"Выбор GGUF"}</span>}><div className="console-empty"><div className="console-icon" aria-hidden="true">⌘</div><h3>{status?.state==="ready"?"Ядро готово к диагностике":"Подключение к ядру"}</h3><p>{localModel?"Локальная модель выбрана. Отправьте запрос; новая сессия создаётся автоматически.":"Генерация текста не подключена в текущем IPC-контракте. Нет имитации ответов модели."}</p></div>{modelSetup}{sessionControls}{historyDetails}{composer}</Panel>,
  hardware:<Panel id="hardware" title={effective.workspace.mergeResources?"Ресурсы и система":names.hardware} action={refreshAction}><HardwareDetails hardware={hardware}/>{effective.workspace.mergeResources&&!effective.workspace.hidden.includes("status")&&<><hr/>{systemDetails}</>}</Panel>,
  status:<Panel id="system" title={names.status}>{systemDetails}</Panel>,
  plugins:<Panel id="plugins" title={names.plugins}><div className="plugin-row"><div><strong>drmRender</strong><small>Профиль Visual: {active.render.profile}</small></div><span className="chip">DOM / SVG</span></div><div className="plugin-row"><div><strong>drmEvolutionEngine</strong><small>Изолированное сравнение конфигураций</small></div><span className="chip">Лаборатория</span></div><button onClick={()=>openSettings("performance")}>Performance Inspector</button><RenderMonitor ram={ram} sample={hardware} mode={active.render.profile}/><p className="muted">drmRender: реальные поверхности в этой панели. drmEvolutionEngine: только лабораторный адаптер; live host не подключён.</p></Panel>};
  return <div ref={shell} className={"visual-shell density-"+skin.density+(skin.motion?" motion":"")+(effective.render.profile==="economy"?" economy":"")} style={style}>
-  <header className="topbar"><div className="brand"><div className="logo" aria-hidden="true">drm</div><div><h1>drmLLMstudio</h1><p>Local AI platform</p></div></div><span className="branch-label">DESIGN / candidate</span><button className="search" onClick={()=>{setQuery("");setPaletteOpen(true)}}>⌕ Поиск команд <kbd>Ctrl+K</kbd></button><button onClick={()=>setDrawer(v=>!v)} aria-expanded={drawer}>Уведомления <span className="count">{visibleEvents.filter(e=>e.level!=="info").length}</span></button><button onClick={()=>openSettings()}>Настройки</button></header>
-  <div className="workspace"><aside className="sidebar" aria-label="Навигация"><span className="eyebrow">Рабочее пространство</span><nav><button aria-current={page==="overview"?"page":undefined} onClick={()=>setPage("overview")}>◈ Обзор</button><button onClick={()=>{setPage("overview");void refresh()}} disabled={status?.state!=="ready"||busy}>▤ Ресурсы</button><button onClick={()=>openSettings("performance")}>◫ Производительность</button><button onClick={()=>openSettings("layout")}>⊞ Компоновка</button><button onClick={()=>openSettings("accessibility")}>✓ Аудит</button><button aria-current={page==="settings"?"page":undefined} onClick={()=>openSettings()}>⚙ Настройки</button></nav><div className="side-bottom"><span className="status-dot" data-ready={status?.state==="ready"}/> {status?.state==="ready"?"Core ready":"Core status unknown"}<small>Только диагностика</small></div></aside>
-  <main className="content"><div className="page-title"><div><span className="eyebrow">Visual control system</span><h2>{page==="overview"?"Центр управления":"Настройки интерфейса"}</h2><p>{page==="overview"?"Состояние, ресурсы и рабочие инструменты":"Оформление, компоненты и политика работы"}</p></div><div className="page-actions">{page==="overview"?<><span className="chip">{status?.state==="ready"?"Ядро готово":status?.state??"Нет данных"}</span><button onClick={()=>void refreshStatus()}>Статус</button></>:<><button onClick={()=>setPreview(v=>!v)} aria-pressed={preview}>{preview?"Закрыть preview":"Предпросмотр"}</button><button onClick={apply} className="primary" disabled={applying}>Применить</button></>}</div></div>
-  {page==="overview"?<><div className="metrics"><Metric name="Runtime" value={status?.state??"—"} detail="Состояние Core"/><Metric name="CPU" value={hardware?.logicalCpus??"—"} detail={hardware?"Логических ядер":"Паспорт не запрошен"}/><Metric name="RAM" value={gib(hardware?.ramTotalBytes)} detail={ram===null?"Нет снимка":"Занято "+ram.toFixed(1)+"%"} progress={ram}/><Metric name="GPU" value={hardware?.gpus?.length??"—"} detail="Число адаптеров"/><Metric name="LLM" value={status?.inferenceAvailable?"Доступен":"—"} detail="Генерация не подключена"/></div>
+  <header className="topbar"><div className="brand"><div className="logo" aria-hidden="true">drm</div><div><h1>drmLLMstudio</h1><p>Local AI platform</p></div></div><span className="branch-label">0.1.0 · candidate</span><button className="search" onClick={()=>{setQuery("");setPaletteOpen(true)}}>⌕ Поиск команд <kbd>Ctrl+K</kbd></button><button onClick={()=>setDrawer(v=>!v)} aria-expanded={drawer}>Уведомления <span className="count">{visibleEvents.filter(e=>e.level!=="info").length}</span></button><button onClick={()=>openSettings()}>Настройки</button></header>
+  <div className="workspace"><aside className="sidebar" aria-label="Навигация"><span className="eyebrow">Рабочее пространство</span><nav><button aria-current={page==="chat"?"page":undefined} onClick={()=>setPage("chat")}>▣ Чат</button><button aria-current={page==="overview"?"page":undefined} onClick={()=>setPage("overview")}>◈ Обзор</button><button onClick={()=>{setPage("overview");void refresh()}} disabled={status?.state!=="ready"||busy}>▤ Ресурсы</button><button onClick={()=>openSettings("performance")}>◫ Производительность</button><button onClick={()=>openSettings("layout")}>⊞ Компоновка</button><button onClick={()=>openSettings("accessibility")}>✓ Аудит</button><button aria-current={page==="settings"?"page":undefined} onClick={()=>openSettings()}>⚙ Настройки</button></nav><div className="side-bottom"><span className="status-dot" data-ready={status?.state==="ready"}/> {status?.state==="ready"?"Core ready":"Core status unknown"}<small>Локальная генерация</small></div></aside>
+  <main className="content"><div className="page-title"><div><span className="eyebrow">Visual control system</span><h2>{page==="chat"?"Чат":page==="overview"?"Центр управления":"Настройки интерфейса"}</h2><p>{page==="chat"?"Локальные модели и диалоги":page==="overview"?"Состояние, ресурсы и рабочие инструменты":"Оформление, компоненты и политика работы"}</p></div><div className="page-actions">{page!=="settings"?<><span className="chip">{status?.state==="ready"?"Ядро готово":status?.state??"Нет данных"}</span><button onClick={()=>void refreshStatus()}>Статус</button></>:<><button onClick={()=>setPreview(v=>!v)} aria-pressed={preview}>{preview?"Закрыть preview":"Предпросмотр"}</button><button onClick={apply} className="primary" disabled={applying}>Применить</button></>}</div></div>
+  {page==="chat"?chatWorkspace:page==="overview"?<><div className="metrics"><Metric name="Runtime" value={status?.state??"—"} detail="Состояние Core"/><Metric name="CPU" value={hardware?.logicalCpus??"—"} detail={hardware?"Логических ядер":"Паспорт не запрошен"}/><Metric name="RAM" value={gib(hardware?.ramTotalBytes)} detail={ram===null?"Нет снимка":"Занято "+ram.toFixed(1)+"%"} progress={ram}/><Metric name="GPU" value={hardware?.gpus?.length??"—"} detail="Число адаптеров"/><Metric name="LLM" value={status?.inferenceAvailable?"Доступен":"—"} detail="Генерация не подключена"/></div>
   <div className="panel-grid">{effective.workspace.order.filter(id=>!effective.workspace.hidden.includes(id)&&!(effective.workspace.mergeResources&&id==="status"&&!effective.workspace.hidden.includes("hardware"))).map(id=><div className="panel-slot" key={id} style={{"--padding":resolveComponent(effective.component,effectiveOverrides,id).cardPadding+"px","--radius":resolveComponent(effective.component,effectiveOverrides,id).cardRadius+"px"} as CSSProperties}>{panels[id]}</div>)}</div></>:<Settings overrides={draftOverrides} setOverrides={setDraftOverrides} activeOverrides={overrides} tab={tab} setTab={setTab} draft={draft} setDraft={setDraft} active={active} findings={findings} audit={()=>inspect(draft,preview)} message={message} setMessage={setMessage} restore={restore} canRestore={previous!==null} reset={reset} measuring={measuring} benchmark={benchmark} measure={()=>void measure()}/>}
   </main>{drawer&&<aside className="notification-drawer" aria-label="Уведомления"><div className="section-title"><h2>Требует внимания</h2><button onClick={()=>setDrawer(false)} aria-label="Закрыть уведомления">×</button></div><div aria-live="polite">{visibleEvents.length===0?<p className="muted">Нет событий по выбранной политике.</p>:visibleEvents.map(e=><article className={"event "+e.level} key={e.id}><small>{e.time} · {e.source} · {e.level}</small><p>{e.message}</p></article>)}</div></aside>}</div>
   <section className="watchdog"><button className="console-toggle" aria-expanded={consoleOpen} onClick={()=>setConsoleOpen(v=>!v)}>{consoleOpen?"▾":"▸"} Консоль / События <span className="muted">{events.length}</span></button>{consoleOpen&&<div className="event-log" role="log" aria-live="polite">{events.length===0?<p>Нет событий.</p>:events.map(e=><div key={e.id} className={e.level}><time>{e.time}</time> <b>{e.level.toUpperCase()}</b> [{e.source}] {e.message}</div>)}</div>}</section>
-  <footer><span>drmLLMstudio · Visual candidate</span><span>{preview?"Предпросмотр":skin.name} · {effective.workspace.profile}</span><span>Core: {status?.state??"unavailable"}</span></footer>
+  <footer><span>drmLLMstudio · 0.1.0 candidate</span><span>{preview?"Предпросмотр":skin.name} · {effective.workspace.profile}</span><span>Core: {status?.state??"unavailable"}</span></footer>
   <dialog ref={paletteDialog} onClose={e=>{if(!e.currentTarget.open)setPaletteOpen(false)}} onCancel={()=>setPaletteOpen(false)}><div className="section-title"><h2>Палитра команд</h2><button onClick={()=>setPaletteOpen(false)} aria-label="Закрыть палитру">×</button></div><input autoFocus aria-label="Поиск команды" placeholder="Поиск локальной команды" value={query} onChange={e=>setQuery(e.target.value)}/><div className="command-list">{commands.filter(c=>c.name.toLowerCase().includes(query.toLowerCase())).map(c=><button key={c.name} disabled={c.disabled} onClick={()=>{setPaletteOpen(false);c.run()}}>{c.name}</button>)}</div><p className="muted">Только действия интерфейса и разрешённые read-only запросы.</p></dialog>
  </div>;
 }

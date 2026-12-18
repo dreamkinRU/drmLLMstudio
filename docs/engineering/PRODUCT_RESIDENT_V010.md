@@ -1,0 +1,12 @@
+# Product First — local resident candidate v0.1.0
+
+Base PR #193 HEAD `35eaf44441634af0877b64b81b8250d063b704e5`; main `54a8246e9f14c7b99a2fcf0c8b59dcca8b240ec1`. Baseline 13 workflows succeeded. This document describes the new candidate, not their acceptance.
+
+- Local-only resident process with private working directory and read-held selected model; protected staged worker and protected DRMF remain independent. Successful requests retain weights. Model/settings change, Stop, errors, incompatible worker, and app shutdown terminate/reap the child. Stop deliberately unloads model in this first candidate; next request cold-loads. Per-request llama context is rebuilt (no KV reuse).
+- Bounded typed single stream; monotonically increasing request IDs, exact contiguous persisted delta sequence and terminal watermark. No model path or command is supplied by a generation frame. SQLite terminal commit follows verified per-turn terminal; cancellation and errors require local child exit. No protected trust or isolation claim.
+- Local Auto selects Vulkan GPU by actual free device memory, tries requested layers and bounded lower placements, then CPU after recoverable model load failures. Explicit Vulkan never silently falls back to CPU. GPU layers are requested, not measured actual offload. Device memory is device-wide, not process-specific. Context/prefill failure and driver process crash are still explicit errors, not a successful fallback.
+- Completed, same-owner/same-session SQLite pairs are collected newest-first within 24 turns / 128 KiB, then reversed. Model template gets typed user/assistant messages; oldest pairs are dropped until token budget fits. A legacy raw-completion model without template uses only current prompt. Protected worker still supplies only the admitted request.
+- Chat is default workspace; prior Visual/diagnostics Overview remains accessible. Phase, model cold/warm, actual worker-generated throughput/VRAM snapshots, and history count are displayed. No fake load percentages.
+- NSIS candidate config version 0.1.0. Installed CPU fixture now requires actual same-worker warm reuse on the second turn and owned history retrieval before Stop; fixture does not establish physical GPU, Qwen quality or native chat UI acceptance.
+
+Independent Windows build, native PNG, RX 7800 XT/Qwen 10.73 GiB cold/warm time, quality and actual layer placement are pending. R1 SEC-01/TRUST-01/CHAT-06 gates unchanged; do not merge or publish a release before owner acceptance.

@@ -85,6 +85,14 @@ fn serve() -> Result<(), String> {
         pipe: pipe as usize,
         closed: Arc::clone(&closed),
     };
+    if std::env::var_os("DRM_LOCAL_RESIDENT").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        let mut output = io::stdout();
+        let result = drm_llama_native::local_resident::serve(reader, &mut output);
+        if let Err(ref error) = result {
+            let _ = drm_llm::local_wire::send(&mut output, &drm_llm::local_wire::Event::Fatal { error: error.clone() });
+        }
+        return result;
+    }
     let close_reader = move || closed.store(true, Ordering::Release);
     // The local worker must never write plain-text diagnostics to the DRMF
     // stdout/stderr channels. An engineering report uses a separate file

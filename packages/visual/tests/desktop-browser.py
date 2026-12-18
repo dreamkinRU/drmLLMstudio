@@ -39,6 +39,11 @@ try:
           throw Error('Unsupported fixture command: '+cmd);
         }};""")
         page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
+        expect(page.get_by_role("heading",name="Чат",exact=True)).to_be_visible()
+        expect(page.get_by_role("log",name="Сообщения диалога")).to_be_visible()
+        expect(page.get_by_role("button",name="Отправить",exact=True)).to_be_disabled()
+        page.screenshot(path=str(OUT/"chat-workspace-fixture.png"),full_page=True,animations="disabled")
+        page.get_by_role("button",name="◈ Обзор",exact=True).click()
         expect(page.get_by_role("heading",name="Центр управления")).to_be_visible()
         expect(page.get_by_role("button",name="Обновить",exact=True)).to_be_enabled()
         page.get_by_role("button",name="Обновить",exact=True).click()
@@ -184,6 +189,7 @@ try:
           throw Error('Unexpected IPC fixture command: '+cmd);
         }}; window.fixtureRejectConfigure = true; window.fixtureInference = true;""")
         ipc_page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
+        ipc_page.get_by_role("button",name="◈ Обзор",exact=True).click()
         expect(ipc_page.get_by_role("button",name="Подключить GGUF")).to_be_disabled()
         expect(ipc_page.get_by_text("Локальный механизм доступен; модель и GPU не проверены",exact=True)).to_be_visible()
         ipc_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
@@ -239,6 +245,8 @@ try:
               }
               if (cmd === 'plugin:event|unlisten') return null;
               if (cmd === 'read_status') return {state:'ready', modelRequired:false, inferenceAvailable:true};
+              if (cmd === 'read_dialogue_page') return {entries:[],nextCursor:null};
+              if (cmd === 'read_hardware') return {cpu:null,logicalCpus:null,ramTotalBytes:null,ramAvailableBytes:null,gpus:null,os:null,architecture:'x86_64'};
               if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
               if (cmd === 'create_session') return 'stream-session';
               if (cmd === 'configure_local_inference') return args.settings;
@@ -259,6 +267,7 @@ try:
           window.streamCalls = [];
         })();""")
         stream_page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
+        expect(stream_page.get_by_role("heading",name="Чат",exact=True)).to_be_visible()
         stream_page.wait_for_function("window.streamListeners().length === 3")
         stream_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
         stream_page.get_by_role("button",name="Подключить GGUF").click()
@@ -271,11 +280,14 @@ try:
             generationId:'stream-generation',sessionId:'stream-session',
             streamEpoch:'stream-epoch',report:'fixture-metric-'+i
           });
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'Fixture streamed reply',persistedSeq:'1'});
           window.emitStream('local-generation-terminal',{...window.streamIdentity,state:'completed',error:null});
           window.completeStreamInvoke();
         }""")
         expect(stream_page.get_by_text("Генерация ответа…",exact=True)).to_have_count(0)
         expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
+        expect(stream_page.get_by_text("Fixture streamed reply",exact=True)).to_be_visible()
+        stream_page.screenshot(path=str(OUT/"chat-stream-fixture.png"),full_page=True,animations="disabled")
         assert stream_page.evaluate("window.streamCalls.filter(x=>x.cmd==='generate_local').length") == 1
         stream_page.close()
 
@@ -301,6 +313,7 @@ try:
           window.deniedStreamCalls = [];
         })();""")
         denied_page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
+        denied_page.get_by_role("button",name="◈ Обзор",exact=True).click()
         expect(denied_page.get_by_role("alert")).to_contain_text("Fixture stream subscription denied")
         denied_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
         denied_page.get_by_role("button",name="Подключить GGUF").click()

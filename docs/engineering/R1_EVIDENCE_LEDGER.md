@@ -181,3 +181,8 @@ PR #164: separate CI fixture host invocation for each of nine existing scenarios
 
 
 G2-01 source regression: [job 151095541352](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/49118938077/job/151095541352), head e47f936c, 97/98 passed (0.063s), teardown guard rejected Remove-Item used for environment cleanup. Replace with process environment API; retain guard unchanged. Windows and Final logs unavailable while running at observation. New candidate NOT RUN; SEC-01/TRUST-01 PARTIAL.
+
+
+## Product First resident candidate v0.1.0 — separate local scope
+
+See [resident candidate handoff](PRODUCT_RESIDENT_V010.md). This explicitly local, user-selected GGUF path does not change protected staged DRMF admission or establish a trusted release. New Windows and physical GPU evidence pending; existing R1 gates remain unchanged.

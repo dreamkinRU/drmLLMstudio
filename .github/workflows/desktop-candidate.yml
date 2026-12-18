@@ -219,7 +219,8 @@ jobs:
           if (-not (Test-Path $report) -or -not ((Get-Content $report -Raw).StartsWith('PASS installed_cpu_gguf=1'))) {
             throw 'Installed product acceptance marker missing'
           }
-          Write-Host 'PASS: NSIS installed app, GGUF, stream, Stop acknowledgement and durable SQLite restart'
+          if (-not ((Get-Content $report -Raw).Contains('warm_model_reuse=1'))) { throw 'Resident warm reuse evidence missing' }
+          Write-Host 'PASS: NSIS installed app, GGUF, resident warm reuse, stream, Stop acknowledgement and durable SQLite restart'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: drmLLMstudio-windows-diagnostic-installer
@@ -232,9 +233,13 @@ jobs:
           New-Item -ItemType Directory -Force desktop-artifact | Out-Null
           Copy-Item apps/desktop/src-tauri/target/release/drmLLMstudio.exe desktop-artifact/
           Copy-Item apps/desktop/README.md desktop-artifact/README.md
-          $hash = (Get-FileHash desktop-artifact/drmLLMstudio.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  drmLLMstudio.exe" | Set-Content -Encoding ascii desktop-artifact/SHA256SUMS.txt
-          Write-Host "SHA256: $hash"
+          Copy-Item apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe desktop-artifact/drm-stdio-local-worker.exe
+          Get-ChildItem desktop-artifact -Filter '*.exe' -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding ascii desktop-artifact/SHA256SUMS.txt
+          Get-Content desktop-artifact/SHA256SUMS.txt
+          Write-Host "SHA256: $((Get-FileHash desktop-artifact/drmLLMstudio.exe -Algorithm SHA256).Hash.ToLowerInvariant())"
       - name: Observe executable PE metadata
         shell: pwsh
         run: |

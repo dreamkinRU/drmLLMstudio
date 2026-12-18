@@ -139,12 +139,21 @@ impl NativeBackend {
     /// Internal streaming decoder for an already admitted model.
     #[allow(dead_code)]
     fn decode_streaming(
+        &self, model: &LlamaModel, profile: Profile, prompt: &str,
+        cancelled: &AtomicBool, emit: impl FnMut(&str) -> Result<(), EngineError>,
+    ) -> Result<Generation, EngineError> {
+        self.decode_conversation(model, profile, prompt, &[], cancelled, emit, |_| Ok(()))
+    }
+
+    fn decode_conversation(
         &self,
         model: &LlamaModel,
         profile: Profile,
         prompt: &str,
+        history: &[drm_llm::local_wire::Turn],
         cancelled: &AtomicBool,
         mut emit: impl FnMut(&str) -> Result<(), EngineError>,
+        mut metrics: impl FnMut(&str) -> Result<(), EngineError>,
     ) -> Result<Generation, EngineError> {
         let p = profile.validate()?;
         if prompt.is_empty() || prompt.len() > 128 * 1024 {
@@ -154,35 +163,43 @@ impl NativeBackend {
         if cancelled.load(Ordering::Acquire) {
             return Ok(Generation::cancelled(start.elapsed()));
         }
-        // A chat-tuned GGUF must receive its own embedded Jinja chat
-        // template, including the assistant prefix. Tokenizing the user's
-        // bare text as a completion caused unrelated continuation text
-        // (and sometimes exposed thinking tags) in Product First.
-        //
-        // Legacy completion fixtures with no template keep their existing
-        // raw-text behavior. A present but invalid template fails closed:
-        // silently falling back to completion is not an acceptable chat.
-        let (formatted_prompt, parse_special) = match model.chat_template(None) {
-            Ok(template) => {
-                let message = LlamaChatMessage::new("user".into(), prompt.to_owned())
-                    .map_err(|_| EngineError::Prompt)?;
-                let rendered = model.apply_chat_template(&template, &[message], true)
-                    .map_err(|_| EngineError::Prompt)?;
-                (rendered, true)
-            }
-            Err(_) => (prompt.to_owned(), false),
+        // Render whole user/assistant pairs with the model's own template.
+        // Oldest pairs are removed until the *tokenized* context fits.
+        let mut history_used = history.len();
+        let template = match model.chat_template(None) {
+            Ok(template) => Some(template),
+            Err(llama_cpp_2::ChatTemplateError::MissingTemplate) => None,
+            Err(_) => return Err(EngineError::Prompt),
         };
-        let tokens = model
-            .vocab()
-            .tokenize(formatted_prompt.as_bytes(), true, parse_special);
-        if cancelled.load(Ordering::Acquire) {
-            return Ok(Generation::cancelled(start.elapsed()));
-        }
-        if tokens.is_empty() || tokens.len().checked_add(p.output_tokens as usize)
-            .is_none_or(|n| n > p.context as usize)
-        {
-            return Err(EngineError::Prompt);
-        }
+        if template.is_none() { history_used = 0; }
+        let tokens = loop {
+            let (formatted_prompt, parse_special) = if let Some(ref template) = template {
+                let mut messages = Vec::with_capacity(history_used * 2 + 1);
+                for turn in &history[history.len()-history_used..] {
+                    messages.push(LlamaChatMessage::new("user".into(), turn.user.clone())
+                        .map_err(|_| EngineError::Prompt)?);
+                    messages.push(LlamaChatMessage::new("assistant".into(), turn.assistant.clone())
+                        .map_err(|_| EngineError::Prompt)?);
+                }
+                messages.push(LlamaChatMessage::new("user".into(), prompt.to_owned())
+                    .map_err(|_| EngineError::Prompt)?);
+                (model.apply_chat_template(template, &messages, true)
+                    .map_err(|_| EngineError::Prompt)?, true)
+            } else {
+                (prompt.to_owned(), false)
+            };
+            let tokens = model.vocab().tokenize(formatted_prompt.as_bytes(), true, parse_special);
+            if cancelled.load(Ordering::Acquire) {
+                return Ok(Generation::cancelled(start.elapsed()));
+            }
+            if !tokens.is_empty() && tokens.len().checked_add(p.output_tokens as usize)
+                .is_some_and(|n| n <= p.context as usize) {
+                break tokens;
+            }
+            if history_used == 0 { return Err(EngineError::Prompt); }
+            history_used -= 1;
+        };
+        metrics(&format!("stage=prefill\nhistory_turns_used={history_used}\nhistory_turns_available={}\nprompt_tokens={}\n{}", history.len(), tokens.len(), placement_metrics(p)))?;
         let mut ctx = model.new_context(&self.backend, p.context_params())
             .map_err(|_| EngineError::Context)?;
         if cancelled.load(Ordering::Acquire) {
@@ -220,6 +237,7 @@ impl NativeBackend {
         let mut generated = 0u32;
         let mut reason = Finish::TokenLimit;
         let mut first_token = None;
+        let mut last_metrics = Instant::now();
         for _ in 0..p.output_tokens {
             if cancelled.load(Ordering::Acquire) {
                 reason = Finish::Cancelled;
@@ -239,6 +257,12 @@ impl NativeBackend {
             emit_utf8_prefix(&bytes, &mut emitted, &mut emit)?;
             generated += 1;
             first_token.get_or_insert_with(|| start.elapsed());
+            if generated == 1 || last_metrics.elapsed() >= Duration::from_millis(750) {
+                let seconds = start.elapsed().saturating_sub(prefill).as_secs_f64();
+                let rate = if seconds > 0.0 { generated as f64 / seconds } else { 0.0 };
+                metrics(&format!("stage=decoding\nhistory_turns_used={history_used}\nhistory_turns_available={}\nprompt_tokens={}\ngenerated_tokens={generated}\nprefill_ms={}\nfirst_token_ms={}\ntokens_per_second={rate:.2}\n{}", history.len(), tokens.len(), prefill.as_millis(), first_token.unwrap_or_default().as_millis(), placement_metrics(p)))?;
+                last_metrics = Instant::now();
+            }
             if generated == p.output_tokens {
                 break;
             }
@@ -330,7 +354,7 @@ impl GenerationControl {
 // Generation metrics are produced by the native decoder, not estimated by
 // counting UTF-8 fragments in the UI. The host reads only this bounded
 // per-launch file in its own private staging directory.
-fn write_generation_metrics(profile: Profile, generation: &Generation) {
+fn placement_metrics(profile: Profile) -> String {
     let (backend, device, total, free, layers) = match profile.placement {
         Placement::Cpu => ("cpu", String::new(), 0usize, 0usize, 0u32),
         Placement::Vulkan {
@@ -357,6 +381,10 @@ fn write_generation_metrics(profile: Profile, generation: &Generation) {
             }
         }
     };
+    format!("backend={backend}\ndevice={device}\ngpu_total_bytes={total}\ngpu_free_bytes={free}\ngpu_layers_requested={layers}\n")
+}
+
+fn write_generation_metrics(profile: Profile, generation: &Generation) {
     let seconds = generation.elapsed.as_secs_f64();
     let rate = if seconds > 0.0 {
         generation.generated_tokens as f64 / seconds
@@ -364,8 +392,8 @@ fn write_generation_metrics(profile: Profile, generation: &Generation) {
         0.0
     };
     let report = format!(
-        "backend={backend}\ndevice={device}\ngpu_total_bytes={total}\ngpu_free_bytes={free}\ngpu_layers_requested={layers}\ngenerated_tokens={}\nelapsed_ms={}\ntokens_per_second={rate:.2}\n",
-        generation.generated_tokens,
+        "{}generated_tokens={}\nelapsed_ms={}\ntokens_per_second={rate:.2}\n",
+        placement_metrics(profile), generation.generated_tokens,
         generation.elapsed.as_millis()
     );
     let _ = std::fs::write("generation-metrics.txt", report);
@@ -834,13 +862,13 @@ fn local_worker_profile(engine: &NativeBackend) -> Result<Profile, String> {
         "cpu" => Placement::Cpu,
         "auto" | "vulkan" => {
             let device = if cfg!(feature = "vulkan") && engine.gpu_offload_available() {
-                list_llama_ggml_backend_devices().into_iter().find(|device| {
+                list_llama_ggml_backend_devices().into_iter().filter(|device| {
                     device.backend.eq_ignore_ascii_case("vulkan")
                         && matches!(
                             device.device_type,
                             LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu
                         )
-                })
+                }).max_by_key(|device| device.memory_free)
             } else {
                 None
             };
@@ -1555,3 +1583,6 @@ fn close_callback_panic_aborts_subprocess() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[cfg(feature = "local-worker")]
+pub mod local_resident;

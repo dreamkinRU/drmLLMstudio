@@ -1,4 +1,9 @@
-# drmLLMstudio — first desktop diagnostic shell
+# drmLLMstudio — v0.1.0 desktop candidate
+
+Windows 10/11, Tauri 2 and a resident local GGUF worker. This Draft candidate requires the new Windows build and product acceptance; prior installer evidence belongs to prior revisions. The local worker is distinct from the protected staged runtime. See the [runtime design and acceptance limits](../../docs/engineering/PRODUCT_RESIDENT_V010.md).
+
+## Historical diagnostic-shell baseline
+
 Windows-only candidate, not an installer or first chat release. React/TypeScript and Tauri 2; read-only status and hardware queries go through actual Rust Core policy using a fixed host identity. No arbitrary IPC command, file access, shell, network plugin, storage mutation or inference. No background polling. Physical GPU workload and WebView visual acceptance not claimed. Requires installed WebView2 runtime. Unsigned engineering artifact; verify SHA256 against the matching CI output before running.
  
 CI builds a downloadable Windows executable with embedded frontend, tests the actual core path and runs --self-check. The self-check does not open or validate a WebView window. Source build (PowerShell from apps/desktop, after matching lock files are available):
@@ -32,3 +37,10 @@ $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 ```
 
 The script builds the native GGUF worker, copies it to Tauri's target-triple external-binary path, installs the locked npm dependencies, builds the frontend and NSIS package, then copies the installer and SHA-256 manifest to `apps/desktop/dist-local/`. It requires Windows x64, Visual Studio C++ Build Tools with the Windows SDK, Node version pinned in `.github/ci/environment.json`, Python, Rust 1.100.1 MSVC, CMake and Ninja. Vulkan mode additionally requires the pinned Vulkan SDK and LLVM/libclang. A successful Vulkan build proves backend compilation, not execution on a physical GPU.
+
+
+## Product First v0.1.0 resident candidate
+
+The default workspace is Chat, with local GGUF settings and worker-observed runtime telemetry. The engineering control center remains available from Overview. Auto prioritizes available Vulkan memory and attempts lower placements if model load fails; explicit Vulkan does not silently select CPU. The model stays loaded across successful turns with unchanged settings, while Stop, errors, model/settings changes and exit reap the resident process. A new per-turn context is built from owned completed SQLite history. No protected AppContainer acceptance or physical GPU PASS is implied.
+
+Portable candidate: extract the entire diagnostic build archive and keep `drmLLMstudio.exe` and `drm-stdio-local-worker.exe` in the same folder. Windows WebView2 is required. Verify both SHA-256 hashes. The NSIS archive contains the installer. Both are release candidates pending native and owner hardware acceptance.

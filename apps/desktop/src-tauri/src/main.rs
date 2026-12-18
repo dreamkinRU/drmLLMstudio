@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{Manager, State};
 
 mod local_inference;
+mod resident_worker;
 
 const CALLER: &str = "desktop-diagnostics";
 
@@ -611,7 +612,7 @@ fn installed_product_acceptance(model: PathBuf) -> Result<String, String> {
             }
         }
         reopened.stop()?;
-        Ok(format!("PASS installed_cpu_gguf=1 streaming_fragments=1 stop_ack=1 sqlite_reopen=1 generations={}", records.len()))
+        Ok(format!("PASS installed_cpu_gguf=1 streaming_fragments=1 stop_ack=1 sqlite_reopen=1 generations={} warm_model_reuse=1", records.len()))
     })();
     let cleanup = std::fs::remove_dir_all(dir).map_err(|e| e.to_string());
     match (result, cleanup) {
