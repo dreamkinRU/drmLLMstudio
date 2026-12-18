@@ -220,7 +220,8 @@ function App(){
    pendingLocalRef.current=[];
    setGenerating(true);
    setLiveText("");
-   setLivePrompt("");setLiveGenerationId("");
+   const submittedPrompt=promptText;
+   setLivePrompt(submittedPrompt);setLiveGenerationId("");
    setNativeMetrics(null);
    setGenerationError(null);
    setDialogue(null);
@@ -232,13 +233,16 @@ function App(){
        if(!mounted.current)return;
        setSessions(previous=>Array.from(new Set([...(previous??[]),sendSessionId])).sort());
        selectSession(sendSessionId);
+       setLivePrompt(submittedPrompt);
      }
      await invoke<InferenceSettings>("configure_local_inference",{settings:inferenceSettings});
      if(!mounted.current)return;
-     const identity=await invoke<ActiveGeneration>("generate_local",{sessionId:sendSessionId,prompt:promptText});
+     const identity=await invoke<ActiveGeneration>("generate_local",{sessionId:sendSessionId,prompt:submittedPrompt});
      if(!mounted.current)return;
      activeLocalRef.current=identity;
      setActiveGeneration(identity);
+     setLiveGenerationId(identity.generationId);
+     setPromptText("");
      notify("info","GGUF","Генерация началась: "+identity.generationId);
      // A fast local model may emit deltas or Terminal before the invoke
      // response publishes its generation identity. Replay only the matching
