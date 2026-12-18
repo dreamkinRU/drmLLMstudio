@@ -625,6 +625,7 @@ dependencies = [
  "drm-policy",
  "drm-resources",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-codegen",
