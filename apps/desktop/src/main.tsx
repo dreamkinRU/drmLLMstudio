@@ -185,6 +185,10 @@ function App(){
    try {
      const info=await invoke<LocalModel>("select_local_model",{path});
      if(mounted.current){
+       // A discovered model selection and a manually entered path must share
+       // the same confirmed input; otherwise a successful native selection
+       // can leave the Send button disabled against a stale path.
+       setModelPath(path);
        setLocalModel(info);
        setSelectedModelPath(path);
        setGenerationError(null);
