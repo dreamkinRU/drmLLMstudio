@@ -255,7 +255,7 @@ impl LocalInference {
         if state.model.as_ref() != Some(&selected) {
             self.resident.lock().map_err(|_| "resident runtime unavailable")?.take();
         }
-        state.model = Some(selected);
+        state.model = Some(selected.clone());
         let architecture = fs::File::open(&selected).ok().and_then(|file| drm_llm::gguf::inspect_architecture(&mut std::io::BufReader::new(file)).ok().flatten());
         let vision_candidates = selected.parent().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().take(256).filter_map(Result::ok).filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())).filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
