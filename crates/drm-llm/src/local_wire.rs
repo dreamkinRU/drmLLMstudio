@@ -214,7 +214,10 @@ mod tests {
         );
         assert_eq!(assistant_context("<think>unfinished"), None);
         assert_eq!(assistant_context("<think></think>  "), None);
-        assert_eq!(assistant_context("ordinary answer"), Some("ordinary answer"));
+        assert_eq!(
+            assistant_context("ordinary answer"),
+            Some("ordinary answer")
+        );
         assert_eq!(assistant_context(""), None);
     }
     #[test]
