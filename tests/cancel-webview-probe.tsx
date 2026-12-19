@@ -80,6 +80,13 @@ async function probe(): Promise<void> {
     if(!reply.trim() || !metrics.some(event=>matches(identity,event) && event.report.length>0)) {
       throw Error("real delta or metrics absent");
     }
+    stage = "stream-final-metrics";
+    const final=metrics.filter(event=>matches(identity,event)).map(event=>event.report)
+      .reverse().find(report=>report.includes("decode_ms="));
+    const fields=Object.fromEntries((final??"").split("\n").filter(line=>line.includes("=")).map(line=>[line.slice(0,line.indexOf("=")),line.slice(line.indexOf("=")+1)]));
+    if(!final || fields.backend!=="cpu" || !Number.isFinite(Number(fields.generated_tokens)) || Number(fields.generated_tokens)<=0 || !fields.tokens_per_second || !Number.isFinite(Number(fields.tokens_per_second)) || Number(fields.tokens_per_second)<=0 || !fields.decode_ms || !Number.isFinite(Number(fields.decode_ms)) || Number(fields.decode_ms)<0) {
+      throw Error("Missing measured final CPU throughput: "+String(final));
+    }
     stage = "stream-sqlite";
     const record=await invoke<{prompt:string;text:string;state:string}>("read_generation",{generationId:identity.generationId});
     if(record.prompt!==prompt || record.text!==reply || record.state!=="completed")throw Error("persisted reply mismatch");

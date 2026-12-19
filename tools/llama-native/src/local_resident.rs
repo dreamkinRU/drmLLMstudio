@@ -97,8 +97,17 @@ pub fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), String>
         drop(stream);
         let error = match result {
             Ok(generation) if sequence > 0 && !generation.text.is_empty() => {
+                // Recompute the final rate over the measured decoding interval,
+                // not the last periodic sample and not model-load/prefill time.
+                let decode = generation.elapsed.saturating_sub(generation.prefill);
+                let seconds = decode.as_secs_f64();
+                let rate = if seconds > 0.0 {
+                    format!("{:.2}", generation.generated_tokens as f64 / seconds)
+                } else {
+                    String::new()
+                };
                 emit(&mut output, Event::Metrics {
-                    id, report: format!("{latest}\nelapsed_ms={}\ngenerated_tokens={}\n", generation.elapsed.as_millis(), generation.generated_tokens),
+                    id, report: format!("{latest}\nelapsed_ms={}\ndecode_ms={}\ngenerated_tokens={}\ntokens_per_second={rate}\n", generation.elapsed.as_millis(), decode.as_millis(), generation.generated_tokens),
                 })?;
                 None
             }

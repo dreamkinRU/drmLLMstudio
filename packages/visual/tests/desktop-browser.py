@@ -245,13 +245,19 @@ try:
               }
               if (cmd === 'plugin:event|unlisten') return null;
               if (cmd === 'read_status') return {state:'ready', modelRequired:false, inferenceAvailable:true};
-              if (cmd === 'read_dialogue_page') return {entries:[],nextCursor:null};
+              if (cmd === 'list_sessions') return ['stream-session'];
+              if (cmd === 'read_dialogue_page') {
+                if (args.after === 'old-cursor') return {entries:[{generationId:'stream-generation',sessionId:args.sessionId,prompt:'Quick terminal',text:'<think></think>Fixture streamed reply',state:'completed'}],nextCursor:null};
+                return {entries:window.fixtureEntries || [],nextCursor:window.fixtureCursor || null};
+              }
+              if (cmd === 'cancel_generation') return {generationId:args.generationId,outcome:'requested'};
               if (cmd === 'read_hardware') return {cpu:null,logicalCpus:null,ramTotalBytes:null,ramAvailableBytes:null,gpus:null,os:null,architecture:'x86_64'};
               if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
               if (cmd === 'create_session') return 'stream-session';
               if (cmd === 'configure_local_inference') return args.settings;
               if (cmd === 'generate_local') {
-                const identity = {generationId:'stream-generation',sessionId:'stream-session',streamEpoch:'stream-epoch'};
+                const turn = (window.streamTurn = (window.streamTurn || 0) + 1);
+                const identity = {generationId:turn===1?'stream-generation':'stream-generation-'+turn,sessionId:'stream-session',streamEpoch:'stream-epoch-'+turn};
                 window.streamIdentity = identity;
                 return new Promise(resolve => { window.completeStreamInvoke = () => resolve(identity); });
               }
@@ -278,9 +284,14 @@ try:
         stream_page.evaluate("""() => {
           for (let i=0;i<513;i++) window.emitStream('local-generation-metrics',{
             generationId:'stream-generation',sessionId:'stream-session',
-            streamEpoch:'stream-epoch',report:'fixture-metric-'+i
+            streamEpoch:window.streamIdentity.streamEpoch,report:'fixture-metric-'+i
           });
-          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'Fixture streamed reply',persistedSeq:'1'});
+          window.emitStream('local-generation-metrics',{...window.streamIdentity,report:'stage=decoding\\nbackend=vulkan\\ndevice=Fixture GPU\\ngpu_total_bytes=17179869184\\ngpu_free_bytes=5368709120\\ntokens_per_second=12.34'});
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'<thi',persistedSeq:'1'});
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'nk>\\n\\n</think>\\nFixture streamed reply',persistedSeq:'2'});
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:' DUPLICATE',persistedSeq:'2'});
+          window.fixtureEntries=[{generationId:'old-0',sessionId:'stream-session',prompt:'Oldest prompt',text:'Oldest reply',state:'completed'},{generationId:'old-1',sessionId:'stream-session',prompt:'Earlier prompt',text:'Earlier reply',state:'completed'}];
+          window.fixtureCursor='old-cursor';
           window.emitStream('local-generation-terminal',{...window.streamIdentity,state:'completed',error:null});
           window.completeStreamInvoke();
         }""")
@@ -289,6 +300,53 @@ try:
         expect(stream_page.get_by_text("Fixture streamed reply",exact=True)).to_be_visible()
         stream_page.screenshot(path=str(OUT/"chat-stream-fixture.png"),full_page=True,animations="disabled")
         assert stream_page.evaluate("window.streamCalls.filter(x=>x.cmd==='generate_local').length") == 1
+        expect(stream_page.locator('[data-audit="chat-model"] .model-summary small')).to_have_text("Завершено")
+        expect(stream_page.get_by_text("<think>",exact=False)).to_have_count(0)
+        expect(stream_page.get_by_text("DUPLICATE",exact=False)).to_have_count(0)
+        # Oldest-first storage is rendered in chronological order, later
+        # pages remain available and no duplicate turn is introduced.
+        expect(stream_page.get_by_role("button",name="Следующие сообщения")).to_be_visible()
+        stream_page.get_by_role("button",name="Следующие сообщения").click()
+        expect(stream_page.get_by_role("button",name="Следующие сообщения")).to_have_count(0)
+        expect(stream_page.get_by_text("Oldest prompt",exact=True)).to_be_visible()
+        prompts = stream_page.locator(".chat-message.user p").all_text_contents()
+        assert prompts == ["Oldest prompt","Earlier prompt","Quick terminal"], prompts
+        stream_page.get_by_label("Ввод сообщения",exact=True).fill("Stop test")
+        stream_page.get_by_role("button",name="Отправить",exact=True).click()
+        stream_page.wait_for_function("window.streamTurn===2")
+        stream_page.evaluate("window.completeStreamInvoke()")
+        expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_enabled()
+        stream_page.evaluate("""() => {
+          window.emitStream('local-generation-metrics',{...window.streamIdentity,report:'stage=decoding\\nbackend=vulkan\\ndevice=Fixture GPU\\ngpu_total_bytes=17179869184\\ngpu_free_bytes=5368709120\\ntokens_per_second=12.34'});
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'<thi',persistedSeq:'1'});
+        }""")
+        expect(stream_page.get_by_text("<thi",exact=True)).to_have_count(0)
+        expect(stream_page.get_by_text("11.00 GiB / 16.00 GiB",exact=True)).to_be_visible()
+        expect(stream_page.get_by_text("12.34",exact=True)).to_be_visible()
+        stream_page.evaluate("""() => {
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'nk>real reasoning</think>Partial answer',persistedSeq:'2'});
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:' DUPLICATE',persistedSeq:'2'});
+          window.emitStream('local-generation-delta',{...window.streamIdentity,streamEpoch:'wrong',text:' FOREIGN',persistedSeq:'3'});
+        }""")
+        expect(stream_page.get_by_text("Partial answer",exact=True)).to_be_visible()
+        expect(stream_page.get_by_text("Размышления модели",exact=True)).to_be_visible()
+        expect(stream_page.get_by_text("DUPLICATE",exact=False)).to_have_count(0)
+        expect(stream_page.get_by_text("FOREIGN",exact=False)).to_have_count(0)
+        stream_page.get_by_role("button",name="Остановить генерацию").click()
+        expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
+        expect(stream_page.get_by_label("Ввод сообщения",exact=True)).to_be_disabled()
+        expect(stream_page.locator('[data-audit="chat-model"] .model-summary small')).to_have_text("Остановка…")
+        stream_page.evaluate("""() => {
+          window.emitStream('local-generation-terminal',{...window.streamIdentity,state:'cancelled',error:'stage=cancelled: exchange cancelled'});
+        }""")
+        expect(stream_page.locator('[data-audit="chat-model"] .model-summary small')).to_have_text("Остановлено")
+        expect(stream_page.get_by_label("Ввод сообщения",exact=True)).to_be_enabled()
+        expect(stream_page.get_by_role("alert")).to_have_count(0)
+        assert stream_page.evaluate("window.streamCalls.filter(x=>x.cmd==='cancel_generation').length") == 1
+        # Selected owned session survives a reload. Fixture native storage is
+        # deliberately read-only; the previous real IPC acceptance covers writes.
+        stream_page.reload()
+        expect(stream_page.get_by_label("Локальная сессия")).to_have_value("stream-session")
         stream_page.close()
 
         # Failed stream subscription must surface an actionable error and

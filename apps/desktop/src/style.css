@@ -35,3 +35,5 @@
 .chat-resources dl{font-size:.87em;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 @media(max-width:980px){.chat-workspace{grid-template-columns:minmax(0,1fr)}.chat-resources{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:640px){.chat-resources{grid-template-columns:minmax(0,1fr)}.chat-thread{max-height:55vh}}
+.chat-reasoning{color:var(--muted);font-size:.9em;margin:4px 0 8px;max-width:100%}.chat-reasoning summary{cursor:pointer;white-space:normal}.chat-reasoning p{padding:8px 0;margin:0}
+.chat-message .copy-saved{margin-top:8px;font-size:.8em;padding:4px 8px}

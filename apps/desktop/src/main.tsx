@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { connectLocalStream } from "./localStream";
+import { presentReply, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage } from "./chatPresentation";
 import type { DisconnectStream, LocalDelta, LocalTerminal, NativeMetrics } from "./localStream";
 import type { CancelGenerationParams, CancelGenerationResult } from "../../../packages/contracts/enums.generated";
 import { fresh, validateConfig, geometryAudit, filterEvents, percentile, evaluateCandidate } from "../../../packages/visual/runtime.mjs";
@@ -53,6 +54,11 @@ function HardwareDetails({hardware}:{hardware:Hardware|null}) {
   if(!hardware)return <p className="muted">Аппаратный паспорт ещё не запрошен. Используйте кнопку «Обновить».</p>;
   return <div className="hardware-detail"><dl><dt>CPU</dt><dd>{hardware.cpu??"Неизвестно"} · логических ядер: {hardware.logicalCpus??"—"}</dd><dt>RAM</dt><dd>{gib(hardware.ramAvailableBytes)} доступно / {gib(hardware.ramTotalBytes)}</dd><dt>ОС / архитектура</dt><dd>{hardware.os??"Неизвестно"} / {hardware.architecture}</dd></dl><h3>Графические адаптеры</h3>{hardware.gpus===null?<p className="muted">Данные недоступны</p>:hardware.gpus.length===0?<p>Адаптеры не обнаружены</p>:<ul>{hardware.gpus.map((g,i)=><li key={i}>{g.name} · {gib(g.dedicatedBytes)} выделено{g.software?" · программный адаптер":""}</li>)}</ul>}<p className="muted">Паспорт оборудования, не текущая загрузка GPU/VRAM.</p></div>;
 }
+const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
+function Reply({raw,streaming=false}:{raw:string;streaming?:boolean}){
+ const {answer,reasoning}=presentReply(raw,streaming);
+ return <>{reasoning&&<details className="chat-reasoning"><summary>Размышления модели</summary><p>{reasoning}</p></details>}{answer?<p>{answer}</p>:streaming?<p className="muted">{reasoning?"Модель размышляет…":"Обработка запроса…"}</p>:!reasoning?<p className="muted">Ответ отсутствует</p>:null}</>;
+}
 function App(){
  const [page,setPage]=useState<Page>("chat"),[tab,setTab]=useState("appearance"),[active,setActive]=useState<Config>(fresh),[draft,setDraft]=useState<Config>(fresh),[previous,setPrevious]=useState<Config|null>(null);
  const [overrides,setOverrides]=useState<Overrides>(emptyOverrides),[draftOverrides,setDraftOverrides]=useState<Overrides>(emptyOverrides),[previousOverrides,setPreviousOverrides]=useState<Overrides>(emptyOverrides);
@@ -61,13 +67,13 @@ function App(){
  const [drawer,setDrawer]=useState(false),[consoleOpen,setConsoleOpen]=useState(false),[paletteOpen,setPaletteOpen]=useState(false),[query,setQuery]=useState("");
  const [measuring,setMeasuring]=useState(false),[benchmark,setBenchmark]=useState<{direct:number|null;batched:number|null;gain:number;wins:number;accepted:boolean}|null>(null);
  const [sessionId,setSessionId]=useState(""),[sessions,setSessions]=useState<string[]|null>(null),[sessionsBusy,setSessionsBusy]=useState(false),[history,setHistory]=useState<HistoryItem[]|null>(null),[historyBusy,setHistoryBusy]=useState(false);
- // No active generation is admitted by this desktop. Only an authenticated
- // future generation path may set the identity and enable Stop.
+ // Stop is enabled only for the identity admitted by the native host.
  const [activeGeneration,setActiveGeneration]=useState<ActiveGeneration|null>(null),[stopBusy,setStopBusy]=useState(false);
  const [modelPath,setModelPath]=useState(()=>readLocalPreference("lastModel","")),[selectedModelPath,setSelectedModelPath]=useState(""),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
  const [modelDirectory,setModelDirectory]=useState(()=>readLocalPreference("modelDirectory","E:\\_AI\\_LLM\\")),[modelCandidates,setModelCandidates]=useState<ModelCandidate[]>([]),[modelScanBusy,setModelScanBusy]=useState(false);
  const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
  const [nativeMetrics,setNativeMetrics]=useState<string|null>(null);
+ const [liveTerminal,setLiveTerminal]=useState<string|null>(null);
  const [updateBusy,setUpdateBusy]=useState(false),[updateMessage,setUpdateMessage]=useState<string|null>(null);
  const updateBusyRef=useRef(false);
  const [generationError,setGenerationError]=useState<string|null>(null);
@@ -76,7 +82,9 @@ function App(){
  const [liveGenerationId,setLiveGenerationId]=useState("");
  const [telemetryOpen,setTelemetryOpen]=useState(true);
  const threadRef=useRef<HTMLDivElement>(null);
- useLayoutEffect(()=>{const thread=threadRef.current;if(thread)thread.scrollTop=thread.scrollHeight;},[liveText,livePrompt,page]);
+ const followThread=useRef(true);
+ const selectedSessionRef=useRef("");
+ const lastDeltaSeq=useRef<bigint>(0n);
  const [inferenceSettings,setInferenceSettings]=useState<InferenceSettings>({
    backend:"auto",context:4096,maxNewTokens:512,threads:8,gpuLayers:1024
  });
@@ -119,7 +127,7 @@ function App(){
  const refreshStatus=useCallback(async()=>{try{const result=await invoke<Status>("read_status");if(mounted.current){setStatus(result);notify("info","Core","Состояние ядра: "+result.state)}}catch{notify("error","Core","Не удалось получить состояние ядра")}},[notify]);
  useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false;sessionRequest.current++;historyRequest.current++}},[refreshStatus]);
  async function createSession(){
-   if(sessionsBusy)return;
+   if(sessionsBusy||generationStartingRef.current||activeLocalRef.current)return;
    const request=++sessionRequest.current;
    setSessionsBusy(true);
    try{
@@ -148,6 +156,12 @@ function App(){
    }
  }
  const [dialoguePage,setDialoguePage]=useState<DialoguePage|null>(null);
+ const [historyError,setHistoryError]=useState<string|null>(null);
+ const [recentTurns,setRecentTurns]=useState<SavedDialogue[]>([]);
+ useLayoutEffect(()=>{
+   const thread=threadRef.current;if(!thread)return;
+   if(followThread.current)thread.scrollTop=thread.scrollHeight;
+ },[dialoguePage,recentTurns,liveText,livePrompt,page]);
  const [pageBusy,setPageBusy]=useState(false);
  const pageRequest=useRef(0);
  const [dialogue,setDialogue]=useState<SavedDialogue|null>(null);
@@ -160,16 +174,17 @@ function App(){
    } catch(error){if(mounted.current&&request===dialogueRequest.current)notify("error","Core","Диалог недоступен: "+String(error));}
  }
  async function loadDialoguePage(after:string|null=null){
-   if(pageBusy||!sessionId)return;
+   if(pageBusy||!sessionId||generationStartingRef.current||activeLocalRef.current)return;
    const request=++pageRequest.current;
+   setHistoryError(null);
    setPageBusy(true);
    try {
      const result=await invoke<DialoguePage>("read_dialogue_page",{sessionId,after});
      if(mounted.current&&pageRequest.current===request){
-       setDialoguePage(previous=>after&&previous?{entries:[...previous.entries,...result.entries],nextCursor:result.nextCursor}:result);
+       setDialoguePage(previous=>mergeDialoguePage(previous,result,!!after));
      }
    } catch(error) {
-     if(mounted.current&&pageRequest.current===request)notify("error","Core","Не удалось загрузить диалоги: "+String(error));
+     if(mounted.current&&pageRequest.current===request){setHistoryError("Не удалось загрузить диалоги: "+String(error));notify("error","Core","Не удалось загрузить диалоги: "+String(error));}
    } finally {if(mounted.current&&pageRequest.current===request)setPageBusy(false);}
  }
  async function scanLocalModels(){
@@ -200,7 +215,7 @@ function App(){
        setModelPath(path);
        setLocalModel(info);
        setSelectedModelPath(path);
-       setNativeMetrics(null);
+       setNativeMetrics(null);setLiveTerminal(null);
        if(page==="chat")setModelSettingsOpen(false);
        setGenerationError(null);
        notify("info","GGUF","Выбран "+info.name+". Загрузка произойдёт при запуске генерации.");
@@ -216,7 +231,7 @@ function App(){
    }finally{if(mounted.current)setModelBusy(false);}
  }
  async function startGeneration(){
-   if(updateBusyRef.current||generationStartingRef.current||generating||modelBusy||!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim())return;
+   if(updateBusyRef.current||generationStartingRef.current||activeLocalRef.current||generating||sessionsBusy||modelBusy||!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim())return;
    generationStartingRef.current=true;
    // An early click waits for the in-flight registration. A failed
    // subscription retries on Send and keeps the original prompt intact.
@@ -231,8 +246,17 @@ function App(){
        return;
      }
    }
+   // If the current history page does not reach the latest turn, keep the
+   // completed live reply until the canonical read catches up.
+   if(sessionId&&liveGenerationId&&liveTerminal&&livePrompt){
+     const previous={generationId:liveGenerationId,sessionId,prompt:livePrompt,text:liveText,state:liveTerminal};
+     setRecentTurns(old=>old.some(item=>item.generationId===previous.generationId)?old:[...old,previous]);
+   }
    startingLocalRef.current=true;
    pendingLocalRef.current=[];
+   lastDeltaSeq.current=0n;
+   followThread.current=true;
+   setLiveTerminal(null);setStopBusy(false);
    setGenerating(true);
    setLiveText("");
    const submittedPrompt=promptText;
@@ -247,7 +271,7 @@ function App(){
        if(!sendSessionId)throw Error("Core вернул пустой идентификатор сессии");
        if(!mounted.current)return;
        setSessions(previous=>Array.from(new Set([...(previous??[]),sendSessionId])).sort());
-       selectSession(sendSessionId);
+       selectSession(sendSessionId,true);
        setLivePrompt(submittedPrompt);
      }
      await invoke<InferenceSettings>("configure_local_inference",{settings:inferenceSettings});
@@ -273,7 +297,7 @@ function App(){
      if(mounted.current){
        activeLocalRef.current=null;
        setActiveGeneration(null);
-       setGenerating(false);
+       setGenerating(false);setLivePrompt("");setLiveTerminal(null);
        setGenerationError("Запуск отклонён: "+String(error));
        notify("error","GGUF","Запуск отклонён: "+String(error));
      }
@@ -292,6 +316,12 @@ function App(){
  const deliverDelta=useCallback((payload:LocalDelta)=>{
    const identity=activeLocalRef.current;
    if(identity&&matchesLocal(identity,payload)){
+     // Every native delta carries a durable sequence, not a token count.
+     // Ignore duplicate or stale events; the saved SQLite reply remains canonical.
+     if(!/^[0-9]+$/.test(payload.persistedSeq))return;
+     const sequence=BigInt(payload.persistedSeq);
+     if(sequence<=lastDeltaSeq.current)return;
+     lastDeltaSeq.current=sequence;
      setLiveText(previous=>previous+payload.text);
    }else if(startingLocalRef.current&&pendingLocalRef.current.length<8192){
      pendingLocalRef.current.push({kind:"delta",payload});
@@ -300,14 +330,7 @@ function App(){
  const deliverMetrics=useCallback((payload:NativeMetrics)=>{
    const identity=activeLocalRef.current;
    if(identity&&matchesLocal(identity,payload)){
-     setNativeMetrics(old=>{
-        if(!payload.report.includes("="))return payload.report;
-        const fields=new Map<string,string>();
-        for(const report of [old??"",payload.report])for(const line of report.split("\n")){
-          const i=line.indexOf("=");if(i>0)fields.set(line.slice(0,i),line.slice(i+1));
-        }
-        return Array.from(fields,([key,value])=>key+"="+value).join("\n");
-      });
+     setNativeMetrics(old=>mergeMetricReport(old,payload.report));
    }else if(startingLocalRef.current&&pendingLocalRef.current.length<512){
      pendingLocalRef.current.push({kind:"metrics",payload});
    }
@@ -323,8 +346,8 @@ function App(){
    if(!matchesLocal(identity,payload))return;
    activeLocalRef.current=null;
    setActiveGeneration(null);
-   setGenerating(false);
-   if(payload.error){
+   setGenerating(false);setStopBusy(false);setLiveTerminal(payload.state);
+   if(payload.error&&payload.state!=="cancelled"){
      setGenerationError(payload.state+": "+payload.error);
      notify("error","GGUF",payload.state+": "+payload.error);
    }else notify("info","GGUF","Генерация: "+payload.state);
@@ -371,8 +394,12 @@ function App(){
  const historyRequest=useRef(0);
  const sessionRequest=useRef(0);
  const [nextHistory,setNextHistory]=useState<string|null>(null);
- function selectSession(id:string){
-   if(generating)return;
+ function selectSession(id:string,forGeneration=false){
+   if(!forGeneration&&(generationStartingRef.current||activeLocalRef.current))return;
+   selectedSessionRef.current=id;
+   saveLocalPreference("lastSession",id);
+   followThread.current=true;setRecentTurns([]);
+   setHistoryError(null);setGenerationError(null);
    historyRequest.current++;
    dialogueRequest.current++;
    pageRequest.current++;
@@ -380,7 +407,7 @@ function App(){
    setPageBusy(false);
    setDialogue(null);
    setSessionId(id);
-   setLivePrompt("");setLiveText("");setLiveGenerationId("");
+   setLivePrompt("");setLiveText("");setLiveGenerationId("");setLiveTerminal(null);
    setHistory(null);
    setNextHistory(null);
    setHistoryBusy(false);
@@ -400,19 +427,44 @@ function App(){
      if(current())setHistoryBusy(false);
    }
  }
+ // Restore only an existing, owned session returned by native storage.
+ useEffect(()=>{
+   const internal=(window as unknown as {__TAURI_INTERNALS__?:{transformCallback?:unknown}}).__TAURI_INTERNALS__;
+   if(typeof internal?.transformCallback!=="function")return;
+   let open=true;const request=++sessionRequest.current;
+   void invoke<string[]>("list_sessions").then(result=>{
+     if(!open||!mounted.current||sessionRequest.current!==request)return;
+     setSessions(result);
+     const previous=readLocalPreference("lastSession","");
+     if(previous&&result.includes(previous)&&!selectedSessionRef.current&&!generationStartingRef.current&&!activeLocalRef.current)selectSession(previous);
+   }).catch(()=>{/* Manual discovery reports errors. */});
+   return ()=>{open=false;};
+ },[]);
  useEffect(()=>{
    if(page!=="chat"||!sessionId||generating){setPageBusy(false);return;}
    const request=++pageRequest.current;
-   setPageBusy(true);
+   setPageBusy(true);setHistoryError(null);
    void invoke<DialoguePage>("read_dialogue_page",{sessionId,after:null}).then(result=>{
-     if(mounted.current&&pageRequest.current===request)setDialoguePage(result);
+     if(mounted.current&&pageRequest.current===request)setDialoguePage(previous=>mergeDialoguePage(previous,result,false));
    }).catch(error=>{
-     if(mounted.current&&pageRequest.current===request)notify("error","Core","Диалоги недоступны: "+String(error));
+     if(mounted.current&&pageRequest.current===request){setHistoryError("Диалоги недоступны: "+String(error));notify("error","Core","Диалоги недоступны: "+String(error));}
    }).finally(()=>{if(mounted.current&&pageRequest.current===request)setPageBusy(false)});
    return ()=>{pageRequest.current++};
  },[page,sessionId,generating,notify]);
+ // Read the exact completed record, not a reconstruction from fragment
+ // counts. Keep it visible even when earlier history pages are not yet loaded.
+ useEffect(()=>{
+   if(!sessionId||!liveGenerationId||!liveTerminal||generating)return;
+   const id=liveGenerationId,owner=sessionId;
+   let open=true;
+   void invoke<SavedDialogue>("read_generation",{generationId:id}).then(record=>{
+     if(!open||!mounted.current||selectedSessionRef.current!==owner||record.sessionId!==owner||record.generationId!==id)return;
+     setRecentTurns(previous=>[...previous.filter(item=>item.generationId!==id),record]);
+   }).catch(()=>{/* The live persisted fragments remain visible; page refresh retries storage. */});
+   return ()=>{open=false;};
+ },[sessionId,liveGenerationId,liveTerminal,generating]);
  async function stopGeneration(){
-   const generation=activeGeneration;
+   const generation=activeLocalRef.current;
    if(!generation||stopBusy)return;
    setStopBusy(true);
    try{
@@ -420,16 +472,16 @@ function App(){
        ...generation,operationId:"stop-"+(++seq.current)
      });
      if(result.generationId!==generation.generationId)throw Error("cancellation identity mismatch");
+     // Ignore a late Stop reply once another generation has taken ownership.
+     if(!mounted.current||activeLocalRef.current!==generation)return;
      if(result.outcome==="cancelled"||result.outcome==="already_completed"){
-       activeLocalRef.current=null;
-       setActiveGeneration(null);
-       setGenerating(false);
-     }
+       deliverTerminal({...generation,state:result.outcome==="cancelled"?"cancelled":"finished",error:null});
+     }else if(result.outcome==="failed")throw Error("Core отклонил остановку");
+     // requested / already_stopping is NOT a terminal result: keep Stop and
+     // Send disabled, continue receiving persisted output until the terminal.
      notify("info","Core","Результат отмены: "+result.outcome);
    }catch(error){
-     notify("error","Core","Отмена отклонена: "+String(error));
-   }finally{
-     if(mounted.current)setStopBusy(false);
+     if(mounted.current&&activeLocalRef.current===generation){setStopBusy(false);setGenerationError("Отмена отклонена: "+String(error));notify("error","Core","Отмена отклонена: "+String(error));}
    }
  }
  async function updatePortable(){
@@ -544,10 +596,10 @@ function App(){
    <h3>Диалоги из локальной базы</h3>
    {dialoguePage.entries.length===0?<p className="muted">Сохранённых диалогов нет.</p>:<ul>{dialoguePage.entries.map(item=><li key={item.generationId}><button onClick={()=>setDialogue(item)}>{item.prompt.slice(0,120)}</button> · {item.state}</li>)}</ul>}
    {dialoguePage.nextCursor&&<button disabled={pageBusy} onClick={()=>void loadDialoguePage(dialoguePage.nextCursor)}>{pageBusy?"Чтение…":"Ещё диалоги"}</button>}
- </section>}{dialogue&&<article className="history-list"><h3>Сохранённый диалог</h3><strong>Запрос</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.prompt}</p><strong>Ответ</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.text}</p><small>{dialogue.state}</small></article>}{(generating||liveText||nativeMetrics)&&<article className="history-list" aria-live="polite">
+ </section>}{dialogue&&<article className="history-list"><h3>Сохранённый диалог</h3><strong>Запрос</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.prompt}</p><strong>Ответ</strong><Reply raw={dialogue.text}/><small>{dialogue.state}</small></article>}{(generating||liveText||nativeMetrics)&&<article className="history-list" aria-live="polite">
    <h3>{generating?"Генерация ответа…":"Ответ модели"}</h3>
-   <p style={{whiteSpace:"pre-wrap"}}>{liveText||(generating?"Загрузка модели и обработка запроса…":"Текст ответа не получен.")}</p>
-   {!!liveText&&!generating&&<button type="button" onClick={()=>{void (async()=>{try{await navigator.clipboard.writeText(liveText);notify("info","GGUF","Ответ скопирован.");}catch(error){notify("error","GGUF","Не удалось скопировать: "+String(error));}})()}}>Скопировать ответ</button>}
+   <Reply raw={liveText} streaming={generating}/>
+   {!!liveText&&!generating&&<button type="button" onClick={()=>{void (async()=>{try{await navigator.clipboard.writeText(presentReply(liveText).answer||presentReply(liveText).reasoning);notify("info","GGUF","Ответ скопирован.");}catch(error){notify("error","GGUF","Не удалось скопировать: "+String(error));}})()}}>Скопировать ответ</button>}
    {nativeMetrics&&<pre className="native-metrics" aria-label="Фактические метрики декодирования">{nativeMetrics}</pre>}
  </article>}
  {generationError&&<p role="alert" className="history-list">{generationError}</p>}</>;
@@ -558,37 +610,45 @@ function App(){
      aria-label={localModel?"Ввод сообщения":"Ввод сообщения недоступен"}
      placeholder={localModel?"Введите вопрос для GGUF · Enter — отправить, Shift+Enter — новая строка":"Выберите локальный GGUF"}/>
    <button onClick={()=>void startGeneration()}
-     disabled={!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim()||generating||updateBusy||streamWaiting||modelBusy}>
+     disabled={!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim()||generating||updateBusy||streamWaiting||modelBusy||sessionsBusy}>
      {streamWaiting?"Подключение…":generating?"Генерация…":"Отправить"}
    </button><button onClick={()=>void stopGeneration()} disabled={!activeGeneration||stopBusy} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></>;
- const metricsFields=Object.fromEntries((nativeMetrics??"").split("\n").filter(line=>line.indexOf("=")>0).map(line=>[line.slice(0,line.indexOf("=")),line.slice(line.indexOf("=")+1)]));
- const metricStage:Record<string,string>={backend_initialization:"Инициализация backend",model_loading:"Загрузка GGUF",model_load_failed:"Ошибка загрузки",model_loaded:"Модель загружена",model_reused:"Модель уже в памяти",prefill:"Обработка контекста",decoding:"Генерация"};
- const gpuFree=Number(metricsFields.gpu_free_bytes),gpuTotal=Number(metricsFields.gpu_total_bytes);
- const gpuUsed=Number.isFinite(gpuTotal)&&gpuTotal>0&&Number.isFinite(gpuFree)&&gpuFree>=0&&gpuFree<=gpuTotal ? gpuTotal-gpuFree:null;
- const threadEntries=dialoguePage?.entries??[];
+ const metricsFields=metricFields(nativeMetrics);
+ const metricStage:Record<string,string>={backend_initialization:"Инициализация backend",model_loading:"Загрузка GGUF",placement_failed:"Не удалось разместить модель",model_load_failed:"Ошибка загрузки",model_loaded:"Модель загружена",model_reused:"Модель уже в памяти",prefill:"Обработка контекста",decoding:"Генерация"};
+ const runtimeStage=generating?(stopBusy?"Остановка…":metricStage[metricsFields.stage]??"Подготовка"):liveTerminal?(turnStateLabel[liveTerminal]??liveTerminal):"Ожидание";
+ const vram=measuredVram(metricsFields);
+ const persistedEntries=dialoguePage?.entries??[];
+ const persistedIds=new Set(persistedEntries.map(entry=>entry.generationId));
+ const recentEntries=recentTurns.filter(entry=>!persistedIds.has(entry.generationId));
+ const threadEntries=[...persistedEntries,...recentEntries];
+ const savedLive=threadEntries.find(entry=>entry.generationId===liveGenerationId);
+ const copyText=presentReply(savedLive?.text??liveText);
+ const renderTurn=(entry:SavedDialogue)=><div key={entry.generationId} className="chat-turn"><article className="chat-message user"><small>Вы</small><p>{entry.prompt}</p></article><article className="chat-message assistant"><small>Модель · {turnStateLabel[entry.state]??entry.state}</small><Reply raw={entry.text}/>{!generating&&entry.text&&<button className="copy-saved" onClick={()=>{const reply=presentReply(entry.text);void navigator.clipboard.writeText(reply.answer||reply.reasoning).catch(error=>notify("error","GGUF",String(error)));}}>Копировать</button>}</article></div>;
  const chatSessionControls=<div className="history-controls"><select aria-label="Локальная сессия" disabled={generating} value={sessionId} onChange={event=>selectSession(event.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button disabled={sessionsBusy||generating} onClick={()=>void createSession()}>Новая сессия</button><button disabled={sessionsBusy||generating} onClick={()=>void refreshSessions()}>{sessionsBusy?"Поиск…":"Найти сессии"}</button><button disabled={pageBusy||!sessionId||generating} onClick={()=>void loadDialoguePage()}>Обновить диалог</button></div>;
  const chatWorkspace=<div className="chat-workspace">
    <div className="chat-main">
      <Panel id="chat-model" title={localModel?localModel.name:"Выбор локальной модели"} action={<button onClick={()=>setModelSettingsOpen(v=>!v)} aria-expanded={modelSettingsOpen||!localModel}>{modelSettingsOpen?"Свернуть":"Настроить модель"}</button>}>
-       {localModel&&<div className="model-summary"><span>{gib(localModel.sizeBytes)} · {inferenceSettings.backend==="auto"?"Auto":inferenceSettings.backend==="vulkan"?"Vulkan":"CPU"}</span><small>{metricsFields.stage?metricStage[metricsFields.stage]??metricsFields.stage:"Готова к загрузке"}</small></div>}
+       {localModel&&<div className="model-summary"><span>{gib(localModel.sizeBytes)} · {inferenceSettings.backend==="auto"?"Auto":inferenceSettings.backend==="vulkan"?"Vulkan":"CPU"}</span><small>{generating||liveTerminal?runtimeStage:"Готова к загрузке"}</small></div>}
        {(modelSettingsOpen||!localModel)&&modelSetup}
      </Panel>
      <Panel id="chat-thread" title="Диалог" action={<span className="chip">{sessionId?"Локальная сессия":"Новый разговор"}</span>}>
        {chatSessionControls}
-       <div ref={threadRef} className="chat-thread" role="log" aria-label="Сообщения диалога">
-         {threadEntries.map(entry=><div key={entry.generationId} className="chat-turn"><article className="chat-message user"><small>Вы</small><p>{entry.prompt}</p></article><article className="chat-message assistant"><small>Модель · {entry.state}</small><p>{entry.text||"Ответ отсутствует"}</p></article></div>)}
-         {dialoguePage?.nextCursor&&<button disabled={pageBusy} onClick={()=>void loadDialoguePage(dialoguePage.nextCursor)}>Ещё сообщения</button>}
-         {livePrompt&&!threadEntries.some(entry=>entry.generationId===liveGenerationId)&&<div className="chat-turn"><article className="chat-message user"><small>Вы</small><p>{livePrompt}</p></article><article className="chat-message assistant"><small>{generating?"Генерация ответа…":"Модель"}</small><p>{liveText||(generating?"Обработка запроса…":"Ответ отсутствует")}</p></article></div>}
+       <div ref={threadRef} className="chat-thread" role="log" aria-label="Сообщения диалога" onScroll={event=>{const el=event.currentTarget;followThread.current=el.scrollHeight-el.scrollTop-el.clientHeight<64;}}>
+         {persistedEntries.map(renderTurn)}
+         {dialoguePage?.nextCursor&&<button disabled={pageBusy||generating} onClick={()=>void loadDialoguePage(dialoguePage.nextCursor)}>Следующие сообщения</button>}
+         {recentEntries.map(renderTurn)}
+         {livePrompt&&!threadEntries.some(entry=>entry.generationId===liveGenerationId)&&<div className="chat-turn"><article className="chat-message user"><small>Вы</small><p>{livePrompt}</p></article><article className="chat-message assistant"><small>{generating?(stopBusy?"Остановка…":"Генерация ответа…"):"Модель · "+(turnStateLabel[liveTerminal??""]??"Завершено")}</small><Reply raw={liveText} streaming={generating}/></article></div>}
          {threadEntries.length===0&&!livePrompt&&<div className="chat-welcome"><h3>{localModel?"Начните разговор":"Выберите локальную GGUF"}</h3><p>История хранится на этом компьютере.</p></div>}
        </div>
        {generationError&&<p role="alert" className="chat-error">{generationError}</p>}
-       {!!liveText&&!generating&&<button onClick={()=>void navigator.clipboard.writeText(liveText).catch(error=>notify("error","GGUF",String(error)))}>Скопировать ответ</button>}
+       {historyError&&<p className="chat-error" role="status">{historyError}</p>}
+       {!!(copyText.answer||copyText.reasoning)&&!generating&&!savedLive&&<button onClick={()=>void navigator.clipboard.writeText(copyText.answer||copyText.reasoning).catch(error=>notify("error","GGUF",String(error)))}>Скопировать ответ</button>}
        {composer}
      </Panel>
    </div>
    <aside className="chat-resources">
      <Panel id="chat-metrics" title="Runtime" action={<button onClick={()=>setTelemetryOpen(v=>!v)} aria-expanded={telemetryOpen}>{telemetryOpen?"Скрыть":"Показать"}</button>}>
-       {telemetryOpen&&<><dl><dt>Этап</dt><dd>{metricStage[metricsFields.stage]??(metricsFields.stage||"Ожидание")}</dd><dt>Backend</dt><dd>{metricsFields.backend??"—"}</dd><dt>Устройство</dt><dd>{metricsFields.device||"—"}</dd><dt>VRAM устройства</dt><dd>{gpuUsed===null?"—":gib(String(gpuUsed))+" / "+gib(String(gpuTotal))}</dd><dt>GPU-слои (запрошено)</dt><dd>{metricsFields.gpu_layers_requested??"—"}</dd><dt>Слоёв в модели</dt><dd>{metricsFields.model_layers??"—"}</dd><dt>Токенов/с</dt><dd>{metricsFields.tokens_per_second??"—"}</dd><dt>Токены ответа</dt><dd>{metricsFields.generated_tokens??"—"}</dd><dt>История (пар)</dt><dd>{metricsFields.history_turns_used??"—"}</dd><dt>Загрузка GGUF</dt><dd>{metricsFields.warm_model==="1"?"Повторно используется":metricsFields.model_load_ms?metricsFields.model_load_ms+" мс":"—"}</dd></dl><small>VRAM — занятая память всего устройства, не отдельного процесса. Неизмеренные показатели не выводятся.</small></>}
+       {telemetryOpen&&<><dl><dt>Этап</dt><dd>{runtimeStage}</dd><dt>Backend</dt><dd>{metricsFields.backend?metricsFields.backend.toUpperCase()+((metricsFields.stage==="model_loading"||metricsFields.stage==="placement_failed"||metricsFields.stage==="model_load_failed")?" (попытка)":""):"—"}</dd><dt>Устройство</dt><dd>{metricsFields.device||"—"}</dd><dt>VRAM устройства</dt><dd>{vram===null?"—":gib(String(vram.used))+" / "+gib(String(vram.total))}</dd><dt>GPU-слои (запрошено)</dt><dd>{metricsFields.gpu_layers_requested??"—"}</dd><dt>Слоёв в модели</dt><dd>{metricsFields.model_layers??"—"}</dd><dt>Токенов/с</dt><dd>{metricsFields.tokens_per_second||"—"}</dd><dt>Токены ответа</dt><dd>{metricsFields.generated_tokens??"—"}</dd><dt>История (пар)</dt><dd>{metricsFields.history_turns_used??"—"}</dd><dt>Загрузка GGUF</dt><dd>{metricsFields.warm_model==="1"?"Повторно используется":metricsFields.model_load_ms?metricsFields.model_load_ms+" мс":"—"}</dd></dl><small>VRAM — последний замер занятой памяти всего устройства, не отдельного процесса. После завершения или Stop показан последний замер, а не текущая загрузка. GPU-слои — запрос, не доказанное размещение.</small></>}
      </Panel>
      <Panel id="chat-hardware" title="Ресурсы" action={refreshAction}><HardwareDetails hardware={hardware}/></Panel>
    </aside>
