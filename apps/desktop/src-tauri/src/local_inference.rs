@@ -163,6 +163,20 @@ fn worker_binary() -> Result<PathBuf, String> {
     Ok(worker)
 }
 
+pub(super) fn validate_model_kind(path: &Path) -> Result<(), String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    if name.starts_with("mmproj") {
+        return Err("mmproj — вспомогательный модуль зрения, выберите основную языковую модель GGUF".into());
+    }
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut reader = std::io::BufReader::new(file);
+    match drm_llm::gguf::inspect_architecture(&mut reader) {
+        Ok(Some(arch)) if drm_llm::gguf::is_projector_architecture(&arch) => Err(format!("GGUF {arch}: модуль зрения, не языковая модель")),
+        Ok(_) => Ok(()),
+        Err(error) => Err(format!("Некорректный заголовок или метаданные GGUF: {error:?}")),
+    }
+}
+
 fn valid_model(path: &Path) -> Result<fs::Metadata, String> {
     if !path.is_absolute()
         || !path.extension().and_then(|x| x.to_str())
@@ -226,6 +240,7 @@ impl LocalInference {
     pub fn select_model(&self, path: String) -> Result<ModelInfo, String> {
         let selected = PathBuf::from(path);
         let info = valid_model(&selected)?;
+        validate_model_kind(&selected)?;
         worker_binary()?;
         let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
         if state.job.is_some() {
@@ -287,6 +302,7 @@ impl LocalInference {
             if state.job.is_some() { return Err("Another generation is active".into()); }
             let model = state.model.clone().ok_or("Select a GGUF first")?;
             valid_model(&model)?;
+            validate_model_kind(&model)?;
             state.job = Some(Job { id: id.clone(), cancelled: Arc::clone(&cancelled), join: None });
             (model, state.settings)
         };
