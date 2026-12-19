@@ -617,6 +617,13 @@ function App(){
  const metricStage:Record<string,string>={backend_initialization:"Инициализация backend",model_loading:"Загрузка GGUF",placement_failed:"Не удалось разместить модель",model_load_failed:"Ошибка загрузки",model_loaded:"Модель загружена",model_reused:"Модель уже в памяти",prefill:"Обработка контекста",decoding:"Генерация"};
  const runtimeStage=generating?(stopBusy?"Остановка…":metricStage[metricsFields.stage]??"Подготовка"):liveTerminal?(turnStateLabel[liveTerminal]??liveTerminal):"Ожидание";
  const vram=measuredVram(metricsFields);
+ // The status bar uses the same measured fields as Runtime. Keep these
+ // snapshots distinct from currently requested model settings and CPU usage.
+ const footerBackend=localModel&&metricsFields.backend?metricsFields.backend.toUpperCase()+((metricsFields.stage==="model_loading"||metricsFields.stage==="placement_failed"||metricsFields.stage==="model_load_failed")?" (попытка)":""):"—";
+ const footerRate=localModel&&metricsFields.tokens_per_second?.trim()&&Number.isFinite(Number(metricsFields.tokens_per_second))&&Number(metricsFields.tokens_per_second)>=0?metricsFields.tokens_per_second:"—";
+ const footerTokens=localModel&&metricsFields.generated_tokens?.trim()&&Number.isFinite(Number(metricsFields.generated_tokens))&&Number(metricsFields.generated_tokens)>=0?metricsFields.generated_tokens:"—";
+ const footerVram=localModel&&vram?gib(String(vram.used))+" / "+gib(String(vram.total)):"—";
+ const footerRam=hardware&&ram!==null?gib(String(Number(hardware.ramTotalBytes)-Number(hardware.ramAvailableBytes)))+" / "+gib(hardware.ramTotalBytes):"—";
  const persistedEntries=dialoguePage?.entries??[];
  const persistedIds=new Set(persistedEntries.map(entry=>entry.generationId));
  const recentEntries=recentTurns.filter(entry=>!persistedIds.has(entry.generationId));
@@ -665,8 +672,25 @@ function App(){
   {page==="chat"?chatWorkspace:page==="overview"?<><div className="metrics"><Metric name="Runtime" value={status?.state??"—"} detail="Состояние Core"/><Metric name="CPU" value={hardware?.logicalCpus??"—"} detail={hardware?"Логических ядер":"Паспорт не запрошен"}/><Metric name="RAM" value={gib(hardware?.ramTotalBytes)} detail={ram===null?"Нет снимка":"Занято "+ram.toFixed(1)+"%"} progress={ram}/><Metric name="GPU" value={hardware?.gpus?.length??"—"} detail="Число адаптеров"/><Metric name="LLM" value={status?.inferenceAvailable?"Доступен":"—"} detail="Генерация не подключена"/></div>
   <div className="panel-grid">{effective.workspace.order.filter(id=>!effective.workspace.hidden.includes(id)&&!(effective.workspace.mergeResources&&id==="status"&&!effective.workspace.hidden.includes("hardware"))).map(id=><div className="panel-slot" key={id} style={{"--padding":resolveComponent(effective.component,effectiveOverrides,id).cardPadding+"px","--radius":resolveComponent(effective.component,effectiveOverrides,id).cardRadius+"px"} as CSSProperties}>{panels[id]}</div>)}</div></>:<Settings overrides={draftOverrides} setOverrides={setDraftOverrides} activeOverrides={overrides} tab={tab} setTab={setTab} draft={draft} setDraft={setDraft} active={active} findings={findings} audit={()=>inspect(draft,preview)} message={message} setMessage={setMessage} restore={restore} canRestore={previous!==null} reset={reset} measuring={measuring} benchmark={benchmark} measure={()=>void measure()}/>}
   </main>{drawer&&<aside className="notification-drawer" aria-label="Уведомления"><div className="section-title"><h2>Требует внимания</h2><button onClick={()=>setDrawer(false)} aria-label="Закрыть уведомления">×</button></div><div aria-live="polite">{visibleEvents.length===0?<p className="muted">Нет событий по выбранной политике.</p>:visibleEvents.map(e=><article className={"event "+e.level} key={e.id}><small>{e.time} · {e.source} · {e.level}</small><p>{e.message}</p></article>)}</div></aside>}</div>
-  <section className="watchdog"><button className="console-toggle" aria-expanded={consoleOpen} onClick={()=>setConsoleOpen(v=>!v)}>{consoleOpen?"▾":"▸"} Консоль / События <span className="muted">{events.length}</span></button>{consoleOpen&&<div className="event-log" role="log" aria-live="polite">{events.length===0?<p>Нет событий.</p>:events.map(e=><div key={e.id} className={e.level}><time>{e.time}</time> <b>{e.level.toUpperCase()}</b> [{e.source}] {e.message}</div>)}</div>}</section>
-  <footer><span>drmLLMstudio · {status?.appVersion??"—"} Portable</span><span role="status" aria-live="polite">{updateMessage??status?.updateResult??"Обновление только по нажатию"}</span><span>{preview?"Предпросмотр":skin.name} · {effective.workspace.profile}</span><span>Core: {status?.state??"unavailable"}</span></footer>
+  <div className="bottom-dock">
+    <section className="watchdog" aria-label="Консоль событий">
+      {consoleOpen&&<div id="desktop-event-log" className="event-log" role="log" aria-label="События приложения" aria-live="polite">{events.length===0?<p>Нет событий.</p>:events.map(e=><div key={e.id} className={e.level}><time>{e.time}</time> <b>{e.level.toUpperCase()}</b> [{e.source}] {e.message}</div>)}</div>}
+      <button className="console-toggle" aria-expanded={consoleOpen} aria-controls={consoleOpen?"desktop-event-log":undefined} onClick={()=>setConsoleOpen(v=>!v)}>{consoleOpen?"▾":"▸"} Консоль / События <span className="muted">{events.length}</span></button>
+    </section>
+    <footer className="status-bar" aria-label="Строка состояния приложения" tabIndex={0}>
+      <span className="status-version">drmLLMstudio · {status?.appVersion??"—"} Portable</span>
+      <span title="Состояние локального ядра"><i className="status-dot" data-ready={status?.state==="ready"}/>Core: {status?.state??"unavailable"}</span>
+      <span title="Этап текущей или последней генерации">{runtimeStage}</span>
+      <span title="Backend из последнего нативного замера, не выбранный режим Auto">Backend: <strong>{footerBackend}</strong></span>
+      <span title="Токены в секунду декодирования; после завершения — итоговый замер"><strong>{footerRate}</strong> т/с</span>
+      <span title="Число сгенерированных токенов в последнем замере">Токены: {footerTokens}</span>
+      <span title="Последний замер занятой VRAM всего устройства, не отдельного процесса">VRAM: {footerVram}</span>
+      <span title="Последний аппаратный снимок занятой и общей системной RAM">RAM: {footerRam}</span>
+      <span title="Настроенный размер контекста, не фактически использованные токены">Контекст: {inferenceSettings.context}</span>
+      <span role="status" aria-live="polite" className="status-update">{updateMessage??status?.updateResult??"Обновление только по нажатию"}</span>
+      <span title="Тема оформления и профиль рабочего пространства">{preview?"Предпросмотр":skin.name} · {effective.workspace.profile}</span>
+    </footer>
+  </div>
   <dialog ref={paletteDialog} onClose={e=>{if(!e.currentTarget.open)setPaletteOpen(false)}} onCancel={()=>setPaletteOpen(false)}><div className="section-title"><h2>Палитра команд</h2><button onClick={()=>setPaletteOpen(false)} aria-label="Закрыть палитру">×</button></div><input autoFocus aria-label="Поиск команды" placeholder="Поиск локальной команды" value={query} onChange={e=>setQuery(e.target.value)}/><div className="command-list">{commands.filter(c=>c.name.toLowerCase().includes(query.toLowerCase())).map(c=><button key={c.name} disabled={c.disabled} onClick={()=>{setPaletteOpen(false);c.run()}}>{c.name}</button>)}</div><p className="muted">Локальные команды и обновление Portable по нажатию.</p></dialog>
  </div>;
 }

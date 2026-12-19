@@ -42,6 +42,31 @@ try:
         expect(page.get_by_role("heading",name="Чат",exact=True)).to_be_visible()
         expect(page.get_by_role("log",name="Сообщения диалога")).to_be_visible()
         expect(page.get_by_role("button",name="Отправить",exact=True)).to_be_disabled()
+        # The workspace, not the document or bottom dock, scrolls. Both rows
+        # are fully within the viewport before and after the console opens.
+        for width,height in ((1240,760),(1100,480),(640,480),(390,844)):
+            page.set_viewport_size({"width":width,"height":height})
+            for opened in (False,True):
+                toggle=page.locator(".console-toggle")
+                if (toggle.get_attribute("aria-expanded")=="true")!=opened:
+                    toggle.click()
+                layout=page.evaluate("""() => {
+                    const w=document.querySelector('.workspace'),dock=document.querySelector('.bottom-dock');
+                    const button=document.querySelector('.console-toggle'),bar=document.querySelector('.status-bar');
+                    w.scrollTop=w.scrollHeight;
+                    const b=button.getBoundingClientRect(),f=bar.getBoundingClientRect(),d=dock.getBoundingClientRect(),r=w.getBoundingClientRect();
+                    return {footerBottom:f.bottom,consoleTop:b.top,consoleBottom:b.bottom,footerTop:f.top,
+                      workspaceBottom:r.bottom,dockTop:d.top,bodyScroll:document.documentElement.scrollHeight,
+                      bodyWidth:document.documentElement.scrollWidth,scrollTop:w.scrollTop,workspaceOverflow:w.scrollHeight>w.clientHeight};
+                }""")
+                assert abs(layout['footerBottom']-height)<=2 and layout['consoleTop']>=0, (width,height,opened,layout)
+                assert layout['consoleBottom']<=layout['footerTop']+2, (width,height,opened,layout)
+                assert layout['workspaceBottom']<=layout['dockTop']+2, layout
+                assert layout['bodyScroll']<=height+2 and layout['bodyWidth']<=width+2, layout
+                if layout['workspaceOverflow']: assert layout['scrollTop']>0, layout
+        page.locator(".console-toggle").click()
+        page.set_viewport_size({"width":1440,"height":900})
+        page.locator(".workspace").evaluate("el=>el.scrollTop=0")
         page.screenshot(path=str(OUT/"chat-workspace-fixture.png"),full_page=True,animations="disabled")
         page.get_by_role("button",name="◈ Обзор",exact=True).click()
         expect(page.get_by_role("heading",name="Центр управления")).to_be_visible()
@@ -322,7 +347,12 @@ try:
         }""")
         expect(stream_page.get_by_text("<thi",exact=True)).to_have_count(0)
         expect(stream_page.get_by_text("11.00 GiB / 16.00 GiB",exact=True)).to_be_visible()
-        expect(stream_page.get_by_text("12.34",exact=True)).to_be_visible()
+        expect(stream_page.locator('[data-audit="chat-metrics"]').get_by_text("12.34",exact=True)).to_be_visible()
+        footer=stream_page.locator(".status-bar")
+        expect(footer).to_contain_text("Backend: VULKAN")
+        expect(footer).to_contain_text("12.34 т/с")
+        expect(footer).to_contain_text("VRAM: 11.00 GiB / 16.00 GiB")
+        expect(footer).to_contain_text("Контекст: 4096")
         stream_page.evaluate("""() => {
           window.emitStream('local-generation-delta',{...window.streamIdentity,text:'nk>real reasoning</think>Partial answer',persistedSeq:'2'});
           window.emitStream('local-generation-delta',{...window.streamIdentity,text:' DUPLICATE',persistedSeq:'2'});
