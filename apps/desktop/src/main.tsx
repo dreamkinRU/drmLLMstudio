@@ -543,7 +543,7 @@ function App(){
    <select style={{gridColumn:"1 / -1",width:"100%"}} aria-label="Найденные модели GGUF" value={modelCandidates.some(item=>item.path===modelPath)?modelPath:""} disabled={modelScanBusy||modelBusy||generating||!modelCandidates.length}
      onChange={event=>{const path=event.target.value;if(!path)return;setModelPath(path);setLocalModel(null);setSelectedModelPath("");void connectModel(path);}}>
      <option value="">{modelCandidates.length?"Выберите модель из списка":"Модели пока не найдены"}</option>
-     {modelCandidates.map(item=><option key={item.path} value={item.path}>{item.name} · {gib(item.sizeBytes)}{hardware?.ramAvailableBytes&&Number(item.sizeBytes)>Number(hardware.ramAvailableBytes)?" · RAM: требуется проверка":""}</option>)}
+     {modelCandidates.map(item=><option key={item.path} value={item.path}>{item.name} · {gib(item.sizeBytes)}{hardware?.ramAvailableBytes&&Number(item.sizeBytes)>Number(hardware.ramAvailableBytes)?" · RAM: требуется проверка":hardware?.gpus?.some(g=>!g.software&&g.dedicatedBytes&&Number(item.sizeBytes)<=Number(g.dedicatedBytes))?" · веса помещаются в VRAM по объёму":" · VRAM: проверить"}</option>)}
    </select>
    <small className="muted" style={{gridColumn:"1 / -1"}}>Поиск в каталоге и двух уровнях вложенности. Выбор из списка сразу подключает файл, без ручного ввода полного пути.</small>
  </div>
@@ -658,7 +658,7 @@ function App(){
      <Panel id="chat-model" title="Языковая панель" action={<button onClick={()=>setModelSettingsOpen(v=>!v)} aria-expanded={modelSettingsOpen||!localModel}>{modelSettingsOpen?"Свернуть":"Настроить модель"}</button>}>
        <div style={{display:"flex",flexWrap:"wrap",gap:12,alignItems:"stretch"}}>
          <div style={{flex:"2 1 240px",minWidth:0,overflowWrap:"anywhere"}}><small className="muted">Языковая модель</small><div>{localModel?.name??"Выберите GGUF"}</div>{localModel&&<div className="model-summary"><span>{gib(localModel.sizeBytes)} · {localModel.architecture??"Архитектура неизвестна"} · {inferenceSettings.backend==="auto"?"Auto":inferenceSettings.backend==="vulkan"?"Vulkan":"CPU"}</span><small>{generating||liveTerminal?runtimeStage:"Готова к загрузке"}</small></div>}</div>
-         <div style={{flex:"1 1 180px",minWidth:0,borderLeft:"1px solid currentColor",paddingLeft:12,overflowWrap:"anywhere"}}><small className="muted">Модуль зрения</small><div>{localModel?.visionCandidates?.length?localModel.visionCandidates.join(", "):"Не обнаружен"}</div><small className="muted">{localModel?.visionCandidates?.length?"Совместимость не подтверждена. Изображения пока недоступны.":"Обработка изображений пока недоступна."}</small></div>
+         <div style={{flex:"1 1 180px",minWidth:0,borderLeft:"1px solid currentColor",paddingLeft:12,overflowWrap:"anywhere"}}><small className="muted">Модуль зрения</small><div>{localModel?.visionCandidates?.length?localModel.visionCandidates.join(", "):"Не обнаружен"}</div><small className="muted">{localModel?.visionCandidates?.length?"Подобран по имени и GGUF-архитектуре. Генерация с изображениями пока недоступна.":"Обработка изображений пока недоступна."}</small></div>
        </div>
        {(modelSettingsOpen||!localModel)&&modelSetup}
      </Panel>

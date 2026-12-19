@@ -165,6 +165,35 @@ fn worker_binary() -> Result<PathBuf, String> {
     Ok(worker)
 }
 
+// Conservative filename association; never claims runtime vision compatibility.
+fn vision_family(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".gguf").unwrap_or(&lower);
+    let stem = stem.strip_prefix("mmproj-").unwrap_or(stem);
+    let parts: Vec<&str> = stem.split('-').collect();
+    let end = parts.iter().position(|p| {
+        let p = p.strip_prefix("ud-").unwrap_or(p);
+        p.starts_with("iq") || p.starts_with("tq") ||
+        (p.starts_with('q') && p.as_bytes().get(1).is_some_and(|c| c.is_ascii_digit())) ||
+        matches!(*p, "bf16" | "f16" | "f32" | "ud")
+    }).unwrap_or(parts.len());
+    parts[..end].join("-")
+}
+
+fn vision_family_matches(model: &str, projector: &str) -> bool {
+    let m = vision_family(model);
+    let p = vision_family(projector);
+    !m.is_empty() && !p.is_empty() && (m == p || m.strip_prefix(&p).is_some_and(|s| s.starts_with('-')))
+}
+
+#[cfg(test)]
+#[test]
+fn vision_family_matching_is_conservative() {
+    assert!(vision_family_matches("Qwen3.8-27B-Q4_K_M.gguf", "mmproj-Qwen3.8-27B-BF16.gguf"));
+    assert!(vision_family_matches("Qwen3.8-Flash-Next-Gyro-S-TQ1_0.gguf", "mmproj-Qwen3.8-Flash-Next-BF16.gguf"));
+    assert!(!vision_family_matches("Qwen3.6-35B-A3B-UD-IQ2_M.gguf", "mmproj-Qwen3.8-27B-BF16.gguf"));
+}
+
 pub(super) fn validate_model_kind(path: &Path) -> Result<(), String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
     if name.starts_with("mmproj") {
@@ -259,12 +288,12 @@ impl LocalInference {
         }
         state.model = Some(selected.clone());
         let architecture = fs::File::open(&selected).ok().and_then(|file| drm_llm::gguf::inspect_architecture(&mut std::io::BufReader::new(file)).ok().flatten());
-        let vision_candidates = selected.parent().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().take(256).filter_map(Result::ok).filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())).filter_map(|entry| {
+        let vision_candidates = selected.parent().into_iter().flat_map(|dir| [Some(dir), dir.parent()]).flatten().filter_map(|dir| fs::read_dir(dir).ok()).flatten().take(512).filter_map(Result::ok).filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())).filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !name.to_ascii_lowercase().ends_with(".gguf") { return None; }
+            if !name.to_ascii_lowercase().ends_with(".gguf") || !vision_family_matches(&selected.file_name()?.to_string_lossy(), &name) { return None; }
             let file = fs::File::open(entry.path()).ok()?;
             let arch = drm_llm::gguf::inspect_architecture(&mut std::io::BufReader::new(file)).ok().flatten()?;
-            drm_llm::gguf::is_projector_architecture(&arch).then_some(name)
+            drm_llm::gguf::is_projector_architecture(&arch).then(|| entry.path().to_string_lossy().into_owned())
         }).collect();
         Ok(ModelInfo { name, size_bytes: info.len().to_string(), mode: "local-resident", architecture, vision_candidates })
     }
