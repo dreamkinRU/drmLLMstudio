@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { connectLocalStream } from "./localStream";
-import { presentReply, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage } from "./chatPresentation";
+import { presentReply, replyCompletion, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage } from "./chatPresentation";
 import type { DisconnectStream, LocalDelta, LocalTerminal, NativeMetrics } from "./localStream";
 import type { CancelGenerationParams, CancelGenerationResult } from "../../../packages/contracts/enums.generated";
 import { fresh, validateConfig, geometryAudit, filterEvents, percentile, evaluateCandidate } from "../../../packages/visual/runtime.mjs";
@@ -55,9 +55,10 @@ function HardwareDetails({hardware}:{hardware:Hardware|null}) {
   return <div className="hardware-detail"><dl><dt>CPU</dt><dd>{hardware.cpu??"Неизвестно"} · логических ядер: {hardware.logicalCpus??"—"}</dd><dt>RAM</dt><dd>{gib(hardware.ramAvailableBytes)} доступно / {gib(hardware.ramTotalBytes)}</dd><dt>ОС / архитектура</dt><dd>{hardware.os??"Неизвестно"} / {hardware.architecture}</dd></dl><h3>Графические адаптеры</h3>{hardware.gpus===null?<p className="muted">Данные недоступны</p>:hardware.gpus.length===0?<p>Адаптеры не обнаружены</p>:<ul>{hardware.gpus.map((g,i)=><li key={i}>{g.name} · {gib(g.dedicatedBytes)} выделено{g.software?" · программный адаптер":""}</li>)}</ul>}<p className="muted">Паспорт оборудования, не текущая загрузка GPU/VRAM.</p></div>;
 }
 const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
-function Reply({raw,streaming=false}:{raw:string;streaming?:boolean}){
+function Reply({raw,streaming=false,state,finishReason}:{raw:string;streaming?:boolean;state?:string|null;finishReason?:string}){
  const {answer,reasoning}=presentReply(raw,streaming);
- return <>{reasoning&&<details className="chat-reasoning"><summary>Размышления модели</summary><p>{reasoning}</p></details>}{answer?<p>{answer}</p>:streaming?<p className="muted">{reasoning?"Модель размышляет…":"Обработка запроса…"}</p>:!reasoning?<p className="muted">Ответ отсутствует</p>:null}</>;
+ const notice=streaming?null:replyCompletion(raw,state,finishReason).notice;
+ return <>{reasoning&&<details className="chat-reasoning"><summary>Размышления модели</summary><p>{reasoning}</p></details>}{answer?<p>{answer}</p>:streaming?<p className="muted">{reasoning?"Модель размышляет…":"Обработка запроса…"}</p> :!reasoning&&!notice?<p className="muted">Ответ отсутствует</p>:null}{notice&&<p className="chat-error">{notice}</p>}</>;
 }
 function App(){
  const [page,setPage]=useState<Page>("chat"),[tab,setTab]=useState("appearance"),[active,setActive]=useState<Config>(fresh),[draft,setDraft]=useState<Config>(fresh),[previous,setPrevious]=useState<Config|null>(null);
@@ -563,16 +564,17 @@ function App(){
      </select>
    </label>
    <label>Контекст
-     <select value={inferenceSettings.context} disabled={generating}
-       onChange={event=>setInferenceSettings(old=>({...old,context:Number(event.target.value)}))}>
+     <select aria-label="Контекст" value={inferenceSettings.context} disabled={generating}
+       onChange={event=>{const context=Number(event.target.value);setInferenceSettings(old=>({...old,context,maxNewTokens:old.maxNewTokens<context?old.maxNewTokens:context/2}));}}>
        <option value={2048}>2048</option><option value={4096}>4096</option><option value={8192}>8192</option>
      </select>
    </label>
    <label>Максимум токенов
-     <select value={inferenceSettings.maxNewTokens} disabled={generating}
+     <select aria-label="Максимум токенов" value={inferenceSettings.maxNewTokens} disabled={generating}
        onChange={event=>setInferenceSettings(old=>({...old,maxNewTokens:Number(event.target.value)}))}>
        <option value={128}>128</option><option value={256}>256</option>
        <option value={512}>512</option><option value={1024}>1024</option>
+       <option value={2048} disabled={inferenceSettings.context<=2048}>2048</option><option value={4096} disabled={inferenceSettings.context<=4096}>4096</option>
      </select>
    </label>
    <label>CPU-потоки
@@ -590,16 +592,17 @@ function App(){
      </select>
    </label>
  </div>
+ <p className="muted">Максимум токенов включает размышления и итоговый ответ. Большой лимит оставляет меньше места для истории и может увеличить время генерации. Максимальное время генерации: {Math.ceil(inferenceSettings.maxNewTokens/512)*5} мин; без новых фрагментов — до 5 мин.</p>
  <p className="muted">Режим «Авто» выбирает Vulkan только если реальное устройство обнаружено в нативном backend. Паспорт GPU не подтверждает использование VRAM. Product First без AppContainer: используйте доверенные GGUF.</p></>;
  const sessionControls=<><div className="history-controls"><select aria-label="Локальная сессия" disabled={generating} value={sessionId} onChange={e=>selectSession(e.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button onClick={()=>void createSession()} disabled={sessionsBusy||generating}>Новая сессия</button><button onClick={()=>void refreshSessions()} disabled={sessionsBusy}>{sessionsBusy?"Загрузка…":"Найти сессии"}</button><button onClick={()=>void loadHistory()} disabled={historyBusy||sessionId.trim()===""}>{historyBusy?"Чтение…":"История"}</button><button onClick={()=>void loadDialoguePage()} disabled={pageBusy||!sessionId}>{pageBusy?"Чтение…":"Диалоги"}</button></div></>;
  const historyDetails=<>{history!==null&&<div className="history-list">{history.length===0?<p className="muted">В сессии пока нет генераций.</p>:<ul>{history.map(item=><li key={item.generationId}><button onClick={()=>void openDialogue(item.generationId)}>{item.generationId}</button> · {item.state} · seq {item.persistedSeq}</li>)}</ul>}{nextHistory&&<button disabled={historyBusy} onClick={()=>void loadHistory(nextHistory)}>Следующая страница</button>}</div>}{dialoguePage&&<section className="history-list" aria-label="Сохранённые диалоги">
    <h3>Диалоги из локальной базы</h3>
    {dialoguePage.entries.length===0?<p className="muted">Сохранённых диалогов нет.</p>:<ul>{dialoguePage.entries.map(item=><li key={item.generationId}><button onClick={()=>setDialogue(item)}>{item.prompt.slice(0,120)}</button> · {item.state}</li>)}</ul>}
    {dialoguePage.nextCursor&&<button disabled={pageBusy} onClick={()=>void loadDialoguePage(dialoguePage.nextCursor)}>{pageBusy?"Чтение…":"Ещё диалоги"}</button>}
- </section>}{dialogue&&<article className="history-list"><h3>Сохранённый диалог</h3><strong>Запрос</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.prompt}</p><strong>Ответ</strong><Reply raw={dialogue.text}/><small>{dialogue.state}</small></article>}{(generating||liveText||nativeMetrics)&&<article className="history-list" aria-live="polite">
+ </section>}{dialogue&&<article className="history-list"><h3>Сохранённый диалог</h3><strong>Запрос</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.prompt}</p><strong>Ответ</strong><Reply raw={dialogue.text} state={dialogue.state}/><small>{dialogue.state}</small></article>}{(generating||liveText||nativeMetrics)&&<article className="history-list" aria-live="polite">
    <h3>{generating?"Генерация ответа…":"Ответ модели"}</h3>
-   <Reply raw={liveText} streaming={generating}/>
-   {!!liveText&&!generating&&<button type="button" onClick={()=>{void (async()=>{try{await navigator.clipboard.writeText(presentReply(liveText).answer||presentReply(liveText).reasoning);notify("info","GGUF","Ответ скопирован.");}catch(error){notify("error","GGUF","Не удалось скопировать: "+String(error));}})()}}>Скопировать ответ</button>}
+   <Reply raw={liveText} streaming={generating} state={liveTerminal} finishReason={metricFields(nativeMetrics).finish_reason}/>
+   {!!liveText&&!generating&&<button type="button" onClick={()=>{void (async()=>{try{await navigator.clipboard.writeText(presentReply(liveText).answer.trim()?presentReply(liveText).answer:presentReply(liveText).reasoning);notify("info","GGUF",presentReply(liveText).answer.trim()?"Ответ скопирован.":"Размышления скопированы.");}catch(error){notify("error","GGUF","Не удалось скопировать: "+String(error));}})()}}>{presentReply(liveText).answer.trim()?"Скопировать ответ":"Копировать размышления"}</button>}
    {nativeMetrics&&<pre className="native-metrics" aria-label="Фактические метрики декодирования">{nativeMetrics}</pre>}
  </article>}
  {generationError&&<p role="alert" className="history-list">{generationError}</p>}</>;
@@ -615,7 +618,8 @@ function App(){
    </button><button onClick={()=>void stopGeneration()} disabled={!activeGeneration||stopBusy} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></>;
  const metricsFields=metricFields(nativeMetrics);
  const metricStage:Record<string,string>={backend_initialization:"Инициализация backend",model_loading:"Загрузка GGUF",placement_failed:"Не удалось разместить модель",model_load_failed:"Ошибка загрузки",model_loaded:"Модель загружена",model_reused:"Модель уже в памяти",prefill:"Обработка контекста",decoding:"Генерация"};
- const runtimeStage=generating?(stopBusy?"Остановка…":metricStage[metricsFields.stage]??"Подготовка"):liveTerminal?(turnStateLabel[liveTerminal]??liveTerminal):"Ожидание";
+ const liveCompletion=replyCompletion(liveText,liveTerminal,metricsFields.finish_reason);
+ const runtimeStage=generating?(stopBusy?"Остановка…":metricStage[metricsFields.stage]??"Подготовка"):liveTerminal?(liveCompletion.label??turnStateLabel[liveTerminal]??liveTerminal):"Ожидание";
  const vram=measuredVram(metricsFields);
  // The status bar uses the same measured fields as Runtime. Keep these
  // snapshots distinct from currently requested model settings and CPU usage.
@@ -630,7 +634,12 @@ function App(){
  const threadEntries=[...persistedEntries,...recentEntries];
  const savedLive=threadEntries.find(entry=>entry.generationId===liveGenerationId);
  const copyText=presentReply(savedLive?.text??liveText);
- const renderTurn=(entry:SavedDialogue)=><div key={entry.generationId} className="chat-turn"><article className="chat-message user"><small>Вы</small><p>{entry.prompt}</p></article><article className="chat-message assistant"><small>Модель · {turnStateLabel[entry.state]??entry.state}</small><Reply raw={entry.text}/>{!generating&&entry.text&&<button className="copy-saved" onClick={()=>{const reply=presentReply(entry.text);void navigator.clipboard.writeText(reply.answer||reply.reasoning).catch(error=>notify("error","GGUF",String(error)));}}>Копировать</button>}</article></div>;
+ const renderTurn=(entry:SavedDialogue)=>{
+   const finishReason=entry.generationId===liveGenerationId?metricsFields.finish_reason:undefined;
+   const reply=presentReply(entry.text);
+   const completion=replyCompletion(entry.text,entry.state,finishReason);
+   return <div key={entry.generationId} className="chat-turn"><article className="chat-message user"><small>Вы</small><p>{entry.prompt}</p></article><article className="chat-message assistant"><small>Модель · {completion.label??turnStateLabel[entry.state]??entry.state}</small><Reply raw={entry.text} state={entry.state} finishReason={finishReason}/>{!generating&&(reply.answer.trim()||reply.reasoning)&&<button className="copy-saved" onClick={()=>{void navigator.clipboard.writeText(reply.answer.trim()?reply.answer:reply.reasoning).catch(error=>notify("error","GGUF",String(error)));}}>{reply.answer.trim()?"Копировать":"Копировать размышления"}</button>}</article></div>;
+ };
  const chatSessionControls=<div className="history-controls"><select aria-label="Локальная сессия" disabled={generating} value={sessionId} onChange={event=>selectSession(event.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button disabled={sessionsBusy||generating} onClick={()=>void createSession()}>Новая сессия</button><button disabled={sessionsBusy||generating} onClick={()=>void refreshSessions()}>{sessionsBusy?"Поиск…":"Найти сессии"}</button><button disabled={pageBusy||!sessionId||generating} onClick={()=>void loadDialoguePage()}>Обновить диалог</button></div>;
  const chatWorkspace=<div className="chat-workspace">
    <div className="chat-main">
@@ -644,18 +653,18 @@ function App(){
          {persistedEntries.map(renderTurn)}
          {dialoguePage?.nextCursor&&<button disabled={pageBusy||generating} onClick={()=>void loadDialoguePage(dialoguePage.nextCursor)}>Следующие сообщения</button>}
          {recentEntries.map(renderTurn)}
-         {livePrompt&&!threadEntries.some(entry=>entry.generationId===liveGenerationId)&&<div className="chat-turn"><article className="chat-message user"><small>Вы</small><p>{livePrompt}</p></article><article className="chat-message assistant"><small>{generating?(stopBusy?"Остановка…":"Генерация ответа…"):"Модель · "+(turnStateLabel[liveTerminal??""]??"Завершено")}</small><Reply raw={liveText} streaming={generating}/></article></div>}
+         {livePrompt&&!threadEntries.some(entry=>entry.generationId===liveGenerationId)&&<div className="chat-turn"><article className="chat-message user"><small>Вы</small><p>{livePrompt}</p></article><article className="chat-message assistant"><small>{generating?(stopBusy?"Остановка…":"Генерация ответа…"):"Модель · "+(liveCompletion.label??turnStateLabel[liveTerminal??""]??"Завершено")}</small><Reply raw={liveText} streaming={generating} state={liveTerminal} finishReason={metricFields(nativeMetrics).finish_reason}/></article></div>}
          {threadEntries.length===0&&!livePrompt&&<div className="chat-welcome"><h3>{localModel?"Начните разговор":"Выберите локальную GGUF"}</h3><p>История хранится на этом компьютере.</p></div>}
        </div>
        {generationError&&<p role="alert" className="chat-error">{generationError}</p>}
        {historyError&&<p className="chat-error" role="status">{historyError}</p>}
-       {!!(copyText.answer||copyText.reasoning)&&!generating&&!savedLive&&<button onClick={()=>void navigator.clipboard.writeText(copyText.answer||copyText.reasoning).catch(error=>notify("error","GGUF",String(error)))}>Скопировать ответ</button>}
+       {!!(copyText.answer||copyText.reasoning)&&!generating&&!savedLive&&<button onClick={()=>void navigator.clipboard.writeText(copyText.answer.trim()?copyText.answer:copyText.reasoning).catch(error=>notify("error","GGUF",String(error)))}>{copyText.answer.trim()?"Скопировать ответ":"Копировать размышления"}</button>}
        {composer}
      </Panel>
    </div>
    <aside className="chat-resources">
      <Panel id="chat-metrics" title="Runtime" action={<button onClick={()=>setTelemetryOpen(v=>!v)} aria-expanded={telemetryOpen}>{telemetryOpen?"Скрыть":"Показать"}</button>}>
-       {telemetryOpen&&<><dl><dt>Этап</dt><dd>{runtimeStage}</dd><dt>Backend</dt><dd>{metricsFields.backend?metricsFields.backend.toUpperCase()+((metricsFields.stage==="model_loading"||metricsFields.stage==="placement_failed"||metricsFields.stage==="model_load_failed")?" (попытка)":""):"—"}</dd><dt>Устройство</dt><dd>{metricsFields.device||"—"}</dd><dt>VRAM устройства</dt><dd>{vram===null?"—":gib(String(vram.used))+" / "+gib(String(vram.total))}</dd><dt>GPU-слои (запрошено)</dt><dd>{metricsFields.gpu_layers_requested??"—"}</dd><dt>Слоёв в модели</dt><dd>{metricsFields.model_layers??"—"}</dd><dt>Токенов/с</dt><dd>{metricsFields.tokens_per_second||"—"}</dd><dt>Токены ответа</dt><dd>{metricsFields.generated_tokens??"—"}</dd><dt>История (пар)</dt><dd>{metricsFields.history_turns_used??"—"}</dd><dt>Загрузка GGUF</dt><dd>{metricsFields.warm_model==="1"?"Повторно используется":metricsFields.model_load_ms?metricsFields.model_load_ms+" мс":"—"}</dd></dl><small>VRAM — последний замер занятой памяти всего устройства, не отдельного процесса. После завершения или Stop показан последний замер, а не текущая загрузка. GPU-слои — запрос, не доказанное размещение.</small></>}
+       {telemetryOpen&&<><dl><dt>Этап</dt><dd>{runtimeStage}</dd><dt>Backend</dt><dd>{metricsFields.backend?metricsFields.backend.toUpperCase()+((metricsFields.stage==="model_loading"||metricsFields.stage==="placement_failed"||metricsFields.stage==="model_load_failed")?" (попытка)":""):"—"}</dd><dt>Устройство</dt><dd>{metricsFields.device||"—"}</dd><dt>VRAM устройства</dt><dd>{vram===null?"—":gib(String(vram.used))+" / "+gib(String(vram.total))}</dd><dt>GPU-слои (запрошено)</dt><dd>{metricsFields.gpu_layers_requested??"—"}</dd><dt>Слоёв в модели</dt><dd>{metricsFields.model_layers??"—"}</dd><dt>Токенов/с</dt><dd>{metricsFields.tokens_per_second||"—"}</dd><dt>Сгенерировано токенов</dt><dd>{metricsFields.generated_tokens??"—"}{metricsFields.output_token_limit?" / "+metricsFields.output_token_limit:""}</dd><dt>История (пар)</dt><dd>{metricsFields.history_turns_used??"—"}</dd><dt>Загрузка GGUF</dt><dd>{metricsFields.warm_model==="1"?"Повторно используется":metricsFields.model_load_ms?metricsFields.model_load_ms+" мс":"—"}</dd></dl><small>VRAM — последний замер занятой памяти всего устройства, не отдельного процесса. После завершения или Stop показан последний замер, а не текущая загрузка. GPU-слои — запрос, не доказанное размещение.</small></>}
      </Panel>
      <Panel id="chat-hardware" title="Ресурсы" action={refreshAction}><HardwareDetails hardware={hardware}/></Panel>
    </aside>
@@ -683,7 +692,7 @@ function App(){
       <span title="Этап текущей или последней генерации">{runtimeStage}</span>
       <span title="Backend из последнего нативного замера, не выбранный режим Auto">Backend: <strong>{footerBackend}</strong></span>
       <span title="Токены в секунду декодирования; после завершения — итоговый замер"><strong>{footerRate}</strong> т/с</span>
-      <span title="Число сгенерированных токенов в последнем замере">Токены: {footerTokens}</span>
+      <span title="Число сгенерированных токенов в последнем замере">Токены: {footerTokens}{metricsFields.output_token_limit?"/"+metricsFields.output_token_limit:""}</span>
       <span title="Последний замер занятой VRAM всего устройства, не отдельного процесса">VRAM: {footerVram}</span>
       <span title="Последний аппаратный снимок занятой и общей системной RAM">RAM: {footerRam}</span>
       <span title="Настроенный размер контекста, не фактически использованные токены">Контекст: {inferenceSettings.context}</span>

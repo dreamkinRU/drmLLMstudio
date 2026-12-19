@@ -106,8 +106,13 @@ pub fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), String>
                 } else {
                     String::new()
                 };
+                let finish_reason = match generation.reason {
+                    Finish::EndOfGeneration => "end_of_generation",
+                    Finish::TokenLimit => "token_limit",
+                    Finish::Cancelled => "cancelled",
+                };
                 emit(&mut output, Event::Metrics {
-                    id, report: format!("{latest}\nelapsed_ms={}\ndecode_ms={}\ngenerated_tokens={}\ntokens_per_second={rate}\n", generation.elapsed.as_millis(), decode.as_millis(), generation.generated_tokens),
+                    id, report: format!("{latest}\nelapsed_ms={}\ndecode_ms={}\ngenerated_tokens={}\noutput_token_limit={}\nfinish_reason={finish_reason}\ntokens_per_second={rate}\n", generation.elapsed.as_millis(), decode.as_millis(), generation.generated_tokens, profile.output_tokens),
                 })?;
                 None
             }

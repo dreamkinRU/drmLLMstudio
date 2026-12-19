@@ -14,6 +14,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Preserve the existing five-minute startup and no-progress bound. Only
+// a manually selected larger output budget extends the absolute turn bound.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+fn turn_timeout(max_new_tokens: u32) -> Duration {
+    Duration::from_secs(300 * u64::from(max_new_tokens.clamp(1, 4096).div_ceil(512)))
+}
+
 pub struct ResidentWorker {
     child: Child,
     input: Option<mpsc::SyncSender<Request>>,
@@ -24,6 +31,7 @@ pub struct ResidentWorker {
     _stage: Stage,
     next_id: u64,
     ready_report: String,
+    turn_timeout: Duration,
 }
 
 impl ResidentWorker {
@@ -48,6 +56,7 @@ impl ResidentWorker {
         let mut runtime = Self {
             child, input: None, events: None, reader: None, writer: None,
             _model: model_guard, _stage: stage, next_id: 1, ready_report: String::new(),
+            turn_timeout: turn_timeout(settings.max_new_tokens),
         };
         let mut input = runtime.child.stdin.take().ok_or("resident stdin unavailable")?;
         let mut output = runtime.child.stdout.take().ok_or("resident stdout unavailable")?;
@@ -96,7 +105,7 @@ impl ResidentWorker {
             metrics(&format!("{}\nstage=model_reused\nwarm_model=1", self.ready_report));
             return Ok(());
         }
-        let deadline = Instant::now() + Duration::from_secs(300);
+        let deadline = Instant::now() + IDLE_TIMEOUT;
         loop {
             match self.next_event(cancelled, deadline)? {
                 Event::Loading { report } if report.len() <= 4096 => metrics(&report),
@@ -124,13 +133,15 @@ impl ResidentWorker {
         self.input.as_ref().ok_or("resident input unavailable")?.try_send(request)
             .map_err(|_| "resident request channel unavailable")?;
         let mut gate = TurnGate::new(id).map_err(|e| e.to_string())?;
-        let deadline = Instant::now() + Duration::from_secs(300);
+        let absolute_deadline = Instant::now() + self.turn_timeout;
+        let mut idle_deadline = Instant::now() + IDLE_TIMEOUT;
         loop {
-            match self.next_event(cancelled, deadline)? {
+            match self.next_event(cancelled, absolute_deadline.min(idle_deadline))? {
                 Event::Delta { id: owner, seq: next, text } => {
                     gate.delta(owner, next, &text).map_err(|e| e.to_string())?;
                     let snapshot = chat.append(&text).map_err(|e| format!("durable delta: {e:?}"))?;
                     delta(&text, &snapshot.persisted_through_seq.to_string())?;
+                    idle_deadline = Instant::now() + IDLE_TIMEOUT;
                 }
                 Event::Metrics { id: owner, report } if owner == id && report.len() <= 4096 => metrics(&report),
                 Event::Terminal { id: owner, through, error } => {
@@ -160,5 +171,20 @@ impl Drop for ResidentWorker {
         if self.child.wait().is_err() { std::process::abort(); }
         if let Some(reader) = self.reader.take() { let _ = reader.join(); }
         if let Some(writer) = self.writer.take() { let _ = writer.join(); }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_output_budget_extends_only_bounded_turn_timeout() {
+        assert_eq!(turn_timeout(128), IDLE_TIMEOUT);
+        assert_eq!(turn_timeout(512), IDLE_TIMEOUT);
+        assert_eq!(turn_timeout(1024), Duration::from_secs(600));
+        assert_eq!(turn_timeout(2048), Duration::from_secs(1200));
+        assert_eq!(turn_timeout(4096), Duration::from_secs(2400));
+        assert_eq!(turn_timeout(u32::MAX), Duration::from_secs(2400));
     }
 }

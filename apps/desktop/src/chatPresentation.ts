@@ -14,6 +14,21 @@ export function presentReply(raw:string, streaming=false):{answer:string; reason
   return {answer:rest.slice(close+8).trimStart(),reasoning:rest.slice(0,close).trim()};
 }
 
+/** Terminal transport success does not imply a usable answer. A native
+ * finish reason is available only for the current turn; older saved replies
+ * can be classified from text, not from guessed token budgets. */
+export function replyCompletion(raw:string,state:string|null|undefined,finishReason?:string):{label:string|null;notice:string|null} {
+  if(state!=="completed"&&state!=="finished")return {label:null,notice:null};
+  const {answer,reasoning}=presentReply(raw);
+  if(finishReason==="token_limit")return {label:"Лимит токенов",notice:answer.trim()
+    ?"Достигнут лимит генерации. Ответ может быть неполным."
+    :"Лимит токенов исчерпан; итоговый ответ не сформирован. Увеличьте лимит или попросите модель ответить кратко без размышлений."};
+  if(!answer.trim())return {label:"Ответ не сформирован",notice:reasoning
+    ?"Модель завершила генерацию без итогового ответа. Попробуйте увеличить лимит токенов или задать короткий запрос."
+    :"Модель завершила генерацию без текста ответа."};
+  return {label:null,notice:null};
+}
+
 export function metricFields(report:string|null):Record<string,string> {
   const fields:Record<string,string>=Object.create(null);
   for(const line of (report??"").split("\n")){

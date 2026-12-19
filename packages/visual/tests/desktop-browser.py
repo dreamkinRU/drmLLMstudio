@@ -273,7 +273,7 @@ try:
               if (cmd === 'list_sessions') return ['stream-session'];
               if (cmd === 'read_dialogue_page') {
                 if (args.after === 'old-cursor') return {entries:[{generationId:'stream-generation',sessionId:args.sessionId,prompt:'Quick terminal',text:'<think></think>Fixture streamed reply',state:'completed'}],nextCursor:null};
-                return {entries:window.fixtureEntries || [],nextCursor:window.fixtureCursor || null};
+                return {entries:window.fixtureEntries || JSON.parse(sessionStorage.getItem('fixture-saved-dialogue') || '[]'),nextCursor:window.fixtureCursor || null};
               }
               if (cmd === 'cancel_generation') return {generationId:args.generationId,outcome:'requested'};
               if (cmd === 'read_hardware') return {cpu:null,logicalCpus:null,ramTotalBytes:null,ramAvailableBytes:null,gpus:null,os:null,architecture:'x86_64'};
@@ -373,10 +373,51 @@ try:
         expect(stream_page.get_by_label("Ввод сообщения",exact=True)).to_be_enabled()
         expect(stream_page.get_by_role("alert")).to_have_count(0)
         assert stream_page.evaluate("window.streamCalls.filter(x=>x.cmd==='cancel_generation').length") == 1
+        # Reasoning-only completion at the native token cap must not be called
+        # a successful answer, including after canonical history reconciliation.
+        stream_page.get_by_role("button",name="Настроить модель").click()
+        limit = stream_page.get_by_label("Максимум токенов",exact=True)
+        context = stream_page.get_by_label("Контекст",exact=True)
+        limit.select_option("2048")
+        context.select_option("2048")
+        expect(limit).to_have_value("1024")
+        expect(limit.locator('option[value="2048"]')).to_have_attribute("disabled","")
+        context.select_option("8192")
+        limit.select_option("4096")
+        context.select_option("4096")
+        expect(limit).to_have_value("2048")
+        expect(limit.locator('option[value="4096"]')).to_have_attribute("disabled","")
+        limit.select_option("512")
+        stream_page.get_by_role("button",name="Свернуть",exact=True).click()
+        stream_page.get_by_label("Ввод сообщения",exact=True).fill("Reasoning cap test")
+        stream_page.get_by_role("button",name="Отправить",exact=True).click()
+        stream_page.wait_for_function("window.streamTurn===3")
+        stream_page.evaluate("window.completeStreamInvoke()")
+        expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_enabled()
+        stream_page.evaluate("""() => {
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'<think>Long reasoning only',persistedSeq:'1'});
+        }""")
+        expect(stream_page.get_by_text("Модель размышляет…",exact=True)).to_be_visible()
+        stream_page.evaluate("""() => {
+          window.emitStream('local-generation-metrics',{...window.streamIdentity,report:'stage=decoding\\ngenerated_tokens=512\\noutput_token_limit=512\\nfinish_reason=token_limit'});
+          window.fixtureEntries=[{generationId:'stream-generation-3',sessionId:'stream-session',prompt:'Reasoning cap test',text:'<think>Long reasoning only',state:'completed'}];
+          window.fixtureCursor=null;
+          sessionStorage.setItem('fixture-saved-dialogue',JSON.stringify(window.fixtureEntries));
+          window.emitStream('local-generation-terminal',{...window.streamIdentity,state:'completed',error:null});
+        }""")
+        expect(stream_page.locator('[data-audit="chat-model"] .model-summary small')).to_have_text("Лимит токенов")
+        expect(stream_page.get_by_text("Модель · Лимит токенов",exact=True)).to_be_visible()
+        expect(stream_page.get_by_text("Лимит токенов исчерпан; итоговый ответ не сформирован.",exact=False)).to_be_visible()
+        expect(stream_page.locator('[data-audit="chat-metrics"]').get_by_text("512 / 512",exact=True)).to_be_visible()
+        expect(stream_page.get_by_role("button",name="Копировать размышления",exact=True)).to_be_visible()
+        expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
+        expect(stream_page.get_by_label("Ввод сообщения",exact=True)).to_be_enabled()
         # Selected owned session survives a reload. Fixture native storage is
         # deliberately read-only; the previous real IPC acceptance covers writes.
         stream_page.reload()
         expect(stream_page.get_by_label("Локальная сессия")).to_have_value("stream-session")
+        expect(stream_page.get_by_text("Модель · Ответ не сформирован",exact=True)).to_be_visible()
+        expect(stream_page.get_by_text("Модель завершила генерацию без итогового ответа.",exact=False)).to_be_visible()
         stream_page.close()
 
         # Failed stream subscription must surface an actionable error and
