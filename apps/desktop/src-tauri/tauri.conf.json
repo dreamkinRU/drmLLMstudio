@@ -1,6 +1,6 @@
 {
   "productName": "drmLLMstudio",
-  "version": "0.0.0",
+  "version": "0.1.7",
   "identifier": "local.drm.llmstudio",
   "build": {
     "frontendDist": "../dist"
@@ -24,13 +24,11 @@
     }
   },
   "bundle": {
-    "active": true,
+    "active": false,
     "icon": [
       "icons/icon.ico"
     ],
-    "targets": [
-      "nsis"
-    ],
+    "targets": [],
     "externalBin": [
       "binaries/drm-stdio-local-worker"
     ]

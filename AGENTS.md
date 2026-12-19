@@ -20,3 +20,14 @@ Visual: [packages/visual/AGENTS.md](packages/visual/AGENTS.md). Другие о�
 ## R1 / First Console — обязательная передача знаний
 
 Перед изменением trust, native runtime, AppContainer, Windows ACL, sandbox-compat, DRM/DRMF, inference либо release readiness обязательно прочитать [R1 agent handoff](docs/engineering/R1_AGENT_HANDOFF.md), [R1 evidence ledger](docs/engineering/R1_EVIDENCE_LEDGER.md) и [R1 native acceptance plan](docs/engineering/R1_NATIVE_ACCEPTANCE_PLAN.md). R1 остаётся **BLOCKED** до фактической независимой Windows-приёмки. Не считать локальные Python/source-invariant PASS доказательством SEC-01/TRUST-01. После каждого фактического изменения обновлять документы, ссылки на commit/run/job/log и не закрывать незавершённые gates. Эти документы — источник состояния проекта, но не предоставляют новых прав на merge, изменения защищённых веток или выпуск.
+
+
+## Product First / Build First — действующий порядок PR193
+
+Перед работой получить актуальный HEAD Draft PR193 (не использовать исторический PR154 как рабочую ветку). Исторические R1 документы остаются источником доказательств, не текущим назначением. Main не менять, CAS expected_sha, force=false. Portable ZIP only, без NSIS. Не расширять security scope; действующие gates не отключать.
+
+1. Прочитать актуальный регламент и последний checkpoint. Проверить изменённые компоненты и текущие CI, не запускать повторно одинаковые проверки на том же SHA без причины.
+2. Использовать наработки dreamkinRU/drmBuildManager PR1: компактные LLVM/Vulkan, pinned toolchain, кэш загрузок и совместимых бинарников. Перед переносом сверить актуальные исходники и ключи. Не считать наличие YAML доказательством cache HIT.
+3. Для frontend сначала быстрые browser/type checks; для Rust инкрементальная сборка; native worker пересобирать при изменении его входов; документация не требует компиляции. Полная Production-приёмка обязательна для кандидата релиза. Не пропускать обязательные gates.
+4. Фиксировать SHA, runner/toolchain, cache HIT/MISS, число Downloaded/Compiling, длительность и хеши повторно используемых EXE. Цели warm Fast 1 мин, incremental 2 мин, Production 5 мин — не измеренные результаты.
+5. После каждого пакета изменений обновлять checkpoint: что сделано, ссылки на реальные CI, оставшиеся ошибки и следующий шаг. Не возвращаться к решённым проблемам без новых доказательств. Не заявлять релиз или GPU PASS без реального артефакта/приёмки.

@@ -1,7 +1,7 @@
 fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
-            tauri_build::AppManifest::new().commands(&["read_status", "read_hardware", "list_sessions", "create_session", "read_history", "read_generation", "read_dialogue_page", "cancel_generation", "select_local_model", "generate_local"]),
+            tauri_build::AppManifest::new().commands(&["read_status", "read_hardware", "list_sessions", "create_session", "read_history", "read_generation", "read_dialogue_page", "cancel_generation", "list_local_models", "select_local_model", "configure_local_inference", "generate_local", "update_portable"]),
         ),
     )
     .expect("desktop build metadata");

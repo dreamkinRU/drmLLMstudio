@@ -6,7 +6,7 @@ use llama_cpp_2::{
     context::params::LlamaContextParams,
     llama_backend::LlamaBackend,
     llama_batch::LlamaBatch,
-    model::{params::LlamaModelParams, LlamaModel},
+    model::{params::LlamaModelParams, LlamaChatMessage, LlamaModel},
     sampling::LlamaSampler,
     list_llama_ggml_backend_devices, LlamaBackendDeviceType,
 };
@@ -47,7 +47,7 @@ impl Profile {
             || !(1..=512).contains(&self.batch)
             || self.batch > self.context
             || !(1..=256).contains(&self.threads)
-            || !(1..=4096).contains(&self.output_tokens)
+            || !(1..=16384).contains(&self.output_tokens)
             || self.output_tokens >= self.context
             || matches!(self.placement, Placement::Vulkan { layers: 0 | 1025.., .. })
         {
@@ -139,12 +139,22 @@ impl NativeBackend {
     /// Internal streaming decoder for an already admitted model.
     #[allow(dead_code)]
     fn decode_streaming(
+        &self, model: &LlamaModel, profile: Profile, prompt: &str,
+        cancelled: &AtomicBool, emit: impl FnMut(&str) -> Result<(), EngineError>,
+    ) -> Result<Generation, EngineError> {
+        self.decode_conversation(model, profile, prompt, &[], None, cancelled, emit, |_| Ok(()))
+    }
+
+    fn decode_conversation(
         &self,
         model: &LlamaModel,
         profile: Profile,
         prompt: &str,
+        history: &[drm_llm::local_wire::Turn],
+        response_mode: Option<drm_llm::local_wire::ResponseMode>,
         cancelled: &AtomicBool,
         mut emit: impl FnMut(&str) -> Result<(), EngineError>,
+        mut metrics: impl FnMut(&str) -> Result<(), EngineError>,
     ) -> Result<Generation, EngineError> {
         let p = profile.validate()?;
         if prompt.is_empty() || prompt.len() > 128 * 1024 {
@@ -154,15 +164,53 @@ impl NativeBackend {
         if cancelled.load(Ordering::Acquire) {
             return Ok(Generation::cancelled(start.elapsed()));
         }
-        let tokens = model.vocab().tokenize(prompt.as_bytes(), true, false);
-        if cancelled.load(Ordering::Acquire) {
-            return Ok(Generation::cancelled(start.elapsed()));
-        }
-        if tokens.is_empty() || tokens.len().checked_add(p.output_tokens as usize)
-            .is_none_or(|n| n > p.context as usize)
-        {
-            return Err(EngineError::Prompt);
-        }
+        // Render whole user/assistant pairs with the model's own template.
+        // Oldest pairs are removed until the *tokenized* context fits.
+        let mut history_used = history.len();
+        let template = match model.chat_template(None) {
+            Ok(template) => Some(template),
+            Err(llama_cpp_2::ChatTemplateError::MissingTemplate) => None,
+            Err(_) => return Err(EngineError::Prompt),
+        };
+        if template.is_none() { history_used = 0; }
+        // Only the resident product path can opt in. Verify capability using
+        // GGUF metadata plus the actual renderer result, never the filename.
+        let compatible_qwen = template.is_some() && response_mode.is_some()
+            && model.meta_val_str("general.architecture").is_ok_and(|v| v.starts_with("qwen3"))
+            && model.meta_val_str("tokenizer.chat_template").is_ok_and(|v| v.contains("<think>") && v.contains("</think>"));
+        let (tokens, mut implicit_reasoning, response_policy) = loop {
+            let (mut formatted_prompt, parse_special) = if let Some(ref template) = template {
+                let mut messages = Vec::with_capacity(history_used * 2 + 1);
+                for turn in &history[history.len()-history_used..] {
+                    messages.push(LlamaChatMessage::new("user".into(), turn.user.clone())
+                        .map_err(|_| EngineError::Prompt)?);
+                    messages.push(LlamaChatMessage::new("assistant".into(), turn.assistant.clone())
+                        .map_err(|_| EngineError::Prompt)?);
+                }
+                messages.push(LlamaChatMessage::new("user".into(), prompt.to_owned())
+                    .map_err(|_| EngineError::Prompt)?);
+                (model.apply_chat_template(template, &messages, true)
+                    .map_err(|_| EngineError::Prompt)?, true)
+            } else {
+                (prompt.to_owned(), false)
+            };
+            let (implicit, policy) = if let Some(mode) = response_mode {
+                resident_response_prompt(&mut formatted_prompt, compatible_qwen, mode)
+            } else {
+                (false, "model_default")
+            };
+            let tokens = model.vocab().tokenize(formatted_prompt.as_bytes(), true, parse_special);
+            if cancelled.load(Ordering::Acquire) {
+                return Ok(Generation::cancelled(start.elapsed()));
+            }
+            if !tokens.is_empty() && tokens.len().checked_add(p.output_tokens as usize)
+                .is_some_and(|n| n <= p.context as usize) {
+                break (tokens, implicit, policy);
+            }
+            if history_used == 0 { return Err(EngineError::Prompt); }
+            history_used -= 1;
+        };
+        metrics(&format!("stage=prefill\nresponse_policy={response_policy}\nhistory_turns_used={history_used}\nhistory_turns_available={}\nprompt_tokens={}\n{}", history.len(), tokens.len(), placement_metrics(p)))?;
         let mut ctx = model.new_context(&self.backend, p.context_params())
             .map_err(|_| EngineError::Context)?;
         if cancelled.load(Ordering::Acquire) {
@@ -187,18 +235,40 @@ impl NativeBackend {
             ctx.decode(&mut batch).map_err(|_| EngineError::Decode)?;
         }
         let prefill = start.elapsed();
-        let mut sampler = LlamaSampler::greedy();
+        // Greedy decoding is deterministic but tends to amplify repeated
+        // thinking / low-probability completions in low-bit quantized models.
+        // Use the native distribution sampler for conversational GGUF. The
+        // sampler remains fully inside the one-shot admitted worker.
+        let mut sampler = LlamaSampler::chain_simple([
+            LlamaSampler::temp(0.7),
+            LlamaSampler::dist(0),
+        ]);
         let mut bytes = Vec::new();
         let mut emitted = 0usize;
         let mut generated = 0u32;
         let mut reason = Finish::TokenLimit;
         let mut first_token = None;
+        let mut last_metrics = Instant::now();
+        let mut recovery_tokens = std::collections::VecDeque::new();
+        let mut recovery_attempted = false;
+        let thinking_budget = p.output_tokens / 2;
         for _ in 0..p.output_tokens {
             if cancelled.load(Ordering::Acquire) {
                 reason = Finish::Cancelled;
                 break;
             }
-            let token = sampler.sample(&ctx, batch.n_tokens() - 1);
+            // Reserve half of the output for the answer on recognized Qwen templates.
+            if compatible_qwen && !recovery_attempted && generated >= thinking_budget {
+                let text = String::from_utf8_lossy(&bytes);
+                if text.trim_start().starts_with("<think>") && !text.contains("</think>") {
+                    let closing = model.vocab().tokenize(b"\n</think>\n\n", false, true);
+                    if !closing.is_empty() && closing.len() + 1 < (p.output_tokens - generated) as usize {
+                        recovery_tokens.extend(closing);
+                    }
+                    recovery_attempted = true;
+                }
+            }
+            let token = recovery_tokens.pop_front().unwrap_or_else(|| sampler.sample(&ctx, batch.n_tokens() - 1));
             sampler.accept(token);
             if model.vocab().is_eog(token) {
                 reason = Finish::EndOfGeneration;
@@ -209,9 +279,22 @@ impl NativeBackend {
                 return Err(EngineError::OutputLimit);
             }
             bytes.extend_from_slice(&piece);
-            emit_utf8_prefix(&bytes, &mut emitted, &mut emit)?;
+            // Some native chat templates already end in an opening think tag.
+            // Normalize it into the saved/displayed reply only once, without
+            // charging a generated token or duplicating a model-emitted tag.
+            if !implicit_reasoning || normalize_reasoning_prefix(&mut bytes, false) {
+                implicit_reasoning = false;
+                if bytes.len() > 1024 * 1024 { return Err(EngineError::OutputLimit); }
+                emit_utf8_prefix(&bytes, &mut emitted, &mut emit)?;
+            }
             generated += 1;
             first_token.get_or_insert_with(|| start.elapsed());
+            if generated == 1 || last_metrics.elapsed() >= Duration::from_millis(750) {
+                let seconds = start.elapsed().saturating_sub(prefill).as_secs_f64();
+                let rate = if seconds > 0.0 { generated as f64 / seconds } else { 0.0 };
+                metrics(&format!("stage=decoding\nresponse_policy={response_policy}\nhistory_turns_used={history_used}\nhistory_turns_available={}\nprompt_tokens={}\ngenerated_tokens={generated}\nprefill_ms={}\nfirst_token_ms={}\ntokens_per_second={rate:.2}\n{}", history.len(), tokens.len(), prefill.as_millis(), first_token.unwrap_or_default().as_millis(), placement_metrics(p)))?;
+                last_metrics = Instant::now();
+            }
             if generated == p.output_tokens {
                 break;
             }
@@ -225,10 +308,95 @@ impl NativeBackend {
         // the complete prefix already emitted; normal completion remains strict.
         if reason == Finish::Cancelled {
             bytes.truncate(emitted);
+        } else if implicit_reasoning && !bytes.is_empty() {
+            normalize_reasoning_prefix(&mut bytes, true);
+            emit_utf8_prefix(&bytes, &mut emitted, &mut emit)?;
         }
         let text = String::from_utf8(bytes).map_err(|_| EngineError::InvalidUtf8)?;
         Ok(Generation { text, prompt_tokens: tokens.len(), generated_tokens: generated,
             prefill, first_token, elapsed: start.elapsed(), reason })
+    }
+}
+
+/// Recognize the assistant suffix actually produced by a compatible Qwen
+/// ChatML template. Fast mode pre-fills the empty reasoning block; it does not
+/// change user text, force sampler tokens, or promise that the model complies.
+fn resident_response_prompt(
+    prompt: &mut String,
+    compatible_qwen: bool,
+    mode: drm_llm::local_wire::ResponseMode,
+) -> (bool, &'static str) {
+    use drm_llm::local_wire::ResponseMode;
+    const ASSISTANT: &str = "<|im_start|>assistant\n";
+    let boundary = prompt.rfind(ASSISTANT).map(|pos| pos + ASSISTANT.len());
+    let suffix = boundary.map(|pos| prompt[pos..].trim());
+    match mode {
+        ResponseMode::ModelDefault => (
+            compatible_qwen && suffix == Some("<think>"),
+            "model_default",
+        ),
+        ResponseMode::Fast if compatible_qwen => match suffix {
+            Some("") | Some("<think>") => {
+                prompt.truncate(boundary.expect("recognized assistant boundary"));
+                prompt.push_str("<think>\n\n</think>\n\n");
+                (false, "fast_qwen")
+            }
+            Some(tail) if tail.starts_with("<think>")
+                && tail.strip_prefix("<think>").is_some_and(|v| v.trim() == "</think>") =>
+                (false, "fast_qwen"),
+            _ => (false, "fast_unsupported"),
+        },
+        ResponseMode::Fast => (false, "fast_unsupported"),
+    }
+}
+
+/// Delay the implicit prefix until the first real bytes distinguish an
+/// explicit opening tag from ordinary reasoning. No output is fabricated on
+/// a zero-token completion. Bytes remain the same for all other templates.
+fn normalize_reasoning_prefix(bytes: &mut Vec<u8>, terminal: bool) -> bool {
+    let candidate = String::from_utf8_lossy(bytes);
+    let first = candidate.trim_start();
+    if !terminal && first.len() < "<think>".len() && "<think>".starts_with(first)
+        && bytes.len() < 128 {
+        return false;
+    }
+    if !first.starts_with("<think>") {
+        bytes.splice(..0, b"<think>\n".iter().copied());
+    }
+    true
+}
+
+#[cfg(test)]
+mod resident_response_tests {
+    use super::*;
+    use drm_llm::local_wire::ResponseMode;
+    #[test]
+    fn fast_is_scoped_to_recognized_assistant_boundary() {
+        let header = "user<|im_end|>\n<|im_start|>assistant\n";
+        for tail in ["", "<think>\n", "<think>\n\n</think>\n\n"] {
+            let mut input = format!("{header}{tail}");
+            assert_eq!(resident_response_prompt(&mut input, true, ResponseMode::Fast), (false, "fast_qwen"));
+            assert!(input.ends_with("<think>\n\n</think>\n\n"));
+        }
+        let mut unrelated = format!("{header}<think>\n");
+        let before = unrelated.clone();
+        assert_eq!(resident_response_prompt(&mut unrelated, false, ResponseMode::Fast), (false, "fast_unsupported"));
+        assert_eq!(unrelated, before);
+        assert_eq!(resident_response_prompt(&mut unrelated, true, ResponseMode::ModelDefault), (true, "model_default"));
+        assert_eq!(unrelated, before);
+        let mut unknown = "arbitrary template".to_string();
+        assert_eq!(resident_response_prompt(&mut unknown, true, ResponseMode::Fast), (false, "fast_unsupported"));
+    }
+    #[test]
+    fn opening_tag_from_template_is_not_lost_or_duplicated() {
+        let mut partial = b"<thi".to_vec();
+        assert!(!normalize_reasoning_prefix(&mut partial, false));
+        partial.extend_from_slice(b"nk>analysis");
+        assert!(normalize_reasoning_prefix(&mut partial, false));
+        assert_eq!(partial.as_slice(), b"<think>analysis");
+        let mut implicit = b"analysis</think>answer".to_vec();
+        assert!(normalize_reasoning_prefix(&mut implicit, false));
+        assert_eq!(implicit.as_slice(), b"<think>\nanalysis</think>answer");
     }
 }
 
@@ -300,6 +468,54 @@ impl GenerationControl {
     }
 }
 
+// Generation metrics are produced by the native decoder, not estimated by
+// counting UTF-8 fragments in the UI. The host reads only this bounded
+// per-launch file in its own private staging directory.
+fn placement_metrics(profile: Profile) -> String {
+    let (backend, device, total, free, layers) = match profile.placement {
+        Placement::Cpu => ("cpu", String::new(), 0usize, 0usize, 0u32),
+        Placement::Vulkan {
+            device_index,
+            layers,
+        } => {
+            let device = list_llama_ggml_backend_devices()
+                .into_iter()
+                .find(|candidate| candidate.index == device_index);
+            match device {
+                Some(device) => (
+                    "vulkan",
+                    device
+                        .name
+                        .chars()
+                        .filter(|ch| !ch.is_control() && *ch != '=')
+                        .take(100)
+                        .collect(),
+                    device.memory_total,
+                    device.memory_free,
+                    layers,
+                ),
+                None => ("vulkan", String::new(), 0, 0, layers),
+            }
+        }
+    };
+    format!("backend={backend}\ndevice={device}\ngpu_total_bytes={total}\ngpu_free_bytes={free}\ngpu_layers_requested={layers}\n")
+}
+
+fn write_generation_metrics(profile: Profile, generation: &Generation) {
+    let seconds = generation.elapsed.as_secs_f64();
+    let rate = if seconds > 0.0 {
+        generation.generated_tokens as f64 / seconds
+    } else {
+        0.0
+    };
+    let report = format!(
+        "{}generated_tokens={}\nelapsed_ms={}\ntokens_per_second={rate:.2}\n",
+        placement_metrics(profile), generation.generated_tokens,
+        generation.elapsed.as_millis()
+    );
+    let _ = std::fs::write("generation-metrics.txt", report);
+}
+
 // The last successfully flushed text sequence is committed on the
 // independent control stream; a failed write or flush is not a terminal.
 #[allow(dead_code)]
@@ -364,6 +580,13 @@ fn run_drmf_generation(
     #[cfg(windows)]
     local_acceptance_phase("decode_returned");
     if transport_failed { return Err(ProtocolError::Io); }
+    if let Ok(ref generation) = result {
+        write_generation_metrics(profile, generation);
+    }
+    #[cfg(windows)]
+    if let Err(ref error) = result {
+        local_acceptance_phase(&format!("decode_failed_{error:?}"));
+    }
     let state = match result {
         Err(_) => TerminalState::Failed,
         Ok(generation)
@@ -623,11 +846,33 @@ pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
     text: &mut impl std::io::Write,
     control: &mut impl std::io::Write,
 ) -> Result<(), String> {
+    serve_staged_worker(reader, close_reader, text, control, false)
+}
+
+/// Local user-process worker; not a protected launch or isolation claim.
+#[cfg(windows)]
+pub fn serve_local_staged<R: std::io::Read + Send>(
+    reader: R,
+    close_reader: impl FnOnce(),
+    text: &mut impl std::io::Write,
+    control: &mut impl std::io::Write,
+) -> Result<(), String> {
+    serve_staged_worker(reader, close_reader, text, control, true)
+}
+
+#[cfg(windows)]
+fn serve_staged_worker<R: std::io::Read + Send>(
+    reader: R,
+    close_reader: impl FnOnce(),
+    text: &mut impl std::io::Write,
+    control: &mut impl std::io::Write,
+    local: bool,
+) -> Result<(), String> {
     use std::fs;
 
     // The launcher stages a read-only model beside an isolated writable
-    // working directory. No model path, profile or build identity is accepted
-    // from argv, environment, an untrusted frontend or the DRMF request.
+    // working directory. Protected workers accept no model path from the
+    // environment; local workers may use the host-selected absolute GGUF.
     let mut close_guard = CloseOnDrop(Some(close_reader));
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     if cwd.file_name().and_then(|part| part.to_str()) != Some("rw")
@@ -636,7 +881,18 @@ pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
         return Err("untrusted native worker layout".into());
     }
     let root = cwd.parent().ok_or("missing staged model root")?;
-    let model_path = root.join("ro").join("model.gguf");
+    let direct = if local { std::env::var_os("DRM_LOCAL_MODEL_PATH") } else { None };
+    let model_path = match direct {
+        Some(path) => {
+            let path = std::path::PathBuf::from(path);
+            if !path.is_absolute() || !path.extension().and_then(|v| v.to_str())
+                .is_some_and(|v| v.eq_ignore_ascii_case("gguf")) {
+                return Err("invalid local model path".into());
+            }
+            path
+        }
+        None => root.join("ro").join("model.gguf"),
+    };
     let metadata = fs::symlink_metadata(&model_path).map_err(|e| e.to_string())?;
     if !metadata.file_type().is_file()
         || metadata.len() < drm_llm::gguf::HEADER_BYTES as u64
@@ -645,34 +901,51 @@ pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
         return Err("invalid staged model".into());
     }
 
-    // Only the pinned CPU profile is allowed in this first adapter.
-    // In particular, never infer a memory budget or GPU placement from IPC.
-    let profile = Profile {
-        placement: Placement::Cpu,
-        context: 2048,
-        batch: 128,
-        threads: 4,
-        output_tokens: 128,
-    };
+    // Only bounded, host-selected settings are admitted. The local user-process
+    // worker may read the host-selected GGUF; protected workers ignore that path.
+    // CPU is the backward-compatible default for isolated CI fixtures.
     local_acceptance_phase("staging_verified");
     let mut engine =
         NativeBackend::initialize().map_err(|e| format!("backend: {e:?}"))?;
     local_acceptance_phase("backend_ready");
+    let profile = if local {
+        local_worker_profile(&engine).map_err(|error| {
+            local_acceptance_phase("profile_failed");
+            error
+        })?
+    } else {
+        Profile { placement: Placement::Cpu, context: 2048, batch: 128,
+            threads: 4, output_tokens: 128 }
+    };
+    match profile.placement {
+        Placement::Cpu => local_acceptance_phase("placement_cpu"),
+        Placement::Vulkan { .. } => local_acceptance_phase("placement_vulkan"),
+    }
     // stderr is the binary DRMF Control channel, not a logging sink.
     engine.backend.void_logs();
     let params = engine
         .model_params(profile)
-        .map_err(|e| format!("profile: {e:?}"))?
+        .map_err(|e| {
+            local_acceptance_phase("model_params_failed");
+            format!("profile: {e:?}")
+        })?
         .with_use_mmap(false)
         .with_use_mlock(false);
+    local_acceptance_phase("model_load_started");
     let model = LlamaModel::load_from_file(&engine.backend, &model_path, &params)
-        .map_err(|e| format!("staged GGUF load: {e:?}"))?;
+        .map_err(|e| {
+            local_acceptance_phase("model_load_failed");
+            format!("staged GGUF load: {e:?}")
+        })?;
     local_acceptance_phase("model_loaded");
-    serve_admitted_cpu(
+    // The CPU-only protected entry point must not reject a valid local Vulkan
+    // profile after the GPU model has already been loaded.
+    let admitted = GenerationControl::new(1).map_err(|e| format!("admission: {e:?}"))?;
+    run_admitted_worker(
         &engine,
         &model,
         profile,
-        1,
+        &admitted,
         reader,
         "drm-protected-stdio-v1",
         close_guard.0.take().expect("reader close callback"),
@@ -680,6 +953,62 @@ pub fn serve_protected_staged_cpu<R: std::io::Read + Send>(
         control,
     )
     .map_err(|e| format!("DRMF: {e:?}"))
+}
+
+fn local_worker_setting(name: &str, default: u32, min: u32, max: u32) -> Result<u32, String> {
+    match std::env::var(name) {
+        Ok(value) => {
+            let number = value.parse::<u32>().map_err(|_| format!("invalid {name}"))?;
+            if !(min..=max).contains(&number) {
+                return Err(format!("invalid {name}"));
+            }
+            Ok(number)
+        }
+        Err(std::env::VarError::NotPresent) => Ok(default),
+        Err(_) => Err(format!("invalid {name}")),
+    }
+}
+
+fn local_worker_profile(engine: &NativeBackend) -> Result<Profile, String> {
+    let backend = std::env::var("DRM_LOCAL_BACKEND").unwrap_or_else(|_| "cpu".into());
+    let context = local_worker_setting("DRM_LOCAL_CONTEXT", 2048, 1024, 32768)?;
+    let output_tokens = local_worker_setting("DRM_LOCAL_OUTPUT_TOKENS", 128, 1, 16384)?;
+    let threads = local_worker_setting("DRM_LOCAL_THREADS", 4, 1, 256)?;
+    let layers = local_worker_setting("DRM_LOCAL_GPU_LAYERS", 1024, 1, 1024)?;
+    let placement = match backend.as_str() {
+        "cpu" => Placement::Cpu,
+        "auto" | "vulkan" => {
+            let device = if cfg!(feature = "vulkan") && engine.gpu_offload_available() {
+                list_llama_ggml_backend_devices().into_iter().filter(|device| {
+                    device.backend.eq_ignore_ascii_case("vulkan")
+                        && matches!(
+                            device.device_type,
+                            LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu
+                        )
+                }).max_by_key(|device| device.memory_free)
+            } else {
+                None
+            };
+            match device {
+                Some(device) => Placement::Vulkan {
+                    device_index: device.index,
+                    layers,
+                },
+                None if backend == "auto" => Placement::Cpu,
+                None => return Err("Vulkan GPU backend unavailable; select CPU".into()),
+            }
+        }
+        _ => return Err("invalid DRM_LOCAL_BACKEND".into()),
+    };
+    Profile {
+        placement,
+        context,
+        batch: 128,
+        threads,
+        output_tokens,
+    }
+    .validate()
+    .map_err(|error| format!("invalid local profile: {error:?}"))
 }
 
 struct CloseOnDrop<F: FnOnce()>(Option<F>);
@@ -697,6 +1026,40 @@ impl<F: FnOnce()> Drop for CloseOnDrop<F> {
 #[cfg(test)]
 mod generation_control_tests {
     use super::*;
+
+    /// A Windows pipe may deliver a Cancel frame one byte at a time.
+    /// Complete framing must cancel; a truncated frame must fail closed.
+    #[test]
+    fn fragmented_cancel_frame_is_bounded_and_fails_closed_on_truncation() {
+        use drm_llm::protocol::{write_frame, Channel, Control, Frame, ProtocolError};
+        use std::io::{self, Read};
+
+        struct OneByteReader<'a>(&'a [u8]);
+        impl Read for OneByteReader<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if buf.is_empty() || self.0.is_empty() { return Ok(0); }
+                buf[0] = self.0[0];
+                self.0 = &self.0[1..];
+                Ok(1)
+            }
+        }
+
+        let mut frame = Vec::new();
+        write_frame(
+            &mut frame, Channel::Control,
+            &Frame::Control(Control::Cancel { generation_id: 7 }),
+        ).unwrap();
+
+        for truncated in [false, true] {
+            let admitted = GenerationControl::new(7).unwrap();
+            let input = if truncated { &frame[..frame.len() - 1] } else { frame.as_slice() };
+            let result = receive_drmf_cancellation(
+                &admitted, &mut OneByteReader(input), &AtomicBool::new(false),
+            );
+            assert_eq!(result, if truncated { Err(ProtocolError::Truncated) } else { Ok(()) });
+            assert!(admitted.cancelled.load(Ordering::Acquire));
+        }
+    }
 
     #[test]
     fn socket_shutdown_unblocks_framed_control_reader() {
@@ -1185,6 +1548,32 @@ mod generation_control_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_settings_reject_invalid_gpu_layer_bounds() {
+        let baseline = Profile {
+            placement: Placement::Cpu,
+            context: 4096,
+            batch: 128,
+            threads: 8,
+            output_tokens: 512,
+        };
+        assert!(baseline.validate().is_ok());
+        assert_eq!(
+            Profile {
+                placement: Placement::Vulkan { device_index: 0, layers: 0 },
+                ..baseline
+            }.validate().unwrap_err(),
+            EngineError::Profile
+        );
+        assert_eq!(
+            Profile {
+                placement: Placement::Vulkan { device_index: 0, layers: 1025 },
+                ..baseline
+            }.validate().unwrap_err(),
+            EngineError::Profile
+        );
+    }
     fn profile() -> Profile {
         Profile { placement: Placement::Cpu, context: 2048, batch: 256, threads: 8, output_tokens: 64 }
     }
@@ -1311,3 +1700,6 @@ fn close_callback_panic_aborts_subprocess() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[cfg(feature = "local-worker")]
+pub mod local_resident;

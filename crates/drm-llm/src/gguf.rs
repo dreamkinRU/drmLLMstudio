@@ -215,3 +215,56 @@ pub fn inspect_metadata(
     }
     Ok(entries)
 }
+
+/// Inspect the architecture without loading tensors or retaining tokenizer arrays.
+/// Limit the probe to 8 MiB; unusual metadata ordering is reported as unknown.
+pub fn inspect_architecture(reader: &mut impl Read) -> Result<Option<String>, MetadataError> {
+    let header = inspect_header(reader).map_err(|_| MetadataError::Truncated)?;
+    let mut bounded = reader.take(8 * 1024 * 1024);
+    for _ in 0..header.metadata_count.min(4096) {
+        let key = read_string(&mut bounded, MAX_KEY_BYTES)?;
+        let kind = read_u32(&mut bounded)?;
+        if key == "general.architecture" {
+            if kind != 8 {
+                return Err(MetadataError::UnsupportedValueType);
+            }
+            return read_string(&mut bounded, MAX_STRING_BYTES).map(Some);
+        }
+        // Stop before potentially large tokenizer arrays; architecture normally precedes them.
+        if kind == 9 {
+            return Ok(None);
+        }
+        read_scalar(&mut bounded, kind)?;
+    }
+    Ok(None)
+}
+
+pub fn is_projector_architecture(architecture: &str) -> bool {
+    matches!(
+        architecture.to_ascii_lowercase().as_str(),
+        "clip" | "mmproj"
+    )
+}
+
+#[cfg(test)]
+mod architecture_tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_projector_metadata() {
+        let mut bytes = b"GGUF".to_vec();
+        bytes.extend(3u32.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        bytes.extend(20u64.to_le_bytes());
+        bytes.extend(b"general.architecture");
+        bytes.extend(8u32.to_le_bytes());
+        bytes.extend(4u64.to_le_bytes());
+        bytes.extend(b"clip");
+        let architecture = inspect_architecture(&mut bytes.as_slice())
+            .unwrap()
+            .unwrap();
+        assert!(is_projector_architecture(&architecture));
+        assert!(!is_projector_architecture("qwen3"));
+    }
+}

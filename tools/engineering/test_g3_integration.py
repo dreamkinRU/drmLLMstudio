@@ -12,7 +12,7 @@ def workflow(name):
 
 class IntegrationTests(unittest.TestCase):
     def test_compiled_cache_requires_exact_revision_and_image(self):
-        for name in ("core-candidate", "desktop-candidate", "llama-native",
+        for name in ("core-candidate", "llama-native",
                      "vulkan-candidate", "sandbox-compat"):
             with self.subTest(workflow=name):
                 steps = re.split(r"^      - ", workflow(name), flags=re.M)
@@ -23,6 +23,28 @@ class IntegrationTests(unittest.TestCase):
                                            r"-\$\{\{ github.ref \}\}-\$\{\{ github.sha \}\}\s*$")
                     self.assertNotIn("restore-keys:", step)
                     self.assertIn("/dv" if name == "vulkan-candidate" else "target", step)
+
+    def test_desktop_content_addressed_cache(self):
+        steps = re.split(r"^      - ", workflow("desktop-candidate"), flags=re.M)
+        desktop = [step for step in steps if "key: drm-desktop-v2-" in step]
+        self.assertTrue(desktop)
+        for step in desktop:
+            self.assertIn("steps.runner_image.outputs.image", step)
+            self.assertIn("hashFiles(", step)
+            self.assertIn("github.sha", step)
+        worker = [step for step in steps if "key: drm-worker-v1-" in step]
+        self.assertEqual(len(worker), 2)
+        keys = []
+        for step in worker:
+            self.assertNotIn("restore-keys:", step)
+            self.assertIn("steps.runner_image.outputs.image", step)
+            self.assertIn("tools/llama-native/**", step)
+            self.assertIn("crates/**", step)
+            self.assertIn("Cargo.lock", step)
+            self.assertIn("desktop-candidate.yml", step)
+            self.assertIn("drm-stdio-local-worker.exe", step)
+            keys.append(re.search(r"(?m)^\s*key: (drm-worker-v1-.*)$", step).group(1))
+        self.assertEqual(keys[0], keys[1])
 
     def test_native_probes_only_restore_downloads(self):
         for name in ("r1-native-acceptance", "cancel-webview"):
@@ -42,18 +64,21 @@ class IntegrationTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 self.assertRegex(workflow(name), r"(?m)^  pull_request:\n    branches: \[main[,\]]")
 
-    def test_desktop_installer_remains_release_locked(self):
-        """Installer is a diagnostic artifact, not proof of GGUF admission."""
+    def test_desktop_portable_remains_release_locked(self):
+        """Portable replaces NSIS by owner decision, not protected GGUF admission."""
         import json
         root = WORKFLOWS.parents[1]
         config = json.loads((root / "apps/desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
-        self.assertTrue(config["bundle"]["active"])
-        self.assertIn("nsis", config["bundle"]["targets"])
+        self.assertFalse(config["bundle"]["active"])
+        self.assertEqual(config["bundle"]["targets"], [])
         desktop = workflow("desktop-candidate")
-        self.assertIn("npm exec --yes --package=@tauri-apps/cli@2.8.4 -- tauri build --bundles nsis", desktop)
+        self.assertNotIn("--bundles nsis", desktop)
         self.assertIn("npm ci --prefer-offline", desktop)
-        self.assertIn("drmLLMstudio-windows-diagnostic-installer", desktop)
-        self.assertIn("Diagnostic installer SHA256", desktop)
+        self.assertIn("name: drmLLMstudio-Portable", desktop)
+        self.assertIn("drmLLMstudio-Portable.zip.sha256", desktop)
+        self.assertIn("Expand-VerifiedPortable", desktop)
+        self.assertIn("--self-check", desktop)
+        self.assertIn("test_portable_update.ps1", desktop)
 
     def test_inference_still_requires_verified_release_admission(self):
         """Never bypass the trusted launcher with an arbitrary model path."""

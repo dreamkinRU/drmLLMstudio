@@ -13,7 +13,12 @@
     "allow-read-generation",
     "allow-read-dialogue-page",
     "allow-cancel-generation",
+    "allow-list-local-models",
     "allow-select-local-model",
-    "allow-generate-local"
+    "allow-configure-local-inference",
+    "allow-generate-local",
+    "allow-update-portable",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
   ]
 }
