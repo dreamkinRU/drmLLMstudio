@@ -24,7 +24,7 @@ type HistoryItem = { generationId: string; state: string; persistedSeq: string }
 type SavedDialogue = { generationId:string; sessionId:string; prompt:string; text:string; state:string };
 type DialoguePage = { entries:SavedDialogue[]; nextCursor:string|null };
 type ActiveGeneration = CancelGenerationParams;
-type LocalModel = {name:string;sizeBytes:string;mode:string};
+type LocalModel = {name:string;sizeBytes:string;mode:string;architecture?:string|null;visionCandidates?:string[]};
 type ModelCandidate = {name:string;path:string;sizeBytes:string};
 type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTokens:number;threads:number;gpuLayers:number;responseMode:"model_default"|"fast"};
 type Page = "chat" | "overview" | "settings";
@@ -552,7 +552,8 @@ function App(){
    <button onClick={()=>void connectModel()} disabled={modelBusy||generating||!/\.gguf$/i.test(modelPath.trim())}>
      {modelBusy?"Проверка…":"Подключить GGUF"}
    </button>
-   <span className="muted">{localModel?localModel.name+" · "+gib(localModel.sizeBytes):"Укажите абсолютный путь к локальной модели"}</span>
+   <span className="muted">{localModel?localModel.name+" · "+gib(localModel.sizeBytes)+" · "+(localModel.architecture??"Архитектура неизвестна"):"Укажите абсолютный путь к локальной модели"}</span>
+   {!!localModel?.visionCandidates?.length&&<small className="muted">Модули зрения рядом: {localModel.visionCandidates.join(", ")}. Совместимость не подтверждена; обработка изображений пока недоступна.</small>}
  </div>
  <div className="history-controls" aria-label="Настройки локальной генерации">
    <label>Устройство

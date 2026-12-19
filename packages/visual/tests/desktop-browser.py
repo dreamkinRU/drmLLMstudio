@@ -244,7 +244,7 @@ try:
         assert calls[-1]["args"]["sessionId"] == "ipc-session", calls
         assert calls[-1]["args"]["prompt"] == "Проверь IPC", calls
         assert calls[-2]["args"]["settings"]["backend"] == "auto", calls
-        assert calls[-2]["args"]["settings"]["responseMode"] == "model_default", calls
+        assert calls[-2]["args"]["settings"]["responseMode"] == "fast", calls
         expect(ipc_page.get_by_role("alert")).to_have_count(0)
         expect(ipc_page.get_by_text("Генерация ответа…")).to_be_visible()
         ipc_page.evaluate("window.fixtureInference=false")

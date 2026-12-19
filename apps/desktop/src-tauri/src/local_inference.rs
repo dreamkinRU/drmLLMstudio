@@ -33,6 +33,8 @@ const LIMIT_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 pub struct ModelInfo {
     pub name: String,
     pub size_bytes: String,
+    pub architecture: Option<String>,
+    pub vision_candidates: Vec<String>,
     pub mode: &'static str,
 }
 
@@ -254,7 +256,15 @@ impl LocalInference {
             self.resident.lock().map_err(|_| "resident runtime unavailable")?.take();
         }
         state.model = Some(selected);
-        Ok(ModelInfo { name, size_bytes: info.len().to_string(), mode: "local-resident" })
+        let architecture = fs::File::open(&selected).ok().and_then(|file| drm_llm::gguf::inspect_architecture(&mut std::io::BufReader::new(file)).ok().flatten());
+        let vision_candidates = selected.parent().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().take(256).filter_map(Result::ok).filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())).filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.to_ascii_lowercase().ends_with(".gguf") { return None; }
+            let file = fs::File::open(entry.path()).ok()?;
+            let arch = drm_llm::gguf::inspect_architecture(&mut std::io::BufReader::new(file)).ok().flatten()?;
+            drm_llm::gguf::is_projector_architecture(&arch).then_some(name)
+        }).collect();
+        Ok(ModelInfo { name, size_bytes: info.len().to_string(), mode: "local-resident", architecture, vision_candidates })
     }
 
     pub fn cancel(

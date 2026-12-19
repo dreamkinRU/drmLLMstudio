@@ -240,7 +240,10 @@ pub fn inspect_architecture(reader: &mut impl Read) -> Result<Option<String>, Me
 }
 
 pub fn is_projector_architecture(architecture: &str) -> bool {
-    matches!(architecture.to_ascii_lowercase().as_str(), "clip" | "mmproj")
+    matches!(
+        architecture.to_ascii_lowercase().as_str(),
+        "clip" | "mmproj"
+    )
 }
 
 #[cfg(test)]
@@ -258,7 +261,9 @@ mod architecture_tests {
         bytes.extend(8u32.to_le_bytes());
         bytes.extend(4u64.to_le_bytes());
         bytes.extend(b"clip");
-        let architecture = inspect_architecture(&mut bytes.as_slice()).unwrap().unwrap();
+        let architecture = inspect_architecture(&mut bytes.as_slice())
+            .unwrap()
+            .unwrap();
         assert!(is_projector_architecture(&architecture));
         assert!(!is_projector_architecture("qwen3"));
     }
