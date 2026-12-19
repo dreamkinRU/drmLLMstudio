@@ -76,8 +76,8 @@ try:
         expect(page.get_by_role("button",name="Отправить",exact=True)).to_be_disabled()
         expect(page.get_by_role("button", name="Остановить генерацию")).to_be_disabled()
         expect(page.get_by_label("Ввод сообщения недоступен")).to_be_disabled()
-        expect(page.get_by_role("heading", name="Ядро готово к диагностике")).to_be_visible()
-        expect(page.get_by_text("Генерация текста не подключена в текущем IPC-контракте.", exact=False)).to_be_visible()
+        expect(page.get_by_text("Локальный механизм недоступен", exact=True)).to_be_visible()
+        expect(page.get_by_text("Генерация не подключена", exact=True)).to_be_visible()
         # The Stop control must not squeeze the other labels into broken words.
         for width in (320, 390, 720, 800, 1024, 1100, 1440):
             page.set_viewport_size({"width": width, "height": 900})
