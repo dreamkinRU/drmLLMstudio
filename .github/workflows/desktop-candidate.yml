@@ -112,13 +112,30 @@ jobs:
           } else {
             Write-Warning "Hosted image identity unavailable; skip compiled cache"
           }
-      - name: Cache compiled desktop outputs for this revision only
+      - name: Cache compiled desktop outputs with compatible revision fallback
         if: steps.runner_image.outputs.image != ''
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target
-          key: drm-private-v1-desktop-1.100.1-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
+          key: drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ github.sha }}
+          restore-keys: |
+            drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-
+      - name: Restore exact native worker binary
+        id: worker_cache
+        if: steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
+          key: drm-worker-v1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('tools/llama-native/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml') }}
+      - name: Restore compact compiler tools
+        id: compact_cache
+        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: portable-dist/dependencies
+          key: drm-compact-v1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('.github/ci/compact-*.ps1', '.github/workflows/desktop-candidate.yml') }}
       - name: Install pinned Vulkan SDK for Windows native worker
+        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.compact_cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -142,7 +159,25 @@ jobs:
           "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
           "$sdk\Bin" >> $env:GITHUB_PATH
           Write-Host "Vulkan SDK $version verified: GPU execution remains untested on hosted runner"
+      - name: Prepare compact compiler tools
+        if: steps.worker_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force portable-dist/dependencies | Out-Null
+          $env:DBM_DEPENDENCIES = (Resolve-Path portable-dist/dependencies).Path
+          ./.github/ci/compact-clang.ps1
+          if ('${{ steps.compact_cache.outputs.cache-hit }}' -eq 'true') {
+            $env:VULKAN_SDK = Join-Path $env:DBM_DEPENDENCIES 'vulkan'
+          }
+          ./.github/ci/compact-vulkan.ps1
+      - name: Save compact compiler tools
+        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: portable-dist/dependencies
+          key: ${{ steps.compact_cache.outputs.cache-primary-key }}
       - name: Build native CPU/Vulkan GGUF worker for Portable
+        if: steps.worker_cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           LLAMA_BUILD_SHARED_LIBS: "0"
@@ -155,13 +190,24 @@ jobs:
           CMAKE_GENERATOR: "Ninja"
           CMAKE_BUILD_PARALLEL_LEVEL: "1"
           CARGO_TARGET_DIR: 'C:\drm-vk-target'
-          LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
         run: |
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
           cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
-          mkdir -p apps/desktop/src-tauri/binaries
-          cp 'C:/drm-vk-target/release/drm-stdio-local-worker.exe' apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe
+      - name: Stage native worker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $worker = 'C:/drm-vk-target/release/drm-stdio-local-worker.exe'
+          if (!(Test-Path $worker)) { throw 'Native worker missing' }
+          New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
+          Copy-Item $worker apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe
+          "Worker cache hit=${{ steps.worker_cache.outputs.cache-hit }} SHA256=$((Get-FileHash $worker).Hash)" >> $env:GITHUB_STEP_SUMMARY
+      - name: Report build cache evidence
+        shell: pwsh
+        run: |
+          "Compact tools cache hit=${{ steps.compact_cache.outputs.cache-hit }}" >> $env:GITHUB_STEP_SUMMARY
+          "Native CMake jobs=1 (existing MSVC C1041 workaround)" >> $env:GITHUB_STEP_SUMMARY
       - name: Native integration tests
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 test --release --locked
@@ -229,6 +275,12 @@ jobs:
           Expand-VerifiedPortable (Join-Path $PWD 'drmLLMstudio-Portable.zip') (Join-Path $PWD 'drmLLMstudio-Portable.zip.sha256') $unpacked
           $p = Start-Process -FilePath (Join-Path $unpacked 'drmLLMstudio.exe') -ArgumentList '--self-check' -WorkingDirectory $unpacked -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Portable ZIP self-check failed: $($p.ExitCode)" }
+      - name: Save accepted native worker
+        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
+          key: drm-worker-v1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('tools/llama-native/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml') }}
       - name: Observe executable PE metadata
         shell: pwsh
         run: |
