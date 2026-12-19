@@ -87,7 +87,7 @@ function App(){
  const selectedSessionRef=useRef("");
  const lastDeltaSeq=useRef<bigint>(0n);
  const [inferenceSettings,setInferenceSettings]=useState<InferenceSettings>({
-   backend:"auto",context:4096,maxNewTokens:512,threads:8,gpuLayers:1024,responseMode:"model_default"
+   backend:"auto",context:4096,maxNewTokens:512,threads:8,gpuLayers:1024,responseMode:"fast"
  });
  const activeLocalRef=useRef<ActiveGeneration|null>(null);
  const startingLocalRef=useRef(false);

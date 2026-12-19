@@ -249,12 +249,26 @@ impl NativeBackend {
         let mut reason = Finish::TokenLimit;
         let mut first_token = None;
         let mut last_metrics = Instant::now();
+        let mut recovery_tokens = std::collections::VecDeque::new();
+        let mut recovery_attempted = false;
+        let thinking_budget = p.output_tokens / 2;
         for _ in 0..p.output_tokens {
             if cancelled.load(Ordering::Acquire) {
                 reason = Finish::Cancelled;
                 break;
             }
-            let token = sampler.sample(&ctx, batch.n_tokens() - 1);
+            // Reserve half of the output for the answer on recognized Qwen templates.
+            if compatible_qwen && !recovery_attempted && generated >= thinking_budget {
+                let text = String::from_utf8_lossy(&bytes);
+                if text.trim_start().starts_with("<think>") && !text.contains("</think>") {
+                    let closing = model.vocab().tokenize(b"\n</think>\n\n", false, true);
+                    if !closing.is_empty() && closing.len() + 1 < (p.output_tokens - generated) as usize {
+                        recovery_tokens.extend(closing);
+                    }
+                    recovery_attempted = true;
+                }
+            }
+            let token = recovery_tokens.pop_front().unwrap_or_else(|| sampler.sample(&ctx, batch.n_tokens() - 1));
             sampler.accept(token);
             if model.vocab().is_eog(token) {
                 reason = Finish::EndOfGeneration;
