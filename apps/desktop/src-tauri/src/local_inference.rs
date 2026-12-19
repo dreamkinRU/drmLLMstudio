@@ -180,9 +180,10 @@ pub(super) fn validate_model_kind(path: &Path) -> Result<(), String> {
 }
 
 fn valid_model(path: &Path) -> Result<fs::Metadata, String> {
+    let blob = path.file_name().and_then(|x| x.to_str()).and_then(|x| x.strip_prefix("sha256-")).is_some_and(|x| x.len() == 64 && x.bytes().all(|c| c.is_ascii_hexdigit()));
     if !path.is_absolute()
-        || !path.extension().and_then(|x| x.to_str())
-            .is_some_and(|x| x.eq_ignore_ascii_case("gguf"))
+        || !(blob || path.extension().and_then(|x| x.to_str())
+            .is_some_and(|x| x.eq_ignore_ascii_case("gguf")))
     {
         return Err("Select an absolute .gguf file path".into());
     }
@@ -190,6 +191,7 @@ fn valid_model(path: &Path) -> Result<fs::Metadata, String> {
     if !info.file_type().is_file() || info.len() < 64 {
         return Err("GGUF must be a regular file of at least 64 bytes".into());
     }
+    validate_model_kind(path)?;
     Ok(info)
 }
 

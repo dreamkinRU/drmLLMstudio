@@ -431,6 +431,41 @@ struct ModelCandidate {
 
 /// List only local regular GGUF files without following symlinks.
 /// Read-only, bounded enumeration; no model is loaded during discovery.
+fn ollama_candidates(root: &std::path::Path, files: &mut Vec<ModelCandidate>) {
+    for store in [root.join(".ollama/models"), root.join("models"), root.to_path_buf()] {
+        let manifests = store.join("manifests");
+        let mut stack = vec![(manifests.clone(), 0u8)];
+        let mut visited = 0usize;
+        while let Some((dir, depth)) = stack.pop() {
+            if depth > 12 || visited >= 20000 || files.len() >= 256 { break; }
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue; };
+            for entry in entries.flatten() {
+                visited += 1;
+                if visited >= 20000 || files.len() >= 256 { break; }
+                let Ok(kind) = entry.file_type() else { continue; };
+                if kind.is_dir() { stack.push((entry.path(), depth + 1)); continue; }
+                if !kind.is_file() || !entry.metadata().is_ok_and(|m| m.len() <= 1024 * 1024) { continue; }
+                let Ok(raw) = std::fs::read(entry.path()) else { continue; };
+                let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&raw) else { continue; };
+                let Some(layers) = manifest["layers"].as_array() else { continue; };
+                for layer in layers {
+                    if layer["mediaType"].as_str() != Some("application/vnd.ollama.image.model") { continue; }
+                    let Some(digest) = layer["digest"].as_str().and_then(|s| s.strip_prefix("sha256:")) else { continue; };
+                    if digest.len() != 64 || !digest.bytes().all(|c| c.is_ascii_hexdigit()) { continue; }
+                    let path = store.join("blobs").join(format!("sha256-{digest}"));
+                    let Ok(meta) = std::fs::symlink_metadata(&path) else { continue; };
+                    if !meta.file_type().is_file() || meta.len() < 64 || local_inference::validate_model_kind(&path).is_err() { continue; }
+                    let path_string = path.to_string_lossy().to_string();
+                    if files.iter().any(|m| m.path == path_string) { continue; }
+                    let manifest_path = entry.path();
+                    let name = manifest_path.strip_prefix(&manifests).unwrap_or(&manifest_path).to_string_lossy().replace('\\', "/");
+                    files.push(ModelCandidate { name: format!("Ollama: {name}"), path: path_string, size_bytes: meta.len().to_string() });
+                }
+            }
+        }
+    }
+}
+
 fn discover_model_files(directory: String) -> Result<Vec<ModelCandidate>, String> {
     let root = PathBuf::from(directory.trim());
     if !root.is_absolute() {
@@ -440,7 +475,7 @@ fn discover_model_files(directory: String) -> Result<Vec<ModelCandidate>, String
     if !metadata.file_type().is_dir() {
         return Err("Путь к моделям не является обычным каталогом".into());
     }
-    let mut stack = vec![(root, 0u8)];
+    let mut stack = vec![(root.clone(), 0u8)];
     let mut files = Vec::new();
     let mut visited = 0usize;
     'scan: while let Some((folder, depth)) = stack.pop() {
@@ -467,6 +502,7 @@ fn discover_model_files(directory: String) -> Result<Vec<ModelCandidate>, String
             if files.len() == 256 { break 'scan; }
         }
     }
+    ollama_candidates(&root, &mut files);
     files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.path.cmp(&b.path)));
     Ok(files)
 }
