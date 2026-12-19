@@ -39,7 +39,7 @@ try:
           throw Error('Unsupported fixture command: '+cmd);
         }};""")
         page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
-        expect(page.get_by_role("heading",name="Чат",exact=True)).to_be_visible()
+        expect(page.locator("[data-audit=chat-model]")).to_be_visible()
         expect(page.get_by_role("log",name="Сообщения диалога")).to_be_visible()
         expect(page.get_by_role("button",name="Отправить",exact=True)).to_be_disabled()
         # The workspace, not the document or bottom dock, scrolls. Both rows
@@ -299,7 +299,7 @@ try:
           window.streamCalls = [];
         })();""")
         stream_page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
-        expect(stream_page.get_by_role("heading",name="Чат",exact=True)).to_be_visible()
+        expect(stream_page.locator("[data-audit=chat-model]")).to_be_visible()
         stream_page.wait_for_function("window.streamListeners().length === 3")
         stream_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
         stream_page.get_by_role("button",name="Подключить GGUF").click()

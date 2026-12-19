@@ -57,7 +57,7 @@ function HardwareDetails({hardware}:{hardware:Hardware|null}) {
 const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
 function MarkdownReply({value}:{value:string}) {
  const inline=(line:string)=>line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part,i)=>part.startsWith("**")&&part.endsWith("**")?<strong key={i}>{part.slice(2,-2)}</strong>:part.startsWith("`")&&part.endsWith("`")?<code key={i}>{part.slice(1,-1)}</code>:part);
- return <div className="reply-markdown">{value.split(/(```[\s\S]*?(?:```|$))/g).map((block,i)=>block.startsWith("```")?<pre key={i}><code>{block.replace(/^```[^\n]*\n?/,"").replace(/```$/,"")}</code></pre>:<div key={i}>{block.split("\n").map((line,j)=>{const heading=line.match(/^#{1,6}\s+(.*)$/);return heading?<h3 key={j}>{inline(heading[1])}</h3>:/^\s*[-*]\s+/.test(line)?<div className="reply-list" key={j}>• {inline(line.replace(/^\s*[-*]\s+/,""))}</div>:/^\s*---+\s*$/.test(line)?<hr key={j}/>:line?<div key={j}>{inline(line)}</div>:<div key={j} className="reply-space"/>;})}</div>)}</div>;
+ return <div className="reply-markdown">{value.split(/(```[\s\S]*?(?:```|$))/g).map((block,i)=>block.startsWith("```")?<pre key={i}><code>{block.replace(/^```[^\n]*\n?/,"").replace(/```$/,"")}</code></pre>:<div key={i}>{block.split("\n").map((line,j)=>{const heading=line.match(/^#{1,6}\s+(.*)$/);return /^\s*\d+\.\s+/.test(line)?<div className="reply-list" key={j}>{inline(line)}</div>:heading?<h3 key={j}>{inline(heading[1])}</h3>:/^\s*[-*]\s+/.test(line)?<div className="reply-list" key={j}>• {inline(line.replace(/^\s*[-*]\s+/,""))}</div>:/^\s*---+\s*$/.test(line)?<hr key={j}/>:line?<div key={j}>{inline(line)}</div>:<div key={j} className="reply-space"/>;})}</div>)}</div>;
 }
 function Reply({raw,streaming=false,state,finishReason}:{raw:string;streaming?:boolean;state?:string|null;finishReason?:string}){
  const {answer,reasoning}=presentReply(raw,streaming);
@@ -235,8 +235,8 @@ function App(){
      }
    }finally{if(mounted.current)setModelBusy(false);}
  }
- async function startGeneration(){
-   if(updateBusyRef.current||generationStartingRef.current||activeLocalRef.current||generating||sessionsBusy||modelBusy||!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim())return;
+ async function startGeneration(continuation?:string){
+   if(updateBusyRef.current||generationStartingRef.current||activeLocalRef.current||generating||sessionsBusy||modelBusy||!localModel||selectedModelPath!==modelPath.trim()||!(continuation??promptText).trim())return;
    generationStartingRef.current=true;
    // An early click waits for the in-flight registration. A failed
    // subscription retries on Send and keeps the original prompt intact.
@@ -264,7 +264,7 @@ function App(){
    setLiveTerminal(null);setStopBusy(false);
    setGenerating(true);
    setLiveText("");
-   const submittedPrompt=promptText;
+   const submittedPrompt=continuation??promptText;
    setLivePrompt(submittedPrompt);setLiveGenerationId("");
    setNativeMetrics(null);
    setGenerationError(null);
@@ -674,6 +674,7 @@ function App(){
        {generationError&&<p role="alert" className="chat-error">{generationError}</p>}
        {historyError&&<p className="chat-error" role="status">{historyError}</p>}
        {!!(copyText.answer||copyText.reasoning)&&!generating&&!savedLive&&<button onClick={()=>void navigator.clipboard.writeText(copyText.answer.trim()?copyText.answer:copyText.reasoning).catch(error=>notify("error","GGUF",String(error)))}>{copyText.answer.trim()?"Скопировать ответ":"Копировать размышления"}</button>}
+       {!generating&&livePrompt&&liveCompletion.notice&&copyText.answer.trim()&&<button onClick={()=>void startGeneration("Продолжи предыдущий ответ с места остановки, не повторяя написанное. Исходный вопрос: "+livePrompt+"\nПоследний фрагмент ответа:\n"+copyText.answer.slice(-3000))}>Продолжить ответ</button>}
        {!generating&&livePrompt&&liveCompletion.notice&&!copyText.answer.trim()&&<button onClick={()=>{setPromptText(livePrompt);setInferenceSettings(old=>({...old,responseMode:"fast"}));}}>Подготовить быстрый повтор</button>}
        {composer}
      </Panel>
