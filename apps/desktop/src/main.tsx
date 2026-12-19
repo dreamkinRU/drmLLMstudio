@@ -543,7 +543,7 @@ function App(){
    <select style={{gridColumn:"1 / -1",width:"100%"}} aria-label="Найденные модели GGUF" value={modelCandidates.some(item=>item.path===modelPath)?modelPath:""} disabled={modelScanBusy||modelBusy||generating||!modelCandidates.length}
      onChange={event=>{const path=event.target.value;if(!path)return;setModelPath(path);setLocalModel(null);setSelectedModelPath("");void connectModel(path);}}>
      <option value="">{modelCandidates.length?"Выберите модель из списка":"Модели пока не найдены"}</option>
-     {modelCandidates.map(item=><option key={item.path} value={item.path}>{item.name} · {gib(item.sizeBytes)}</option>)}
+     {modelCandidates.map(item=><option key={item.path} value={item.path}>{item.name} · {gib(item.sizeBytes)}{hardware?.ramAvailableBytes&&Number(item.sizeBytes)>Number(hardware.ramAvailableBytes)?" · RAM: требуется проверка":""}</option>)}
    </select>
    <small className="muted" style={{gridColumn:"1 / -1"}}>Поиск в каталоге и двух уровнях вложенности. Выбор из списка сразу подключает файл, без ручного ввода полного пути.</small>
  </div>

@@ -736,6 +736,30 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn ollama_manifest_discovery_uses_original_blob() {
+        let root = std::env::temp_dir().join(format!("drm-ollama-discovery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = root.join(".ollama/models");
+        let manifests = store.join("manifests/registry.ollama.ai/library/demo");
+        std::fs::create_dir_all(&manifests).unwrap();
+        std::fs::create_dir_all(store.join("blobs")).unwrap();
+        let digest = "a".repeat(64);
+        let blob = store.join("blobs").join(format!("sha256-{digest}"));
+        let mut fixture = b"GGUF".to_vec();
+        fixture.extend(3u32.to_le_bytes());
+        fixture.extend(1u64.to_le_bytes());
+        fixture.extend(0u64.to_le_bytes());
+        fixture.resize(128, 0);
+        std::fs::write(&blob, fixture).unwrap();
+        let manifest = serde_json::json!({"layers":[{"mediaType":"application/vnd.ollama.image.model","digest":format!("sha256:{digest}")}]});
+        std::fs::write(manifests.join("latest"), manifest.to_string()).unwrap();
+        let models = discover_model_files(root.to_string_lossy().to_string()).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].path, blob.to_string_lossy().to_string());
+        assert!(models[0].name.contains("demo/latest"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn actual_core_diagnostic_path() {
         self_check().unwrap();
     }
