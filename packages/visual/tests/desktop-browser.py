@@ -296,17 +296,28 @@ try:
         denied_page = browser.new_page(viewport={"width": 900, "height": 700})
         denied_page.add_init_script("""(() => {
           let nextId = 0;
+          window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener:()=>{}};
+          window.rejectStream = true;
           window.__TAURI_INTERNALS__ = {
             transformCallback: () => ++nextId,
             unregisterCallback: () => {},
             invoke: async (cmd, args = {}) => {
-              (window.deniedStreamCalls ||= []).push(cmd);
-              if (cmd === 'plugin:event|listen') throw Error('Fixture stream subscription denied');
+              (window.deniedStreamCalls ||= []).push({cmd,args});
+              if (cmd === 'plugin:event|listen') {
+                if (window.rejectStream && args.event === 'local-generation-metrics')
+                  throw Error('Fixture stream subscription denied');
+                return ++nextId;
+              }
+              if (cmd === 'plugin:event|unlisten') return null;
               if (cmd === 'read_status') return {state:'ready',modelRequired:false,inferenceAvailable:true};
+              if (cmd === 'read_dialogue_page') return {entries:[],nextCursor:null};
               if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
               if (cmd === 'create_session') return 'denied-session';
               if (cmd === 'configure_local_inference') return args.settings;
-              if (cmd === 'generate_local') throw Error('Generation must not be sent without subscription');
+              if (cmd === 'generate_local') {
+                if (window.rejectStream) throw Error('Generation must not be sent without subscription');
+                return {generationId:'retry-generation',sessionId:'denied-session',streamEpoch:'retry-epoch'};
+              }
               throw Error('Unexpected denied-stream command: '+cmd);
             }
           };
@@ -317,10 +328,18 @@ try:
         expect(denied_page.get_by_role("alert")).to_contain_text("Fixture stream subscription denied")
         denied_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
         denied_page.get_by_role("button",name="Подключить GGUF").click()
-        denied_page.get_by_label("Ввод сообщения",exact=True).fill("Should not send")
+        denied_page.get_by_label("Ввод сообщения",exact=True).fill("Retry the same prompt")
         denied_page.get_by_role("button",name="Отправить",exact=True).click()
-        expect(denied_page.get_by_role("alert")).to_contain_text("Поток событий не подключён")
-        assert "generate_local" not in denied_page.evaluate("window.deniedStreamCalls")
+        expect(denied_page.get_by_role("alert")).to_contain_text("Fixture stream subscription denied")
+        assert not denied_page.evaluate("window.deniedStreamCalls.some(x=>x.cmd==='generate_local')")
+        assert denied_page.evaluate("window.deniedStreamCalls.filter(x=>x.cmd==='plugin:event|unlisten').length") >= 2
+        expect(denied_page.get_by_label("Ввод сообщения",exact=True)).to_have_value("Retry the same prompt")
+        denied_page.evaluate("window.rejectStream=false")
+        denied_page.get_by_role("button",name="Отправить",exact=True).click()
+        denied_page.wait_for_function("window.deniedStreamCalls.some(x=>x.cmd==='generate_local')")
+        call=denied_page.evaluate("window.deniedStreamCalls.filter(x=>x.cmd==='generate_local')")
+        assert len(call)==1 and call[0]["args"]["prompt"]=="Retry the same prompt", call
+        expect(denied_page.get_by_role("alert")).to_have_count(0)
         denied_page.close()
         ipc_page.close()
         assert not errors, errors

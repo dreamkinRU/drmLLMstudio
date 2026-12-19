@@ -97,7 +97,19 @@ jobs:
         run: |
           set -euo pipefail
           cargo +1.100.1 build --release --locked
-      - name: Observe actual Windows WebView cancellation denial
+      - name: Prepare hash-pinned local GGUF for real WebView events
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'C:/drm-webview-probe'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $model = Join-Path $root 'stories260K.gguf'
+          Invoke-WebRequest -Uri 'https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf' -OutFile $model -TimeoutSec 60
+          if ((Get-Item $model).Length -ne 1185376 -or (Get-FileHash $model -Algorithm SHA256).Hash.ToLowerInvariant() -ne '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b') {
+            throw 'WebView GGUF fixture digest mismatch'
+          }
+          Copy-Item 'apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe' 'apps/desktop/src-tauri/target/release/drm-stdio-local-worker.exe'
+      - name: Observe actual Windows WebView denial and local GGUF event stream
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -114,11 +126,12 @@ jobs:
                 throw "Cancellation probe failed at stage: $($p.MainWindowTitle)"
               }
               if ($p.MainWindowTitle -eq 'DRM_CANCEL_DENIED_PASS') {
-                Write-Host 'CANCEL_WEBVIEW_DENY_PASS unowned session, foreign session, invalid identity; generation unavailable; terminal cancellation unverified'
+                Write-Host 'CANCEL_WEBVIEW_DENY_PASS unowned session, foreign session, invalid identity; pre-admission generation unavailable; terminal cancellation unverified'
+                Write-Host 'LOCAL_WEBVIEW_STREAM_PASS native listen, delta, metrics, terminal, SQLite text, unlisten'
                 exit 0
               }
             } while ((Get-Date) -lt $deadline)
-            throw 'Cancellation denial probe timed out'
+            throw 'Native WebView denial/stream probe timed out'
           } finally {
             if (!$p.HasExited) { Stop-Process -Id $p.Id -Force }
           }

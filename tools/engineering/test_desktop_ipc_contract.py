@@ -32,7 +32,12 @@ assert set(registered) == set(handlers), (
 permissions = CAP["permissions"]
 assert CAP["windows"] == ["main"], "Unexpected window permission scope"
 assert len(permissions) == len(set(permissions)), "Duplicate desktop capability"
-expected = {"allow-" + name.replace("_", "-") for name in handlers}
+# The custom capability does not enable core:default. Tauri event listener
+# registration and cleanup are the only core permissions needed by the chat.
+# Do not grant frontend emit/emit-to or the broad core event default.
+expected = {"allow-" + name.replace("_", "-") for name in handlers} | {
+    "core:event:allow-listen", "core:event:allow-unlisten"
+}
 assert set(permissions) == expected, (
     f"Capabilities missing {expected-set(permissions)}, "
     f"unexpected {set(permissions)-expected}"
@@ -43,4 +48,8 @@ assert 'invoke<InferenceSettings>("configure_local_inference"' in FRONTEND, (
 assert 'invoke<ActiveGeneration>("generate_local"' in FRONTEND, (
     "Frontend generation command changed without updating this guard"
 )
-print(f"PASS static Tauri IPC contract: {len(handlers)} scoped commands")
+stream = (ROOT / "apps" / "desktop" / "src" / "localStream.ts").read_text(encoding="utf-8")
+assert "connectLocalStream({" in FRONTEND
+for event in ("local-generation-delta", "local-generation-metrics", "local-generation-terminal"):
+    assert event in stream, f"Missing event subscription: {event}"
+print(f"PASS static Tauri IPC contract: {len(handlers)} scoped commands + listen/unlisten")

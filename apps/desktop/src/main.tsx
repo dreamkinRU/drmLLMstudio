@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import type { CSSProperties, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { connectLocalStream } from "./localStream";
+import type { DisconnectStream, LocalDelta, LocalTerminal, NativeMetrics } from "./localStream";
 import type { CancelGenerationParams, CancelGenerationResult } from "../../../packages/contracts/enums.generated";
 import { fresh, validateConfig, geometryAudit, filterEvents, percentile, evaluateCandidate } from "../../../packages/visual/runtime.mjs";
 import type { Config, Finding, Level, PanelId } from "../../../packages/visual/runtime.mjs";
@@ -25,9 +26,6 @@ type ActiveGeneration = CancelGenerationParams;
 type LocalModel = {name:string;sizeBytes:string;mode:string};
 type ModelCandidate = {name:string;path:string;sizeBytes:string};
 type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTokens:number;threads:number;gpuLayers:number};
-type LocalDelta = {generationId:string;sessionId:string;streamEpoch:string;text:string;persistedSeq:string};
-type LocalTerminal = {generationId:string;sessionId:string;streamEpoch:string;state:string;error:string|null};
-type NativeMetrics = {generationId:string;sessionId:string;streamEpoch:string;report:string};
 type Page = "chat" | "overview" | "settings";
 type UpdateResult = { status:string; message:string; version:string|null };
 function readLocalPreference(key:string, fallback:string):string {
@@ -86,6 +84,8 @@ function App(){
  const startingLocalRef=useRef(false);
  const generationStartingRef=useRef(false);
  const streamReadyRef=useRef(false);
+ const streamConnectRef=useRef<null|(()=>Promise<boolean>)>(null);
+ const [streamWaiting,setStreamWaiting]=useState(false);
  const pendingLocalRef=useRef<Array<{kind:"delta";payload:LocalDelta}|{kind:"metrics";payload:NativeMetrics}|{kind:"terminal";payload:LocalTerminal}>>([]);
  const shell=useRef<HTMLDivElement>(null),seq=useRef(0),inflight=useRef(false),mounted=useRef(true),paletteDialog=useRef<HTMLDialogElement>(null);
  const effective=preview?draft:active;
@@ -182,7 +182,7 @@ function App(){
    finally{if(mounted.current)setModelScanBusy(false);}
  }
  async function connectModel(selectedPath?:string){
-   if(modelBusy||generating||!(selectedPath??modelPath).trim())return;
+   if(modelBusy||generating||streamWaiting||!(selectedPath??modelPath).trim())return;
    const path=(selectedPath??modelPath).trim();
    if(!/\.gguf$/i.test(path)){
      setLocalModel(null);
@@ -216,9 +216,21 @@ function App(){
    }finally{if(mounted.current)setModelBusy(false);}
  }
  async function startGeneration(){
-   if(updateBusyRef.current||generationStartingRef.current||generating||!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim())return;
-   if(!streamReadyRef.current){setGenerationError("Поток событий не подключён. Перезапустите приложение.");return;}
+   if(updateBusyRef.current||generationStartingRef.current||generating||modelBusy||!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim())return;
    generationStartingRef.current=true;
+   // An early click waits for the in-flight registration. A failed
+   // subscription retries on Send and keeps the original prompt intact.
+   if(!streamReadyRef.current){
+     setStreamWaiting(true);
+     const connect=streamConnectRef.current;
+     const ready=connect?await connect():false;
+     if(mounted.current)setStreamWaiting(false);
+     if(!ready||!mounted.current){
+       generationStartingRef.current=false;
+       if(mounted.current&&!connect)setGenerationError("Поток событий недоступен: отсутствует Tauri IPC.");
+       return;
+     }
+   }
    startingLocalRef.current=true;
    pendingLocalRef.current=[];
    setGenerating(true);
@@ -321,19 +333,40 @@ function App(){
    const internal=(window as unknown as {__TAURI_INTERNALS__?:{transformCallback?:unknown}}).__TAURI_INTERNALS__;
    if(typeof internal?.transformCallback!=="function")return;
    let closed=false;
-   let unlisten:(()=>void)[]=[];
-   void Promise.all([
-     listen<LocalDelta>("local-generation-delta",event=>deliverDelta(event.payload)),
-     listen<NativeMetrics>("local-generation-metrics",event=>deliverMetrics(event.payload)),
-     listen<LocalTerminal>("local-generation-terminal",event=>deliverTerminal(event.payload))
-   ]).then(handles=>{
-     if(closed)handles.forEach(unsub=>unsub());
-     else {unlisten=handles;streamReadyRef.current=true;}
-   }).catch(error=>{if(!closed){
-     setGenerationError("Подписка на поток: "+String(error));
-     notify("error","GGUF","Подписка на поток: "+String(error));
-   }});
-   return()=>{closed=true;streamReadyRef.current=false;unlisten.forEach(unsub=>unsub());};
+   let disconnect:DisconnectStream|null=null;
+   let connecting:Promise<boolean>|null=null;
+   const connect=():Promise<boolean>=>{
+     if(closed)return Promise.resolve(false);
+     if(streamReadyRef.current)return Promise.resolve(true);
+     if(connecting)return connecting;
+     connecting=connectLocalStream({
+       delta:payload=>{if(!closed)deliverDelta(payload);},
+       metrics:payload=>{if(!closed)deliverMetrics(payload);},
+       terminal:payload=>{if(!closed)deliverTerminal(payload);}
+     }).then(async stop=>{
+       if(closed){await stop();return false;}
+       disconnect=stop;
+       streamReadyRef.current=true;
+       setGenerationError(previous=>previous?.startsWith("Подписка на поток:")?null:previous);
+       return true;
+     }).catch(error=>{
+       if(!closed){
+         streamReadyRef.current=false;
+         const message="Подписка на поток: "+String(error)+". Нажмите «Отправить» для повторного подключения.";
+         setGenerationError(message);
+         notify("error","GGUF",message);
+       }
+       return false;
+     }).finally(()=>{connecting=null;});
+     return connecting;
+   };
+   streamConnectRef.current=connect;
+   void connect();
+   return()=>{
+     closed=true;streamReadyRef.current=false;
+     if(streamConnectRef.current===connect)streamConnectRef.current=null;
+     if(disconnect)void disconnect().catch(error=>console.error("Stream disconnect:",error));
+   };
  },[notify,deliverDelta,deliverMetrics,deliverTerminal]);
  const historyRequest=useRef(0);
  const sessionRequest=useRef(0);
@@ -521,12 +554,12 @@ function App(){
  const composer=<><div className="composer">
    <textarea value={promptText} onChange={event=>setPromptText(event.target.value)}
      onKeyDown={event=>{if(event.key==="Enter"&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();void startGeneration();}}}
-     disabled={!localModel||generating||updateBusy}
+     disabled={!localModel||generating||updateBusy||streamWaiting}
      aria-label={localModel?"Ввод сообщения":"Ввод сообщения недоступен"}
      placeholder={localModel?"Введите вопрос для GGUF · Enter — отправить, Shift+Enter — новая строка":"Выберите локальный GGUF"}/>
    <button onClick={()=>void startGeneration()}
-     disabled={!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim()||generating||updateBusy}>
-     {generating?"Генерация…":"Отправить"}
+     disabled={!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim()||generating||updateBusy||streamWaiting||modelBusy}>
+     {streamWaiting?"Подключение…":generating?"Генерация…":"Отправить"}
    </button><button onClick={()=>void stopGeneration()} disabled={!activeGeneration||stopBusy} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></>;
  const metricsFields=Object.fromEntries((nativeMetrics??"").split("\n").filter(line=>line.indexOf("=")>0).map(line=>[line.slice(0,line.indexOf("=")),line.slice(line.indexOf("=")+1)]));
  const metricStage:Record<string,string>={backend_initialization:"Инициализация backend",model_loading:"Загрузка GGUF",model_load_failed:"Ошибка загрузки",model_loaded:"Модель загружена",model_reused:"Модель уже в памяти",prefill:"Обработка контекста",decoding:"Генерация"};
