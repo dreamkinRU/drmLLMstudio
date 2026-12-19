@@ -54,3 +54,24 @@
 .status-bar .status-dot{width:7px;height:7px;vertical-align:1px}
 .status-bar .status-update{color:var(--muted)}
 .status-bar:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+
+/* Compact desktop workspace: keep the composer and dock visible. */
+@media(min-width:981px){
+ .visual-shell>.workspace:has(.page-chat){overflow:hidden}
+ .page-chat{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:8px}
+ .page-chat>.page-title{display:none}
+ .page-chat>.chat-workspace{flex:1;min-height:0;grid-template-columns:minmax(0,1fr) minmax(210px,250px);align-items:stretch;gap:8px}
+ .chat-main{grid-template-rows:auto minmax(0,1fr);min-height:0;gap:8px}
+ .chat-main>.panel:first-child{max-height:42vh;overflow:auto}
+ .chat-main>.panel:last-child{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+ .chat-main>.panel:last-child>.panel-body{display:flex;flex-direction:column;flex:1;min-height:0;gap:6px}
+ .chat-main .chat-thread{flex:1;min-height:0;max-height:none;overflow:auto}
+ .chat-resources{display:flex;flex-direction:column;min-height:0;overflow:auto;gap:8px}
+ .chat-resources>.panel:last-child{order:-1}
+ .chat-resources .panel-body{gap:5px;padding:8px}
+ .chat-resources dl{gap:4px 8px}
+ .chat-main .composer{padding-top:5px}
+ .topbar{padding:5px 10px;gap:8px}
+ .sidebar{padding:8px 6px;gap:6px}
+ .section-title{padding:6px var(--pad)}
+}
