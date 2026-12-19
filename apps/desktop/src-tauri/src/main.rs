@@ -451,13 +451,13 @@ fn discover_model_files(directory: String) -> Result<Vec<ModelCandidate>, String
             let kind = entry.file_type().map_err(|e| e.to_string())?;
             if kind.is_symlink() { continue; }
             if kind.is_dir() {
-                if depth < 2 { stack.push((entry.path(), depth + 1)); }
+                if depth < 16 { stack.push((entry.path(), depth + 1)); }
                 continue;
             }
             if !kind.is_file() || !entry.path().extension().and_then(|e| e.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("gguf")) { continue; }
             let size = entry.metadata().map_err(|e| e.to_string())?.len();
-            if !(64..=32 * 1024 * 1024 * 1024u64).contains(&size) { continue; }
+            if size < 64 { continue; }
             if local_inference::validate_model_kind(&entry.path()).is_err() { continue; }
             files.push(ModelCandidate {
                 name: entry.file_name().to_string_lossy().to_string(),
@@ -682,13 +682,13 @@ mod tests {
     fn gguf_discovery_is_read_only_and_ignores_symlinks() {
         let root = std::env::temp_dir().join(format!("drm-gguf-discovery-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("nested")).unwrap();
+        std::fs::create_dir_all(root.join("nested/deep/more")).unwrap();
         let mut fixture = b"GGUF".to_vec();
         fixture.extend(3u32.to_le_bytes());
         fixture.extend(1u64.to_le_bytes());
         fixture.extend(0u64.to_le_bytes());
         fixture.resize(128, 0);
-        std::fs::write(root.join("nested").join("sample.GGUF"), &fixture).unwrap();
+        std::fs::write(root.join("nested/deep/more").join("sample.GGUF"), &fixture).unwrap();
         std::fs::write(root.join("mmproj-test.gguf"), &fixture).unwrap();
         std::fs::write(root.join("broken.gguf"), vec![0u8; 128]).unwrap();
         std::fs::write(root.join("other.txt"), vec![0u8; 128]).unwrap();

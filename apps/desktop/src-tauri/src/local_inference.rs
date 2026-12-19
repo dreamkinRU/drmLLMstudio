@@ -26,7 +26,7 @@ use tauri::{AppHandle, Emitter};
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 const BUILD: &str = "drm-protected-stdio-v1";
 const WORKER: &str = "drm-stdio-local-worker.exe";
-const LIMIT_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -187,8 +187,8 @@ fn valid_model(path: &Path) -> Result<fs::Metadata, String> {
         return Err("Select an absolute .gguf file path".into());
     }
     let info = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if !info.file_type().is_file() || !(64..=LIMIT_BYTES).contains(&info.len()) {
-        return Err("GGUF must be a regular file between 64 bytes and 32 GiB".into());
+    if !info.file_type().is_file() || info.len() < 64 {
+        return Err("GGUF must be a regular file of at least 64 bytes".into());
     }
     Ok(info)
 }
