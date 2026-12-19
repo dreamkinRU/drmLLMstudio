@@ -196,3 +196,8 @@ At [starting HEAD 9eda381e](https://github.com/dreamkinRU/drmLLMstudio/commit/9e
 ## PR #193 owner acceptance — local stream P0
 
 [298a117a](https://github.com/dreamkinRU/drmLLMstudio/commit/298a117af29e62609594f1886ad93489e49a0a89) native Desktop CI [50390494460](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/50390494460) and Portable artifact 17269660895 were green, but owner Windows 10 UI acceptance FAIL: selected GGUF and ready Core, native stream subscription blocked Send. Prior headless and browser-fixture results cannot prove native WebView events. Production capability omitted Tauri listen/unlisten. Fix scope is only main-window core event registration/cleanup, shared connector and retry, plus native WebView evidence. No frontend event emit, protected admission, AppContainer or release-trust changes. See [Product resident handoff](PRODUCT_RESIDENT_V010.md). Candidate version 0.1.1; Windows actual event evidence pending; physical RX 7800 XT acceptance remains open.
+
+
+## Local Product First Portable 0.1.5 — PR #193
+
+See [product candidate details and evidence](PRODUCT_RESIDENT_V010.md#product-first-015--per-turn-response-policy-and-native-placement-evidence). Response policy and placement diagnostics are confined to the local resident path. No protected release permit, AppContainer or ACL/admission changes; native and physical Qwen acceptance remain pending. Existing R1 gates remain unchanged.

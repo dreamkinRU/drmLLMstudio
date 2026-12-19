@@ -142,7 +142,7 @@ impl NativeBackend {
         &self, model: &LlamaModel, profile: Profile, prompt: &str,
         cancelled: &AtomicBool, emit: impl FnMut(&str) -> Result<(), EngineError>,
     ) -> Result<Generation, EngineError> {
-        self.decode_conversation(model, profile, prompt, &[], cancelled, emit, |_| Ok(()))
+        self.decode_conversation(model, profile, prompt, &[], None, cancelled, emit, |_| Ok(()))
     }
 
     fn decode_conversation(
@@ -151,6 +151,7 @@ impl NativeBackend {
         profile: Profile,
         prompt: &str,
         history: &[drm_llm::local_wire::Turn],
+        response_mode: Option<drm_llm::local_wire::ResponseMode>,
         cancelled: &AtomicBool,
         mut emit: impl FnMut(&str) -> Result<(), EngineError>,
         mut metrics: impl FnMut(&str) -> Result<(), EngineError>,
@@ -172,8 +173,13 @@ impl NativeBackend {
             Err(_) => return Err(EngineError::Prompt),
         };
         if template.is_none() { history_used = 0; }
-        let tokens = loop {
-            let (formatted_prompt, parse_special) = if let Some(ref template) = template {
+        // Only the resident product path can opt in. Verify capability using
+        // GGUF metadata plus the actual renderer result, never the filename.
+        let compatible_qwen = template.is_some() && response_mode.is_some()
+            && model.meta_val_str("general.architecture").is_ok_and(|v| v.starts_with("qwen3"))
+            && model.meta_val_str("tokenizer.chat_template").is_ok_and(|v| v.contains("<think>") && v.contains("</think>"));
+        let (tokens, mut implicit_reasoning, response_policy) = loop {
+            let (mut formatted_prompt, parse_special) = if let Some(ref template) = template {
                 let mut messages = Vec::with_capacity(history_used * 2 + 1);
                 for turn in &history[history.len()-history_used..] {
                     messages.push(LlamaChatMessage::new("user".into(), turn.user.clone())
@@ -188,18 +194,23 @@ impl NativeBackend {
             } else {
                 (prompt.to_owned(), false)
             };
+            let (implicit, policy) = if let Some(mode) = response_mode {
+                resident_response_prompt(&mut formatted_prompt, compatible_qwen, mode)
+            } else {
+                (false, "model_default")
+            };
             let tokens = model.vocab().tokenize(formatted_prompt.as_bytes(), true, parse_special);
             if cancelled.load(Ordering::Acquire) {
                 return Ok(Generation::cancelled(start.elapsed()));
             }
             if !tokens.is_empty() && tokens.len().checked_add(p.output_tokens as usize)
                 .is_some_and(|n| n <= p.context as usize) {
-                break tokens;
+                break (tokens, implicit, policy);
             }
             if history_used == 0 { return Err(EngineError::Prompt); }
             history_used -= 1;
         };
-        metrics(&format!("stage=prefill\nhistory_turns_used={history_used}\nhistory_turns_available={}\nprompt_tokens={}\n{}", history.len(), tokens.len(), placement_metrics(p)))?;
+        metrics(&format!("stage=prefill\nresponse_policy={response_policy}\nhistory_turns_used={history_used}\nhistory_turns_available={}\nprompt_tokens={}\n{}", history.len(), tokens.len(), placement_metrics(p)))?;
         let mut ctx = model.new_context(&self.backend, p.context_params())
             .map_err(|_| EngineError::Context)?;
         if cancelled.load(Ordering::Acquire) {
@@ -254,13 +265,20 @@ impl NativeBackend {
                 return Err(EngineError::OutputLimit);
             }
             bytes.extend_from_slice(&piece);
-            emit_utf8_prefix(&bytes, &mut emitted, &mut emit)?;
+            // Some native chat templates already end in an opening think tag.
+            // Normalize it into the saved/displayed reply only once, without
+            // charging a generated token or duplicating a model-emitted tag.
+            if !implicit_reasoning || normalize_reasoning_prefix(&mut bytes, false) {
+                implicit_reasoning = false;
+                if bytes.len() > 1024 * 1024 { return Err(EngineError::OutputLimit); }
+                emit_utf8_prefix(&bytes, &mut emitted, &mut emit)?;
+            }
             generated += 1;
             first_token.get_or_insert_with(|| start.elapsed());
             if generated == 1 || last_metrics.elapsed() >= Duration::from_millis(750) {
                 let seconds = start.elapsed().saturating_sub(prefill).as_secs_f64();
                 let rate = if seconds > 0.0 { generated as f64 / seconds } else { 0.0 };
-                metrics(&format!("stage=decoding\nhistory_turns_used={history_used}\nhistory_turns_available={}\nprompt_tokens={}\ngenerated_tokens={generated}\nprefill_ms={}\nfirst_token_ms={}\ntokens_per_second={rate:.2}\n{}", history.len(), tokens.len(), prefill.as_millis(), first_token.unwrap_or_default().as_millis(), placement_metrics(p)))?;
+                metrics(&format!("stage=decoding\nresponse_policy={response_policy}\nhistory_turns_used={history_used}\nhistory_turns_available={}\nprompt_tokens={}\ngenerated_tokens={generated}\nprefill_ms={}\nfirst_token_ms={}\ntokens_per_second={rate:.2}\n{}", history.len(), tokens.len(), prefill.as_millis(), first_token.unwrap_or_default().as_millis(), placement_metrics(p)))?;
                 last_metrics = Instant::now();
             }
             if generated == p.output_tokens {
@@ -276,10 +294,95 @@ impl NativeBackend {
         // the complete prefix already emitted; normal completion remains strict.
         if reason == Finish::Cancelled {
             bytes.truncate(emitted);
+        } else if implicit_reasoning && !bytes.is_empty() {
+            normalize_reasoning_prefix(&mut bytes, true);
+            emit_utf8_prefix(&bytes, &mut emitted, &mut emit)?;
         }
         let text = String::from_utf8(bytes).map_err(|_| EngineError::InvalidUtf8)?;
         Ok(Generation { text, prompt_tokens: tokens.len(), generated_tokens: generated,
             prefill, first_token, elapsed: start.elapsed(), reason })
+    }
+}
+
+/// Recognize the assistant suffix actually produced by a compatible Qwen
+/// ChatML template. Fast mode pre-fills the empty reasoning block; it does not
+/// change user text, force sampler tokens, or promise that the model complies.
+fn resident_response_prompt(
+    prompt: &mut String,
+    compatible_qwen: bool,
+    mode: drm_llm::local_wire::ResponseMode,
+) -> (bool, &'static str) {
+    use drm_llm::local_wire::ResponseMode;
+    const ASSISTANT: &str = "<|im_start|>assistant\n";
+    let boundary = prompt.rfind(ASSISTANT).map(|pos| pos + ASSISTANT.len());
+    let suffix = boundary.map(|pos| prompt[pos..].trim());
+    match mode {
+        ResponseMode::ModelDefault => (
+            compatible_qwen && suffix == Some("<think>"),
+            "model_default",
+        ),
+        ResponseMode::Fast if compatible_qwen => match suffix {
+            Some("") | Some("<think>") => {
+                prompt.truncate(boundary.expect("recognized assistant boundary"));
+                prompt.push_str("<think>\n\n</think>\n\n");
+                (false, "fast_qwen")
+            }
+            Some(tail) if tail.starts_with("<think>")
+                && tail.strip_prefix("<think>").is_some_and(|v| v.trim() == "</think>") =>
+                (false, "fast_qwen"),
+            _ => (false, "fast_unsupported"),
+        },
+        ResponseMode::Fast => (false, "fast_unsupported"),
+    }
+}
+
+/// Delay the implicit prefix until the first real bytes distinguish an
+/// explicit opening tag from ordinary reasoning. No output is fabricated on
+/// a zero-token completion. Bytes remain the same for all other templates.
+fn normalize_reasoning_prefix(bytes: &mut Vec<u8>, terminal: bool) -> bool {
+    let candidate = String::from_utf8_lossy(bytes);
+    let first = candidate.trim_start();
+    if !terminal && first.len() < "<think>".len() && "<think>".starts_with(first)
+        && bytes.len() < 128 {
+        return false;
+    }
+    if !first.starts_with("<think>") {
+        bytes.splice(..0, b"<think>\n".iter().copied());
+    }
+    true
+}
+
+#[cfg(test)]
+mod resident_response_tests {
+    use super::*;
+    use drm_llm::local_wire::ResponseMode;
+    #[test]
+    fn fast_is_scoped_to_recognized_assistant_boundary() {
+        let header = "user<|im_end|>\n<|im_start|>assistant\n";
+        for tail in ["", "<think>\n", "<think>\n\n</think>\n\n"] {
+            let mut input = format!("{header}{tail}");
+            assert_eq!(resident_response_prompt(&mut input, true, ResponseMode::Fast), (false, "fast_qwen"));
+            assert!(input.ends_with("<think>\n\n</think>\n\n"));
+        }
+        let mut unrelated = format!("{header}<think>\n");
+        let before = unrelated.clone();
+        assert_eq!(resident_response_prompt(&mut unrelated, false, ResponseMode::Fast), (false, "fast_unsupported"));
+        assert_eq!(unrelated, before);
+        assert_eq!(resident_response_prompt(&mut unrelated, true, ResponseMode::ModelDefault), (true, "model_default"));
+        assert_eq!(unrelated, before);
+        let mut unknown = "arbitrary template".to_string();
+        assert_eq!(resident_response_prompt(&mut unknown, true, ResponseMode::Fast), (false, "fast_unsupported"));
+    }
+    #[test]
+    fn opening_tag_from_template_is_not_lost_or_duplicated() {
+        let mut partial = b"<thi".to_vec();
+        assert!(!normalize_reasoning_prefix(&mut partial, false));
+        partial.extend_from_slice(b"nk>analysis");
+        assert!(normalize_reasoning_prefix(&mut partial, false));
+        assert_eq!(partial.as_slice(), b"<think>analysis");
+        let mut implicit = b"analysis</think>answer".to_vec();
+        assert!(normalize_reasoning_prefix(&mut implicit, false));
+        assert_eq!(implicit.as_slice(), b"<think>\nanalysis</think>answer");
     }
 }
 

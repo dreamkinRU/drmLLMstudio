@@ -244,6 +244,7 @@ try:
         assert calls[-1]["args"]["sessionId"] == "ipc-session", calls
         assert calls[-1]["args"]["prompt"] == "Проверь IPC", calls
         assert calls[-2]["args"]["settings"]["backend"] == "auto", calls
+        assert calls[-2]["args"]["settings"]["responseMode"] == "model_default", calls
         expect(ipc_page.get_by_role("alert")).to_have_count(0)
         expect(ipc_page.get_by_text("Генерация ответа…")).to_be_visible()
         ipc_page.evaluate("window.fixtureInference=false")
@@ -302,9 +303,15 @@ try:
         stream_page.wait_for_function("window.streamListeners().length === 3")
         stream_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
         stream_page.get_by_role("button",name="Подключить GGUF").click()
+        mode = stream_page.get_by_label("Режим ответа", exact=True)
+        expect(mode).to_have_value("model_default")
+        mode.select_option("fast")
         stream_page.get_by_label("Ввод сообщения",exact=True).fill("Quick terminal")
         stream_page.get_by_role("button",name="Отправить",exact=True).click()
         stream_page.wait_for_function("typeof window.completeStreamInvoke === 'function'")
+        settings = stream_page.evaluate("window.streamCalls.filter(x=>x.cmd==='configure_local_inference').at(-1).args.settings")
+        assert settings["responseMode"] == "fast", settings
+        expect(mode).to_be_disabled()
         # A burst of >512 metrics must not silently discard the terminal.
         stream_page.evaluate("""() => {
           for (let i=0;i<513;i++) window.emitStream('local-generation-metrics',{
@@ -412,6 +419,10 @@ try:
         expect(stream_page.get_by_role("button",name="Копировать размышления",exact=True)).to_be_visible()
         expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
         expect(stream_page.get_by_label("Ввод сообщения",exact=True)).to_be_enabled()
+        stream_page.get_by_role("button", name="Подготовить быстрый повтор", exact=True).click()
+        expect(stream_page.get_by_label("Режим ответа", exact=True)).to_have_value("fast")
+        expect(stream_page.get_by_label("Ввод сообщения", exact=True)).to_have_value("Reasoning cap test")
+        assert stream_page.evaluate("window.streamTurn") == 3, "Retry must wait for an explicit Send"
         # Selected owned session survives a reload. Fixture native storage is
         # deliberately read-only; the previous real IPC acceptance covers writes.
         stream_page.reload()

@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const MAX_FRAME: usize = 1024 * 1024;
 pub const MAX_HISTORY: usize = 24;
 pub const MAX_PROMPT_BYTES: usize = 128 * 1024;
@@ -16,6 +16,27 @@ pub struct Turn {
     pub assistant: String,
 }
 
+/// Per-turn policy. Model defaults preserve the previous decode path.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResponseMode {
+    #[default]
+    ModelDefault,
+    Fast,
+}
+
+/// Keep final content, not internal reasoning, in future inference context.
+/// The original SQLite record remains unchanged and accessible in history.
+pub fn assistant_context(raw: &str) -> Option<&str> {
+    let leading = raw.trim_start();
+    let answer = if leading.starts_with("<think>") {
+        leading.split_once("</think>")?.1.trim()
+    } else {
+        leading.trim_end()
+    };
+    (!answer.is_empty()).then_some(answer)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
@@ -23,6 +44,8 @@ pub enum Request {
         id: u64,
         prompt: String,
         history: Vec<Turn>,
+        #[serde(default)]
+        response_mode: ResponseMode,
     },
 }
 
@@ -33,6 +56,7 @@ impl Request {
                 id,
                 prompt,
                 history,
+                ..
             } => {
                 *id != 0
                     && !prompt.trim().is_empty()
@@ -166,6 +190,7 @@ mod tests {
         let v = Request::Generate {
             id: 2,
             prompt: "Привет".into(),
+            response_mode: ResponseMode::Fast,
             history: vec![Turn {
                 user: "a".into(),
                 assistant: "b".into(),
@@ -180,6 +205,29 @@ mod tests {
         assert!(receive::<Request>(&mut oversized.as_slice()).is_err());
         let mut empty: &[u8] = &[];
         assert!(receive::<Request>(&mut empty).unwrap().is_none());
+    }
+    #[test]
+    fn history_uses_final_reply_without_reasoning() {
+        assert_eq!(
+            assistant_context("  <think>analysis</think> final"),
+            Some("final")
+        );
+        assert_eq!(assistant_context("<think>unfinished"), None);
+        assert_eq!(assistant_context("<think></think>  "), None);
+        assert_eq!(assistant_context("ordinary answer"), Some("ordinary answer"));
+        assert_eq!(assistant_context(""), None);
+    }
+    #[test]
+    fn older_request_defaults_to_model_policy() {
+        let wire = r#"{"type":"generate","id":1,"prompt":"hi","history":[]}"#;
+        let v: Request = serde_json::from_str(wire).unwrap();
+        assert!(matches!(
+            v,
+            Request::Generate {
+                response_mode: ResponseMode::ModelDefault,
+                ..
+            }
+        ));
     }
     #[test]
     fn rejects_wrong_owner_duplicate_gap_and_early_terminal() {
@@ -199,12 +247,14 @@ mod tests {
             id: 0,
             prompt: "a".into(),
             history: vec![],
+            response_mode: ResponseMode::ModelDefault,
         };
         assert!(!zero.valid());
         let huge = Request::Generate {
             id: 1,
             prompt: "a".repeat(MAX_PROMPT_BYTES + 1),
             history: vec![],
+            response_mode: ResponseMode::ModelDefault,
         };
         assert!(!huge.valid());
     }

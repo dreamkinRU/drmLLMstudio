@@ -26,12 +26,13 @@ pub fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), String>
     }
     emit(&mut output, Event::Loading { report: "stage=backend_initialization".into() })?;
     let mut engine = NativeBackend::initialize().map_err(|e| format!("backend: {e:?}"))?;
-    engine.backend.void_logs();
+    // Keep native loader stderr until Ready for measured placement diagnostics.
     let mut profile = local_worker_profile(&engine)?;
     let automatic = matches!(std::env::var("DRM_LOCAL_BACKEND").as_deref(), Ok("auto"));
     let start = Instant::now();
     // Try the requested placement, then bounded reductions for Auto only.
     // These are attempted placements, not assumed offloaded layer counts.
+    let original_placement = profile.placement;
     let mut attempts = vec![profile.placement];
     if automatic {
         if let Placement::Vulkan { device_index, layers } = profile.placement {
@@ -43,6 +44,7 @@ pub fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), String>
     }
     let mut loaded = None;
     for (index, placement) in attempts.into_iter().enumerate() {
+        eprintln!("drm_resident_load_attempt={}", index + 1);
         profile.placement = placement;
         emit(&mut output, Event::Loading {
             report: format!("stage=model_loading\nload_attempt={}\n{}", index+1, placement_metrics(profile)),
@@ -56,7 +58,7 @@ pub fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), String>
             Err(error) => return Err(format!("profile: {error:?}")),
         };
         match LlamaModel::load_from_file(&engine.backend, &path, &params) {
-            Ok(model) => { loaded = Some(model); break; }
+            Ok(model) => { loaded = Some((model, index+1)); break; }
             Err(_) => {
                 emit(&mut output, Event::Loading {
                     report: format!("stage=model_load_failed\nload_attempt={}\n{}", index+1, placement_metrics(profile)),
@@ -64,15 +66,20 @@ pub fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), String>
             }
         }
     }
-    let model = loaded.ok_or("GGUF model load failed; check model compatibility, RAM and VRAM")?;
+    let (model, load_attempt) = loaded.ok_or("GGUF model load failed; check model compatibility, RAM and VRAM")?;
+    engine.backend.void_logs();
+    let initial_gpu_layers = match original_placement {
+        Placement::Cpu => 0,
+        Placement::Vulkan { layers, .. } => layers,
+    };
     emit(&mut output, Event::Ready {
         version: local_wire::VERSION,
-        report: format!("stage=model_loaded\nmodel_load_ms={}\nmodel_layers={}\n{}", start.elapsed().as_millis(), model.n_layer(), placement_metrics(profile)),
+        report: format!("stage=model_loaded\nload_attempt={load_attempt}\ngpu_layers_initial_requested={initial_gpu_layers}\nmodel_load_ms={}\nmodel_layers={}\n{}", start.elapsed().as_millis(), model.n_layer(), placement_metrics(profile)),
     })?;
     let mut previous = 0u64;
     while let Some(request) = local_wire::receive::<Request>(&mut input).map_err(|e| e.to_string())? {
         if !request.valid() { return Err("invalid local generation request".into()); }
-        let Request::Generate { id, prompt, history } = request;
+        let Request::Generate { id, prompt, history, response_mode } = request;
         if previous.checked_add(1) != Some(id) { return Err("non-monotonic local generation".into()); }
         previous = id;
         let mut sequence = 0u64;
@@ -81,7 +88,7 @@ pub fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), String>
         let cancelled = AtomicBool::new(false);
         // Stop is enforced by the owning host terminating/reaping this local
         // process. No protected transport or cancellation capability is claimed.
-        let result = engine.decode_conversation(&model, profile, &prompt, &history, &cancelled,
+        let result = engine.decode_conversation(&model, profile, &prompt, &history, Some(response_mode), &cancelled,
             |fragment| {
                 let next = sequence.checked_add(1).ok_or(EngineError::OutputLimit)?;
                 emit(&mut **stream.borrow_mut(), Event::Delta { id, seq: next, text: fragment.to_owned() })

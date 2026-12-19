@@ -151,3 +151,8 @@ G2-01 source regression: [job 151095541352](https://github.com/dreamkinRU/drmLLM
 ## Product First resident candidate v0.1.0 — separate local scope
 
 See [resident candidate handoff](PRODUCT_RESIDENT_V010.md). This explicitly local, user-selected GGUF path does not change protected staged DRMF admission or establish a trusted release. New Windows and physical GPU evidence pending; existing R1 gates remain unchanged.
+
+
+## Local Product First Portable 0.1.5 — PR #193
+
+See [product candidate details and evidence](PRODUCT_RESIDENT_V010.md#product-first-015--per-turn-response-policy-and-native-placement-evidence). Response policy and placement diagnostics are confined to the local resident path. No protected release permit, AppContainer or ACL/admission changes; native and physical Qwen acceptance remain pending. Existing R1 gates remain unchanged.

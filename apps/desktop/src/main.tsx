@@ -26,7 +26,7 @@ type DialoguePage = { entries:SavedDialogue[]; nextCursor:string|null };
 type ActiveGeneration = CancelGenerationParams;
 type LocalModel = {name:string;sizeBytes:string;mode:string};
 type ModelCandidate = {name:string;path:string;sizeBytes:string};
-type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTokens:number;threads:number;gpuLayers:number};
+type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTokens:number;threads:number;gpuLayers:number;responseMode:"model_default"|"fast"};
 type Page = "chat" | "overview" | "settings";
 type UpdateResult = { status:string; message:string; version:string|null };
 function readLocalPreference(key:string, fallback:string):string {
@@ -87,7 +87,7 @@ function App(){
  const selectedSessionRef=useRef("");
  const lastDeltaSeq=useRef<bigint>(0n);
  const [inferenceSettings,setInferenceSettings]=useState<InferenceSettings>({
-   backend:"auto",context:4096,maxNewTokens:512,threads:8,gpuLayers:1024
+   backend:"auto",context:4096,maxNewTokens:512,threads:8,gpuLayers:1024,responseMode:"model_default"
  });
  const activeLocalRef=useRef<ActiveGeneration|null>(null);
  const startingLocalRef=useRef(false);
@@ -587,8 +587,8 @@ function App(){
    <label>GPU-слои
      <select value={inferenceSettings.gpuLayers} disabled={generating}
        onChange={event=>setInferenceSettings(old=>({...old,gpuLayers:Number(event.target.value)}))}>
-       <option value={16}>16</option><option value={32}>32</option>
-       <option value={64}>64</option><option value={1024}>Все доступные</option>
+       <option value={16}>16</option><option value={32}>32</option><option value={40}>40</option>
+       <option value={48}>48</option><option value={56}>56</option><option value={60}>60</option><option value={64}>64</option><option value={1024}>Все доступные</option>
      </select>
    </label>
  </div>
@@ -606,7 +606,14 @@ function App(){
    {nativeMetrics&&<pre className="native-metrics" aria-label="Фактические метрики декодирования">{nativeMetrics}</pre>}
  </article>}
  {generationError&&<p role="alert" className="history-list">{generationError}</p>}</>;
- const composer=<><div className="composer">
+ const composer=<><div className="history-controls">
+   <label>Режим ответа <select aria-label="Режим ответа" value={inferenceSettings.responseMode} disabled={!localModel||generating||updateBusy}
+      onChange={event=>setInferenceSettings(old=>({...old,responseMode:event.target.value as InferenceSettings["responseMode"]}))}>
+     <option value="model_default">Как настроена модель</option><option value="fast">Быстрый ответ (совместимые Qwen)</option>
+   </select></label>
+   {inferenceSettings.responseMode==="fast"&&<small className="muted">Без размышлений в совместимом шаблоне; модель может не выполнить режим.</small>}
+   {metricFields(nativeMetrics).response_policy==="fast_unsupported"&&<small role="status">Быстрый режим не поддерживается этим шаблоном; применена настройка модели.</small>}
+ </div><div className="composer">
    <textarea value={promptText} onChange={event=>setPromptText(event.target.value)}
      onKeyDown={event=>{if(event.key==="Enter"&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();void startGeneration();}}}
      disabled={!localModel||generating||updateBusy||streamWaiting}
@@ -659,12 +666,13 @@ function App(){
        {generationError&&<p role="alert" className="chat-error">{generationError}</p>}
        {historyError&&<p className="chat-error" role="status">{historyError}</p>}
        {!!(copyText.answer||copyText.reasoning)&&!generating&&!savedLive&&<button onClick={()=>void navigator.clipboard.writeText(copyText.answer.trim()?copyText.answer:copyText.reasoning).catch(error=>notify("error","GGUF",String(error)))}>{copyText.answer.trim()?"Скопировать ответ":"Копировать размышления"}</button>}
+       {!generating&&livePrompt&&liveCompletion.notice&&!copyText.answer.trim()&&<button onClick={()=>{setPromptText(livePrompt);setInferenceSettings(old=>({...old,responseMode:"fast"}));}}>Подготовить быстрый повтор</button>}
        {composer}
      </Panel>
    </div>
    <aside className="chat-resources">
      <Panel id="chat-metrics" title="Runtime" action={<button onClick={()=>setTelemetryOpen(v=>!v)} aria-expanded={telemetryOpen}>{telemetryOpen?"Скрыть":"Показать"}</button>}>
-       {telemetryOpen&&<><dl><dt>Этап</dt><dd>{runtimeStage}</dd><dt>Backend</dt><dd>{metricsFields.backend?metricsFields.backend.toUpperCase()+((metricsFields.stage==="model_loading"||metricsFields.stage==="placement_failed"||metricsFields.stage==="model_load_failed")?" (попытка)":""):"—"}</dd><dt>Устройство</dt><dd>{metricsFields.device||"—"}</dd><dt>VRAM устройства</dt><dd>{vram===null?"—":gib(String(vram.used))+" / "+gib(String(vram.total))}</dd><dt>GPU-слои (запрошено)</dt><dd>{metricsFields.gpu_layers_requested??"—"}</dd><dt>Слоёв в модели</dt><dd>{metricsFields.model_layers??"—"}</dd><dt>Токенов/с</dt><dd>{metricsFields.tokens_per_second||"—"}</dd><dt>Сгенерировано токенов</dt><dd>{metricsFields.generated_tokens??"—"}{metricsFields.output_token_limit?" / "+metricsFields.output_token_limit:""}</dd><dt>История (пар)</dt><dd>{metricsFields.history_turns_used??"—"}</dd><dt>Загрузка GGUF</dt><dd>{metricsFields.warm_model==="1"?"Повторно используется":metricsFields.model_load_ms?metricsFields.model_load_ms+" мс":"—"}</dd></dl><small>VRAM — последний замер занятой памяти всего устройства, не отдельного процесса. После завершения или Stop показан последний замер, а не текущая загрузка. GPU-слои — запрос, не доказанное размещение.</small></>}
+       {telemetryOpen&&<><dl><dt>Этап</dt><dd>{runtimeStage}</dd><dt>Backend</dt><dd>{metricsFields.backend?metricsFields.backend.toUpperCase()+((metricsFields.stage==="model_loading"||metricsFields.stage==="placement_failed"||metricsFields.stage==="model_load_failed")?" (попытка)":""):"—"}</dd><dt>Устройство</dt><dd>{metricsFields.device||"—"}</dd><dt>VRAM устройства</dt><dd>{vram===null?"—":gib(String(vram.used))+" / "+gib(String(vram.total))}</dd><dt>GPU-слои (попытка)</dt><dd>{metricsFields.gpu_layers_requested??"—"}</dd><dt>GPU-слои (отчёт загрузчика)</dt><dd>{metricsFields.gpu_layers_reported?.trim()&&metricsFields.gpu_layers_reported_total?.trim()?metricsFields.gpu_layers_reported+" / "+metricsFields.gpu_layers_reported_total:"Не подтверждено"}</dd><dt>Буфер модели GPU / RAM</dt><dd>{metricsFields.gpu_model_buffer_mib?.trim()?metricsFields.gpu_model_buffer_mib+" МиБ":"—"} / {metricsFields.host_model_buffer_mib?.trim()?metricsFields.host_model_buffer_mib+" МиБ":"—"}</dd><dt>Слоёв в модели</dt><dd>{metricsFields.model_layers??"—"}</dd><dt>Токенов/с</dt><dd>{metricsFields.tokens_per_second||"—"}</dd><dt>Сгенерировано токенов</dt><dd>{metricsFields.generated_tokens??"—"}{metricsFields.output_token_limit?" / "+metricsFields.output_token_limit:""}</dd><dt>Режим ответа</dt><dd>{metricsFields.response_policy==="fast_qwen"?"Быстрый — шаблон Qwen":metricsFields.response_policy==="fast_unsupported"?"Не поддерживается":metricsFields.response_policy==="model_default"?"По умолчанию":"—"}</dd><dt>История (пар)</dt><dd>{metricsFields.history_turns_used??"—"}</dd><dt>Загрузка GGUF</dt><dd>{metricsFields.warm_model==="1"?"Повторно используется":metricsFields.model_load_ms?metricsFields.model_load_ms+" мс":"—"}</dd></dl><small>VRAM — последний замер занятой памяти всего устройства, не отдельного процесса. После завершения или Stop показан последний замер, а не текущая загрузка. Отчёт загрузчика показывает число слоёв по llama.cpp (может включать выходной слой), не фактическую загрузку GPU. Неизвестные данные не заменяются запросом.</small>{vram&&vram.used/vram.total>=0.98&&<p className="muted">VRAM почти заполнена. Для сравнения скорости попробуйте контекст 2048 и 56 или 60 GPU-слоёв; измерьте в новой сессии на том же запросе.</p>}</>}
      </Panel>
      <Panel id="chat-hardware" title="Ресурсы" action={refreshAction}><HardwareDetails hardware={hardware}/></Panel>
    </aside>

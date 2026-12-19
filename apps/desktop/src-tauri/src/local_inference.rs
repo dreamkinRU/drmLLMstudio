@@ -2,7 +2,7 @@
 //! The user explicitly selects the GGUF. This is not a trusted AppContainer
 //! launch, signed release or security gate PASS. Never execute arbitrary argv.
 use drm_composition::{Core, CoreReply, CoreResult, LocalChat};
-use drm_llm::local_wire::{Turn, MAX_HISTORY, MAX_PROMPT_BYTES};
+use drm_llm::local_wire::{assistant_context, ResponseMode, Turn, MAX_HISTORY, MAX_PROMPT_BYTES};
 use crate::resident_worker::ResidentWorker;
 use drm_contracts::{
     dto::{CancelGenerationParams, CancelGenerationResult, CancellationOutcome, Command, OperationRequest},
@@ -89,6 +89,8 @@ pub struct InferenceSettings {
     pub max_new_tokens: u32,
     pub threads: u32,
     pub gpu_layers: u32,
+    #[serde(default)]
+    pub response_mode: ResponseMode,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +119,7 @@ impl Default for InferenceSettings {
             max_new_tokens: 128,
             threads: 4,
             gpu_layers: 1024,
+            response_mode: ResponseMode::ModelDefault,
         }
     }
 }
@@ -207,7 +210,8 @@ impl LocalInference {
             return Err("Stop the active generation before changing settings".into());
         }
         if state.stopping || state.updating { return Err("runtime is shutting down or updating".into()); }
-        if state.settings != settings {
+        // A per-turn response policy does not alter model placement or context.
+        if (InferenceSettings { response_mode: settings.response_mode, ..state.settings }) != settings {
             self.resident.lock().map_err(|_| "resident runtime unavailable")?.take();
         }
         state.settings = settings;
@@ -410,7 +414,7 @@ impl LocalInference {
             ResidentWorker::spawn(model, worker, settings)?
         };
         resident.prepare(cancelled, &mut metrics)?;
-        resident.generate(prompt, history, cancelled, chat, delta, &mut metrics)?;
+        resident.generate(prompt, history, settings.response_mode, cancelled, chat, delta, &mut metrics)?;
         // The success-only terminal is behind every delta; the worker is idle
         // with no per-turn context. Errors return before caching, invoking Drop.
         *self.resident.lock().map_err(|_| "resident runtime unavailable")? = Some(resident);
@@ -460,10 +464,11 @@ fn conversation_history(core: &mut Core, session_id: &str, prompt: &str) -> Resu
         };
         if record.session_id != session_id { return Err("context session identity mismatch".into()); }
         if record.state != GenerationState::Completed || record.prompt.is_empty() || record.text.is_empty() { continue; }
-        let Some(next) = bytes.checked_add(record.prompt.len()).and_then(|n| n.checked_add(record.text.len())) else { break; };
+        let Some(answer) = assistant_context(&record.text) else { continue; };
+        let Some(next) = bytes.checked_add(record.prompt.len()).and_then(|n| n.checked_add(answer.len())) else { break; };
         if next > MAX_PROMPT_BYTES { break; }
         bytes = next;
-        history.push(Turn { user: record.prompt, assistant: record.text });
+        history.push(Turn { user: record.prompt, assistant: answer.to_owned() });
     }
     history.reverse();
     Ok(history)
