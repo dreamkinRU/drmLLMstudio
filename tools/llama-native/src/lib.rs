@@ -47,7 +47,7 @@ impl Profile {
             || !(1..=512).contains(&self.batch)
             || self.batch > self.context
             || !(1..=256).contains(&self.threads)
-            || !(1..=4096).contains(&self.output_tokens)
+            || !(1..=16384).contains(&self.output_tokens)
             || self.output_tokens >= self.context
             || matches!(self.placement, Placement::Vulkan { layers: 0 | 1025.., .. })
         {
@@ -972,7 +972,7 @@ fn local_worker_setting(name: &str, default: u32, min: u32, max: u32) -> Result<
 fn local_worker_profile(engine: &NativeBackend) -> Result<Profile, String> {
     let backend = std::env::var("DRM_LOCAL_BACKEND").unwrap_or_else(|_| "cpu".into());
     let context = local_worker_setting("DRM_LOCAL_CONTEXT", 2048, 1024, 32768)?;
-    let output_tokens = local_worker_setting("DRM_LOCAL_OUTPUT_TOKENS", 128, 1, 4096)?;
+    let output_tokens = local_worker_setting("DRM_LOCAL_OUTPUT_TOKENS", 128, 1, 16384)?;
     let threads = local_worker_setting("DRM_LOCAL_THREADS", 4, 1, 256)?;
     let layers = local_worker_setting("DRM_LOCAL_GPU_LAYERS", 1024, 1, 1024)?;
     let placement = match backend.as_str() {

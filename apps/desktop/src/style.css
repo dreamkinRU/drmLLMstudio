@@ -75,3 +75,5 @@
  .sidebar{padding:8px 6px;gap:6px}
  .section-title{padding:6px var(--pad)}
 }
+
+.reply-markdown{white-space:pre-wrap;overflow-wrap:anywhere}.reply-markdown h3{margin:8px 0 4px}.reply-markdown pre{overflow:auto;white-space:pre;background:var(--bg);padding:8px;border-radius:4px}.reply-markdown code{font-family:Consolas,monospace}.reply-list{padding-left:12px}.reply-space{height:.6em}

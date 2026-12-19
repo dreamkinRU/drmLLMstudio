@@ -55,10 +55,14 @@ function HardwareDetails({hardware}:{hardware:Hardware|null}) {
   return <div className="hardware-detail"><dl><dt>CPU</dt><dd>{hardware.cpu??"Неизвестно"} · логических ядер: {hardware.logicalCpus??"—"}</dd><dt>RAM</dt><dd>{gib(hardware.ramAvailableBytes)} доступно / {gib(hardware.ramTotalBytes)}</dd><dt>ОС / архитектура</dt><dd>{hardware.os??"Неизвестно"} / {hardware.architecture}</dd></dl><h3>Графические адаптеры</h3>{hardware.gpus===null?<p className="muted">Данные недоступны</p>:hardware.gpus.length===0?<p>Адаптеры не обнаружены</p>:<ul>{hardware.gpus.map((g,i)=><li key={i}>{g.name} · {gib(g.dedicatedBytes)} выделено{g.software?" · программный адаптер":""}</li>)}</ul>}<p className="muted">Паспорт оборудования, не текущая загрузка GPU/VRAM.</p></div>;
 }
 const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
+function MarkdownReply({value}:{value:string}) {
+ const inline=(line:string)=>line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part,i)=>part.startsWith("**")&&part.endsWith("**")?<strong key={i}>{part.slice(2,-2)}</strong>:part.startsWith("`")&&part.endsWith("`")?<code key={i}>{part.slice(1,-1)}</code>:part);
+ return <div className="reply-markdown">{value.split(/(```[\s\S]*?(?:```|$))/g).map((block,i)=>block.startsWith("```")?<pre key={i}><code>{block.replace(/^```[^\n]*\n?/,"").replace(/```$/,"")}</code></pre>:<div key={i}>{block.split("\n").map((line,j)=>{const heading=line.match(/^#{1,6}\s+(.*)$/);return heading?<h3 key={j}>{inline(heading[1])}</h3>:/^\s*[-*]\s+/.test(line)?<div className="reply-list" key={j}>• {inline(line.replace(/^\s*[-*]\s+/,""))}</div>:/^\s*---+\s*$/.test(line)?<hr key={j}/>:line?<div key={j}>{inline(line)}</div>:<div key={j} className="reply-space"/>;})}</div>)}</div>;
+}
 function Reply({raw,streaming=false,state,finishReason}:{raw:string;streaming?:boolean;state?:string|null;finishReason?:string}){
  const {answer,reasoning}=presentReply(raw,streaming);
  const notice=streaming?null:replyCompletion(raw,state,finishReason).notice;
- return <>{reasoning&&<details className="chat-reasoning"><summary>Размышления модели</summary><p>{reasoning}</p></details>}{answer?<p>{answer}</p>:streaming?<p className="muted">{reasoning?"Модель размышляет…":"Обработка запроса…"}</p> :!reasoning&&!notice?<p className="muted">Ответ отсутствует</p>:null}{notice&&<p className="chat-error">{notice}</p>}</>;
+ return <>{reasoning&&<details className="chat-reasoning"><summary>Размышления модели</summary><p>{reasoning}</p></details>}{answer?<MarkdownReply value={answer}/>:streaming?<p className="muted">{reasoning?"Модель размышляет…":"Обработка запроса…"}</p> :!reasoning&&!notice?<p className="muted">Ответ отсутствует</p>:null}{notice&&<p className="chat-error">{notice}</p>}</>;
 }
 function App(){
  const [page,setPage]=useState<Page>("chat"),[tab,setTab]=useState("appearance"),[active,setActive]=useState<Config>(fresh),[draft,setDraft]=useState<Config>(fresh),[previous,setPrevious]=useState<Config|null>(null);
@@ -567,7 +571,7 @@ function App(){
    <label>Контекст
      <select aria-label="Контекст" value={inferenceSettings.context} disabled={generating}
        onChange={event=>{const context=Number(event.target.value);setInferenceSettings(old=>({...old,context,maxNewTokens:old.maxNewTokens<context?old.maxNewTokens:context/2}));}}>
-       <option value={2048}>2048</option><option value={4096}>4096</option><option value={8192}>8192</option>
+       <option value={2048}>2048</option><option value={4096}>4096</option><option value={8192}>8192</option><option value={16384}>16384</option><option value={32768}>32768</option>
      </select>
    </label>
    <label>Максимум токенов
@@ -575,7 +579,7 @@ function App(){
        onChange={event=>setInferenceSettings(old=>({...old,maxNewTokens:Number(event.target.value)}))}>
        <option value={128}>128</option><option value={256}>256</option>
        <option value={512}>512</option><option value={1024}>1024</option>
-       <option value={2048} disabled={inferenceSettings.context<=2048}>2048</option><option value={4096} disabled={inferenceSettings.context<=4096}>4096</option>
+       <option value={2048} disabled={inferenceSettings.context<=2048}>2048</option><option value={4096} disabled={inferenceSettings.context<=4096}>4096</option><option value={8192} disabled={inferenceSettings.context<=8192}>8192</option><option value={16384} disabled={inferenceSettings.context<=16384}>16384</option>
      </select>
    </label>
    <label>CPU-потоки

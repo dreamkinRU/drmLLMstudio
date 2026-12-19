@@ -129,7 +129,7 @@ impl Default for InferenceSettings {
 impl InferenceSettings {
     fn validated(self) -> Result<Self, String> {
         if !(1024..=32768).contains(&self.context)
-            || !(1..=4096).contains(&self.max_new_tokens)
+            || !(1..=16384).contains(&self.max_new_tokens)
             || self.max_new_tokens >= self.context
             || !(1..=256).contains(&self.threads)
             || !(1..=1024).contains(&self.gpu_layers)
