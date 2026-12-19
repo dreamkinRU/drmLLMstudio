@@ -359,7 +359,7 @@ try:
         expect(footer).to_contain_text("Backend: VULKAN")
         expect(footer).to_contain_text("12.34 т/с")
         expect(footer).to_contain_text("VRAM: 11.00 GiB / 16.00 GiB")
-        expect(footer).to_contain_text("Контекст: 4096")
+        expect(footer).to_contain_text("Контекст: 8192")
         stream_page.evaluate("""() => {
           window.emitStream('local-generation-delta',{...window.streamIdentity,text:'nk>real reasoning</think>Partial answer',persistedSeq:'2'});
           window.emitStream('local-generation-delta',{...window.streamIdentity,text:' DUPLICATE',persistedSeq:'2'});
