@@ -12,7 +12,7 @@ def workflow(name):
 
 class IntegrationTests(unittest.TestCase):
     def test_compiled_cache_requires_exact_revision_and_image(self):
-        for name in ("core-candidate", "desktop-candidate", "llama-native",
+        for name in ("core-candidate", "llama-native",
                      "vulkan-candidate", "sandbox-compat"):
             with self.subTest(workflow=name):
                 steps = re.split(r"^      - ", workflow(name), flags=re.M)
@@ -23,6 +23,28 @@ class IntegrationTests(unittest.TestCase):
                                            r"-\$\{\{ github.ref \}\}-\$\{\{ github.sha \}\}\s*$")
                     self.assertNotIn("restore-keys:", step)
                     self.assertIn("/dv" if name == "vulkan-candidate" else "target", step)
+
+    def test_desktop_content_addressed_cache(self):
+        steps = re.split(r"^      - ", workflow("desktop-candidate"), flags=re.M)
+        desktop = [step for step in steps if "key: drm-desktop-v2-" in step]
+        self.assertTrue(desktop)
+        for step in desktop:
+            self.assertIn("steps.runner_image.outputs.image", step)
+            self.assertIn("hashFiles(", step)
+            self.assertIn("github.sha", step)
+        worker = [step for step in steps if "key: drm-worker-v1-" in step]
+        self.assertEqual(len(worker), 2)
+        keys = []
+        for step in worker:
+            self.assertNotIn("restore-keys:", step)
+            self.assertIn("steps.runner_image.outputs.image", step)
+            self.assertIn("tools/llama-native/**", step)
+            self.assertIn("crates/**", step)
+            self.assertIn("Cargo.lock", step)
+            self.assertIn("desktop-candidate.yml", step)
+            self.assertIn("drm-stdio-local-worker.exe", step)
+            keys.append(re.search(r"(?m)^\s*key: (drm-worker-v1-.*)$", step).group(1))
+        self.assertEqual(keys[0], keys[1])
 
     def test_native_probes_only_restore_downloads(self):
         for name in ("r1-native-acceptance", "cancel-webview"):
