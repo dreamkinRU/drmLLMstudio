@@ -553,7 +553,7 @@ function App(){
      {modelBusy?"Проверка…":"Подключить GGUF"}
    </button>
    <span className="muted">{localModel?localModel.name+" · "+gib(localModel.sizeBytes)+" · "+(localModel.architecture??"Архитектура неизвестна"):"Укажите абсолютный путь к локальной модели"}</span>
-   {!!localModel?.visionCandidates?.length&&<small className="muted">Модули зрения рядом: {localModel.visionCandidates.join(", ")}. Совместимость не подтверждена; обработка изображений пока недоступна.</small>}
+
  </div>
  <div className="history-controls" aria-label="Настройки локальной генерации">
    <label>Устройство
@@ -651,8 +651,11 @@ function App(){
  const chatSessionControls=<div className="history-controls"><select aria-label="Локальная сессия" disabled={generating} value={sessionId} onChange={event=>selectSession(event.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button disabled={sessionsBusy||generating} onClick={()=>void createSession()}>Новая сессия</button><button disabled={sessionsBusy||generating} onClick={()=>void refreshSessions()}>{sessionsBusy?"Поиск…":"Найти сессии"}</button><button disabled={pageBusy||!sessionId||generating} onClick={()=>void loadDialoguePage()}>Обновить диалог</button></div>;
  const chatWorkspace=<div className="chat-workspace">
    <div className="chat-main">
-     <Panel id="chat-model" title={localModel?localModel.name:"Выбор локальной модели"} action={<button onClick={()=>setModelSettingsOpen(v=>!v)} aria-expanded={modelSettingsOpen||!localModel}>{modelSettingsOpen?"Свернуть":"Настроить модель"}</button>}>
-       {localModel&&<div className="model-summary"><span>{gib(localModel.sizeBytes)} · {inferenceSettings.backend==="auto"?"Auto":inferenceSettings.backend==="vulkan"?"Vulkan":"CPU"}</span><small>{generating||liveTerminal?runtimeStage:"Готова к загрузке"}</small></div>}
+     <Panel id="chat-model" title="Языковая панель" action={<button onClick={()=>setModelSettingsOpen(v=>!v)} aria-expanded={modelSettingsOpen||!localModel}>{modelSettingsOpen?"Свернуть":"Настроить модель"}</button>}>
+       <div style={{display:"flex",flexWrap:"wrap",gap:12,alignItems:"stretch"}}>
+         <div style={{flex:"2 1 240px",minWidth:0,overflowWrap:"anywhere"}}><small className="muted">Языковая модель</small><div>{localModel?.name??"Выберите GGUF"}</div>{localModel&&<div className="model-summary"><span>{gib(localModel.sizeBytes)} · {localModel.architecture??"Архитектура неизвестна"} · {inferenceSettings.backend==="auto"?"Auto":inferenceSettings.backend==="vulkan"?"Vulkan":"CPU"}</span><small>{generating||liveTerminal?runtimeStage:"Готова к загрузке"}</small></div>}</div>
+         <div style={{flex:"1 1 180px",minWidth:0,borderLeft:"1px solid currentColor",paddingLeft:12,overflowWrap:"anywhere"}}><small className="muted">Модуль зрения</small><div>{localModel?.visionCandidates?.length?localModel.visionCandidates.join(", "):"Не обнаружен"}</div><small className="muted">{localModel?.visionCandidates?.length?"Совместимость не подтверждена. Изображения пока недоступны.":"Обработка изображений пока недоступна."}</small></div>
+       </div>
        {(modelSettingsOpen||!localModel)&&modelSetup}
      </Panel>
      <Panel id="chat-thread" title="Диалог" action={<span className="chip">{sessionId?"Локальная сессия":"Новый разговор"}</span>}>

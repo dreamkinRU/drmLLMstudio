@@ -304,7 +304,7 @@ try:
         stream_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
         stream_page.get_by_role("button",name="Подключить GGUF").click()
         mode = stream_page.get_by_label("Режим ответа", exact=True)
-        expect(mode).to_have_value("model_default")
+        expect(mode).to_have_value("fast")
         mode.select_option("fast")
         stream_page.get_by_label("Ввод сообщения",exact=True).fill("Quick terminal")
         stream_page.get_by_role("button",name="Отправить",exact=True).click()
