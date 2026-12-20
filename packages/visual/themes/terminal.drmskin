@@ -1,0 +1,22 @@
+{
+  "format": "drmskin",
+  "version": 1,
+  "skin": {
+    "name": "Terminal Classic",
+    "scheme": "custom",
+    "palette": {
+      "bg": "#07110b",
+      "panel": "#102016",
+      "text": "#e4f6e8",
+      "muted": "#a5c9ab",
+      "accent": "#79ef8e",
+      "ok": "#82e5aa",
+      "warn": "#f1d78f",
+      "error": "#ffaaaa"
+    },
+    "font": "mono",
+    "fontSize": 14,
+    "density": "compact",
+    "motion": false
+  }
+}
