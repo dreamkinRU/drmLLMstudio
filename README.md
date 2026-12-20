@@ -4,7 +4,7 @@ drmLLMstudio объединяет настольное приложение дл
 
 | Компонент | Что можно проверить | Как запустить |
 |---|---|---|
-| Desktop | Диагностика ядра и оборудования, настройка интерфейса и мониторинг отрисовки | В успешном запуске [Windows desktop candidate](https://github.com/dreamkinRU/drmLLMstudio/actions/workflows/desktop-candidate.yml?query=branch%3Amain) откройте Artifacts и скачайте диагностическую сборку. [Инструкция для Windows](apps/desktop/README.md) |
+| Desktop | Локальный GGUF-чат, CPU/Vulkan, потоковый ответ, Stop, SQLite и телеметрия | В успешном запуске [Windows desktop candidate](https://github.com/dreamkinRU/drmLLMstudio/actions/workflows/desktop-candidate.yml?query=branch%3Amain) откройте Artifacts для первичной установки Portable; дальнейшее обновление — кнопкой приложения. [Инструкция для Windows](apps/desktop/README.md) |
 | Web Lite | Чат с локальной моделью в браузере через WASM или WebGPU. Для облачных моделей нужен личный шлюз | [Запуск Web Lite](apps/web-lite/README.md) · [Настройка шлюза](apps/web-lite/gateway/README.md) |
 | Core | Контракты, жизненный цикл процессов, планирование ресурсов, управление доступом, сохранение и чтение истории SQLite | Из корня репозитория выполните `cargo test --workspace --locked`. Для проверки запуска выполните `cargo run --locked -p drm-runtime --bin drm-core-smoke -- self-check`. [Статус ядра](docs/core/CORE_STATUS.md) |
 | Нативный движок | Инженерные испытания llama.cpp, изоляции процессов и Vulkan на фиксированных профилях | [CPU](tools/llama-native/REFERENCE.md) · [Vulkan](tools/llama-native/VULKAN.md) |

@@ -1,4 +1,6 @@
-# drmLLMstudio — v0.1.0 desktop candidate
+# drmLLMstudio — Portable desktop
+
+Current candidate version: **0.1.7** (`src-tauri/tauri.conf.json` is the release version source). The npm package version 0.0.0 is an internal placeholder, not the application version. Draft PR #193 is the integration line; no NSIS or additional distribution ZIP. The technical Portable ZIP is retained for the updater.
 
 Windows 10/11, Tauri 2 and a resident local GGUF worker. This Draft candidate requires the new Windows build and product acceptance; earlier installer results are historical; this revision ships Portable only. The local worker is distinct from the protected staged runtime. See the [runtime design and acceptance limits](../../docs/engineering/PRODUCT_RESIDENT_V010.md).
 
@@ -15,7 +17,7 @@ cd src-tauri
 cargo +1.100.1 build --release --locked
 .\target\release\drmLLMstudio.exe
 ```
-No app version selected; internal 0.0.0 is a build placeholder. Desktop dependency versions and separate workspace are compatibility candidates, preserving the existing Rust 1.85 Core lock. Final Visual component integration and actual AppContainer/model execution remain open. No modification to packages/visual. 
+Historical baseline used internal 0.0.0 as a build placeholder. Desktop dependency versions and separate workspace are compatibility candidates, preserving the existing Rust 1.85 Core lock. Final Visual component integration and actual AppContainer/model execution remain open. No modification to packages/visual. 
 
 ## CI optimization
 Windows-only testing by owner direction; previous Linux evidence remains valid for its revision, no new Linux checks. Pull requests and main pushes only, not duplicate feature branch pushes. Cached Rust toolchains, registry sources/downloads, npm cache and separate build targets by toolchain, runner image and lock inputs; caches are disposable, no secrets or persistent self-hosted runner. First cache fill and new dependency versions still require transfers. Candidate desktop lock regenerated after observed incompatible Tauri runtime/Wry dependency resolution; exact release family based on upstream tauri-v2.8.5 manifests. Full final lock and native build verification still required.
@@ -39,7 +41,7 @@ $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 The script builds the native GGUF worker, copies it to Tauri's target-triple external-binary path, installs the locked npm dependencies, builds the frontend and native Portable executable, then packages the application and worker as one ZIP with SHA-256 manifest to `apps/desktop/dist-local/`. It requires Windows x64, Visual Studio C++ Build Tools with the Windows SDK, Node version pinned in `.github/ci/environment.json`, Python, Rust 1.100.1 MSVC, CMake and Ninja. Vulkan mode additionally requires the pinned Vulkan SDK and LLVM/libclang. A successful Vulkan build proves backend compilation, not execution on a physical GPU.
 
 
-## Product First v0.1.0 resident candidate
+## Product First resident runtime
 
 The default workspace is Chat, with local GGUF settings and worker-observed runtime telemetry. The engineering control center remains available from Overview. Auto prioritizes available Vulkan memory and attempts lower placements if model load fails; explicit Vulkan does not silently select CPU. The model stays loaded across successful turns with unchanged settings, while Stop, errors, model/settings changes and exit reap the resident process. A new per-turn context is built from owned completed SQLite history. No protected AppContainer acceptance or physical GPU PASS is implied.
 

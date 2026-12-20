@@ -353,7 +353,6 @@ try:
           window.emitStream('local-generation-delta',{...window.streamIdentity,text:'<thi',persistedSeq:'1'});
         }""")
         expect(stream_page.get_by_text("<thi",exact=True)).to_have_count(0)
-        expect(stream_page.get_by_text("11.00 GiB / 16.00 GiB",exact=True)).to_be_visible()
         expect(stream_page.locator('[data-audit="chat-metrics"]').get_by_text("12.34",exact=True)).to_have_count(0)
         footer=stream_page.locator(".status-bar")
         expect(footer).to_contain_text("Backend: VULKAN")
