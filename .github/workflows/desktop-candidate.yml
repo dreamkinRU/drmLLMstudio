@@ -322,6 +322,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/drm-reference-acceptance.gguf
           key: ${{ steps.gguf_cache.outputs.cache-primary-key }}
+      # Packaging-only change: verify exact EXE cache survives unrelated CI edits.
       - name: Package Portable folder with SHA-256
         shell: pwsh
         run: |
