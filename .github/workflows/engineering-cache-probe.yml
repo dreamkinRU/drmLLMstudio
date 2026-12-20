@@ -1,13 +1,7 @@
 name: Engineering persistent cache probe
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - '.github/workflows/engineering-cache-probe.yml'
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/engineering-cache-probe.yml'
+
 permissions:
   contents: read
 jobs:
