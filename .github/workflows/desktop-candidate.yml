@@ -481,7 +481,9 @@ jobs:
           $result = Prepare-Portable $root $stage '0.1.7'
           if ($result.status -ne 'staged' -or $result.downloadedFiles -ne 1 -or $result.reusedFiles -ne 2 -or $result.downloadedBytes -ne $check.downloadBytes) { throw ('Differential network update failed: ' + ($result | ConvertTo-Json -Compress)) }
           $env:DRM_UPDATE_REPORT = "Downloaded files=$($result.downloadedFiles); reused files=$($result.reusedFiles); downloaded bytes=$($result.downloadedBytes)."
-          Apply-Portable $root $stage 0 $result.version
+          $parent = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList '/c exit 0' -PassThru
+          $parent.WaitForExit()
+          Apply-Portable $root $stage $parent.Id $result.version
           $report = Get-Content (Join-Path $root '.drm-portable-update-result.txt') -Raw
           if (!$report.StartsWith("Updated to $($result.version).")) { throw $report }
           Assert-PortableFiles $root
