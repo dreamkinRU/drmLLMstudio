@@ -31,3 +31,8 @@ Visual: [packages/visual/AGENTS.md](packages/visual/AGENTS.md). Другие о�
 3. Для frontend сначала быстрые browser/type checks; для Rust инкрементальная сборка; native worker пересобирать при изменении его входов; документация не требует компиляции. Полная Production-приёмка обязательна для кандидата релиза. Не пропускать обязательные gates.
 4. Фиксировать SHA, runner/toolchain, cache HIT/MISS, число Downloaded/Compiling, длительность и хеши повторно используемых EXE. Цели warm Fast 1 мин, incremental 2 мин, Production 5 мин — не измеренные результаты.
 5. После каждого пакета изменений обновлять checkpoint: что сделано, ссылки на реальные CI, оставшиеся ошибки и следующий шаг. Не возвращаться к решённым проблемам без новых доказательств. Не заявлять релиз или GPU PASS без реального артефакта/приёмки.
+
+
+## Product First 2.0
+
+Применять [бюджет итерации Product First 2.0](docs/engineering/DEVELOPMENT_REGULATION.md#product-first-20--бюджет-итерации-2026-12-20): пакет полезных изменений, один Fast/Production цикл кандидата, без ручных дублей и микрокоммитов; приоритет фактической пользовательской приёмки. Не пересобирать неизменённый native worker без причины; сохранять cache identity. Portable only, действующие gates и CAS сохраняются.

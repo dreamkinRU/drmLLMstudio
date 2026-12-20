@@ -3,6 +3,8 @@
 use super::local_inference::{InferenceSettings, Stage};
 #[cfg(windows)]
 use super::local_inference::{fresh_id, open_local_model};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use drm_composition::LocalChat;
 use drm_llm::local_wire::{self, Event, Request, ResponseMode, Turn, TurnGate};
 use std::{
@@ -44,6 +46,8 @@ impl ResidentWorker {
         fs::create_dir(stage.0.join("rw")).map_err(|e| e.to_string())?;
         let load_log = File::create(stage.0.join("rw").join("placement.log")).map_err(|e| e.to_string())?;
         let child = Command::new(worker)
+            // CREATE_NO_WINDOW: keep the console worker invisible without changing its pipes.
+            .creation_flags(0x0800_0000)
             .current_dir(stage.0.join("rw")).env_clear()
             .env("DRM_LOCAL_RESIDENT", "1")
             .env("DRM_LOCAL_MODEL_PATH", model)

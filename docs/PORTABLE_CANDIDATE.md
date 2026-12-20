@@ -48,3 +48,8 @@ Windows 10, RX 7800 XT 16 GiB, Xeon E5-2678 v3, 64 GiB RAM; target Qwen3.6-35B-A
 ## Release hardening checkpoint — 2026-12-20
 
 Current source safety changes: conventional auto-KV estimates are disabled for the full `qwen3` family until the selected model's exact hybrid/recurrent geometry is read from authoritative llama.cpp metadata. This is intentionally conservative: unknown state size is not a zero-byte allocation, and GPU placement is not automatically applied. Bounded GGUF tokenizer-array tests cover following scalar metadata and truncated input. Previous commit `0614a160` Fast [50616763707](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/50616763707) and Production [50616763706](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/50616763706) both PASS. New commit CI must be checked separately. Real Windows/Vulkan acceptance remains pending; do not claim a public release or bump the version until satisfied.
+
+
+## User acceptance FAIL — visible worker console (2026-12-20)
+
+User observed a black drm-stdio-local-worker.exe console over the desktop GUI. At source 963cbed6, Windows ResidentWorker::spawn lacked CREATE_NO_WINDOW. The hotfix adds Windows CommandExt::creation_flags(0x0800_0000) directly to the existing spawn before .spawn(); stdin/stdout pipes, stderr placement log, process lifetime and native worker binary inputs are unchanged. Static guard is included in existing desktop preflight; actual Windows visibility, generation, Stop and history still require a new Portable user run. No version bump, no release, no native/cache/gate changes. Product First 2.0 is documented in AGENTS.md and DEVELOPMENT_REGULATION.md; no manual duplicate CI runs.

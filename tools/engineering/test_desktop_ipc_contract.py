@@ -53,3 +53,12 @@ assert "connectLocalStream({" in FRONTEND
 for event in ("local-generation-delta", "local-generation-metrics", "local-generation-terminal"):
     assert event in stream, f"Missing event subscription: {event}"
 print(f"PASS static Tauri IPC contract: {len(handlers)} scoped commands + listen/unlisten")
+
+# Local GUI worker must not allocate a visible Windows console. This is a
+# cheap source guard, not a substitute for interactive Windows acceptance.
+resident = (TAURI / "src" / "resident_worker.rs").read_text(encoding="utf-8")
+launch = re.search(r"let child = Command::new\(worker\)(.*?)\.spawn\(\)", resident, re.DOTALL)
+assert launch and ".creation_flags(0x0800_0000)" in launch.group(1), "Resident worker must use CREATE_NO_WINDOW"
+for pipe in (".stdin(Stdio::piped())", ".stdout(Stdio::piped())", ".stderr(Stdio::from(load_log))"):
+    assert pipe in launch.group(1), f"Resident worker must preserve {pipe}"
+print("PASS static resident worker no-console and stdio contract")
