@@ -50,6 +50,22 @@ class TestDesktopOwnership(unittest.TestCase):
             self.assertEqual(main([str(self.root)]), 1)
         self.assertIn("visual/x.tsx:2:", out.getvalue())
 
+    def test_regex_literal_is_not_import(self):
+        self.write("visual/check.ts", 'const example = /import "@tauri-apps"/;\n')
+        self.assertEqual(violations(self.root), [])
+
+    def test_jsx_text_is_not_import(self):
+        self.write("visual/check.tsx", 'const example = <p>import "@tauri-apps"</p>;\n')
+        self.assertEqual(violations(self.root), [])
+
+    def test_named_import_with_keyword_alias_detected(self):
+        self.write("visual/check.ts", 'import { export as value } from "../main";\n')
+        self.assertEqual(violations(self.root), [("visual/check.ts", 1, "../main", "main ownership")])
+
+    def test_multiline_named_import_keyword_alias_line(self):
+        self.write("models/check.ts", 'import {\n  import as value\n} from "@tauri-apps/api/core";\n')
+        self.assertEqual(violations(self.root), [("models/check.ts", 1, "@tauri-apps/api/core", "Tauri ownership")])
+
     def test_empty_valid_directory(self):
         self.assertEqual(violations(self.root), [])
         with redirect_stdout(StringIO()):
