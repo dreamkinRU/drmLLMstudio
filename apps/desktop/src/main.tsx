@@ -57,7 +57,7 @@ function HardwareDetails({hardware}:{hardware:Hardware|null}) {
 }
 const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
 function MarkdownReply({value}:{value:string}) {
- const inline=(line:string)=>line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part,i)=>part.startsWith("**")&&part.endsWith("**")?<strong key={i}>{part.slice(2,-2)}</strong>:part.startsWith("`")&&part.endsWith("`")?<code key={i}>{part.slice(1,-1)}</code>:part);
+ const inline=(line:string)=>line.split(/(\*\*[^*]+\*\*|`[^`]+`|~~[^~]+~~|\*[^*]+\*)/g).map((part,i)=>part.startsWith("**")&&part.endsWith("**")?<strong key={i}>{part.slice(2,-2)}</strong>:part.startsWith("`")&&part.endsWith("`")?<code key={i}>{part.slice(1,-1)}</code>:part.startsWith("~~")&&part.endsWith("~~")?<del key={i}>{part.slice(2,-2)}</del>:part.startsWith("*")&&part.endsWith("*")?<em key={i}>{part.slice(1,-1)}</em>:part);
  const cells=(line:string)=>line.trim().replace(/^\|/,"").replace(/\|$/,"").split(/(?<!\\)\|/).map(x=>x.trim().replace(/\\\|/g,"|"));
  const renderLines=(block:string)=>{
  const lines=block.split("\n");
@@ -71,6 +71,7 @@ function MarkdownReply({value}:{value:string}) {
  nodes.push(<div key={j} style={{overflowX:"auto"}}><table style={{borderCollapse:"collapse",width:"100%"}}><thead><tr>{headers.map((x,k)=><th key={k} style={{padding:6,border:"1px solid currentColor",textAlign:align[k]}}>{inline(x)}</th>)}</tr></thead><tbody>{rows.map((row,k)=><tr key={k}>{row.map((x,m)=><td key={m} style={{padding:6,border:"1px solid currentColor",textAlign:align[m]}}>{inline(x)}</td>)}</tr>)}</tbody></table></div>);
  continue;
  }
+ if(/^\s*>/.test(line)){nodes.push(<blockquote key={j} style={{borderLeft:"3px solid currentColor",paddingLeft:12,margin:"8px 0",opacity:0.9}}>{inline(line.replace(/^\s*>\s?/,""))}</blockquote>);continue;}
  const heading=line.match(/^#{1,6}\s+(.*)$/);
  nodes.push(/^\s*\d+\.\s+/.test(line)?<div className="reply-list" key={j}>{inline(line)}</div>:heading?<h3 key={j}>{inline(heading[1])}</h3>:/^\s*[-*]\s+/.test(line)?<div className="reply-list" key={j}>• {inline(line.replace(/^\s*[-*]\s+/,""))}</div>:/^\s*---+\s*$/.test(line)?<hr key={j}/>:line?<div key={j}>{inline(line)}</div>:<div key={j} className="reply-space"/>);
  }
@@ -709,7 +710,7 @@ function App(){
        {generationError&&<p role="alert" className="chat-error">{generationError}</p>}
        {historyError&&<p className="chat-error" role="status">{historyError}</p>}
        {!!(copyText.answer||copyText.reasoning)&&!generating&&!savedLive&&<button onClick={()=>void navigator.clipboard.writeText(copyText.answer.trim()?copyText.answer:copyText.reasoning).catch(error=>notify("error","GGUF",String(error)))}>{copyText.answer.trim()?"Скопировать ответ":"Копировать размышления"}</button>}
-       {!generating&&livePrompt&&liveCompletion.notice&&copyText.answer.trim()&&<button onClick={()=>void startGeneration("Продолжи предыдущий ответ с места остановки, не повторяя написанное. Исходный вопрос: "+livePrompt+"\nПоследний фрагмент ответа:\n"+copyText.answer.slice(-3000))}>Продолжить ответ</button>}
+       {!generating&&livePrompt&&liveCompletion.notice&&copyText.answer.trim()&&<button onClick={()=>void startGeneration("Продолжи предыдущий ответ с места остановки, не повторяя написанное. Исходный вопрос: "+livePrompt+"\nПоследний фрагмент ответа:\n"+copyText.answer.slice(-12000))}>Продолжить ответ</button>}
        {!generating&&livePrompt&&liveCompletion.notice&&!copyText.answer.trim()&&<button onClick={()=>{setPromptText(livePrompt);setInferenceSettings(old=>({...old,responseMode:"fast"}));}}>Подготовить быстрый повтор</button>}
        {composer}
      </Panel>
