@@ -269,9 +269,58 @@ pub fn inspect_context_length(reader: &mut impl Read, architecture: &str) -> Opt
     None
 }
 
+/// Estimate conventional attention KV storage (not recurrent or hybrid state).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct KvGeometry {
+    pub layers: u64,
+    pub kv_heads: u64,
+    pub key_length: u64,
+    pub value_length: u64,
+}
+
+impl KvGeometry {
+    /// Excludes allocator padding, graph buffers and recurrent state.
+    pub fn bytes_per_token(self, bytes_per_element: u64) -> Option<u64> {
+        if [
+            self.layers,
+            self.kv_heads,
+            self.key_length,
+            self.value_length,
+            bytes_per_element,
+        ]
+        .contains(&0)
+        {
+            return None;
+        }
+        self.key_length
+            .checked_add(self.value_length)?
+            .checked_mul(self.kv_heads)?
+            .checked_mul(self.layers)?
+            .checked_mul(bytes_per_element)
+    }
+
+    pub fn context_for_budget(self, budget: u64, limit: u64, bytes_per_element: u64) -> Option<u64> {
+        Some((budget / self.bytes_per_token(bytes_per_element)?).min(limit))
+    }
+}
+
 #[cfg(test)]
 mod architecture_tests {
     use super::*;
+
+    #[test]
+    fn kv_budget_is_bounded() {
+        let geometry = KvGeometry {
+            layers: 32,
+            kv_heads: 8,
+            key_length: 128,
+            value_length: 128,
+        };
+        assert_eq!(geometry.bytes_per_token(2), Some(131_072));
+        assert_eq!(geometry.context_for_budget(1 << 30, 4096, 2), Some(4096));
+        assert_eq!(geometry.context_for_budget(1 << 30, 32768, 2), Some(8192));
+        assert_eq!(geometry.bytes_per_token(0), None);
+    }
 
     #[test]
     fn recognizes_projector_metadata() {
