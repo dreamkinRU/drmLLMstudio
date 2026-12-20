@@ -126,7 +126,7 @@ jobs:
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
-          key: drm-worker-v1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('tools/llama-native/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml') }}
+          key: drm-worker-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/workflows/desktop-candidate.yml') }}
       - name: Restore compact compiler tools
         id: compact_cache
         if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
@@ -323,7 +323,7 @@ jobs:
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
-          key: drm-worker-v1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('tools/llama-native/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml') }}
+          key: drm-worker-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/workflows/desktop-candidate.yml') }}
       - name: Save exact accepted Desktop executable
         if: steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
