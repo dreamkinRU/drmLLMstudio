@@ -58,7 +58,25 @@ function HardwareDetails({hardware}:{hardware:Hardware|null}) {
 const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
 function MarkdownReply({value}:{value:string}) {
  const inline=(line:string)=>line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part,i)=>part.startsWith("**")&&part.endsWith("**")?<strong key={i}>{part.slice(2,-2)}</strong>:part.startsWith("`")&&part.endsWith("`")?<code key={i}>{part.slice(1,-1)}</code>:part);
- return <div className="reply-markdown">{value.split(/(```[\s\S]*?(?:```|$))/g).map((block,i)=>block.startsWith("```")?<pre key={i}><code>{block.replace(/^```[^\n]*\n?/,"").replace(/```$/,"")}</code></pre>:<div key={i}>{block.split("\n").map((line,j)=>{const heading=line.match(/^#{1,6}\s+(.*)$/);return /^\s*\d+\.\s+/.test(line)?<div className="reply-list" key={j}>{inline(line)}</div>:heading?<h3 key={j}>{inline(heading[1])}</h3>:/^\s*[-*]\s+/.test(line)?<div className="reply-list" key={j}>• {inline(line.replace(/^\s*[-*]\s+/,""))}</div>:/^\s*---+\s*$/.test(line)?<hr key={j}/>:line?<div key={j}>{inline(line)}</div>:<div key={j} className="reply-space"/>;})}</div>)}</div>;
+ const cells=(line:string)=>line.trim().replace(/^\|/,"").replace(/\|$/,"").split(/(?<!\\)\|/).map(x=>x.trim().replace(/\\\|/g,"|"));
+ const renderLines=(block:string)=>{
+ const lines=block.split("\n");
+ const nodes:React.ReactNode[]=[];
+ for(let j=0;j<lines.length;j++){
+ const line=lines[j];
+ if(line.includes("|")&&j+1<lines.length&&cells(lines[j+1]).length===cells(line).length&&cells(lines[j+1]).every(x=>/^:?-{3,}:?$/.test(x))){
+ const headers=cells(line),align=cells(lines[++j]).map(x=>x.endsWith(":")?(x.startsWith(":")?"center":"right"):"left") as ("left"|"center"|"right")[];
+ const rows:string[][]=[];
+ while(j+1<lines.length&&lines[j+1].includes("|")&&cells(lines[j+1]).length===headers.length)rows.push(cells(lines[++j]));
+ nodes.push(<div key={j} style={{overflowX:"auto"}}><table style={{borderCollapse:"collapse",width:"100%"}}><thead><tr>{headers.map((x,k)=><th key={k} style={{padding:6,border:"1px solid currentColor",textAlign:align[k]}}>{inline(x)}</th>)}</tr></thead><tbody>{rows.map((row,k)=><tr key={k}>{row.map((x,m)=><td key={m} style={{padding:6,border:"1px solid currentColor",textAlign:align[m]}}>{inline(x)}</td>)}</tr>)}</tbody></table></div>);
+ continue;
+ }
+ const heading=line.match(/^#{1,6}\s+(.*)$/);
+ nodes.push(/^\s*\d+\.\s+/.test(line)?<div className="reply-list" key={j}>{inline(line)}</div>:heading?<h3 key={j}>{inline(heading[1])}</h3>:/^\s*[-*]\s+/.test(line)?<div className="reply-list" key={j}>• {inline(line.replace(/^\s*[-*]\s+/,""))}</div>:/^\s*---+\s*$/.test(line)?<hr key={j}/>:line?<div key={j}>{inline(line)}</div>:<div key={j} className="reply-space"/>);
+ }
+ return nodes;
+ };
+ return <div className="reply-markdown">{value.split(/(```[\s\S]*?(?:```|$))/g).map((block,i)=>block.startsWith("```")?<pre key={i}><code>{block.replace(/^```[^\n]*\n?/,"").replace(/```$/,"")}</code></pre>:<div key={i}>{renderLines(block)}</div>)}</div>;
 }
 function Reply({raw,streaming=false,state,finishReason}:{raw:string;streaming?:boolean;state?:string|null;finishReason?:string}){
  const {answer,reasoning}=presentReply(raw,streaming);
