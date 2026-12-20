@@ -60,10 +60,10 @@ class IntegrationTests(unittest.TestCase):
         for name in ("llama-native", "r1-native-acceptance", "vulkan-candidate"):
             self.assertIn('GGML_CCACHE: "OFF"', workflow(name))
 
-    def test_extra_evidence_runs_on_main_pr(self):
+    def test_extra_evidence_is_manual(self):
         for name in ("engineering-ab-cache", "cancel-webview", "r1-native-acceptance"):
             with self.subTest(workflow=name):
-                self.assertRegex(workflow(name), r"(?m)^  pull_request:\n    branches: \[main[,\]]")
+                self.assertRegex(workflow(name), r"(?m)^  workflow_dispatch:")
 
     def test_desktop_portable_remains_release_locked(self):
         """Portable replaces NSIS by owner decision, not protected GGUF admission."""

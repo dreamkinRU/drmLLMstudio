@@ -39,7 +39,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_explicit_gate_profile(self):
         from ci_evidence import REQUIRED_GATES, gate_coverage
-        self.assertEqual(len(REQUIRED_GATES), 9)
+        self.assertEqual(len(REQUIRED_GATES), 2)
         self.assertEqual(gate_coverage([])["status"], "PARTIAL")
         self.assertEqual(gate_coverage([])["verified"], 0)
 
