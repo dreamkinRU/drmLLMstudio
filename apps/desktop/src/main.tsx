@@ -24,7 +24,7 @@ type HistoryItem = { generationId: string; state: string; persistedSeq: string }
 type SavedDialogue = { generationId:string; sessionId:string; prompt:string; text:string; state:string };
 type DialoguePage = { entries:SavedDialogue[]; nextCursor:string|null };
 type ActiveGeneration = CancelGenerationParams;
-type LocalModel = {name:string;sizeBytes:string;mode:string;architecture?:string|null;visionCandidates?:string[]};
+type LocalModel = {name:string;sizeBytes:string;mode:string;architecture?:string|null;contextLength?:number|null;visionCandidates?:string[]};
 type ModelCandidate = {name:string;path:string;sizeBytes:string};
 type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTokens:number;threads:number;gpuLayers:number;responseMode:"model_default"|"fast"};
 type Page = "chat" | "overview" | "settings";
@@ -620,7 +620,7 @@ function App(){
        <option value="vulkan">Только Vulkan (ошибка, если недоступен)</option>
      </select>
    </label>
-   <label>Контекст
+   <label>Контекст {localModel?.contextLength?`(GGUF: ${localModel.contextLength})`:""}
      <select aria-label="Контекст" value={inferenceSettings.context} disabled={generating}
        onChange={event=>{const context=Number(event.target.value);setInferenceSettings(old=>({...old,context,maxNewTokens:old.maxNewTokens<context?old.maxNewTokens:context/2}));}}>
        <option value={2048}>2048</option><option value={4096}>4096</option><option value={8192}>8192</option><option value={16384}>16384</option><option value={32768}>32768</option>

@@ -268,3 +268,24 @@ mod architecture_tests {
         assert!(!is_projector_architecture("qwen3"));
     }
 }
+
+/// Read scalar context metadata before tokenizer arrays, with bounded I/O.
+pub fn inspect_context_length(reader: &mut impl Read, architecture: &str) -> Option<u64> {
+    let header = inspect_header(reader).ok()?;
+    let mut bounded = reader.take(8 * 1024 * 1024);
+    let target = format!("{architecture}.context_length");
+    for _ in 0..header.metadata_count.min(4096) {
+        let key = read_string(&mut bounded, MAX_KEY_BYTES).ok()?;
+        let kind = read_u32(&mut bounded).ok()?;
+        if kind == 9 { return None; }
+        let value = read_scalar(&mut bounded, kind).ok()?;
+        if key == target {
+            return match value {
+                MetadataValue::U32(v) if v > 0 => Some(u64::from(v)),
+                MetadataValue::U64(v) if v > 0 => Some(v),
+                _ => None,
+            };
+        }
+    }
+    None
+}

@@ -34,6 +34,7 @@ pub struct ModelInfo {
     pub name: String,
     pub size_bytes: String,
     pub architecture: Option<String>,
+    pub context_length: Option<u64>,
     pub vision_candidates: Vec<String>,
     pub mode: &'static str,
 }
@@ -295,7 +296,11 @@ impl LocalInference {
             let arch = drm_llm::gguf::inspect_architecture(&mut std::io::BufReader::new(file)).ok().flatten()?;
             drm_llm::gguf::is_projector_architecture(&arch).then(|| entry.path().to_string_lossy().into_owned())
         }).collect();
-        Ok(ModelInfo { name, size_bytes: info.len().to_string(), mode: "local-resident", architecture, vision_candidates })
+        let context_length = architecture.as_deref().and_then(|arch| {
+            let file = fs::File::open(&selected).ok()?;
+            drm_llm::gguf::inspect_context_length(&mut std::io::BufReader::new(file), arch)
+        });
+        Ok(ModelInfo { context_length, name, size_bytes: info.len().to_string(), mode: "local-resident", architecture, vision_candidates })
     }
 
     pub fn cancel(
