@@ -114,7 +114,7 @@ function Stage-ChangedFiles([string]$Root, [string]$Next, [scriptblock]$Download
 function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [switch]$CheckOnly) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
-    $releases = @(Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $headers -TimeoutSec 20)
+    $releases = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $headers -TimeoutSec 20
     $release = $releases | Where-Object { !$_.draft -and $_.prerelease -and $_.tag_name -cmatch '^preview-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' } | Sort-Object -Property @{Expression={[version](($_.tag_name -split '-')[1].TrimStart('v'))};Descending=$true},@{Expression={[long](($_.tag_name -split '-')[2])};Descending=$true} | Select-Object -First 1
     if (!$release) { return @{status='noRelease';version=$null;message='No published Preview.'} }
     $tag = [string]$release.tag_name

@@ -477,9 +477,9 @@ jobs:
           [IO.File]::WriteAllText($sentinel,'preserve')
           $worker = (Get-FileHash (Join-Path $root 'drm-stdio-local-worker.exe')).Hash
           $check = Prepare-Portable $root $stage '0.1.7' -CheckOnly
-          if ($check.status -ne 'available' -or $check.downloadBytes -le 0) { throw 'Expected changed Preview' }
+          if ($check.status -ne 'available' -or $check.downloadBytes -le 0) { throw ('Expected changed Preview: ' + ($check | ConvertTo-Json -Compress)) }
           $result = Prepare-Portable $root $stage '0.1.7'
-          if ($result.status -ne 'staged' -or $result.downloadedFiles -ne 1 -or $result.reusedFiles -ne 2 -or $result.downloadedBytes -ne $check.downloadBytes) { throw 'Differential network update failed' }
+          if ($result.status -ne 'staged' -or $result.downloadedFiles -ne 1 -or $result.reusedFiles -ne 2 -or $result.downloadedBytes -ne $check.downloadBytes) { throw ('Differential network update failed: ' + ($result | ConvertTo-Json -Compress)) }
           $env:DRM_UPDATE_REPORT = "Downloaded files=$($result.downloadedFiles); reused files=$($result.reusedFiles); downloaded bytes=$($result.downloadedBytes)."
           Apply-Portable $root $stage 0 $result.version
           $report = Get-Content (Join-Path $root '.drm-portable-update-result.txt') -Raw
