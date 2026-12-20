@@ -84,9 +84,15 @@ jobs:
         shell: bash
         run: |
           node --version
-          npm ci --prefer-offline
+          npm ci --offline || npm ci --prefer-offline
           npm run build
           python scripts/make_icon.py
+      - name: Save shared npm download archives
+        if: steps.npm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ env.npm_config_cache }}
+          key: ${{ steps.npm_cache.outputs.cache-primary-key }}
       - name: Restore shared Cargo download archives
         id: cargo_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
@@ -103,6 +109,19 @@ jobs:
         run: |
           cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+      - name: Fetch locked native dependencies
+        shell: bash
+        run: |
+          cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --offline --target x86_64-pc-windows-msvc ||
+            cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
+      - name: Save shared Cargo download archives
+        if: steps.cargo_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
       - name: Identify runner image
         id: runner_image
         shell: pwsh
@@ -253,6 +272,12 @@ jobs:
         run: |
           $p = Start-Process -FilePath "apps/desktop/src-tauri/target/release/drmLLMstudio.exe" -ArgumentList "--self-check" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Core diagnostic smoke failed: $($p.ExitCode)" }
+      - name: Restore pinned acceptance GGUF
+        id: gguf_cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/drm-reference-acceptance.gguf
+          key: drm-reference-gguf-047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b
       - name: Accept real GGUF, Stop and SQLite from Portable folder
         shell: pwsh
         run: |
@@ -264,7 +289,7 @@ jobs:
           $model = Join-Path $env:RUNNER_TEMP 'drm-reference-acceptance.gguf'
           $report = Join-Path $env:RUNNER_TEMP 'drm-product-acceptance.txt'
           $url = 'https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf'
-          Invoke-WebRequest -Uri $url -OutFile $model -TimeoutSec 60
+          if (-not (Test-Path $model)) { Invoke-WebRequest -Uri $url -OutFile $model -TimeoutSec 60 }
           if ((Get-Item $model).Length -ne 1185376) { throw 'Reference GGUF size mismatch' }
           if ((Get-FileHash $model -Algorithm SHA256).Hash.ToLowerInvariant() -ne '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b') {
             throw 'Reference GGUF digest mismatch'
@@ -282,6 +307,12 @@ jobs:
           if (-not (Test-Path $report) -or -not ((Get-Content $report -Raw).StartsWith('PASS installed_cpu_gguf=1'))) { throw 'Portable product acceptance marker missing' }
           if (-not ((Get-Content $report -Raw).Contains('warm_model_reuse=1'))) { throw 'Resident warm reuse evidence missing' }
           Write-Host 'PASS: Portable app, GGUF, resident warm reuse, stream, Stop and durable SQLite restart'
+      - name: Save pinned acceptance GGUF
+        if: steps.gguf_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/drm-reference-acceptance.gguf
+          key: ${{ steps.gguf_cache.outputs.cache-primary-key }}
       - name: Package Portable folder with SHA-256
         shell: pwsh
         run: |
