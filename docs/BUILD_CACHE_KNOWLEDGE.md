@@ -37,3 +37,6 @@ Run 50584721600, job 156085353131: user reported recompilation after documentati
 
 ## Fast Core warm-cache evidence
 Fast 50584911285 Core job 156085967785: compatible target HIT, zero Cargo downloads, eight local drm crates compiled in test profile (7.39s); no external dependency compilation. Engineering failed on obsolete exact-revision assertion. Production 50584911243 desktop job 156085972916: zero Compiling and Downloaded, exact worker and desktop EXE HIT. Core primary key now hashes build inputs instead of revision; existing fallback retained. Cargo fingerprint validation remains mandatory. Exact-key reuse and local crate freshness still require verification; no zero-compile claim for Fast.
+
+## Verified Fast and Production (4f51d114)
+Fast 50585174644: all three jobs passed; Core 156086748594 restored the previous revision-key target via fallback, zero Downloaded, eight local Compiling lines. Production 50585174641: desktop 156086748747 passed with zero Downloaded and Compiling, exact worker and desktop EXE v2 hits. Publish skipped. The exact reason for local test-profile invalidation is not present in the existing log. Enable Cargo fingerprint info for workspace tests to distinguish source timestamps from changed dependencies or flags. Do not falsify source timestamps or bypass Cargo validation. Keep all existing tests.
