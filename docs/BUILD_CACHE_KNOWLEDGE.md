@@ -28,3 +28,6 @@ Fast 50582825791 and Production 50582825772 passed. Production job 156079537426:
 
 ## EXE Freeze
 Production 50583528918 and Fast 50583528905 passed. Desktop target and native worker restored, 0 downloads, 11 local Compiling lines vs 296, sccache 100%. EXE v2 hashes selected build configuration steps, actual staged worker bytes, native configuration, source and tool inputs, without full workflow hash. No executable fallback. Old caches retained; first v2 miss expected. Fresh CI and unrelated-edit reuse verification pending.
+
+## Verified zero-recompile acceptance (2026-12-20)
+Commit `4727493318db612e1b4b92251f1ab87cb4480175` changed only a packaging comment. Fast 50584412713 and Production 50584412715 succeeded. [Desktop log](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/50584412715/job/156084408002): zero `Downloaded ` and zero `Compiling ` lines; npm, Rust, Cargo, desktop target, exact worker v3, exact desktop EXE v2 and reference GGUF restored. Desktop target fallback was restored and a new target key saved. Exact EXE and worker survived the unrelated workflow edit. This verifies warm reuse, not zero compilation after actual source changes. Publish was skipped; physical GPU acceptance remains separate. Resume product work; preserve cache identities and do not repeat packaging-only probes without a regression.
