@@ -80,7 +80,7 @@ function Save-ReleaseAsset($Asset, [string]$Tag, [string]$Destination, [long]$Li
     }
 }
 
-function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current) {
+function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [switch]$CheckOnly) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
     try {
@@ -102,6 +102,7 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current) {
     $zipAsset = @($release.assets | Where-Object { $_.name -ceq $script:ZipName })
     $shaAsset = @($release.assets | Where-Object { $_.name -ceq ($script:ZipName + '.sha256') })
     if ($zipAsset.Count -ne 1 -or $shaAsset.Count -ne 1) { throw 'Release has no unique Portable ZIP and SHA-256' }
+    if ($CheckOnly) { return @{status="available";version=$tag;message="Update available: $tag"} }
     # The current installation must itself be an intact Portable package;
     # do not modify an IDE/debug/target executable or a partial unpack.
     Assert-PortableFiles $Root

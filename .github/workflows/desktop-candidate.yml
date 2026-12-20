@@ -117,7 +117,7 @@ jobs:
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target
-          key: drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ github.sha }}
+          key: drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/**', 'packages/visual/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml') }}
           restore-keys: |
             drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-
       - name: Restore exact native worker binary

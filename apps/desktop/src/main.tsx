@@ -82,6 +82,22 @@ function App(){
  const [liveTerminal,setLiveTerminal]=useState<string|null>(null);
  const [updateBusy,setUpdateBusy]=useState(false),[updateMessage,setUpdateMessage]=useState<string|null>(null);
  const updateBusyRef=useRef(false);
+ const [availableUpdate,setAvailableUpdate]=useState<string|null>(null);
+ useEffect(()=>{
+   let alive=true, checking=false;
+   const check=async()=>{
+     if(checking||updateBusyRef.current)return;
+     checking=true;
+     try{
+       const result=await invoke<UpdateResult>("check_portable_update");
+       if(alive)setAvailableUpdate(result.status==="available"?result.version:null);
+     }catch{/* Offline checks must not interrupt chat. */}
+     finally{checking=false;}
+   };
+   void check();
+   const timer=setInterval(()=>void check(),60000);
+   return()=>{alive=false;clearInterval(timer);};
+ },[]);
  const [generationError,setGenerationError]=useState<string|null>(null);
  const [modelSettingsOpen,setModelSettingsOpen]=useState(true);
  const [livePrompt,setLivePrompt]=useState("");
@@ -694,7 +710,7 @@ function App(){
  status:<Panel id="system" title={names.status}>{systemDetails}</Panel>,
  plugins:<Panel id="plugins" title={names.plugins}><div className="plugin-row"><div><strong>drmRender</strong><small>Профиль Visual: {active.render.profile}</small></div><span className="chip">DOM / SVG</span></div><div className="plugin-row"><div><strong>drmEvolutionEngine</strong><small>Изолированное сравнение конфигураций</small></div><span className="chip">Лаборатория</span></div><button onClick={()=>openSettings("performance")}>Performance Inspector</button><RenderMonitor ram={ram} sample={hardware} mode={active.render.profile}/><p className="muted">drmRender: реальные поверхности в этой панели. drmEvolutionEngine: только лабораторный адаптер; live host не подключён.</p></Panel>};
  return <div ref={shell} className={"visual-shell density-"+skin.density+(skin.motion?" motion":"")+(effective.render.profile==="economy"?" economy":"")} style={style}>
-  <header className="topbar"><div className="brand"><div className="logo" aria-hidden="true">drm</div><div><h1>drmLLMstudio</h1></div></div><span className="branch-label">{status?.appVersion??"—"} · Portable</span><button type="button" onClick={()=>void updatePortable()} disabled={updateBusy||generating} title="Скачать проверенный Portable ZIP, обновить файлы и перезапустить приложение">{updateBusy?"Обновление…":"Обновить приложение"}</button><button className="search" onClick={()=>{setQuery("");setPaletteOpen(true)}}>⌕ Поиск команд <kbd>Ctrl+K</kbd></button><button onClick={()=>setDrawer(v=>!v)} aria-expanded={drawer}>Уведомления <span className="count">{visibleEvents.filter(e=>e.level!=="info").length}</span></button><button onClick={()=>openSettings()}>Настройки</button></header>
+  <header className="topbar"><div className="brand"><div className="logo" aria-hidden="true">drm</div><div><h1>drmLLMstudio</h1></div></div><span className="branch-label">{status?.appVersion??"—"} · Portable</span><button type="button" onClick={()=>void updatePortable()} disabled={updateBusy||generating} title="Скачать проверенный Portable ZIP, обновить файлы и перезапустить приложение">{updateBusy?"Обновление…":availableUpdate?"Обновить до "+availableUpdate:"Обновить приложение"}</button><button className="search" onClick={()=>{setQuery("");setPaletteOpen(true)}}>⌕ Поиск команд <kbd>Ctrl+K</kbd></button><button onClick={()=>setDrawer(v=>!v)} aria-expanded={drawer}>Уведомления <span className="count">{visibleEvents.filter(e=>e.level!=="info").length}</span></button><button onClick={()=>openSettings()}>Настройки</button></header>
   <div className="workspace"><aside className="sidebar" aria-label="Навигация"><nav><button aria-current={page==="chat"?"page":undefined} onClick={()=>setPage("chat")}>▣ Чат</button><button aria-current={page==="overview"?"page":undefined} onClick={()=>setPage("overview")}>◈ Обзор</button><button onClick={()=>{setPage("overview");void refresh()}} disabled={status?.state!=="ready"||busy}>▤ Ресурсы</button><button onClick={()=>openSettings("performance")}>◫ Производительность</button><button onClick={()=>openSettings("layout")}>⊞ Компоновка</button><button onClick={()=>openSettings("accessibility")}>✓ Аудит</button><button aria-current={page==="settings"?"page":undefined} onClick={()=>openSettings()}>⚙ Настройки</button></nav></aside>
   <main className={"content page-"+page}><div className="page-title"><div><h2>{page==="chat"?"Чат":page==="overview"?"Центр управления":"Настройки интерфейса"}</h2></div><div className="page-actions">{page!=="settings"?<><button onClick={()=>void refreshStatus()}>Статус</button></>:<><button onClick={()=>setPreview(v=>!v)} aria-pressed={preview}>{preview?"Закрыть preview":"Предпросмотр"}</button><button onClick={apply} className="primary" disabled={applying}>Применить</button></>}</div></div>
   {page==="chat"?chatWorkspace:page==="overview"?<><div className="metrics"><Metric name="Runtime" value={status?.state??"—"} detail="Состояние Core"/><Metric name="CPU" value={hardware?.logicalCpus??"—"} detail={hardware?"Логических ядер":"Паспорт не запрошен"}/><Metric name="RAM" value={gib(hardware?.ramTotalBytes)} detail={ram===null?"Нет снимка":"Занято "+ram.toFixed(1)+"%"} progress={ram}/><Metric name="GPU" value={hardware?.gpus?.length??"—"} detail="Число адаптеров"/><Metric name="LLM" value={status?.inferenceAvailable?"Доступен":"—"} detail="Генерация не подключена"/></div>
@@ -715,7 +731,7 @@ function App(){
       <span title="Последний замер занятой VRAM всего устройства, не отдельного процесса">VRAM: {footerVram}</span>
       <span title="Последний аппаратный снимок занятой и общей системной RAM">RAM: {footerRam}</span>
       <span title="Настроенный размер контекста, не фактически использованные токены">Контекст: {inferenceSettings.context}</span>
-      <span role="status" aria-live="polite" className="status-update">{updateMessage??status?.updateResult??"Обновление только по нажатию"}</span>
+      <span role="status" aria-live="polite" className="status-update">{updateMessage??status?.updateResult??(availableUpdate?"Доступна версия "+availableUpdate:"Проверка обновлений каждые 60 с")}</span>
       <span title="Тема оформления и профиль рабочего пространства">{preview?"Предпросмотр":skin.name} · {effective.workspace.profile}</span>
     </footer>
   </div>

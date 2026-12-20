@@ -72,6 +72,21 @@ fn powershell(root: &Path, stage: &Path, version: &str, action: &str) -> Result<
 }
 
 #[cfg(windows)]
+pub fn check(app: &tauri::AppHandle) -> Result<UpdateResult, String> {
+    let root = portable_root()?;
+    let version = app.package_info().version.to_string();
+    let output = powershell(&root, &root, &version, r#"
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+try { Prepare-Portable $env:DRM_UPDATE_ROOT $env:DRM_UPDATE_STAGE $env:DRM_UPDATE_VERSION -CheckOnly | ConvertTo-Json -Compress }
+catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
+"#)?.output().map_err(|e| e.to_string())?;
+    if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()); }
+    serde_json::from_slice(&output.stdout).map_err(|_| "Invalid update check response".into())
+}
+#[cfg(not(windows))]
+pub fn check(_: &tauri::AppHandle) -> Result<UpdateResult, String> { Err("Windows-only".into()) }
+
+#[cfg(windows)]
 pub fn update(app: &tauri::AppHandle) -> Result<UpdateResult, String> {
     let root = portable_root()?;
     let stage = root.join(STAGE);

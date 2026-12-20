@@ -17,6 +17,7 @@
     "allow-select-local-model",
     "allow-configure-local-inference",
     "allow-generate-local",
+    "allow-check-portable-update",
     "allow-update-portable",
     "core:event:allow-listen",
     "core:event:allow-unlisten"

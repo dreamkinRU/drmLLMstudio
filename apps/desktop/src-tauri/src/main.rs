@@ -544,6 +544,12 @@ async fn generate_local(
 }
 
 #[tauri::command]
+async fn check_portable_update(app: tauri::AppHandle) -> Result<portable_update::UpdateResult, String> {
+    tauri::async_runtime::spawn_blocking(move || portable_update::check(&app))
+        .await.map_err(|_| "Update check task failed".to_owned())?
+}
+
+#[tauri::command]
 async fn update_portable(state: State<'_, Host>, app: tauri::AppHandle) -> Result<portable_update::UpdateResult, String> {
     let runtime = Arc::clone(&state.1);
     runtime.begin_update()?;
@@ -701,7 +707,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, update_portable])
+        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, check_portable_update, update_portable])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {
