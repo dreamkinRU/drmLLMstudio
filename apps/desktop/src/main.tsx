@@ -27,6 +27,35 @@ type ActiveGeneration = CancelGenerationParams;
 type LocalModel = {name:string;sizeBytes:string;mode:string;architecture?:string|null;contextLength?:number|null;layers?:number|null;embeddingLength?:number|null;attentionHeads?:number|null;kvHeads?:number|null;keyLength?:number|null;valueLength?:number|null;fileType?:number|null;parameterCount?:number|null;visionCandidates?:string[]};
 type ModelCandidate = {name:string;path:string;sizeBytes:string};
 type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTokens:number;threads:number;gpuLayers:number;responseMode:"model_default"|"fast"};
+// Conservative planning only: file size is a weight proxy, not a measured allocation.
+function inferencePlan(model:LocalModel,hardware:Hardware,backend:InferenceSettings["backend"]){
+ const positive=(v:unknown)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>0;
+ const weights=Number(model.sizeBytes),ram=Number(hardware.ramAvailableBytes);
+ if(!positive(weights)||!positive(ram))return null;
+ const arch=model.architecture?.toLowerCase()??"";
+ // Only conventional attention architectures; hybrid/recurrent models need native measurements.
+ const conventional=["llama","qwen2","qwen3","mistral"].includes(arch);
+ const {layers,kvHeads,attentionHeads,embeddingLength}=model;
+ const dim=positive(attentionHeads)&&positive(embeddingLength)&&embeddingLength!%attentionHeads!===0?embeddingLength!/attentionHeads!:0;
+ const key=model.keyLength??dim,value=model.valueLength??dim;
+ const perToken=conventional&&positive(layers)&&positive(kvHeads)&&positive(key)&&positive(value)?2*layers!*kvHeads!*(key+value):null;
+ const gpuCapacity=Math.max(0,...(hardware.gpus??[]).filter(g=>!g.software).map(g=>Number(g.dedicatedBytes)||0));
+ // Dedicated capacity is not free VRAM. Reserve 25% plus 1 GiB for other allocations.
+ const gpuBudget=backend==="cpu"?0:Math.max(0,Math.floor(gpuCapacity*.75)-2**30);
+ const ramBudget=Math.max(0,Math.floor(ram*.8)-2**30);
+ const limit=Math.min(32768,model.contextLength??2048);
+ for(const context of [32768,16384,8192,4096,2048].filter(c=>c<=limit&&(perToken!==null||c<=2048))){
+   const kv=perToken===null?null:perToken*context;
+   // Unknown KV: no automatic GPU placement or memory-fit claim.
+   if(kv===null)return {context,gpuLayers:0,kv,ram:weights,vram:0,uncertain:true};
+   const gpuLayers=positive(layers)?Math.max(0,Math.min(layers!,Math.floor(Math.max(0,gpuBudget-kv)/weights*layers!))):0;
+   const gpuWeights=positive(layers)?Math.ceil(weights*gpuLayers/layers!):0;
+   const vram=gpuLayers>0?gpuWeights+kv:0;
+   const host=weights-gpuWeights+(gpuLayers===0?kv:0);
+   if(host<=ramBudget&&vram<=gpuBudget)return {context,gpuLayers,kv,ram:host,vram,uncertain:false};
+ }
+ return null;
+}
 type Page = "chat" | "overview" | "settings";
 type UpdateResult = { status:string; message:string; version:string|null };
 function readLocalPreference(key:string, fallback:string):string {
@@ -623,6 +652,7 @@ function App(){
  const style={"--bg":p.bg,"--panel":p.panel,"--text":p.text,"--muted":p.muted,"--accent":p.accent,"--ok":p.ok,"--warn":p.warn,"--error":p.error,"--font-size":skin.fontSize+"px","--font":skin.font==="mono"?"Consolas, monospace":skin.font==="sans"?"Arial, sans-serif":"Segoe UI, system-ui, sans-serif","--padding":effective.component.cardPadding+"px","--radius":effective.component.cardRadius+"px"} as CSSProperties;
  const refreshAction=<button onClick={()=>void refresh()} disabled={busy||status?.state!=="ready"}>{busy?"Чтение…":"Обновить"}</button>;
  const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Локальный механизм доступен; модель и GPU не проверены":"Локальный механизм недоступен"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
+ const adaptivePlan=localModel&&hardware?inferencePlan(localModel,hardware,inferenceSettings.backend):null;
  const modelSetup=<><div className="model-discovery" style={{display:"grid",gap:8,margin:"12px 0",gridTemplateColumns:"minmax(0,1fr) auto",alignItems:"end"}}>
    <label>Каталог моделей GGUF<input style={{display:"block",width:"100%",height:36,boxSizing:"border-box"}} aria-label="Каталог моделей" value={modelDirectory} onChange={event=>setModelDirectory(event.target.value)} disabled={generating||modelScanBusy}/></label>
    <button style={{height:36,minHeight:36,alignSelf:"end",paddingBlock:0}} onClick={()=>void scanLocalModels()} disabled={modelScanBusy||generating||!modelDirectory.trim()}>{modelScanBusy?"Поиск…":"Найти GGUF"}</button>
@@ -645,6 +675,7 @@ function App(){
    <span className="muted" style={{flexBasis:"100%"}}>{localModel?localModel.name+" · "+gib(localModel.sizeBytes)+" · "+(localModel.architecture??"Архитектура неизвестна"):"Укажите абсолютный путь к локальной модели"}</span>
 
  </div>
+ {localModel&&<div className="history-list"><strong>Adaptive Inference · оценка</strong>{adaptivePlan?<><p>Контекст: {adaptivePlan.context} · GPU-слои: {adaptivePlan.gpuLayers} · KV-cache: {adaptivePlan.kv===null?"Неизвестно":gib(String(adaptivePlan.kv))}</p><p>RAM: {gib(String(adaptivePlan.ram))} · VRAM: {gib(String(adaptivePlan.vram))}</p><small>{adaptivePlan.uncertain?"Гибридная или неизвестная геометрия: показан только размер весов, без оценки полной памяти.":"Оценка FP16 KV и пропорционального размещения весов; VRAM по паспортной ёмкости, не по свободной памяти. Буферы и распределение слоёв могут отличаться."}</small><button disabled={generating||updateBusy||adaptivePlan.uncertain||(inferenceSettings.backend==="vulkan"&&adaptivePlan.gpuLayers===0)} onClick={()=>setInferenceSettings(old=>({...old,context:adaptivePlan.context,gpuLayers:adaptivePlan.gpuLayers,maxNewTokens:Math.min(old.maxNewTokens,adaptivePlan.context/2)}))}>Применить рекомендованные настройки</button></>:<p className="muted">Недостаточно данных или бюджета памяти. Обновите аппаратный паспорт либо настройте вручную.</p>}</div>}
  <div className="history-controls" aria-label="Настройки локальной генерации">
    <label>Устройство
      <select value={inferenceSettings.backend} disabled={generating}
@@ -678,7 +709,7 @@ function App(){
    <label>GPU-слои
      <select value={inferenceSettings.gpuLayers} disabled={generating}
        onChange={event=>setInferenceSettings(old=>({...old,gpuLayers:Number(event.target.value)}))}>
-       <option value={16}>16</option><option value={32}>32</option><option value={40}>40</option>
+       <option value={0}>0</option>{![0,16,32,40,48,56,60,64,1024].includes(inferenceSettings.gpuLayers)&&<option value={inferenceSettings.gpuLayers}>{inferenceSettings.gpuLayers}</option>}<option value={16}>16</option><option value={32}>32</option><option value={40}>40</option>
        <option value={48}>48</option><option value={56}>56</option><option value={60}>60</option><option value={64}>64</option><option value={1024}>Все доступные</option>
      </select>
    </label>
