@@ -208,12 +208,24 @@ jobs:
         run: |
           "Compact tools cache hit=${{ steps.compact_cache.outputs.cache-hit }}" >> $env:GITHUB_STEP_SUMMARY
           "Native CMake jobs=1 (existing MSVC C1041 workaround)" >> $env:GITHUB_STEP_SUMMARY
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Native integration tests
+        env:
+          SCCACHE_GHA_ENABLED: 'true'
+          RUSTC_WRAPPER: sccache
+          CARGO_INCREMENTAL: '0'
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 test --release --locked
       - name: Build executable
+        env:
+          SCCACHE_GHA_ENABLED: 'true'
+          RUSTC_WRAPPER: sccache
+          CARGO_INCREMENTAL: '0'
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 build --release --locked
+      - name: Report compiler cache statistics
+        if: always()
+        run: sccache --show-stats
       - name: Native executable smoke
         shell: pwsh
         run: |
