@@ -1,0 +1,18 @@
+# Build cache knowledge base — agent handoff
+
+## Observed baseline (2026-12-20)
+Production [50581739694](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/50581739694), desktop job 156076197905: 0 Cargo Downloaded lines, 13 Compiling lines, sccache 100%, native step 8.42 s. Earlier observations: 298 Compiling lines and native cold build 481 s (Production 50578426710). These are historical observations, not a guarantee of identical workloads. Fast 50581739725 failed because root Cargo.lock required updating under --locked.
+
+## Rules for agents
+- Preserve existing caches; do not delete or globally bump cache namespaces for unrelated edits.
+- Separate registry downloads, incremental target, compiler cache, compact tools and exact executable caches.
+- Exact worker/EXE reuse must cover all effective build inputs, toolchain, runner image, flags and native dependencies. Never use broad fallback for executable caches.
+- Incremental target fallback may cross lockfile changes only within compatible runner/toolchain/build configuration; Cargo must revalidate fingerprints and build with --locked.
+- Native and compact tool keys should depend on their actual build configuration rather than unrelated workflow edits. Extract configuration before removing workflow hashes; validate cold and warm runs.
+- Record run ID, commit, job duration, step duration, Downloaded and Compiling counts, cache restore keys, sccache hits/misses and product acceptance. A cache hit alone is not proof of no recompilation.
+- Allow a successful run to finish cache saves before pushing another change. Never claim GPU acceptance from a CPU-only runner.
+- Synchronize root and desktop lockfiles using Cargo when dependency features change. Do not remove --locked or suppress warnings.
+- Fast and Production only. Preserve Draft PR and main; use CAS without force. In-app EXE update only; retain required technical update payload, no extra user archive or NSIS.
+
+## Pending
+Native/compact key isolation, compatible desktop target fallback, root lock repair and fresh Fast/Production acceptance are not yet verified.
