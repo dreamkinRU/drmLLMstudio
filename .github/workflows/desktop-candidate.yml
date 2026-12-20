@@ -1,11 +1,11 @@
-name: Windows desktop candidate
+name: Production
 on:
   pull_request:
     branches: [main]
-    paths: ['apps/desktop/**', 'packages/visual/**', 'crates/**', '.github/workflows/desktop-candidate.yml', '.github/ci/**', 'tools/engineering/**', '.github/workflows/engineering-ci-evidence.yml', '.github/workflows/engineering-ci-final.yml']
+    paths: ['apps/desktop/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml']
   push:
     branches: [main]
-    paths: ['apps/desktop/**', 'packages/visual/**', 'crates/**', '.github/workflows/desktop-candidate.yml', '.github/ci/**']
+    paths: ['apps/desktop/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +35,12 @@ jobs:
           cmake --version
           if (Get-Command clang -ErrorAction SilentlyContinue) { clang --version }
           Write-Host "Windows SDK environment: $env:WindowsSDKVersion"
+      - name: Validate desktop Tauri IPC permissions and command manifest
+        shell: bash
+        run: python tools/engineering/test_desktop_ipc_contract.py
+      - name: Validate Portable update and rollback on Windows PowerShell 5.1
+        shell: powershell
+        run: ./apps/desktop/scripts/test_portable_update.ps1
       - name: Set npm cache directory
         shell: pwsh
         run: '"npm_config_cache=$env:RUNNER_TEMP/drm-npm-cache" >> $env:GITHUB_ENV'
@@ -78,9 +84,15 @@ jobs:
         shell: bash
         run: |
           node --version
-          npm ci --prefer-offline
+          npm ci --offline || npm ci --prefer-offline
           npm run build
           python scripts/make_icon.py
+      - name: Save shared npm download archives
+        if: steps.npm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ env.npm_config_cache }}
+          key: ${{ steps.npm_cache.outputs.cache-primary-key }}
       - name: Restore shared Cargo download archives
         id: cargo_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
@@ -91,12 +103,6 @@ jobs:
           key: drm-shared-v1-windows-x64-cargo-${{ hashFiles('.github/ci/environment.json', 'Cargo.lock', 'apps/desktop/src-tauri/Cargo.lock', 'tools/llama-native/Cargo.lock', 'tools/sandbox-compat/Cargo.lock') }}
           restore-keys: |
             drm-shared-v1-windows-x64-cargo-
-      - name: Fetch locked Windows dependencies
-        working-directory: apps/desktop/src-tauri
-        shell: bash
-        run: |
-          cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
-            cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
       - name: Identify runner image
         id: runner_image
         shell: pwsh
@@ -106,102 +112,260 @@ jobs:
           } else {
             Write-Warning "Hosted image identity unavailable; skip compiled cache"
           }
-      - name: Cache compiled desktop outputs for this revision only
+      - name: Identify native build configuration
+        id: native_config
+        shell: bash
+        run: python .github/ci/native-cache-identity.py >> "$GITHUB_OUTPUT"
+      - name: Restore exact native worker binary
+        id: worker_cache
         if: steps.runner_image.outputs.image != ''
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
-          path: apps/desktop/src-tauri/target
-          key: drm-private-v1-desktop-1.100.1-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
-      - name: Build real local GGUF CPU worker for NSIS
+          path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
+          key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
+      - name: Restore compact compiler tools
+        id: compact_cache
+        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: portable-dist/dependencies
+          key: drm-compact-v2-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.compact }}-${{ hashFiles('.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
+      - name: Install pinned Vulkan SDK for Windows native worker
+        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.compact_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '1.4.363.1'
+          $sdk = "C:\VulkanSDK\$version"
+          $compiler = Join-Path $sdk 'Bin\glslc.exe'
+          if (-not (Test-Path $compiler)) {
+            $installer = Join-Path $env:RUNNER_TEMP 'drm-vulkan-sdk.exe'
+            $uri = "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe"
+            Invoke-WebRequest -Uri $uri -OutFile $installer -TimeoutSec 300
+            $expected = 'c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a'
+            if ((Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+              throw 'Pinned LunarG Vulkan SDK SHA256 mismatch'
+            }
+            $install = Start-Process -FilePath $installer -ArgumentList @(
+              '--accept-licenses', '--default-answer', '--confirm-command', 'install'
+            ) -Wait -PassThru
+            if ($install.ExitCode -ne 0) { throw "Vulkan SDK installation failed: $($install.ExitCode)" }
+          }
+          if (-not (Test-Path $compiler)) { throw 'Vulkan SDK shader compiler is missing' }
+          "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
+          "$sdk\Bin" >> $env:GITHUB_PATH
+          Write-Host "Vulkan SDK $version verified: GPU execution remains untested on hosted runner"
+      - name: Prepare compact compiler tools
+        if: steps.worker_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force portable-dist/dependencies | Out-Null
+          $env:DBM_DEPENDENCIES = (Resolve-Path portable-dist/dependencies).Path
+          ./.github/ci/compact-clang.ps1
+          if ('${{ steps.compact_cache.outputs.cache-hit }}' -eq 'true') {
+            $env:VULKAN_SDK = Join-Path $env:DBM_DEPENDENCIES 'vulkan'
+          }
+          ./.github/ci/compact-vulkan.ps1
+      - name: Save compact compiler tools
+        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: portable-dist/dependencies
+          key: ${{ steps.compact_cache.outputs.cache-primary-key }}
+      - name: Restore incremental native target
+        id: native_target
+        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            C:/drm-vk-target/release/deps
+            C:/drm-vk-target/release/build
+            C:/drm-vk-target/release/.fingerprint
+          key: drm-native-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-${{ hashFiles('tools/llama-native/src/**', 'crates/drm-llm/**') }}
+          restore-keys: |
+            drm-native-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-
+      - name: Build native CPU/Vulkan GGUF worker for Portable
+        if: steps.worker_cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           LLAMA_BUILD_SHARED_LIBS: "0"
           GGML_CCACHE: "OFF"
           GGML_NATIVE: "OFF"
-          CMAKE_BUILD_PARALLEL_LEVEL: "4"
-          LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+          # Ninja avoids VS2026-generated per-project PDBs, but upstream
+          # nested shader-configure probes still fail C1041. A short staging
+          # path reduces the nested absolute PDB path length, which exceeds
+          # MSVC tool limits in the default deeply nested Cargo target dir.
+          CMAKE_GENERATOR: "Ninja"
+          CMAKE_BUILD_PARALLEL_LEVEL: "1"
+          CARGO_TARGET_DIR: 'C:\drm-vk-target'
         run: |
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
-          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker --bin drm-stdio-local-worker
-          mkdir -p apps/desktop/src-tauri/binaries
-          cp tools/llama-native/target/release/drm-stdio-local-worker.exe apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe
+          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
+      - name: Stage native worker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $worker = 'C:/drm-vk-target/release/drm-stdio-local-worker.exe'
+          if (!(Test-Path $worker)) { throw 'Native worker missing' }
+          New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
+          Copy-Item $worker apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe
+          "Worker cache hit=${{ steps.worker_cache.outputs.cache-hit }} SHA256=$((Get-FileHash $worker).Hash)" >> $env:GITHUB_STEP_SUMMARY
+      - name: Report build cache evidence
+        shell: pwsh
+        run: |
+          "Compact tools cache hit=${{ steps.compact_cache.outputs.cache-hit }}" >> $env:GITHUB_STEP_SUMMARY
+          "Native CMake jobs=1 (existing MSVC C1041 workaround)" >> $env:GITHUB_STEP_SUMMARY
+      - name: Identify desktop executable configuration
+        id: desktop_config
+        shell: bash
+        run: python .github/ci/desktop-cache-identity.py >> "$GITHUB_OUTPUT"
+      - name: Restore exact accepted Desktop executable
+        id: desktop_exe
+        if: steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
+          key: drm-desktop-exe-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.desktop_config.outputs.desktop }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/binaries/*.exe', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'apps/desktop/scripts/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', 'apps/desktop/launch-trust/**', 'apps/desktop/public/**', 'apps/desktop/src-tauri/icons/**', '.cargo/**', 'rust-toolchain*') }}
+      - name: Fetch locked Windows dependencies
+        if: steps.desktop_exe.outputs.cache-hit != 'true'
+        working-directory: apps/desktop/src-tauri
+        shell: bash
+        run: |
+          cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
+            cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
+      - name: Save shared Cargo download archives
+        if: steps.cargo_cache.outputs.cache-hit != 'true' && (steps.worker_cache.outputs.cache-hit != 'true' || steps.desktop_exe.outputs.cache-hit != 'true')
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
+      - name: Cache compiled desktop outputs with compatible revision fallback
+        if: steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: apps/desktop/src-tauri/target
+          key: drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'apps/desktop/scripts/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml') }}
+          restore-keys: |
+            drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-
+            drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-
+      - uses: mozilla-actions/sccache-action@v0.0.11
+        if: steps.desktop_exe.outputs.cache-hit != 'true'
       - name: Native integration tests
+        if: steps.desktop_exe.outputs.cache-hit != 'true'
+        env:
+          SCCACHE_GHA_ENABLED: 'true'
+          RUSTC_WRAPPER: sccache
+          CARGO_INCREMENTAL: '0'
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 test --release --locked
       - name: Build executable
+        if: steps.desktop_exe.outputs.cache-hit != 'true'
+        env:
+          SCCACHE_GHA_ENABLED: 'true'
+          RUSTC_WRAPPER: sccache
+          CARGO_INCREMENTAL: '0'
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 build --release --locked
+      - name: Report compiler cache statistics
+        if: always() && steps.desktop_exe.outputs.cache-hit != 'true'
+        run: sccache --show-stats
       - name: Native executable smoke
         shell: pwsh
         run: |
           $p = Start-Process -FilePath "apps/desktop/src-tauri/target/release/drmLLMstudio.exe" -ArgumentList "--self-check" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Core diagnostic smoke failed: $($p.ExitCode)" }
-      - name: Build diagnostic NSIS installer (NOT release accepted)
-        working-directory: apps/desktop
-        shell: bash
-        run: npm exec --yes --package=@tauri-apps/cli@2.8.4 -- tauri build --bundles nsis
-      - name: Package diagnostic installer with SHA-256
+      - name: Restore pinned acceptance GGUF
+        id: gguf_cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/drm-reference-acceptance.gguf
+          key: drm-reference-gguf-047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b
+      - name: Accept real GGUF, Stop and SQLite from Portable folder
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force desktop-installer-artifact | Out-Null
-          $installers = @(Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' -File -ErrorAction Stop)
-          if ($installers.Count -ne 1) { throw "Expected exactly one diagnostic NSIS installer, found $($installers.Count)" }
-          Copy-Item -LiteralPath $installers[0].FullName -Destination desktop-installer-artifact/
-          $hash = (Get-FileHash $installers[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $($installers[0].Name)" | Set-Content -Encoding ascii desktop-installer-artifact/SHA256SUMS.txt
-          Write-Host "Diagnostic installer SHA256: $hash"
-      - name: Install NSIS and accept real CPU GGUF, Stop and SQLite
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $installer = @(Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' -File -ErrorAction Stop)
-          if ($installer.Count -ne 1) { throw 'Expected one NSIS setup' }
-          $installDir = Join-Path $env:RUNNER_TEMP ("drm-product-installed-" + $env:GITHUB_RUN_ID)
+          $installDir = Join-Path $env:RUNNER_TEMP ("drm-product-portable-" + $env:GITHUB_RUN_ID)
+          New-Item -ItemType Directory -Force $installDir | Out-Null
+          Copy-Item apps/desktop/src-tauri/target/release/drmLLMstudio.exe $installDir/
+          Copy-Item apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe (Join-Path $installDir 'drm-stdio-local-worker.exe')
           $model = Join-Path $env:RUNNER_TEMP 'drm-reference-acceptance.gguf'
           $report = Join-Path $env:RUNNER_TEMP 'drm-product-acceptance.txt'
           $url = 'https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf'
-          Invoke-WebRequest -Uri $url -OutFile $model -TimeoutSec 60
+          if (-not (Test-Path $model)) { Invoke-WebRequest -Uri $url -OutFile $model -TimeoutSec 60 }
           if ((Get-Item $model).Length -ne 1185376) { throw 'Reference GGUF size mismatch' }
           if ((Get-FileHash $model -Algorithm SHA256).Hash.ToLowerInvariant() -ne '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b') {
             throw 'Reference GGUF digest mismatch'
           }
-          $setup = Start-Process -FilePath $installer[0].FullName -ArgumentList @('/S', "/D=$installDir") -Wait -PassThru
-          if ($setup.ExitCode -ne 0) { throw "NSIS installation failed: $($setup.ExitCode)" }
-          $desktop = Join-Path $installDir 'drmLLMstudio.exe'
-          $worker = Join-Path $installDir 'drm-stdio-local-worker.exe'
-          if (-not (Test-Path $desktop) -or -not (Test-Path $worker)) { throw 'Installed desktop or CPU worker missing' }
           $diagnostic = Join-Path $env:RUNNER_TEMP 'drm-local-worker-stage.txt'
           $env:DRM_LOCAL_ACCEPT_REPORT = $diagnostic
           try {
-            $run = Start-Process -FilePath $desktop -ArgumentList @('--product-acceptance', $model, $report) -Wait -PassThru
+            $run = Start-Process -FilePath (Join-Path $installDir 'drmLLMstudio.exe') -ArgumentList @('--product-acceptance', $model, $report) -Wait -PassThru
           } finally {
             Remove-Item Env:DRM_LOCAL_ACCEPT_REPORT -ErrorAction SilentlyContinue
           }
           if (Test-Path $diagnostic) { Write-Host ('Worker diagnostic: ' + (Get-Content $diagnostic -Raw)) }
-          else { Write-Host 'Worker diagnostic: no terminal result before deadline' }
           if (Test-Path $report) { Get-Content $report }
-          if ($run.ExitCode -ne 0) { throw "Installed Product First acceptance failed: $($run.ExitCode)" }
-          if (-not (Test-Path $report) -or -not ((Get-Content $report -Raw).StartsWith('PASS installed_cpu_gguf=1'))) {
-            throw 'Installed product acceptance marker missing'
-          }
-          Write-Host 'PASS: NSIS installed app, GGUF, stream, Stop acknowledgement and durable SQLite restart'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+          if ($run.ExitCode -ne 0) { throw "Portable Product First acceptance failed: $($run.ExitCode)" }
+          if (-not (Test-Path $report) -or -not ((Get-Content $report -Raw).StartsWith('PASS installed_cpu_gguf=1'))) { throw 'Portable product acceptance marker missing' }
+          if (-not ((Get-Content $report -Raw).Contains('warm_model_reuse=1'))) { throw 'Resident warm reuse evidence missing' }
+          Write-Host 'PASS: Portable app, GGUF, resident warm reuse, stream, Stop and durable SQLite restart'
+      - name: Save pinned acceptance GGUF
+        if: steps.gguf_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
-          name: drmLLMstudio-windows-diagnostic-installer
-          path: desktop-installer-artifact/
-          if-no-files-found: error
-          retention-days: 14
-      - name: Package diagnostic build
+          path: ${{ runner.temp }}/drm-reference-acceptance.gguf
+          key: ${{ steps.gguf_cache.outputs.cache-primary-key }}
+      - name: Stage individual Portable update files with SHA-256
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force desktop-artifact | Out-Null
           Copy-Item apps/desktop/src-tauri/target/release/drmLLMstudio.exe desktop-artifact/
           Copy-Item apps/desktop/README.md desktop-artifact/README.md
-          $hash = (Get-FileHash desktop-artifact/drmLLMstudio.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  drmLLMstudio.exe" | Set-Content -Encoding ascii desktop-artifact/SHA256SUMS.txt
-          Write-Host "SHA256: $hash"
+          Copy-Item apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe desktop-artifact/drm-stdio-local-worker.exe
+          @('drmLLMstudio.exe','drm-stdio-local-worker.exe','README.md') | ForEach-Object {
+            $hash = (Get-FileHash (Join-Path desktop-artifact $_) -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $_"
+          } | Set-Content -Encoding ascii desktop-artifact/SHA256SUMS.txt
+          Get-Content desktop-artifact/SHA256SUMS.txt
+      - name: Verify the emitted Portable files and run executable
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./apps/desktop/src-tauri/src/portable_update.ps1
+          $folder = Join-Path $PWD 'desktop-artifact'
+          Assert-PortableFiles $folder
+          $null = Read-PortableManifest (Join-Path $folder 'SHA256SUMS.txt') -RequireReadme
+          $p = Start-Process -FilePath (Join-Path $folder 'drmLLMstudio.exe') -ArgumentList '--self-check' -WorkingDirectory $folder -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Portable self-check failed: $($p.ExitCode)" }
+      - name: Save accepted incremental native target
+        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.native_target.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            C:/drm-vk-target/release/deps
+            C:/drm-vk-target/release/build
+            C:/drm-vk-target/release/.fingerprint
+          key: ${{ steps.native_target.outputs.cache-primary-key }}
+      - name: Save accepted native worker
+        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
+          key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
+      - name: Save exact accepted Desktop executable
+        if: steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
+          key: ${{ steps.desktop_exe.outputs.cache-primary-key }}
+      - name: Report Desktop binary reuse
+        shell: pwsh
+        run: |
+          "Desktop exact cache hit=${{ steps.desktop_exe.outputs.cache-hit }} SHA256=$((Get-FileHash apps/desktop/src-tauri/target/release/drmLLMstudio.exe).Hash)" >> $env:GITHUB_STEP_SUMMARY
       - name: Observe executable PE metadata
         shell: pwsh
         run: |
@@ -211,7 +375,122 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: drmLLMstudio-windows-diagnostic
-          path: desktop-artifact/
+          name: drmLLMstudio-Portable
+          path: |
+            desktop-artifact/drmLLMstudio.exe
+            desktop-artifact/drm-stdio-local-worker.exe
+            desktop-artifact/README.md
+            desktop-artifact/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-pe-observation
+          path: desktop-artifact/pe-observation.json
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          name: drmLLMstudio-Portable
+      - name: Publish accepted technical update payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Version already published; bump version for next update"
+            exit 0
+          fi
+          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" --notes "Individual Portable files for in-app hash-based updates."
+          gh release edit "$tag" --draft=false --latest
+
+  publish_preview:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 193 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/product-quality-vulkan-20261214'
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: drmLLMstudio-Portable
+      - name: Publish Preview individual files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="preview-v$version-$GITHUB_RUN_NUMBER"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Preview already exists; refusing to overwrite"
+            exit 1
+          fi
+          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt --draft --prerelease --target "$PREVIEW_SHA" --title "drmLLMstudio Preview $version ($GITHUB_RUN_NUMBER)" --notes "Production verified individual Portable files."
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+
+  accept_preview_update:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 193 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/product-quality-vulkan-20261214'
+    needs: publish_preview
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Accept real Preview network update and restart
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./apps/desktop/src-tauri/src/portable_update.ps1
+          $root = Join-Path $env:RUNNER_TEMP 'drm-preview-installed'
+          $stage = Join-Path $root '.drm-portable-update'
+          New-Item -ItemType Directory -Path $root,$stage | Out-Null
+          $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
+          $old = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/preview-v0.1.7-511' -Headers $headers
+          foreach ($name in $script:PortableNames) {
+            $asset = $old.assets | Where-Object { $_.name -ceq $name }
+            Save-ReleaseAsset $asset $old.tag_name (Join-Path $root $name) $script:Limit
+          }
+          Assert-PortableFiles $root
+          Remove-Item -LiteralPath (Join-Path $root 'README.md'),(Join-Path $root 'SHA256SUMS.txt')
+          $sentinel = Join-Path $root 'user-data.txt'
+          [IO.File]::WriteAllText($sentinel,'preserve')
+          $worker = (Get-FileHash (Join-Path $root 'drm-stdio-local-worker.exe')).Hash
+          $check = Prepare-Portable $root $stage '0.1.7' -CheckOnly
+          if ($check.status -ne 'available' -or $check.downloadBytes -le 0) { throw ('Expected changed Preview: ' + ($check | ConvertTo-Json -Compress)) }
+          $result = Prepare-Portable $root $stage '0.1.7'
+          if ($result.status -ne 'staged' -or $result.downloadedFiles -ne 2 -or $result.reusedFiles -ne 1 -or $result.downloadedBytes -ne $check.downloadBytes) { throw ('Differential network update failed: ' + ($result | ConvertTo-Json -Compress)) }
+          $env:DRM_UPDATE_REPORT = "Downloaded files=$($result.downloadedFiles); reused files=$($result.reusedFiles); downloaded bytes=$($result.downloadedBytes)."
+          $parent = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList '/c exit 0' -PassThru
+          $parent.WaitForExit()
+          Apply-Portable $root $stage $parent.Id $result.version
+          $report = Get-Content (Join-Path $root '.drm-portable-update-result.txt') -Raw
+          if (!$report.StartsWith("Updated to $($result.version).")) { throw $report }
+          Assert-PortableFiles $root
+          if ((Get-FileHash (Join-Path $root 'drm-stdio-local-worker.exe')).Hash -ne $worker) { throw 'Worker changed' }
+          if ([IO.File]::ReadAllText($sentinel) -ne 'preserve') { throw 'User data changed' }
+          $after = Prepare-Portable $root $root '0.1.8' -CheckOnly
+          if ($after.status -ne 'current') { throw 'Update is not idempotent' }
+          Write-Host "PASS real network differential update, restart and preserved data: $report"
+          Get-Process drmLLMstudio -ErrorAction SilentlyContinue | Stop-Process -Force

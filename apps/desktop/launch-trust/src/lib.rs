@@ -137,7 +137,7 @@ pub fn anchor_configured() -> bool {
 mod native {
     use super::*;
     use std::ffi::c_void;
-    use std::os::windows::{fs::{MetadataExt, OpenOptionsExt}, io::AsRawHandle};
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     const REPARSE: u32 = 0x400;
     const DIRECTORY: u32 = 0x10;
     const BACKUP: u32 = 0x0200_0000;

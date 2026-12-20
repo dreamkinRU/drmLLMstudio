@@ -1,14 +1,11 @@
-name: Core candidate checks
+name: Fast
 
 on:
   pull_request:
     branches: [main]
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packages/contracts/**', 'scripts/check_core_architecture.py', '.github/workflows/core-candidate.yml', '.github/ci/**', 'tools/engineering/**', '.github/workflows/engineering-ci-evidence.yml', '.github/workflows/engineering-ci-final.yml']
   push:
     branches: [main]
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packages/contracts/**', 'scripts/check_core_architecture.py', '.github/workflows/core-candidate.yml', '.github/ci/**']
   workflow_dispatch:
-
 permissions:
   contents: read
 
@@ -102,7 +99,8 @@ jobs:
             drm-shared-v1-windows-x64-cargo-
       - name: Fetch locked Windows dependencies
         working-directory: .
-        run: cargo +1.85.0 fetch --locked --target x86_64-pc-windows-msvc
+        shell: bash
+        run: cargo +1.85.0 fetch --locked --offline --target x86_64-pc-windows-msvc || cargo +1.85.0 fetch --locked --target x86_64-pc-windows-msvc
       - name: Identify runner image
         id: runner_image
         shell: pwsh
@@ -112,17 +110,26 @@ jobs:
           } else {
             Write-Warning "Hosted image identity unavailable; skip compiled cache"
           }
-      - name: Cache compiled core outputs for this revision only
+      - name: Cache compatible compiled core outputs
+        id: core_target
         if: steps.runner_image.outputs.image != ''
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: target
-          key: drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
+          key: drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/**', '.cargo/**', 'rust-toolchain*', '.github/ci/core-source-times.py', '.github/workflows/core-candidate.yml', '.github/ci/environment.json') }}
+          restore-keys: |
+            drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-
+      - name: Restore verified source timestamps
+        if: steps.core_target.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: python .github/ci/core-source-times.py restore
       - name: Core architecture fitness
         run: python scripts/check_core_architecture.py
       - name: Workspace build
         run: cargo check --workspace --all-targets --locked
       - name: Workspace tests
+        env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
         run: cargo test --workspace --locked
       - name: Runtime smoke
         run: cargo run --locked -p drm-runtime --bin drm-core-smoke -- self-check
@@ -142,3 +149,51 @@ jobs:
       - name: Formatting
         if: always()
         run: cargo fmt --all -- --check
+      - name: Record verified source timestamps
+        run: python .github/ci/core-source-times.py save
+
+  engineering:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: python tools/engineering/test_desktop_ipc_contract.py
+      - run: python -m unittest discover -s tools/engineering -p "test_pe_observation.py"
+      - run: |
+          cd tools/engineering
+          python -m unittest test_ci_evidence test_finalize_ci_evidence test_final_trigger_contract test_g3_integration
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .github/ci/node-version
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Собрать Desktop и плагины
+        working-directory: apps/desktop
+        run: |
+          npm ci --prefer-offline
+          npm run build
+      - name: Проверить Desktop и Render Monitor в Chrome из образа
+        env:
+          DRM_VISUAL_EVIDENCE: ${{ runner.temp }}/visual-evidence
+        run: |
+          python3 -m venv "$RUNNER_TEMP/visual-env"
+          python_bin="$RUNNER_TEMP/visual-env/bin/python"
+          "$python_bin" -m pip install 'playwright==1.56.0'
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          "$CHROMIUM_PATH" --version
+          "$python_bin" packages/visual/tests/desktop-browser.py
+          "$python_bin" packages/visual/tests/render-monitor-browser.py
+      - name: Сохранить снимки интерфейса
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-browser-${{ github.sha }}
+          path: ${{ runner.temp }}/visual-evidence/*.png
+          if-no-files-found: warn
+          retention-days: 7

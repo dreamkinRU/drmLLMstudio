@@ -1,0 +1,22 @@
+{
+  "format": "drmskin",
+  "version": 1,
+  "skin": {
+    "name": "Cyber Grid",
+    "scheme": "custom",
+    "palette": {
+      "bg": "#080b19",
+      "panel": "#17162d",
+      "text": "#f2efff",
+      "muted": "#bab5df",
+      "accent": "#bf9fff",
+      "ok": "#70e7c2",
+      "warn": "#ffcd7a",
+      "error": "#ff9aaf"
+    },
+    "font": "sans",
+    "fontSize": 14,
+    "density": "compact",
+    "motion": false
+  }
+}

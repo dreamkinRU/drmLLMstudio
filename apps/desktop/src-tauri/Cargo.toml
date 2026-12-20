@@ -14,7 +14,6 @@ path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = "=2.4.1"
-tauri-codegen = "=2.4.0"
 tauri-utils = "=2.7.0"
 
 [dependencies]
@@ -25,6 +24,7 @@ tauri-runtime-wry = { version = "=2.8.1", default-features = false }
 tauri-macros = "=2.4.0"
 wry = { version = "=0.53.2", default-features = false }
 serde = { version = "=1.0.219", features = ["derive"] }
+serde_json = "=1.0.140"
 drm-composition = { path = "../../../crates/drm-composition" }
 drm-contracts = { path = "../../../crates/drm-contracts" }
 drm-policy = { path = "../../../crates/drm-policy" }

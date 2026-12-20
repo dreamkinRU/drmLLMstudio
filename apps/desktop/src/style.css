@@ -10,3 +10,82 @@
 .composer textarea,.history-controls input{flex:1 1 11rem;width:auto}
 .composer button,.history-controls button{flex:0 0 auto;overflow-wrap:normal}
 .sidebar nav button{padding-inline:4px;font-size:.94em}
+
+/* Native-generated diagnostics are bounded and scroll inside their panel. */
+.native-metrics{max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 Consolas,monospace}
+/* Settings must fit a 320px browser without expanding the viewport. */
+.history-controls label{display:grid;min-width:0;max-width:100%;flex:1 1 11rem;overflow-wrap:anywhere}
+.history-controls label select{width:100%;min-width:0;max-width:100%}
+.model-picker label{min-width:0;max-width:100%}
+
+/* Product workspace: the chat is primary; engineering tools stay under Overview. */
+.chat-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,265px);align-items:start;gap:12px}
+.chat-main,.chat-resources{display:grid;gap:12px;min-width:0}
+.model-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.chat-thread{min-height:220px;max-height:48vh;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding:8px 4px;scrollbar-width:thin}
+.chat-turn{display:grid;gap:8px;min-width:0}
+.chat-message{max-width:90%;padding:11px 14px;border:1px solid var(--line);border-radius:11px;background:var(--bg);min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-message.user{justify-self:end;background:color-mix(in srgb,var(--accent) 15%,var(--panel))}
+.chat-message.assistant{justify-self:start}
+.chat-message small{display:block;color:var(--muted);font-weight:600;margin-bottom:6px}
+.chat-welcome{margin:auto;text-align:center;padding:24px;color:var(--muted)}
+.chat-error{border-left:3px solid var(--error);background:var(--bg);padding:10px;color:var(--error)}
+.chat-main .composer{padding-top:10px;border-top:1px solid var(--line)}
+.chat-main .composer button:first-of-type:not(:disabled){background:var(--accent);color:var(--bg);font-weight:700}
+.chat-resources dl{font-size:.87em;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+@media(max-width:980px){.chat-workspace{grid-template-columns:minmax(0,1fr)}.chat-resources{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){.chat-resources{grid-template-columns:minmax(0,1fr)}.chat-thread{max-height:55vh}}
+.chat-reasoning{color:var(--muted);font-size:.9em;margin:4px 0 8px;max-width:100%}.chat-reasoning summary{cursor:pointer;white-space:normal}.chat-reasoning p{padding:8px 0;margin:0}
+.chat-message .copy-saved{margin-top:8px;font-size:.8em;padding:4px 8px}
+
+/* Viewport shell: scroll the workspace, never the two-row bottom dock.
+   Expanded event log opens above the console toggle so both rows stay visible. */
+.visual-shell{height:100vh;height:100dvh;min-height:0;overflow:hidden}
+.visual-shell>.topbar{flex:0 0 auto}
+.visual-shell>.workspace{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain}
+.bottom-dock{flex:0 0 auto;min-width:0;background:var(--panel)}
+.bottom-dock .watchdog{display:flex;flex-direction:column;min-width:0}
+.bottom-dock .console-toggle{align-self:flex-start;text-align:left;white-space:nowrap}
+.bottom-dock .event-log{max-height:min(160px,24vh);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+.status-bar{display:flex;align-items:center;justify-content:flex-start;flex-wrap:nowrap;white-space:nowrap;min-width:0;gap:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;padding:5px 10px;overscroll-behavior-inline:contain;line-height:1.55}
+.status-bar>span{flex:0 0 auto;padding-inline:9px;border-inline-start:1px solid var(--line)}
+.status-bar>span:first-child{padding-left:0;border-inline-start:0}
+.status-bar strong,.status-bar .status-version{color:var(--text);font-weight:600}
+.status-bar .status-dot{width:7px;height:7px;vertical-align:1px}
+.status-bar .status-update{color:var(--muted)}
+.status-bar:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+
+/* Compact desktop workspace: keep the composer and dock visible. */
+@media(min-width:981px){
+ .visual-shell>.workspace:has(.page-chat){overflow:hidden}
+ .page-chat{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:8px}
+ .page-chat>.page-title{display:none}
+ .page-chat>.chat-workspace{flex:1;min-height:0;grid-template-columns:minmax(0,1fr) minmax(210px,250px);align-items:stretch;gap:8px}
+ .chat-main{grid-template-rows:auto minmax(0,1fr);min-height:0;gap:8px}
+ .chat-main>.panel:first-child{max-height:42vh;overflow:auto}
+ .chat-main>.panel:last-child{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+ .chat-main>.panel:last-child>.panel-body{display:flex;flex-direction:column;flex:1;min-height:0;gap:6px}
+ .chat-main .chat-thread{flex:1;min-height:0;max-height:none;overflow:auto}
+ .chat-resources{display:flex;flex-direction:column;min-height:0;overflow:auto;gap:8px}
+ .chat-resources>.panel:last-child{order:-1}
+ .chat-resources .panel-body{gap:5px;padding:8px}
+ .chat-resources dl{gap:4px 8px}
+ .chat-main .composer{padding-top:5px}
+ .topbar{padding:5px 10px;gap:8px}
+ .sidebar{padding:8px 6px;gap:6px}
+ .section-title{padding:6px var(--pad)}
+}
+
+.reply-markdown{white-space:pre-wrap;overflow-wrap:anywhere}.reply-markdown h3{margin:8px 0 4px}.reply-markdown pre{overflow:auto;white-space:pre;background:var(--bg);padding:8px;border-radius:4px}.reply-markdown code{font-family:Consolas,monospace}.reply-list{padding-left:12px}.reply-space{height:.6em}
+
+.reply-markdown table{border-collapse:collapse;width:100%;font-size:.9em}.reply-markdown td,.reply-markdown th{border:1px solid currentColor;padding:4px 8px;text-align:left}
+
+.tex-formula{font-family:Cambria Math,STIX Two Math,serif;white-space:pre-wrap;overflow-wrap:anywhere}.tex-display{display:block;text-align:center;padding:10px 0;overflow-x:auto}.tex-frac{display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;margin:0 .2em}.tex-frac>span:first-child{border-bottom:1px solid currentColor;padding:0 .2em}.tex-frac>span:last-child{padding:0 .2em}.tex-root>span{border-top:1px solid currentColor}.tex-formula sup,.tex-formula sub{font-size:.72em}
+
+/* Compact workspace: prioritize dialogue and keep secondary information accessible. */
+.model-strip{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.vision-strip{flex:1 1 150px;min-width:0;border-inline-start:1px solid var(--line);padding-inline-start:8px;overflow-wrap:anywhere;font-size:.88em}
+.update-action{border-color:var(--accent);white-space:nowrap}
+.bottom-dock .console-toggle{padding:3px 10px;font-size:.85em}
+.status-bar{font-variant-numeric:tabular-nums;padding-block:4px}
+@media(min-width:981px){.chat-main>.panel:first-child>.panel-body{padding:8px;gap:6px}.chat-main>.panel:last-child>.panel-body{padding:8px}.chat-main .history-controls{gap:4px}.chat-main .history-controls button,.chat-main .history-controls select{padding:4px 7px;font-size:.85em}.chat-main .composer textarea{min-height:48px;max-height:25vh}.chat-resources .section-title{padding:4px 8px}.chat-resources .section-title button{padding:3px 6px;font-size:.85em}}

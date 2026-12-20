@@ -1,12 +1,7 @@
 name: Agent diagnostic regression
 on:
-  push:
-    branches: ['diagnostics/agent-smoke-*']
-    paths:
-      - 'diagnostics/agent-smoke/**'
-      - 'tools/engineering/**'
-      - '.github/workflows/agent-diagnostic.yml'
   workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

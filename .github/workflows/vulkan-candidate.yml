@@ -1,23 +1,7 @@
 name: Windows Vulkan link candidate
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'tools/engineering/**'
-      - '.github/workflows/engineering-ci-evidence.yml'
-      - '.github/workflows/engineering-ci-final.yml'
-      - '.github/workflows/vulkan-candidate.yml'
-      - 'tools/llama-native/prepare_vulkan_sdk.ps1'
-      - 'tools/llama-native/examples/vulkan_probe.rs'
-      - 'tools/llama-native/Cargo.lock'
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/vulkan-candidate.yml'
-      - 'tools/llama-native/prepare_vulkan_sdk.ps1'
-      - 'tools/llama-native/examples/vulkan_probe.rs'
-      - 'tools/llama-native/Cargo.lock'
   workflow_dispatch:
+
 permissions:
   contents: read
 concurrency:

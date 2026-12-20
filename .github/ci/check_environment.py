@@ -19,7 +19,11 @@ for workflow in ("core-candidate.yml", "desktop-candidate.yml", "llama-native.ym
     text = (root / ".github/workflows" / workflow).read_text(encoding="utf-8")
     assert "runs-on: " + manifest["runner_family"] in text, workflow
     assert "Restore shared Cargo download archives" in text, workflow
-    assert "drm-private-v1-" in text and "${{ github.ref }}-${{ github.sha }}" in text, workflow
+    if workflow == "desktop-candidate.yml":
+        assert "drm-desktop-v2-" in text and "drm-worker-v1-" in text and "hashFiles(" in text, workflow
+        assert "restore-keys:" in text and "steps.worker_cache.outputs.cache-hit" in text, workflow
+    else:
+        assert "drm-private-v1-" in text and "${{ github.ref }}-${{ github.sha }}" in text, workflow
     assert "pull_request_target:" not in text, workflow
     for key in re.findall(r"^\s*key: (drm-shared-.*)$", text, re.M):
         assert key in warm, (workflow, key)

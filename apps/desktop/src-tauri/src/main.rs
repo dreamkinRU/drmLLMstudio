@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 use tauri::{Manager, State};
 
 mod local_inference;
+mod resident_worker;
+mod portable_update;
 
 const CALLER: &str = "desktop-diagnostics";
 
@@ -24,6 +26,8 @@ struct Status {
     state: String,
     model_required: bool,
     inference_available: bool,
+    app_version: Option<String>,
+    update_result: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -105,6 +109,8 @@ impl Host {
                 state: format!("{:?}", value.state).to_ascii_lowercase(),
                 model_required: value.model_required,
                 inference_available: self.1.available(),
+                app_version: None,
+                update_result: None,
             }),
             _ => Err("unexpected status response".into()),
         }
@@ -258,9 +264,14 @@ impl Host {
 }
 
 #[tauri::command]
-async fn read_status(state: State<'_, Host>) -> Result<Status, String> {
+async fn read_status(state: State<'_, Host>, app: tauri::AppHandle) -> Result<Status, String> {
     let host = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || host.status())
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut status = host.status()?;
+        status.app_version = Some(app.package_info().version.to_string());
+        status.update_result = portable_update::last_result();
+        Ok(status)
+    })
         .await.map_err(|_| "diagnostic task failed".to_owned())?
 }
 
@@ -410,6 +421,98 @@ async fn cancel_generation(
     .map_err(|_| "cancellation task failed".to_owned())?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelCandidate {
+    name: String,
+    path: String,
+    size_bytes: String,
+}
+
+/// List only local regular GGUF files without following symlinks.
+/// Read-only, bounded enumeration; no model is loaded during discovery.
+fn ollama_candidates(root: &std::path::Path, files: &mut Vec<ModelCandidate>) {
+    for store in [root.join(".ollama/models"), root.join("models"), root.to_path_buf()] {
+        let manifests = store.join("manifests");
+        let mut stack = vec![(manifests.clone(), 0u8)];
+        let mut visited = 0usize;
+        while let Some((dir, depth)) = stack.pop() {
+            if depth > 12 || visited >= 20000 || files.len() >= 256 { break; }
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue; };
+            for entry in entries.flatten() {
+                visited += 1;
+                if visited >= 20000 || files.len() >= 256 { break; }
+                let Ok(kind) = entry.file_type() else { continue; };
+                if kind.is_dir() { stack.push((entry.path(), depth + 1)); continue; }
+                if !kind.is_file() || !entry.metadata().is_ok_and(|m| m.len() <= 1024 * 1024) { continue; }
+                let Ok(raw) = std::fs::read(entry.path()) else { continue; };
+                let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&raw) else { continue; };
+                let Some(layers) = manifest["layers"].as_array() else { continue; };
+                for layer in layers {
+                    if layer["mediaType"].as_str() != Some("application/vnd.ollama.image.model") { continue; }
+                    let Some(digest) = layer["digest"].as_str().and_then(|s| s.strip_prefix("sha256:")) else { continue; };
+                    if digest.len() != 64 || !digest.bytes().all(|c| c.is_ascii_hexdigit()) { continue; }
+                    let path = store.join("blobs").join(format!("sha256-{digest}"));
+                    let Ok(meta) = std::fs::symlink_metadata(&path) else { continue; };
+                    if !meta.file_type().is_file() || meta.len() < 64 || local_inference::validate_model_kind(&path).is_err() { continue; }
+                    let path_string = path.to_string_lossy().to_string();
+                    if files.iter().any(|m| m.path == path_string) { continue; }
+                    let manifest_path = entry.path();
+                    let name = manifest_path.strip_prefix(&manifests).unwrap_or(&manifest_path).to_string_lossy().replace('\\', "/");
+                    files.push(ModelCandidate { name: format!("Ollama: {name}"), path: path_string, size_bytes: meta.len().to_string() });
+                }
+            }
+        }
+    }
+}
+
+fn discover_model_files(directory: String) -> Result<Vec<ModelCandidate>, String> {
+    let root = PathBuf::from(directory.trim());
+    if !root.is_absolute() {
+        return Err("Укажите абсолютный путь к каталогу GGUF".into());
+    }
+    let metadata = std::fs::symlink_metadata(&root).map_err(|e| format!("Каталог моделей: {e}"))?;
+    if !metadata.file_type().is_dir() {
+        return Err("Путь к моделям не является обычным каталогом".into());
+    }
+    let mut stack = vec![(root.clone(), 0u8)];
+    let mut files = Vec::new();
+    let mut visited = 0usize;
+    'scan: while let Some((folder, depth)) = stack.pop() {
+        for entry in std::fs::read_dir(&folder).map_err(|e| format!("Чтение каталога {}: {e}", folder.display()))? {
+            visited += 1;
+            if visited > 20_000 { return Err("Слишком много файлов в каталоге моделей (лимит 20000)".into()); }
+            let entry = entry.map_err(|e| format!("Список моделей: {e}"))?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            if kind.is_symlink() { continue; }
+            if kind.is_dir() {
+                if depth < 16 { stack.push((entry.path(), depth + 1)); }
+                continue;
+            }
+            if !kind.is_file() || !entry.path().extension().and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("gguf")) { continue; }
+            let size = entry.metadata().map_err(|e| e.to_string())?.len();
+            if size < 64 { continue; }
+            if local_inference::validate_model_kind(&entry.path()).is_err() { continue; }
+            files.push(ModelCandidate {
+                name: entry.file_name().to_string_lossy().to_string(),
+                path: entry.path().to_string_lossy().to_string(),
+                size_bytes: size.to_string(),
+            });
+            if files.len() == 256 { break 'scan; }
+        }
+    }
+    ollama_candidates(&root, &mut files);
+    files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.path.cmp(&b.path)));
+    Ok(files)
+}
+
+#[tauri::command]
+async fn list_local_models(directory: String) -> Result<Vec<ModelCandidate>, String> {
+    tauri::async_runtime::spawn_blocking(move || discover_model_files(directory))
+        .await.map_err(|e| format!("Поиск GGUF: {e}"))?
+}
+
 /// User-selected local file: this is explicitly a Product First CPU mode,
 /// NOT an approved protected AppContainer release.
 #[tauri::command]
@@ -422,6 +525,14 @@ async fn select_local_model(
 }
 
 #[tauri::command]
+async fn configure_local_inference(
+    state: State<'_, Host>,
+    settings: local_inference::InferenceSettings,
+) -> Result<local_inference::InferenceSettings, String> {
+    state.1.configure(settings)
+}
+
+#[tauri::command]
 async fn generate_local(
     state: State<'_, Host>, app: tauri::AppHandle,
     session_id: String, prompt: String,
@@ -430,6 +541,53 @@ async fn generate_local(
     let core = Arc::clone(&state.0);
     tauri::async_runtime::spawn_blocking(move || runtime.start(core, app, session_id, prompt))
         .await.map_err(|_| "local inference task failed".to_owned())?
+}
+
+#[tauri::command]
+async fn check_portable_update(app: tauri::AppHandle) -> Result<portable_update::UpdateResult, String> {
+    tauri::async_runtime::spawn_blocking(move || portable_update::check(&app))
+        .await.map_err(|_| "Update check task failed".to_owned())?
+}
+
+#[tauri::command]
+async fn update_portable(state: State<'_, Host>, app: tauri::AppHandle) -> Result<portable_update::UpdateResult, String> {
+    let runtime = Arc::clone(&state.1);
+    runtime.begin_update()?;
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || portable_update::update(&handle))
+        .await.map_err(|_| "Portable update task failed".to_owned()).and_then(|r| r);
+    if result.as_ref().is_ok_and(|r| r.status == "staged") {
+        // The helper waits for the process to exit before touching either EXE.
+        // Tauri's Exit handler shuts down the resident worker and Core.
+        app.exit(0);
+    } else {
+        runtime.end_update();
+    }
+    result
+}
+
+fn validate_export_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 128 || name.starts_with('.') || name.contains('/') || name.contains('\\')
+        || name.contains("..") || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return Err("Недопустимое имя файла".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn save_text_file(app: tauri::AppHandle, name: String, content: String) -> Result<String, String> {
+    // Export writes a single text artifact into the app config dir; the file
+    // name must be a plain file name (no path traversal).
+    if content.len() > 1_048_576 {
+        return Err("Файл слишком большой".into());
+    }
+    validate_export_name(&name)?;
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?.join("exports");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(&name);
+    std::fs::write(&path, content).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
 }
 
 fn self_check() -> Result<(), String> {
@@ -548,7 +706,7 @@ fn installed_product_acceptance(model: PathBuf) -> Result<String, String> {
             }
         }
         reopened.stop()?;
-        Ok(format!("PASS installed_cpu_gguf=1 streaming_fragments=1 stop_ack=1 sqlite_reopen=1 generations={}", records.len()))
+        Ok(format!("PASS installed_cpu_gguf=1 streaming_fragments=1 stop_ack=1 sqlite_reopen=1 generations={} warm_model_reuse=1", records.len()))
     })();
     let cleanup = std::fs::remove_dir_all(dir).map_err(|e| e.to_string());
     match (result, cleanup) {
@@ -573,7 +731,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, select_local_model, generate_local])
+        .invoke_handler(tauri::generate_handler![save_text_file, read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, check_portable_update, update_portable])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {
@@ -586,6 +744,60 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn export_name_rejects_traversal_and_allows_plain_names() {
+        for bad in ["", "../x", "a/b", "a\\b", "..", "a..b", ".hidden", "a b.txt", "x".repeat(129).as_str()] {
+            assert!(validate_export_name(bad).is_err(), "{bad:?}");
+        }
+        for good in ["theme.drmskin", "workspace.drmworkspace", "settings.drmconfig", "visual.drmsnapshot"] {
+            assert!(validate_export_name(good).is_ok(), "{good:?}");
+        }
+    }
+    #[test]
+    fn gguf_discovery_is_read_only_and_ignores_symlinks() {
+        let root = std::env::temp_dir().join(format!("drm-gguf-discovery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("nested/deep/more")).unwrap();
+        let mut fixture = b"GGUF".to_vec();
+        fixture.extend(3u32.to_le_bytes());
+        fixture.extend(1u64.to_le_bytes());
+        fixture.extend(0u64.to_le_bytes());
+        fixture.resize(128, 0);
+        std::fs::write(root.join("nested/deep/more").join("sample.GGUF"), &fixture).unwrap();
+        std::fs::write(root.join("mmproj-test.gguf"), &fixture).unwrap();
+        std::fs::write(root.join("broken.gguf"), vec![0u8; 128]).unwrap();
+        std::fs::write(root.join("other.txt"), vec![0u8; 128]).unwrap();
+        let models = discover_model_files(root.to_string_lossy().to_string()).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].name, "sample.GGUF");
+        assert_eq!(models[0].size_bytes, "128");
+        assert!(discover_model_files(root.join("other.txt").to_string_lossy().to_string()).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn ollama_manifest_discovery_uses_original_blob() {
+        let root = std::env::temp_dir().join(format!("drm-ollama-discovery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = root.join(".ollama/models");
+        let manifests = store.join("manifests/registry.ollama.ai/library/demo");
+        std::fs::create_dir_all(&manifests).unwrap();
+        std::fs::create_dir_all(store.join("blobs")).unwrap();
+        let digest = "a".repeat(64);
+        let blob = store.join("blobs").join(format!("sha256-{digest}"));
+        let mut fixture = b"GGUF".to_vec();
+        fixture.extend(3u32.to_le_bytes());
+        fixture.extend(1u64.to_le_bytes());
+        fixture.extend(0u64.to_le_bytes());
+        fixture.resize(128, 0);
+        std::fs::write(&blob, fixture).unwrap();
+        let manifest = serde_json::json!({"layers":[{"mediaType":"application/vnd.ollama.image.model","digest":format!("sha256:{digest}")}]});
+        std::fs::write(manifests.join("latest"), manifest.to_string()).unwrap();
+        let models = discover_model_files(root.to_string_lossy().to_string()).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].path, blob.to_string_lossy().to_string());
+        assert!(models[0].name.contains("demo/latest"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn actual_core_diagnostic_path() {
         self_check().unwrap();

@@ -1,0 +1,22 @@
+{
+  "format": "drmskin",
+  "version": 1,
+  "skin": {
+    "name": "Industrial Glass",
+    "scheme": "industrial",
+    "palette": {
+      "bg": "#0b1421",
+      "panel": "#142235",
+      "text": "#e5eef8",
+      "muted": "#a8bbce",
+      "accent": "#48b7ff",
+      "ok": "#63dcb0",
+      "warn": "#ffca72",
+      "error": "#ff9a9a"
+    },
+    "font": "system",
+    "fontSize": 14,
+    "density": "compact",
+    "motion": false
+  }
+}

@@ -42,10 +42,10 @@ class FinalEvidenceTests(unittest.TestCase):
         ids = list(REQUIRED_GATES)
         def listing(*args):
             calls.append(("list", now[0]))
-            count = 0 if now[0] == 0 else 8 if now[0] < 75 else 9
+            count = 0 if now[0] == 0 else len(ids)-1 if now[0] < 75 else len(ids)
             return [{"workflow_id": w, "id": w, "run_attempt": 1,
                      "status": "completed", "conclusion": "success"} for w in ids[:count]]
-        result = {"gates": {"status": "PASS", "verified": 9},
+        result = {"gates": {"status": "PASS", "verified": len(ids)},
                   "cycle": {"status": "PASS", "seconds": 75}}
         def reader(*args):
             calls.append(("full", now[0]))
@@ -75,7 +75,7 @@ class FinalEvidenceTests(unittest.TestCase):
                                 lambda: now[0], lambda d: now.__setitem__(0, now[0]+d))
         self.assertEqual(now[0], 120)
         self.assertFalse(accepted(result))
-        self.assertEqual(result["early_exit"]["missing"], ["vulkan"])
+        self.assertEqual(result["early_exit"]["missing"], [list(REQUIRED_GATES.values())[-1]])
 
     def test_failed_gate_exits_immediately(self):
         w = next(iter(REQUIRED_GATES))

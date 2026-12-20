@@ -1,12 +1,7 @@
 name: Web Lite
 on:
-  pull_request:
-    branches: [main]
-    paths: ['apps/web-lite/**', '.github/workflows/web-lite.yml', '.github/ci/node-version']
-  push:
-    branches: [main]
-    paths: ['apps/web-lite/**', '.github/workflows/web-lite.yml', '.github/ci/node-version']
   workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

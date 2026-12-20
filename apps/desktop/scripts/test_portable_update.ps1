@@ -1,0 +1,99 @@
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../src-tauri/src/portable_update.ps1')
+$root = Join-Path ([IO.Path]::GetTempPath()) ('drm-update-test-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $root | Out-Null
+function New-Fixture([string]$Folder, [string]$Label) {
+    New-Item -ItemType Directory -Path $Folder | Out-Null
+    foreach ($name in $script:PortableNames[0..2]) {
+        [IO.File]::WriteAllText((Join-Path $Folder $name), "$Label $name")
+    }
+    $script:PortableNames[0..1] | ForEach-Object {
+        "$((Get-FileHash -LiteralPath (Join-Path $Folder $_)).Hash)  $_"
+    } | Set-Content -Encoding ascii (Join-Path $Folder 'SHA256SUMS.txt')
+}
+function Assert-Throws([scriptblock]$Action, [string]$Reason) {
+    $rejected = $false
+    try { & $Action } catch { $rejected = $true }
+    if (-not $rejected) { throw "Expected rejection: $Reason" }
+}
+try {
+    $installed = Join-Path $root 'old installation'
+    $source = Join-Path $root 'release payload'
+    $next = Join-Path $root 'next'
+    $backup = Join-Path $root 'backup'
+    New-Fixture $installed 'old'
+    New-Fixture $source 'new'
+    New-Item -ItemType Directory -Path $next,$backup | Out-Null
+    [IO.File]::WriteAllText((Join-Path $installed 'user-data.txt'), 'preserve me')
+    $zip = Join-Path $root $script:ZipName
+    $sha = $zip + '.sha256'
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($source, $zip)
+    "0000000000000000000000000000000000000000000000000000000000000000  $script:ZipName" | Set-Content -Encoding ascii $sha
+    Assert-Throws { Expand-VerifiedPortable $zip $sha $next } 'altered outer hash'
+    "$((Get-FileHash -LiteralPath $zip).Hash)  $script:ZipName" | Set-Content -Encoding ascii $sha
+    Expand-VerifiedPortable $zip $sha $next
+    $before = (Get-FileHash -LiteralPath (Join-Path $installed 'drmLLMstudio.exe')).Hash
+    $after = (Get-FileHash -LiteralPath (Join-Path $source 'drmLLMstudio.exe')).Hash
+    # Deny replacement of README after the two executable replacements.
+    $locked = [IO.File]::Open((Join-Path $installed 'README.md'), 'Open', 'Read', 'None')
+    try {
+        Assert-Throws { Replace-PortableFiles $installed $next $backup } 'locked third file'
+        if ((Get-FileHash -LiteralPath (Join-Path $installed 'drmLLMstudio.exe')).Hash -ne $after) {
+            throw 'Test did not reach partial replacement'
+        }
+    } finally { $locked.Dispose() }
+    Restore-PortableFiles $installed $backup
+    if ((Get-FileHash -LiteralPath (Join-Path $installed 'drmLLMstudio.exe')).Hash -ne $before) { throw 'Rollback failed' }
+    Assert-PortableFiles $installed
+    Remove-Item -LiteralPath $next,$backup -Recurse -Force
+    New-Item -ItemType Directory -Path $next,$backup | Out-Null
+    Expand-VerifiedPortable $zip $sha $next
+    Replace-PortableFiles $installed $next $backup
+    if ((Get-FileHash -LiteralPath (Join-Path $installed 'drmLLMstudio.exe')).Hash -ne $after) { throw 'New EXE missing' }
+    if ([IO.File]::ReadAllText((Join-Path $installed 'user-data.txt')) -ne 'preserve me') { throw 'User data changed' }
+
+    # A new release changes Desktop only; worker and README are read locally.
+    $delta = Join-Path $root 'delta'
+    $deltaNext = Join-Path $root 'delta-next'
+    $deltaBackup = Join-Path $root 'delta-backup'
+    New-Item -ItemType Directory -Path $delta,$deltaNext,$deltaBackup | Out-Null
+    foreach ($name in $script:PortableNames[0..2]) {
+        Copy-Item -LiteralPath (Join-Path $installed $name) -Destination (Join-Path $delta $name)
+    }
+    [IO.File]::WriteAllText((Join-Path $delta 'drmLLMstudio.exe'), 'changed desktop only')
+    $script:PortableNames[0..2] | ForEach-Object {
+        "$((Get-FileHash -LiteralPath (Join-Path $delta $_)).Hash)  $_"
+    } | Set-Content -Encoding ascii (Join-Path $deltaNext 'SHA256SUMS.txt')
+    $stats = Stage-ChangedFiles $installed $deltaNext {
+        param($name,$target)
+        if ($name -ne 'drmLLMstudio.exe') { throw "Unchanged file downloaded: $name" }
+        Copy-Item -LiteralPath (Join-Path $delta $name) -Destination $target
+    }
+    if ($stats.downloaded -ne 1 -or $stats.reused -ne 2 -or $stats.bytes -le 0) { throw 'Incorrect differential download counts' }
+    $workerBefore = (Get-Item (Join-Path $installed 'drm-stdio-local-worker.exe')).LastWriteTimeUtc
+    Replace-PortableFiles $installed $deltaNext $deltaBackup
+    if (Test-Path (Join-Path $deltaBackup 'drm-stdio-local-worker.exe')) { throw 'Unchanged worker was replaced' }
+    if ((Get-Item (Join-Path $installed 'drm-stdio-local-worker.exe')).LastWriteTimeUtc -ne $workerBefore) { throw 'Unchanged worker timestamp changed' }
+    Assert-PortableFiles $installed
+    Restore-PortableFiles $installed $deltaBackup
+    Assert-PortableFiles $installed
+    Write-Host 'PASS differential file staging, no worker download/replacement, rollback'
+
+    # A correctly hashed archive with an extra entry still must not be extracted.
+    [IO.File]::WriteAllText((Join-Path $source 'unexpected.txt'), 'extra')
+    Remove-Item -LiteralPath $zip -Force
+    [IO.Compression.ZipFile]::CreateFromDirectory($source, $zip)
+    "$((Get-FileHash -LiteralPath $zip).Hash)  $script:ZipName" | Set-Content -Encoding ascii $sha
+    Assert-Throws { Expand-VerifiedPortable $zip $sha $next } 'unexpected archive entry'
+    Remove-Item -LiteralPath (Join-Path $source 'unexpected.txt'),$zip -Force
+    [IO.File]::WriteAllText((Join-Path $source 'drmLLMstudio.exe'), 'tampered EXE')
+    [IO.Compression.ZipFile]::CreateFromDirectory($source, $zip)
+    "$((Get-FileHash -LiteralPath $zip).Hash)  $script:ZipName" | Set-Content -Encoding ascii $sha
+    Remove-Item -LiteralPath $next -Recurse -Force
+    New-Item -ItemType Directory -Path $next | Out-Null
+    Assert-Throws { Expand-VerifiedPortable $zip $sha $next } 'incorrect inner EXE hash'
+    Write-Host 'PASS Portable ZIP validation, partial replacement rollback, successful replacement and user data preservation'
+} finally {
+    Remove-Item -LiteralPath $root -Recurse -Force
+}

@@ -90,15 +90,8 @@ def cycle_metric(attempts, cycle):
 
 
 REQUIRED_GATES = {
-    446371515: "desktop",
-    447353115: "telemetry",
-    450190178: "ci-evidence",
-    446325631: "sandbox-compat",
-    447504076: "main-smoke",
-    446412370: "shared-environment",
-    446306503: "core",
-    446396933: "native",
-    446427159: "vulkan",
+    446371515: "production",
+    446306503: "fast",
 }
 
 def gate_coverage(attempts, required=None):

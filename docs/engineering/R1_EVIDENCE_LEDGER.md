@@ -181,3 +181,23 @@ PR #164: separate CI fixture host invocation for each of nine existing scenarios
 
 
 G2-01 source regression: [job 151095541352](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/49118938077/job/151095541352), head e47f936c, 97/98 passed (0.063s), teardown guard rejected Remove-Item used for environment cleanup. Replace with process environment API; retain guard unchanged. Windows and Final logs unavailable while running at observation. New candidate NOT RUN; SEC-01/TRUST-01 PARTIAL.
+
+
+## Product First resident candidate v0.1.0 — separate local scope
+
+See [resident candidate handoff](PRODUCT_RESIDENT_V010.md). This explicitly local, user-selected GGUF path does not change protected staged DRMF admission or establish a trusted release. New Windows and physical GPU evidence pending; existing R1 gates remain unchanged.
+
+
+## PR #193 Portable-only candidate — 2026-12-19
+
+At [starting HEAD 9eda381e](https://github.com/dreamkinRU/drmLLMstudio/commit/9eda381e8ae304dca1030a3baa711e0443d9c619), owner requested the local Product First Portable ZIP and one-click update instead of NSIS. See [candidate scope and acceptance limits](PRODUCT_RESIDENT_V010.md). No protected release permit, trust/ACL or native hardware evidence is added; R1 SEC-01/TRUST-01/CHAT-06 gates unchanged. Static IPC and packaging source checks are not Windows or update E2E acceptance. Draft and main preserved; owner release approval pending.
+
+
+## PR #193 owner acceptance — local stream P0
+
+[298a117a](https://github.com/dreamkinRU/drmLLMstudio/commit/298a117af29e62609594f1886ad93489e49a0a89) native Desktop CI [50390494460](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/50390494460) and Portable artifact 17269660895 were green, but owner Windows 10 UI acceptance FAIL: selected GGUF and ready Core, native stream subscription blocked Send. Prior headless and browser-fixture results cannot prove native WebView events. Production capability omitted Tauri listen/unlisten. Fix scope is only main-window core event registration/cleanup, shared connector and retry, plus native WebView evidence. No frontend event emit, protected admission, AppContainer or release-trust changes. See [Product resident handoff](PRODUCT_RESIDENT_V010.md). Candidate version 0.1.1; Windows actual event evidence pending; physical RX 7800 XT acceptance remains open.
+
+
+## Local Product First Portable 0.1.5 — PR #193
+
+See [product candidate details and evidence](PRODUCT_RESIDENT_V010.md#product-first-015--per-turn-response-policy-and-native-placement-evidence). Response policy and placement diagnostics are confined to the local resident path. No protected release permit, AppContainer or ACL/admission changes; native and physical Qwen acceptance remain pending. Existing R1 gates remain unchanged.

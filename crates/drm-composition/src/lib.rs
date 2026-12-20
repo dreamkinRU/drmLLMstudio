@@ -98,6 +98,22 @@ impl LocalChat {
             .map_err(CoreError::Chat)
     }
 
+    /// Local resident mode only: the owning desktop receives an ordered
+    /// terminal with an exact committed watermark after the worker has dropped
+    /// the request context. Unlike the protected path, the idle local process
+    /// may retain model weights. On any failure or cancellation the host must
+    /// reap the child and use finish(), not this success-only entry point.
+    pub fn finish_resident_turn(&mut self) -> Result<(), CoreError> {
+        self.chat
+            .accept_terminal(
+                &self.generation,
+                &self.epoch,
+                self.through,
+                drm_contracts::GenerationState::Completed,
+            )
+            .map_err(CoreError::Chat)
+    }
+
     pub fn interrupt_after_scope_exit(&mut self) -> Result<(), CoreError> {
         self.chat
             .interrupt_after_scope_exit()

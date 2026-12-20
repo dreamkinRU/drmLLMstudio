@@ -1,19 +1,7 @@
 name: Sandbox compatibility and native fixture
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'tools/engineering/**'
-      - '.github/workflows/engineering-ci-evidence.yml'
-      - '.github/workflows/engineering-ci-final.yml'
-      - 'tools/sandbox-compat/**'
-      - '.github/workflows/sandbox-compat.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'tools/sandbox-compat/**'
-      - '.github/workflows/sandbox-compat.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read

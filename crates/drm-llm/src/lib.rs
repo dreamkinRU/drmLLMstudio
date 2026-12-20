@@ -11,3 +11,5 @@ pub mod transcript;
 pub mod launcher_exchange;
 
 pub mod pipe_transport;
+
+pub mod local_wire;

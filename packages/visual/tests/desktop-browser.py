@@ -39,6 +39,36 @@ try:
           throw Error('Unsupported fixture command: '+cmd);
         }};""")
         page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
+        expect(page.locator("[data-audit=chat-model]")).to_be_visible()
+        expect(page.get_by_role("log",name="Сообщения диалога")).to_be_visible()
+        expect(page.get_by_role("button",name="Отправить",exact=True)).to_be_disabled()
+        # The workspace, not the document or bottom dock, scrolls. Both rows
+        # are fully within the viewport before and after the console opens.
+        for width,height in ((1240,760),(1100,480),(640,480),(390,844)):
+            page.set_viewport_size({"width":width,"height":height})
+            for opened in (False,True):
+                toggle=page.locator(".console-toggle")
+                if (toggle.get_attribute("aria-expanded")=="true")!=opened:
+                    toggle.click()
+                layout=page.evaluate("""() => {
+                    const w=document.querySelector('.workspace'),dock=document.querySelector('.bottom-dock');
+                    const button=document.querySelector('.console-toggle'),bar=document.querySelector('.status-bar');
+                    w.scrollTop=w.scrollHeight;
+                    const b=button.getBoundingClientRect(),f=bar.getBoundingClientRect(),d=dock.getBoundingClientRect(),r=w.getBoundingClientRect();
+                    return {footerBottom:f.bottom,consoleTop:b.top,consoleBottom:b.bottom,footerTop:f.top,
+                      workspaceBottom:r.bottom,dockTop:d.top,bodyScroll:document.documentElement.scrollHeight,
+                      bodyWidth:document.documentElement.scrollWidth,scrollTop:w.scrollTop,workspaceOverflow:w.scrollHeight>w.clientHeight};
+                }""")
+                assert abs(layout['footerBottom']-height)<=2 and layout['consoleTop']>=0, (width,height,opened,layout)
+                assert layout['consoleBottom']<=layout['footerTop']+2, (width,height,opened,layout)
+                assert layout['workspaceBottom']<=layout['dockTop']+2, layout
+                assert layout['bodyScroll']<=height+2 and layout['bodyWidth']<=width+2, layout
+                if layout['workspaceOverflow']: assert layout['scrollTop']>0, layout
+        page.locator(".console-toggle").click()
+        page.set_viewport_size({"width":1440,"height":900})
+        page.locator(".workspace").evaluate("el=>el.scrollTop=0")
+        page.screenshot(path=str(OUT/"chat-workspace-fixture.png"),full_page=True,animations="disabled")
+        page.get_by_role("button",name="◈ Обзор",exact=True).click()
         expect(page.get_by_role("heading",name="Центр управления")).to_be_visible()
         expect(page.get_by_role("button",name="Обновить",exact=True)).to_be_enabled()
         page.get_by_role("button",name="Обновить",exact=True).click()
@@ -46,8 +76,8 @@ try:
         expect(page.get_by_role("button",name="Отправить",exact=True)).to_be_disabled()
         expect(page.get_by_role("button", name="Остановить генерацию")).to_be_disabled()
         expect(page.get_by_label("Ввод сообщения недоступен")).to_be_disabled()
-        expect(page.get_by_role("heading", name="Ядро готово к диагностике")).to_be_visible()
-        expect(page.get_by_text("Генерация текста не подключена в текущем IPC-контракте.", exact=False)).to_be_visible()
+        expect(page.get_by_text("Локальный механизм недоступен", exact=True)).to_be_visible()
+        expect(page.get_by_text("Генерация не подключена", exact=True)).to_be_visible()
         # The Stop control must not squeeze the other labels into broken words.
         for width in (320, 390, 720, 800, 1024, 1100, 1440):
             page.set_viewport_size({"width": width, "height": 900})
@@ -117,20 +147,50 @@ try:
         expect(page.get_by_role("dialog")).to_be_visible()
         page.get_by_role("dialog").get_by_role("button", name="Обновить состояние", exact=True).click()
         expect(page.get_by_role("dialog")).not_to_be_visible()
-        expect(page.get_by_text("Локальный CPU worker доступен (без AppContainer)", exact=True)).to_be_visible()
+        expect(page.get_by_text("Локальный механизм доступен; модель и GPU не проверены", exact=True)).to_be_visible()
         expect(page.get_by_label("Ввод сообщения недоступен")).to_be_disabled()
         expect(page.get_by_role("button", name="Отправить", exact=True)).to_be_disabled()
         expect(page.get_by_role("button", name="Остановить генерацию")).to_be_disabled()
-        assert set(page.evaluate("window.fixtureCalls")) <= {"read_status", "read_hardware", "read_history", "list_sessions", "read_dialogue_page"}
+        assert set(page.evaluate("window.fixtureCalls")) <= {"read_status", "read_hardware", "read_history", "list_sessions", "read_dialogue_page", "check_portable_update"}
         page.keyboard.press("Control+k")
         expect(page.get_by_role("dialog")).to_be_visible()
         page.keyboard.press("Escape")
         page.get_by_role("button",name="Настройки",exact=True).click()
         expect(page.get_by_role("heading",name="Настройки интерфейса")).to_be_visible()
+        shell = page.locator(".visual-shell")
+        for profile, accent in (("Cyber Grid", "#bf9fff"), ("Terminal Classic", "#79ef8e")):
+            before = shell.evaluate("el => el.style.getPropertyValue('--accent')")
+            page.get_by_role("button", name=re.compile(profile)).click()
+            assert shell.evaluate("el => el.style.getPropertyValue('--accent')") == before
+            page.get_by_role("button", name="Применить", exact=True).click()
+            expect(shell).to_have_css("--accent", accent)
+            page.get_by_role("button", name="Экспорт / Импорт", exact=True).click()
+            page.get_by_role("button", name="Откат", exact=True).click()
+            page.get_by_role("button", name="Внешний вид", exact=True).click()
+            expect(shell).to_have_css("--accent", before)
         page.get_by_role("button",name=re.compile("Semantic Minimalism")).click()
         page.get_by_role("button",name="Применить",exact=True).click()
         expect(page.get_by_role("status").filter(has_text="Настройки применены")).to_be_visible()
         page.screenshot(path=str(OUT/"settings-fixture.png"),full_page=True,animations="disabled")
+        page.get_by_role("button", name="План разработки", exact=True).click()
+        plan = page.get_by_role("region", name="План разработки")
+        expect(plan.locator("details")).to_have_count(163)
+        plan.get_by_role("combobox", name="Раздел").select_option("G")
+        expect(plan.locator("details")).to_have_count(54)
+        plan.get_by_role("combobox", name="Раздел").select_option("S")
+        expect(plan.locator("details")).to_have_count(109)
+        plan.get_by_role("combobox", name="Статус Preview").select_option("Граница")
+        plan.get_by_role("searchbox").fill("s05-04")
+        expect(plan.locator("details")).to_have_count(1)
+        plan.locator("summary").click()
+        expect(plan.get_by_text("crates/drm-contracts/src/dto.rs", exact=False)).to_be_visible()
+        plan.get_by_role("searchbox").fill("no-such-item")
+        plan.get_by_role("button", name="Сбросить фильтры").click()
+        expect(plan.locator("details")).to_have_count(163)
+        page.screenshot(path=str(OUT/"roadmap.png"), animations="disabled")
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert plan.evaluate("node => node.scrollWidth <= node.clientWidth + 2")
+        page.set_viewport_size({"width": 1440, "height": 900})
         page.get_by_role("button",name="Раскладка",exact=True).click()
         expect(page.get_by_role("heading",name="Universal Workspace Composer")).to_be_visible()
         page.get_by_role("button",name="Уведомления",exact=False).first.click()
@@ -163,6 +223,296 @@ try:
         expect(page.get_by_role("heading",name="Universal Workspace Composer")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), "Forced-colors overflow"
         page.screenshot(path=str(OUT/"settings-forced-colors-fixture.png"),full_page=True,animations="disabled")
+
+        # Explicit UI->Tauri IPC regression: the old fixture never admitted
+        # model selection, so it could not catch missing configure permissions.
+        # This is simulated IPC only, not a claim of real model inference.
+        ipc_page = browser.new_page(viewport={"width": 900, "height": 700})
+        ipc_page.add_init_script("""window.__TAURI_INTERNALS__ = {transformCallback: (()=>{let id=0;return ()=>++id;})(), unregisterCallback:()=>{}, invoke: async (cmd, args) => {
+          (window.ipcCalls ||= []).push({cmd,args});
+          if (cmd === 'plugin:event|listen') return 1;
+          if (cmd === 'plugin:event|unlisten') return null;
+          if (cmd === 'read_status') return {state:'ready', modelRequired:false, inferenceAvailable:window.fixtureInference!==false};
+          if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
+          if (cmd === 'create_session') return 'ipc-session';
+          if (cmd === 'configure_local_inference') {
+            if (window.fixtureRejectConfigure) throw Error('Fixture IPC denied');
+            return args.settings;
+          }
+          if (cmd === 'generate_local') return {generationId:'fixture-generation',sessionId:'ipc-session',streamEpoch:'fixture-epoch'};
+          if (cmd === 'cancel_generation') return {generationId:args.generationId,outcome:'cancelled'};
+          throw Error('Unexpected IPC fixture command: '+cmd);
+        }}; window.fixtureRejectConfigure = true; window.fixtureInference = true;""")
+        ipc_page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
+        ipc_page.get_by_role("button",name="◈ Обзор",exact=True).click()
+        expect(ipc_page.get_by_role("button",name="Подключить GGUF")).to_be_disabled()
+        expect(ipc_page.get_by_text("Локальный механизм доступен; модель и GPU не проверены",exact=True)).to_be_visible()
+        ipc_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
+        ipc_page.get_by_role("button",name="Подключить GGUF").click()
+        expect(ipc_page.get_by_text("fixture.gguf",exact=False).first).to_be_visible()
+        # Editing the path invalidates the previously selected model. No stale Send.
+        ipc_page.get_by_label("Путь к GGUF").fill("C:/models/other.gguf")
+        expect(ipc_page.get_by_role("button",name="Отправить",exact=True)).to_be_disabled()
+        ipc_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
+        ipc_page.get_by_role("button",name="Подключить GGUF").click()
+        expect(ipc_page.get_by_text("fixture.gguf",exact=False).first).to_be_visible()
+        ipc_page.get_by_label("Ввод сообщения",exact=True).fill("Проверь IPC")
+        send = ipc_page.get_by_role("button",name="Отправить",exact=True)
+        send.click()
+        expect(ipc_page.get_by_role("alert")).to_contain_text("Fixture IPC denied")
+        expect(ipc_page.get_by_label("Локальная сессия")).to_have_value("ipc-session")
+        expect(ipc_page.get_by_label("Ввод сообщения",exact=True)).to_have_value("Проверь IPC")
+        assert len(ipc_page.evaluate("window.ipcCalls.filter(x=>x.cmd==='create_session')")) == 1
+        assert not ipc_page.evaluate("window.ipcCalls.some(x=>x.cmd==='generate_local')"), "Generation dispatched after denied configuration"
+        ipc_page.evaluate("window.fixtureRejectConfigure=false")
+        send.click()
+        ipc_page.wait_for_function("window.ipcCalls.some(x=>x.cmd==='generate_local')")
+        calls = ipc_page.evaluate("window.ipcCalls.filter(x=>['configure_local_inference','generate_local'].includes(x.cmd))")
+        assert [x["cmd"] for x in calls] == [
+            "configure_local_inference","configure_local_inference","generate_local"
+        ], calls
+        assert calls[-1]["args"]["sessionId"] == "ipc-session", calls
+        assert calls[-1]["args"]["prompt"] == "Проверь IPC", calls
+        assert calls[-2]["args"]["settings"]["backend"] == "auto", calls
+        assert calls[-2]["args"]["settings"]["responseMode"] == "fast", calls
+        expect(ipc_page.get_by_role("alert")).to_have_count(0)
+        expect(ipc_page.get_by_text("Генерация ответа…")).to_be_visible()
+        ipc_page.evaluate("window.fixtureInference=false")
+        ipc_page.get_by_role("button",name="Статус",exact=True).click()
+        expect(ipc_page.get_by_role("button",name="Остановить генерацию")).to_be_enabled()
+        ipc_page.get_by_role("button",name="Остановить генерацию").click()
+        assert len(ipc_page.evaluate("window.ipcCalls.filter(x=>x.cmd==='cancel_generation')")) == 1
+        expect(ipc_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
+
+        # P0 stream regressions use mocked Tauri callbacks only; no real GGUF.
+        # The bridge stores listeners so a terminal can arrive before generate_local resolves.
+        stream_page = browser.new_page(viewport={"width": 900, "height": 700})
+        stream_page.add_init_script("""(() => {
+          const callbacks = new Map(), listeners = new Map();
+          let nextId = 0;
+          window.__TAURI_INTERNALS__ = {
+            transformCallback: fn => { const id = ++nextId; callbacks.set(id, fn); return id; },
+            unregisterCallback: id => callbacks.delete(id),
+            invoke: async (cmd, args = {}) => {
+              (window.streamCalls ||= []).push({cmd,args});
+              if (cmd === 'plugin:event|listen') {
+                listeners.set(args.event, args.handler);
+                return ++nextId;
+              }
+              if (cmd === 'plugin:event|unlisten') return null;
+              if (cmd === 'read_status') return {state:'ready', modelRequired:false, inferenceAvailable:true};
+              if (cmd === 'list_sessions') return ['stream-session'];
+              if (cmd === 'read_dialogue_page') {
+                if (args.after === 'old-cursor') return {entries:[{generationId:'stream-generation',sessionId:args.sessionId,prompt:'Quick terminal',text:'<think></think>Fixture streamed reply',state:'completed'}],nextCursor:null};
+                return {entries:window.fixtureEntries || JSON.parse(sessionStorage.getItem('fixture-saved-dialogue') || '[]'),nextCursor:window.fixtureCursor || null};
+              }
+              if (cmd === 'cancel_generation') return {generationId:args.generationId,outcome:'requested'};
+              if (cmd === 'read_hardware') return {cpu:null,logicalCpus:null,ramTotalBytes:null,ramAvailableBytes:null,gpus:null,os:null,architecture:'x86_64'};
+              if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
+              if (cmd === 'create_session') return 'stream-session';
+              if (cmd === 'configure_local_inference') return args.settings;
+              if (cmd === 'generate_local') {
+                const turn = (window.streamTurn = (window.streamTurn || 0) + 1);
+                const identity = {generationId:turn===1?'stream-generation':'stream-generation-'+turn,sessionId:'stream-session',streamEpoch:'stream-epoch-'+turn};
+                window.streamIdentity = identity;
+                return new Promise(resolve => { window.completeStreamInvoke = () => resolve(identity); });
+              }
+              throw Error('Unexpected stream fixture command: '+cmd);
+            }
+          };
+          window.emitStream = (event, payload) => {
+            const id = listeners.get(event); const fn = callbacks.get(id);
+            if (!fn) throw Error('No registered stream listener for '+event);
+            fn({event,id:0,payload});
+          };
+          window.streamListeners = () => Array.from(listeners.keys());
+          window.streamCalls = [];
+        })();""")
+        stream_page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
+        expect(stream_page.locator("[data-audit=chat-model]")).to_be_visible()
+        stream_page.wait_for_function("window.streamListeners().length === 3")
+        stream_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
+        stream_page.get_by_role("button",name="Подключить GGUF").click()
+        mode = stream_page.get_by_label("Режим ответа", exact=True)
+        expect(mode).to_have_value("fast")
+        mode.select_option("fast")
+        stream_page.get_by_label("Ввод сообщения",exact=True).fill("Quick terminal")
+        stream_page.get_by_role("button",name="Отправить",exact=True).click()
+        stream_page.wait_for_function("typeof window.completeStreamInvoke === 'function'")
+        settings = stream_page.evaluate("window.streamCalls.filter(x=>x.cmd==='configure_local_inference').at(-1).args.settings")
+        assert settings["responseMode"] == "fast", settings
+        expect(mode).to_be_disabled()
+        # A burst of >512 metrics must not silently discard the terminal.
+        stream_page.evaluate("""() => {
+          for (let i=0;i<513;i++) window.emitStream('local-generation-metrics',{
+            generationId:'stream-generation',sessionId:'stream-session',
+            streamEpoch:window.streamIdentity.streamEpoch,report:'fixture-metric-'+i
+          });
+          window.emitStream('local-generation-metrics',{...window.streamIdentity,report:'stage=decoding\\nbackend=vulkan\\ndevice=Fixture GPU\\ngpu_total_bytes=17179869184\\ngpu_free_bytes=5368709120\\ntokens_per_second=12.34'});
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'<thi',persistedSeq:'1'});
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'nk>\\n\\n</think>\\nFixture streamed reply',persistedSeq:'2'});
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:' DUPLICATE',persistedSeq:'2'});
+          window.fixtureEntries=[{generationId:'old-0',sessionId:'stream-session',prompt:'Oldest prompt',text:'Oldest reply',state:'completed'},{generationId:'old-1',sessionId:'stream-session',prompt:'Earlier prompt',text:'Earlier reply',state:'completed'}];
+          window.fixtureCursor='old-cursor';
+          window.emitStream('local-generation-terminal',{...window.streamIdentity,state:'completed',error:null});
+          window.completeStreamInvoke();
+        }""")
+        expect(stream_page.get_by_text("Генерация ответа…",exact=True)).to_have_count(0)
+        expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
+        expect(stream_page.get_by_text("Fixture streamed reply",exact=True)).to_be_visible()
+        stream_page.screenshot(path=str(OUT/"chat-stream-fixture.png"),full_page=True,animations="disabled")
+        assert stream_page.evaluate("window.streamCalls.filter(x=>x.cmd==='generate_local').length") == 1
+        expect(stream_page.locator('[data-audit="chat-model"] .model-summary small')).to_have_text("Завершено")
+        expect(stream_page.get_by_text("<think>",exact=False)).to_have_count(0)
+        expect(stream_page.get_by_text("DUPLICATE",exact=False)).to_have_count(0)
+        # Oldest-first storage is rendered in chronological order, later
+        # pages remain available and no duplicate turn is introduced.
+        expect(stream_page.get_by_role("button",name="Следующие сообщения")).to_be_visible()
+        stream_page.get_by_role("button",name="Следующие сообщения").click()
+        expect(stream_page.get_by_role("button",name="Следующие сообщения")).to_have_count(0)
+        expect(stream_page.get_by_text("Oldest prompt",exact=True)).to_be_visible()
+        prompts = stream_page.locator(".chat-message.user p").all_text_contents()
+        assert prompts == ["Oldest prompt","Earlier prompt","Quick terminal"], prompts
+        stream_page.get_by_label("Ввод сообщения",exact=True).fill("Stop test")
+        stream_page.get_by_role("button",name="Отправить",exact=True).click()
+        stream_page.wait_for_function("window.streamTurn===2")
+        stream_page.evaluate("window.completeStreamInvoke()")
+        expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_enabled()
+        stream_page.evaluate("""() => {
+          window.emitStream('local-generation-metrics',{...window.streamIdentity,report:'stage=decoding\\nbackend=vulkan\\ndevice=Fixture GPU\\ngpu_total_bytes=17179869184\\ngpu_free_bytes=5368709120\\ntokens_per_second=12.34'});
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'<thi',persistedSeq:'1'});
+        }""")
+        expect(stream_page.get_by_text("<thi",exact=True)).to_have_count(0)
+        expect(stream_page.locator('[data-audit="chat-metrics"]').get_by_text("12.34",exact=True)).to_have_count(0)
+        footer=stream_page.locator(".status-bar")
+        expect(footer).to_contain_text("Backend: VULKAN")
+        expect(footer).to_contain_text("12.34 т/с")
+        expect(footer).to_contain_text("VRAM: 11.00 GiB / 16.00 GiB")
+        expect(footer).to_contain_text("Контекст: 8192")
+        stream_page.evaluate("""() => {
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'nk>real reasoning</think>Partial answer',persistedSeq:'2'});
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:' DUPLICATE',persistedSeq:'2'});
+          window.emitStream('local-generation-delta',{...window.streamIdentity,streamEpoch:'wrong',text:' FOREIGN',persistedSeq:'3'});
+        }""")
+        expect(stream_page.get_by_text("Partial answer",exact=True)).to_be_visible()
+        expect(stream_page.get_by_text("Размышления модели",exact=True)).to_be_visible()
+        expect(stream_page.get_by_text("DUPLICATE",exact=False)).to_have_count(0)
+        expect(stream_page.get_by_text("FOREIGN",exact=False)).to_have_count(0)
+        stream_page.get_by_role("button",name="Остановить генерацию").click()
+        expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
+        expect(stream_page.get_by_label("Ввод сообщения",exact=True)).to_be_disabled()
+        expect(stream_page.locator('[data-audit="chat-model"] .model-summary small')).to_have_text("Остановка…")
+        stream_page.evaluate("""() => {
+          window.emitStream('local-generation-terminal',{...window.streamIdentity,state:'cancelled',error:'stage=cancelled: exchange cancelled'});
+        }""")
+        expect(stream_page.locator('[data-audit="chat-model"] .model-summary small')).to_have_text("Остановлено")
+        expect(stream_page.get_by_label("Ввод сообщения",exact=True)).to_be_enabled()
+        expect(stream_page.get_by_role("alert")).to_have_count(0)
+        assert stream_page.evaluate("window.streamCalls.filter(x=>x.cmd==='cancel_generation').length") == 1
+        # Reasoning-only completion at the native token cap must not be called
+        # a successful answer, including after canonical history reconciliation.
+        stream_page.get_by_role("button",name="Настроить модель").click()
+        limit = stream_page.get_by_label("Максимум токенов",exact=True)
+        context = stream_page.get_by_label("Контекст",exact=True)
+        limit.select_option("2048")
+        context.select_option("2048")
+        expect(limit).to_have_value("1024")
+        expect(limit.locator('option[value="2048"]')).to_have_attribute("disabled","")
+        context.select_option("8192")
+        limit.select_option("4096")
+        context.select_option("4096")
+        expect(limit).to_have_value("2048")
+        expect(limit.locator('option[value="4096"]')).to_have_attribute("disabled","")
+        limit.select_option("512")
+        stream_page.get_by_role("button",name="Свернуть",exact=True).click()
+        stream_page.get_by_label("Ввод сообщения",exact=True).fill("Reasoning cap test")
+        stream_page.get_by_role("button",name="Отправить",exact=True).click()
+        stream_page.wait_for_function("window.streamTurn===3")
+        stream_page.evaluate("window.completeStreamInvoke()")
+        expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_enabled()
+        stream_page.evaluate("""() => {
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'<think>Long reasoning only',persistedSeq:'1'});
+        }""")
+        expect(stream_page.get_by_text("Модель размышляет…",exact=True)).to_be_visible()
+        stream_page.evaluate("""() => {
+          window.emitStream('local-generation-metrics',{...window.streamIdentity,report:'stage=decoding\\ngenerated_tokens=512\\noutput_token_limit=512\\nfinish_reason=token_limit'});
+          window.fixtureEntries=[{generationId:'stream-generation-3',sessionId:'stream-session',prompt:'Reasoning cap test',text:'<think>Long reasoning only',state:'completed'}];
+          window.fixtureCursor=null;
+          sessionStorage.setItem('fixture-saved-dialogue',JSON.stringify(window.fixtureEntries));
+          window.emitStream('local-generation-terminal',{...window.streamIdentity,state:'completed',error:null});
+        }""")
+        expect(stream_page.locator('[data-audit="chat-model"] .model-summary small')).to_have_text("Лимит токенов")
+        expect(stream_page.get_by_text("Модель · Лимит токенов",exact=True)).to_be_visible()
+        expect(stream_page.get_by_text("Лимит токенов исчерпан; итоговый ответ не сформирован.",exact=False)).to_be_visible()
+        runtime = stream_page.locator('[data-audit="chat-metrics"]')
+        runtime.get_by_role("button", name="Показать", exact=True).click()
+        expect(runtime.get_by_text("512",exact=True)).to_be_visible()
+        expect(stream_page.get_by_role("button",name="Копировать размышления",exact=True)).to_be_visible()
+        expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
+        expect(stream_page.get_by_label("Ввод сообщения",exact=True)).to_be_enabled()
+        stream_page.get_by_role("button", name="Подготовить быстрый повтор", exact=True).click()
+        expect(stream_page.get_by_label("Режим ответа", exact=True)).to_have_value("fast")
+        expect(stream_page.get_by_label("Ввод сообщения", exact=True)).to_have_value("Reasoning cap test")
+        assert stream_page.evaluate("window.streamTurn") == 3, "Retry must wait for an explicit Send"
+        # Selected owned session survives a reload. Fixture native storage is
+        # deliberately read-only; the previous real IPC acceptance covers writes.
+        stream_page.reload()
+        expect(stream_page.get_by_label("Локальная сессия")).to_have_value("stream-session")
+        expect(stream_page.get_by_text("Модель · Ответ не сформирован",exact=True)).to_be_visible()
+        expect(stream_page.get_by_text("Модель завершила генерацию без итогового ответа.",exact=False)).to_be_visible()
+        stream_page.close()
+
+        # Failed stream subscription must surface an actionable error and
+        # must not silently dispatch a generation with no event listeners.
+        denied_page = browser.new_page(viewport={"width": 900, "height": 700})
+        denied_page.add_init_script("""(() => {
+          let nextId = 0;
+          window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener:()=>{}};
+          window.rejectStream = true;
+          window.__TAURI_INTERNALS__ = {
+            transformCallback: () => ++nextId,
+            unregisterCallback: () => {},
+            invoke: async (cmd, args = {}) => {
+              (window.deniedStreamCalls ||= []).push({cmd,args});
+              if (cmd === 'plugin:event|listen') {
+                if (window.rejectStream && args.event === 'local-generation-metrics')
+                  throw Error('Fixture stream subscription denied');
+                return ++nextId;
+              }
+              if (cmd === 'plugin:event|unlisten') return null;
+              if (cmd === 'read_status') return {state:'ready',modelRequired:false,inferenceAvailable:true};
+              if (cmd === 'read_dialogue_page') return {entries:[],nextCursor:null};
+              if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
+              if (cmd === 'create_session') return 'denied-session';
+              if (cmd === 'configure_local_inference') return args.settings;
+              if (cmd === 'generate_local') {
+                if (window.rejectStream) throw Error('Generation must not be sent without subscription');
+                return {generationId:'retry-generation',sessionId:'denied-session',streamEpoch:'retry-epoch'};
+              }
+              throw Error('Unexpected denied-stream command: '+cmd);
+            }
+          };
+          window.deniedStreamCalls = [];
+        })();""")
+        denied_page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
+        denied_page.get_by_role("button",name="◈ Обзор",exact=True).click()
+        expect(denied_page.get_by_role("alert")).to_contain_text("Fixture stream subscription denied")
+        denied_page.get_by_label("Путь к GGUF").fill("C:/models/fixture.gguf")
+        denied_page.get_by_role("button",name="Подключить GGUF").click()
+        denied_page.get_by_label("Ввод сообщения",exact=True).fill("Retry the same prompt")
+        denied_page.get_by_role("button",name="Отправить",exact=True).click()
+        expect(denied_page.get_by_role("alert")).to_contain_text("Fixture stream subscription denied")
+        assert not denied_page.evaluate("window.deniedStreamCalls.some(x=>x.cmd==='generate_local')")
+        assert denied_page.evaluate("window.deniedStreamCalls.filter(x=>x.cmd==='plugin:event|unlisten').length") >= 2
+        expect(denied_page.get_by_label("Ввод сообщения",exact=True)).to_have_value("Retry the same prompt")
+        denied_page.evaluate("window.rejectStream=false")
+        denied_page.get_by_role("button",name="Отправить",exact=True).click()
+        denied_page.wait_for_function("window.deniedStreamCalls.some(x=>x.cmd==='generate_local')")
+        call=denied_page.evaluate("window.deniedStreamCalls.filter(x=>x.cmd==='generate_local')")
+        assert len(call)==1 and call[0]["args"]["prompt"]=="Retry the same prompt", call
+        expect(denied_page.get_by_role("alert")).to_have_count(0)
+        denied_page.close()
+        ipc_page.close()
         assert not errors, errors
         print("PASS: desktop React fixture; screenshots are not native/real telemetry evidence; Chromium",browser.version)
         browser.close()
