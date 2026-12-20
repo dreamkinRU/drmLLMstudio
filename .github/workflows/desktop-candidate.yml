@@ -176,6 +176,18 @@ jobs:
         with:
           path: portable-dist/dependencies
           key: ${{ steps.compact_cache.outputs.cache-primary-key }}
+      - name: Restore incremental native target
+        id: native_target
+        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            C:/drm-vk-target/release/deps
+            C:/drm-vk-target/release/build
+            C:/drm-vk-target/release/.fingerprint
+          key: drm-native-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-${{ hashFiles('tools/llama-native/src/**', 'crates/drm-llm/**') }}
+          restore-keys: |
+            drm-native-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-
       - name: Build native CPU/Vulkan GGUF worker for Portable
         if: steps.worker_cache.outputs.cache-hit != 'true'
         shell: bash
@@ -297,6 +309,15 @@ jobs:
           Expand-VerifiedPortable (Join-Path $PWD 'drmLLMstudio-Portable.zip') (Join-Path $PWD 'drmLLMstudio-Portable.zip.sha256') $unpacked
           $p = Start-Process -FilePath (Join-Path $unpacked 'drmLLMstudio.exe') -ArgumentList '--self-check' -WorkingDirectory $unpacked -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Portable ZIP self-check failed: $($p.ExitCode)" }
+      - name: Save accepted incremental native target
+        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.native_target.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            C:/drm-vk-target/release/deps
+            C:/drm-vk-target/release/build
+            C:/drm-vk-target/release/.fingerprint
+          key: ${{ steps.native_target.outputs.cache-primary-key }}
       - name: Save accepted native worker
         if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
