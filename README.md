@@ -1,5 +1,7 @@
 # drmLLMstudio
 
+[Передача управления разработкой W1](docs/engineering/W1-HANDOFF.md) · [Живая очередь W1.1](https://github.com/dreamkinRU/drmLLMstudio/blob/coordination/w1-1/tools/dispatch/state.json)
+
 drmLLMstudio объединяет настольное приложение для Windows, ядро на Rust и браузерную версию Web Lite. Возможности и способ запуска зависят от выбранного приложения.
 
 | Компонент | Что можно проверить | Как запустить |
