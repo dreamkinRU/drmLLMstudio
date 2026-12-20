@@ -38,6 +38,7 @@ function saveLocalPreference(key:string,value:string):void {
   catch {/* A denied WebView storage must never block local inference. */}
 }
 const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
+const isModelPath = (path:string) => /\.gguf$/i.test(path) || /(?:^|[\\/])sha256-[a-f0-9]{64}$/i.test(path);
 const gib = (value:string|null|undefined) => value == null || !Number.isFinite(Number(value)) || Number(value)<0 ? "Неизвестно" : (Number(value)/1073741824).toFixed(2)+" GiB";
 function usage(h:Hardware|null) {
   if (!h || h.ramTotalBytes === null || h.ramAvailableBytes === null) return null;
@@ -113,10 +114,10 @@ function App(){
    if(typeof internal?.transformCallback!=="function")return;
    let open=true;
    const previous=readLocalPreference("lastModel","");
-   if(previous&&/\.gguf$/i.test(previous)){
+   if(previous&&isModelPath(previous)){
      void invoke<LocalModel>("select_local_model",{path:previous}).then(info=>{
        if(!open||!mounted.current)return;
-       setModelPath(previous);setSelectedModelPath(previous);setLocalModel(info);setModelSettingsOpen(false);
+       setModelPath(previous);setSelectedModelPath(previous);setLocalModel(info);
        notify("info","GGUF","Восстановлен выбранный файл "+info.name+" (загрузка при генерации).");
      }).catch(error=>{
        if(!open||!mounted.current)return;
@@ -204,10 +205,10 @@ function App(){
  async function connectModel(selectedPath?:string){
    if(modelBusy||generating||streamWaiting||!(selectedPath??modelPath).trim())return;
    const path=(selectedPath??modelPath).trim();
-   if(!/\.gguf$/i.test(path)){
+   if(!isModelPath(path)){
      setLocalModel(null);
      setSelectedModelPath("");
-     setGenerationError("Укажите полный путь к файлу .gguf, а не каталог моделей.");
+     setGenerationError("Укажите путь к GGUF или файлу модели Ollama sha256.");
      return;
    }
    setModelBusy(true);
@@ -221,7 +222,7 @@ function App(){
        setLocalModel(info);
        setSelectedModelPath(path);
        setNativeMetrics(null);setLiveTerminal(null);
-       if(page==="chat")setModelSettingsOpen(false);
+
        setGenerationError(null);
        notify("info","GGUF","Выбран "+info.name+". Загрузка произойдёт при запуске генерации.");
        await refreshStatus();
@@ -537,26 +538,26 @@ function App(){
  const style={"--bg":p.bg,"--panel":p.panel,"--text":p.text,"--muted":p.muted,"--accent":p.accent,"--ok":p.ok,"--warn":p.warn,"--error":p.error,"--font-size":skin.fontSize+"px","--font":skin.font==="mono"?"Consolas, monospace":skin.font==="sans"?"Arial, sans-serif":"Segoe UI, system-ui, sans-serif","--padding":effective.component.cardPadding+"px","--radius":effective.component.cardRadius+"px"} as CSSProperties;
  const refreshAction=<button onClick={()=>void refresh()} disabled={busy||status?.state!=="ready"}>{busy?"Чтение…":"Обновить"}</button>;
  const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Локальный механизм доступен; модель и GPU не проверены":"Локальный механизм недоступен"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
- const modelSetup=<><div className="model-discovery" style={{display:"grid",gap:8,margin:"12px 0",gridTemplateColumns:"minmax(0,1fr) auto"}}>
-   <label>Каталог моделей GGUF<input style={{display:"block",width:"100%"}} aria-label="Каталог моделей" value={modelDirectory} onChange={event=>setModelDirectory(event.target.value)} disabled={generating||modelScanBusy}/></label>
-   <button onClick={()=>void scanLocalModels()} disabled={modelScanBusy||generating||!modelDirectory.trim()}>{modelScanBusy?"Поиск…":"Найти GGUF"}</button>
+ const modelSetup=<><div className="model-discovery" style={{display:"grid",gap:8,margin:"12px 0",gridTemplateColumns:"minmax(0,1fr) auto",alignItems:"end"}}>
+   <label>Каталог моделей GGUF<input style={{display:"block",width:"100%",height:36,boxSizing:"border-box"}} aria-label="Каталог моделей" value={modelDirectory} onChange={event=>setModelDirectory(event.target.value)} disabled={generating||modelScanBusy}/></label>
+   <button style={{height:36,minHeight:36,alignSelf:"end",paddingBlock:0}} onClick={()=>void scanLocalModels()} disabled={modelScanBusy||generating||!modelDirectory.trim()}>{modelScanBusy?"Поиск…":"Найти GGUF"}</button>
    <select style={{gridColumn:"1 / -1",width:"100%"}} aria-label="Найденные модели GGUF" value={modelCandidates.some(item=>item.path===modelPath)?modelPath:""} disabled={modelScanBusy||modelBusy||generating||!modelCandidates.length}
-     onChange={event=>{const path=event.target.value;if(!path)return;setModelPath(path);setLocalModel(null);setSelectedModelPath("");void connectModel(path);}}>
+     onChange={event=>{const path=event.target.value;if(!path){setModelPath("");setLocalModel(null);setSelectedModelPath("");return;}setModelPath(path);setLocalModel(null);setSelectedModelPath("");void connectModel(path);}}>
      <option value="">{modelCandidates.length?"Выберите модель из списка":"Модели пока не найдены"}</option>
      {modelCandidates.map(item=><option key={item.path} value={item.path}>{item.name} · {gib(item.sizeBytes)}{hardware?.ramAvailableBytes&&Number(item.sizeBytes)>Number(hardware.ramAvailableBytes)?" · RAM: требуется проверка":hardware?.gpus?.some(g=>!g.software&&g.dedicatedBytes&&Number(item.sizeBytes)<=Number(g.dedicatedBytes))?" · веса помещаются в VRAM по объёму":" · VRAM: проверить"}</option>)}
    </select>
-   <small className="muted" style={{gridColumn:"1 / -1"}}>Поиск в каталоге и двух уровнях вложенности. Выбор из списка сразу подключает файл, без ручного ввода полного пути.</small>
+   <small className="muted" style={{gridColumn:"1 / -1"}}>Поиск GGUF и Ollama во вложенных каталогах. Выбор из списка сразу подключает файл, без ручного ввода полного пути.</small>
  </div>
- <div className="model-picker" style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:8,margin:"10px 0"}}>
+ <div className="model-picker" style={{display:"flex",flexWrap:"wrap",alignItems:"end",gap:8,margin:"10px 0"}}>
    <label style={{flex:"1 1 270px"}}>Локальный файл GGUF
-     <input style={{display:"block",width:"100%",minWidth:0}} aria-label="Путь к GGUF" value={modelPath}
+     <input style={{display:"block",width:"100%",minWidth:0,height:36,boxSizing:"border-box"}} aria-label="Путь к GGUF" value={modelPath}
        onChange={event=>{setModelPath(event.target.value);setLocalModel(null);setSelectedModelPath("");}} disabled={generating||modelBusy}
        placeholder="E:\\_AI\\_LLM\\model.gguf" />
    </label>
-   <button onClick={()=>void connectModel()} disabled={modelBusy||generating||!/\.gguf$/i.test(modelPath.trim())}>
+   <button style={{height:36,minHeight:36,paddingBlock:0}} onClick={()=>void connectModel()} disabled={modelBusy||generating||!isModelPath(modelPath.trim())}>
      {modelBusy?"Проверка…":"Подключить GGUF"}
    </button>
-   <span className="muted">{localModel?localModel.name+" · "+gib(localModel.sizeBytes)+" · "+(localModel.architecture??"Архитектура неизвестна"):"Укажите абсолютный путь к локальной модели"}</span>
+   <span className="muted" style={{flexBasis:"100%"}}>{localModel?localModel.name+" · "+gib(localModel.sizeBytes)+" · "+(localModel.architecture??"Архитектура неизвестна"):"Укажите абсолютный путь к локальной модели"}</span>
 
  </div>
  <div className="history-controls" aria-label="Настройки локальной генерации">
