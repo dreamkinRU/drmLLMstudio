@@ -628,7 +628,6 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
- "tauri-codegen",
  "tauri-macros",
  "tauri-runtime",
  "tauri-runtime-wry",
