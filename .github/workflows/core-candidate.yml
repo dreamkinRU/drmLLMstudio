@@ -115,7 +115,7 @@ jobs:
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: target
-          key: drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
+          key: drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/**', '.cargo/**', 'rust-toolchain*', '.github/workflows/core-candidate.yml', '.github/ci/environment.json') }}
           restore-keys: |
             drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-
       - name: Core architecture fitness

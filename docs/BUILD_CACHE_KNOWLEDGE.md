@@ -34,3 +34,6 @@ Commit `4727493318db612e1b4b92251f1ab87cb4480175` changed only a packaging comme
 
 ## Fast Core cache regression
 Run 50584721600, job 156085353131: user reported recompilation after documentation-only commit. Job log unavailable while running (404 BlobNotFound). Workflow inspection confirmed revision-only target key includes github.sha and had no restore prefix. Retain existing key namespace and add same runner/toolchain/ref fallback; Cargo revalidates fingerprints with --locked. Fetch offline first. Production-only zero compilation is not whole-CI acceptance. Verify Fast and Production logs separately; exact counts pending.
+
+## Fast Core warm-cache evidence
+Fast 50584911285 Core job 156085967785: compatible target HIT, zero Cargo downloads, eight local drm crates compiled in test profile (7.39s); no external dependency compilation. Engineering failed on obsolete exact-revision assertion. Production 50584911243 desktop job 156085972916: zero Compiling and Downloaded, exact worker and desktop EXE HIT. Core primary key now hashes build inputs instead of revision; existing fallback retained. Cargo fingerprint validation remains mandatory. Exact-key reuse and local crate freshness still require verification; no zero-compile claim for Fast.

@@ -19,9 +19,16 @@ class IntegrationTests(unittest.TestCase):
                 compiled = [step for step in steps if "key: drm-private-" in step]
                 self.assertTrue(compiled)
                 for step in compiled:
-                    self.assertRegex(step, r"key: drm-private-.*steps\..*\.outputs\..*"
-                                           r"-\$\{\{ github.ref \}\}-\$\{\{ github.sha \}\}\s*$")
-                    self.assertNotIn("restore-keys:", step)
+                    if name == "core-candidate":
+                        self.assertIn("hashFiles(", step)
+                        self.assertIn("steps.runner_image.outputs.image", step)
+                        self.assertNotIn("github.sha", step)
+                        self.assertIn("restore-keys:", step)
+                        self.assertIn("drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-", step)
+                    else:
+                        self.assertRegex(step, r"key: drm-private-.*steps\..*\.outputs\..*"
+                                               r"-\$\{\{ github.ref \}\}-\$\{\{ github.sha \}\}\s*$")
+                        self.assertNotIn("restore-keys:", step)
                     self.assertIn("/dv" if name == "vulkan-candidate" else "target", step)
 
     def test_desktop_content_addressed_cache(self):
