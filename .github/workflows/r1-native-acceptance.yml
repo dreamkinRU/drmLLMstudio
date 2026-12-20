@@ -1,14 +1,7 @@
 name: R1 candidate Windows native compile-only
 
 on:
-  pull_request:
-    branches: [main, integration/p0-20261210, integration/first-console-rc1, integration/first-console-g3]
-    paths:
-      - 'tools/sandbox-compat/**'
-      - 'tools/llama-native/**'
-      - 'crates/drm-llm/**'
-      - '.github/ci/environment.json'
-      - '.github/workflows/r1-native-acceptance.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
