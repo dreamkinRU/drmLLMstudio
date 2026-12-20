@@ -566,6 +566,30 @@ async fn update_portable(state: State<'_, Host>, app: tauri::AppHandle) -> Resul
     result
 }
 
+fn validate_export_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 128 || name.starts_with('.') || name.contains('/') || name.contains('\\')
+        || name.contains("..") || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return Err("Недопустимое имя файла".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn save_text_file(app: tauri::AppHandle, name: String, content: String) -> Result<String, String> {
+    // Export writes a single text artifact into the app config dir; the file
+    // name must be a plain file name (no path traversal).
+    if content.len() > 1_048_576 {
+        return Err("Файл слишком большой".into());
+    }
+    validate_export_name(&name)?;
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?.join("exports");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(&name);
+    std::fs::write(&path, content).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
+}
+
 fn self_check() -> Result<(), String> {
     // Atomically claim a private directory, including across simultaneous checks.
     let mut index = 0u32;
@@ -707,7 +731,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, check_portable_update, update_portable])
+        .invoke_handler(tauri::generate_handler![save_text_file, read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, check_portable_update, update_portable])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {
@@ -720,6 +744,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn export_name_rejects_traversal_and_allows_plain_names() {
+        for bad in ["", "../x", "a/b", "a\\b", "..", "a..b", ".hidden", "a b.txt", "x".repeat(129).as_str()] {
+            assert!(validate_export_name(bad).is_err(), "{bad:?}");
+        }
+        for good in ["theme.drmskin", "workspace.drmworkspace", "settings.drmconfig", "visual.drmsnapshot"] {
+            assert!(validate_export_name(good).is_ok(), "{good:?}");
+        }
+    }
     #[test]
     fn gguf_discovery_is_read_only_and_ignores_symlinks() {
         let root = std::env::temp_dir().join(format!("drm-gguf-discovery-{}", std::process::id()));
