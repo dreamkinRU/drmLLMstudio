@@ -117,7 +117,7 @@ jobs:
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target
-          key: drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/**', 'packages/visual/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml') }}
+          key: drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'apps/desktop/scripts/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml') }}
           restore-keys: |
             drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-
       - name: Restore exact native worker binary

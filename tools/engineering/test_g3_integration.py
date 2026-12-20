@@ -31,7 +31,8 @@ class IntegrationTests(unittest.TestCase):
         for step in desktop:
             self.assertIn("steps.runner_image.outputs.image", step)
             self.assertIn("hashFiles(", step)
-            self.assertIn("github.sha", step)
+            self.assertNotIn("github.sha", step)
+            self.assertIn("hashFiles(", step)
         worker = [step for step in steps if "key: drm-worker-v1-" in step]
         self.assertEqual(len(worker), 2)
         keys = []

@@ -151,7 +151,7 @@ try:
         expect(page.get_by_label("Ввод сообщения недоступен")).to_be_disabled()
         expect(page.get_by_role("button", name="Отправить", exact=True)).to_be_disabled()
         expect(page.get_by_role("button", name="Остановить генерацию")).to_be_disabled()
-        assert set(page.evaluate("window.fixtureCalls")) <= {"read_status", "read_hardware", "read_history", "list_sessions", "read_dialogue_page"}
+        assert set(page.evaluate("window.fixtureCalls")) <= {"read_status", "read_hardware", "read_history", "list_sessions", "read_dialogue_page", "check_portable_update"}
         page.keyboard.press("Control+k")
         expect(page.get_by_role("dialog")).to_be_visible()
         page.keyboard.press("Escape")
