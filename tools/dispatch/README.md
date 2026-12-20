@@ -1,3 +1,7 @@
+> **АКТУАЛЬНО: поиск любых заданий drmLLMstudio (не только этой волны).**
+>
+> Сначала открой [постоянный реестр всех источников](https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-registry/tools/dispatch/REGISTRY.json) и [универсальный регламент WORKER](https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-registry/tools/dispatch/README.md). Этот документ ниже — исторический протокол данной волны, а не указание оставаться в ней. Не выполняй исторический quick start, если реестр не обозначает волну ACTIVE. W1 CLOSED, W1.1 REVIEW_ONLY. Если очередь пуста, проверь все остальные ACTIVE и [Issues](https://github.com/dreamkinRU/drmLLMstudio/issues?q=is%3Aissue+is%3Aopen), затем резерв; не объявляй весь проект пустым. W2 BLOCKED не означает отсутствие заданий. Не отбирай CLAIMED/MASTER_TAKEOVER, не выполняй reserved без авторизации.
+
 # drmLead · W1 · единая очередь для Git и GitHub
 
 **Один исполнитель — одна сессия — одна карточка.** [План W1](wave.json) содержит точные пути, проверки и критерии. [Живое состояние](https://github.com/dreamkinRU/drmLLMstudio/blob/coordination/w1/tools/dispatch/state.json) существует только в ветке `coordination/w1`. Копия state.json в PR — исходный шаблон. Не использовать её для определения доступности.
