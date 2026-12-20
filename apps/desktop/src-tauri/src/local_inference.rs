@@ -11,9 +11,7 @@ use drm_contracts::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command as ProcessCommand, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
@@ -24,7 +22,6 @@ use std::{
 use tauri::{AppHandle, Emitter};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-const BUILD: &str = "drm-protected-stdio-v1";
 const WORKER: &str = "drm-stdio-local-worker.exe";
 
 
@@ -547,11 +544,8 @@ pub(super) fn open_local_model(path: &Path) -> Result<File, String> {
         .map_err(|e| format!("open selected GGUF: {e}"))
 }
 
+#[cfg(test)]
 impl Stage {
-    fn new(model: &Path, cancelled: &AtomicBool, on_metrics: &mut impl FnMut(&str)) -> Result<Self, String> {
-        Self::new_at(model, cancelled, on_metrics, std::env::temp_dir().join(fresh_id("drm-local-stage")))
-    }
-
     fn new_at(
         model: &Path,
         cancelled: &AtomicBool,
@@ -564,6 +558,7 @@ impl Stage {
         let rw = stage.0.join("rw");
         fs::create_dir(&ro).map_err(|e| e.to_string())?;
         fs::create_dir(&rw).map_err(|e| e.to_string())?;
+        use std::io::{Read, Write};
         let mut source = File::open(model).map_err(|e| format!("staging source: {e}"))?;
         let total = source.metadata().map_err(|e| format!("staging metadata: {e}"))?.len();
         let mut copied = 0u64;
@@ -668,6 +663,7 @@ impl Drop for Stage {
 
 /// Distinguish cancellation from a DRMF failure without claiming that the
 /// native model load succeeded. No text is ever written to binary stderr.
+#[cfg(test)]
 fn classify_exchange_failure(cancelled: bool, saw_delta: bool) -> &'static str {
     if cancelled {
         "cancelled"
@@ -694,129 +690,6 @@ mod exchange_failure_regressions {
         );
         assert_eq!(classify_exchange_failure(true, true), "cancelled");
     }
-}
-
-fn run_worker(
-    model: &Path, worker: &Path, prompt: &str, settings: InferenceSettings,
-    cancelled: &AtomicBool, chat: &mut LocalChat,
-    mut on_delta: impl FnMut(&str, &str) -> Result<(), String>,
-    mut on_metrics: impl FnMut(&str),
-) -> Result<(), String> {
-    #[cfg(windows)]
-    let _model_guard = open_local_model(model)?;
-    #[cfg(windows)]
-    let stage = {
-        let path = std::env::temp_dir().join(fresh_id("drm-local-stage"));
-        fs::create_dir(&path).map_err(|e| e.to_string())?;
-        let stage = Stage(path);
-        fs::create_dir(stage.0.join("rw")).map_err(|e| e.to_string())?;
-        on_metrics("stage=direct_model_read");
-        stage
-    };
-    #[cfg(not(windows))]
-    let stage = Stage::new(model, cancelled, &mut on_metrics)
-        .map_err(|error| format!("stage=staging_failed: {error}"))?;
-    if cancelled.load(Ordering::Acquire) { return Err("generation cancelled".into()); }
-    let mut command = ProcessCommand::new(worker);
-    command
-        .current_dir(stage.0.join("rw"))
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env("DRM_LOCAL_BACKEND", settings.backend.worker_value())
-        .env("DRM_LOCAL_CONTEXT", settings.context.to_string())
-        .env("DRM_LOCAL_OUTPUT_TOKENS", settings.max_new_tokens.to_string())
-        .env("DRM_LOCAL_THREADS", settings.threads.to_string())
-        .env("DRM_LOCAL_GPU_LAYERS", settings.gpu_layers.to_string());
-    #[cfg(windows)]
-    command.env("DRM_LOCAL_MODEL_PATH", model);
-    // Retain a clear worker environment in production. Forward only the
-    // opt-in, absolute-path acceptance report used by Windows CI, otherwise
-    // the worker cannot emit its separate engineering diagnostics.
-    if let Some(report) = std::env::var_os("DRM_LOCAL_ACCEPT_REPORT") {
-        let path = PathBuf::from(report);
-        if !path.is_absolute() {
-            return Err("CPU worker diagnostic report path must be absolute".into());
-        }
-        command.env("DRM_LOCAL_ACCEPT_REPORT", path);
-    }
-    on_metrics("stage=worker_spawn");
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("stage=worker_spawn_failed: {e}"))?;
-    let (Some(input), Some(output), Some(control)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
-        let _ = child.kill();
-        if child.wait().is_err() { std::process::abort(); }
-        return Err("worker pipes missing".into());
-    };
-    on_metrics("stage=worker_spawned awaiting_model_and_first_delta");
-    // The local worker loads its GGUF before the first DRMF generation delta.
-    // Only the native worker may attest to a completed model load.
-    let mut first_delta = true;
-    let mut scope_ok = false;
-    let deadline = Instant::now() + Duration::from_secs(300);
-    let result = drm_llm::pipe_transport::exchange_streamed_owned(
-        input, control, output, BUILD, prompt, 1, settings.max_new_tokens, deadline,
-        || cancelled.load(Ordering::Acquire),
-        |fragment| {
-            let snapshot = chat.append(fragment).map_err(|e| format!("durable delta: {e:?}"))?;
-            if first_delta && !fragment.is_empty() {
-                first_delta = false;
-                on_metrics("stage=first_persisted_delta");
-            }
-            on_delta(fragment, &snapshot.persisted_through_seq.to_string())
-        },
-        |completed| {
-            if completed {
-                let until = Instant::now() + Duration::from_secs(5);
-                loop {
-                    match child.try_wait() {
-                        Ok(Some(status)) => {
-                            scope_ok = status.success();
-                            return Ok(());
-                        }
-                        Ok(None) if Instant::now() < until => {
-                            thread::sleep(Duration::from_millis(10));
-                        }
-                        _ => break,
-                    }
-                }
-            }
-            // The local worker is a single direct child. Do not report Job
-            // containment; always reap it before dropping staging files.
-            let _ = child.kill();
-            match child.wait() {
-                Ok(_) => Ok(()),
-                Err(_) => {
-                    // Scoped readers must never outlive an unreaped process.
-                    std::process::abort();
-                }
-            }
-        },
-    );
-    let report = fs::read_to_string(stage.0.join("rw").join("generation-metrics.txt"))
-        .ok().filter(|report| report.len() <= 2048);
-    if let Some(ref report) = report { on_metrics(report); }
-    let result = result.map_err(|error| {
-        let stage = classify_exchange_failure(
-            cancelled.load(Ordering::Acquire),
-            !first_delta,
-        );
-        format!("stage={stage}: {error}")
-    })?;
-    if !scope_ok {
-        return Err("stage=worker_exit: CPU worker exited without a successful terminal".into());
-    }
-    if result.is_empty() {
-        return Err("stage=empty_generation: model generated no text".into());
-    }
-    if let Some(report) = report {
-        on_metrics(&format!("stage=terminal_success\n{report}"));
-    } else {
-        on_metrics("stage=terminal_success");
-    }
-    Ok(())
 }
 
 /// Headless installed-product acceptance. Uses the identical resident CPU worker,
