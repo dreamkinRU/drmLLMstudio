@@ -1,0 +1,173 @@
+{
+  "wave": "w1",
+  "base": "b37db380b67dd51caaaa1f8779717124abe1236d",
+  "cards": [
+    {
+      "id": "D1-01",
+      "profile": "Python",
+      "goal": "Сделать независимый CLI отчёт о затронутых областях. Читает список относительных путей из stdin по одному в строке. Ничего не запускает.",
+      "files": [
+        "tools/engineering/desktop_areas.py",
+        "tools/engineering/test_desktop_areas.py"
+      ],
+      "tests": [
+        "cd tools/engineering && python -m unittest test_desktop_areas"
+      ],
+      "accept": "JSON {areas:[...],full:bool}. Для apps/desktop/src/{chat,models,platform,visual}/ вернуть имена соответствующих папок, packages/visual/skin/ → skin. Сортировать без повторов. Неизвестный путь, пустой ввод, main.tsx и .. → full=true. Тесты смешанного ввода, дублей и неизвестных. Не менять CI.",
+      "read": [
+        "apps/desktop/DOMAINS.md"
+      ]
+    },
+    {
+      "id": "D1-02",
+      "profile": "Python",
+      "goal": "Собрать проверку точной области патча относительно указанной ревизии без записи в Git. CLI получает base SHA и head SHA, печатает JSON с путями и признаком удаления.",
+      "files": [
+        "tools/engineering/desktop_diff.py",
+        "tools/engineering/test_desktop_diff.py"
+      ],
+      "tests": [
+        "cd tools/engineering && python -m unittest test_desktop_diff"
+      ],
+      "accept": "Только полные SHA. Git с argv без shell. Использовать --no-renames и -z, не терять старый путь при переносе. Покрыть перенос, пробелы, удаление, пустой diff и неверный SHA во временном репозитории.",
+      "read": [
+        "apps/desktop/DOMAINS.md"
+      ]
+    },
+    {
+      "id": "D1-03",
+      "profile": "Python",
+      "goal": "Добавить независимую проверку владельцев команд диагностики по дереву src. Сканировать файлы ts и tsx без node_modules.",
+      "files": [
+        "tools/engineering/diagnostics_owners.py",
+        "tools/engineering/test_diagnostics_owners.py"
+      ],
+      "tests": [
+        "cd tools/engineering && python -m unittest test_diagnostics_owners"
+      ],
+      "accept": "read_status и read_hardware находятся в platform/diagnostics.ts ровно по одному разу. Диагностировать повтор, отсутствие и перенос команды. Не менять старую проверку IPC. Тесты во временной папке.",
+      "read": [
+        "apps/desktop/src/platform/diagnostics.ts",
+        "tools/engineering/test_desktop_ipc_contract.py"
+      ]
+    },
+    {
+      "id": "D2-01",
+      "profile": "Node + TypeScript",
+      "goal": "Закрепить поведение inferencePlan и isModelPath. Тестировать действующую реализацию через установленный esbuild с write:false и node:test. Не копировать бизнес-логику в тест.",
+      "files": [
+        "apps/desktop/tests/model-plan.test.mjs"
+      ],
+      "tests": [
+        "cd apps/desktop && npm ci && node --test tests/model-plan.test.mjs"
+      ],
+      "accept": "CPU без offload, неизвестная архитектура без обещания fit, null при неизвестной RAM, GGUF и sha256, ложное расширение. Без настоящей модели.",
+      "read": [
+        "apps/desktop/src/models/plan.ts",
+        "apps/desktop/package.json"
+      ]
+    },
+    {
+      "id": "D2-02",
+      "profile": "Node + TypeScript",
+      "goal": "Проверить бюджет продолжения ответа. Тестировать действующую реализацию через установленный esbuild с write:false и node:test. Не копировать бизнес-логику в тест.",
+      "files": [
+        "apps/desktop/tests/continuation.test.mjs"
+      ],
+      "tests": [
+        "cd apps/desktop && npm ci && node --test tests/continuation.test.mjs"
+      ],
+      "accept": "Кириллица, emoji и пустой ответ. Проверить границы TextEncoder и отсутствие обрыва пары UTF-16. Тест должен показать расхождение, если обнаружено.",
+      "read": [
+        "apps/desktop/src/chat/continuation.ts",
+        "apps/desktop/package.json"
+      ]
+    },
+    {
+      "id": "D2-03",
+      "profile": "Node + TypeScript",
+      "goal": "Проверить работу предпочтений с подставным localStorage и отказом доступа. Тестировать действующую реализацию через установленный esbuild с write:false и node:test. Не копировать бизнес-логику в тест.",
+      "files": [
+        "apps/desktop/tests/preferences.test.mjs"
+      ],
+      "tests": [
+        "cd apps/desktop && npm ci && node --test tests/preferences.test.mjs"
+      ],
+      "accept": "Префикс ключа, чтение, отсутствие, запись, исключения getItem и setItem. Восстановить глобальное состояние после теста.",
+      "read": [
+        "apps/desktop/src/platform/preferences.ts",
+        "apps/desktop/package.json"
+      ]
+    },
+    {
+      "id": "D2-04",
+      "profile": "Node + TypeScript",
+      "goal": "Закрепить подпись размера и версии обновления без вызова сети. Тестировать действующую реализацию через установленный esbuild с write:false и node:test. Не копировать бизнес-логику в тест.",
+      "files": [
+        "apps/desktop/tests/updates.test.mjs"
+      ],
+      "tests": [
+        "cd apps/desktop && npm ci && node --test tests/updates.test.mjs"
+      ],
+      "accept": "Покрыть неизвестный размер, 0, 1023, 1024, 1048576, пустую версию. Проверить точную строку для русского интерфейса.",
+      "read": [
+        "apps/desktop/src/platform/updates.ts",
+        "apps/desktop/package.json"
+      ]
+    },
+    {
+      "id": "D2-05",
+      "profile": "Node + TypeScript",
+      "goal": "Проверить пользовательскую проекцию потокового ответа. Тестировать действующую реализацию через установленный esbuild с write:false и node:test. Не копировать бизнес-логику в тест.",
+      "files": [
+        "apps/desktop/tests/reply.test.mjs"
+      ],
+      "tests": [
+        "cd apps/desktop && npm ci && node --test tests/reply.test.mjs"
+      ],
+      "accept": "Частичный think, завершённый think, пустой результат, token_limit, обычный текст, ошибка и отмена. Проверить сохранность исходного текста.",
+      "read": [
+        "apps/desktop/src/chatPresentation.ts",
+        "apps/desktop/package.json"
+      ]
+    },
+    {
+      "id": "D3-01",
+      "profile": "Visual + Node",
+      "goal": "Создать один новый профиль Cyber Grid в декларативном формате Desktop v1. Это реконструкция по эталону.",
+      "files": [
+        "packages/visual/themes/palette.drmskin",
+        "packages/visual/tests/palette-profile.test.mjs"
+      ],
+      "tests": [
+        "node --test packages/visual/tests/palette-profile.test.mjs",
+        "node --test packages/visual/tests/*.test.mjs"
+      ],
+      "accept": "Тёмная палитра, фиолетовый акцент, схема custom. Все семантические цвета проходят штатный аудит, импорт и обратный экспорт. Тест читает сам файл. Не менять список встроенных схем, CSS, редактор и пороги.",
+      "read": [
+        "packages/visual/runtime.mjs",
+        "packages/visual/skin/engine.mjs",
+        "docs/visual/references/etalon-02-settings-interface.png"
+      ]
+    },
+    {
+      "id": "D3-02",
+      "profile": "Visual + Node",
+      "goal": "Создать один новый профиль Terminal Classic в декларативном формате Desktop v1. Это реконструкция по эталону.",
+      "files": [
+        "packages/visual/themes/terminal.drmskin",
+        "packages/visual/tests/terminal-profile.test.mjs"
+      ],
+      "tests": [
+        "node --test packages/visual/tests/terminal-profile.test.mjs",
+        "node --test packages/visual/tests/*.test.mjs"
+      ],
+      "accept": "Тёмная палитра, зелёный акцент, моноширинный шрифт, схема custom. Импорт и экспорт без потерь, штатный аудит. Тест читает сам файл. Не менять список встроенных схем, CSS, редактор и пороги.",
+      "read": [
+        "packages/visual/runtime.mjs",
+        "packages/visual/skin/engine.mjs",
+        "docs/visual/references/etalon-02-settings-interface.png"
+      ]
+    }
+  ]
+}

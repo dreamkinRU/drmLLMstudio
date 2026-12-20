@@ -1,0 +1,65 @@
+{
+  "wave": "w1",
+  "slots": {
+    "D1-01": {
+      "status": "OPEN",
+      "session": "",
+      "commit": "",
+      "report": ""
+    },
+    "D1-02": {
+      "status": "OPEN",
+      "session": "",
+      "commit": "",
+      "report": ""
+    },
+    "D1-03": {
+      "status": "OPEN",
+      "session": "",
+      "commit": "",
+      "report": ""
+    },
+    "D2-01": {
+      "status": "OPEN",
+      "session": "",
+      "commit": "",
+      "report": ""
+    },
+    "D2-02": {
+      "status": "OPEN",
+      "session": "",
+      "commit": "",
+      "report": ""
+    },
+    "D2-03": {
+      "status": "OPEN",
+      "session": "",
+      "commit": "",
+      "report": ""
+    },
+    "D2-04": {
+      "status": "OPEN",
+      "session": "",
+      "commit": "",
+      "report": ""
+    },
+    "D2-05": {
+      "status": "OPEN",
+      "session": "",
+      "commit": "",
+      "report": ""
+    },
+    "D3-01": {
+      "status": "OPEN",
+      "session": "",
+      "commit": "",
+      "report": ""
+    },
+    "D3-02": {
+      "status": "OPEN",
+      "session": "",
+      "commit": "",
+      "report": ""
+    }
+  }
+}
