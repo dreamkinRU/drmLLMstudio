@@ -1,0 +1,22 @@
+{
+  "format": "drmskin",
+  "version": 1,
+  "skin": {
+    "name": "Semantic Minimalism",
+    "scheme": "minimal",
+    "palette": {
+      "bg": "#10161d",
+      "panel": "#1c2630",
+      "text": "#edf1f5",
+      "muted": "#b2bdc7",
+      "accent": "#b0c6d9",
+      "ok": "#a9e3cb",
+      "warn": "#eed19a",
+      "error": "#ffb4b4"
+    },
+    "font": "system",
+    "fontSize": 14,
+    "density": "compact",
+    "motion": false
+  }
+}

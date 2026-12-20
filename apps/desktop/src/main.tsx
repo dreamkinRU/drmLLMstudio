@@ -8,6 +8,7 @@ import type { DisconnectStream, LocalDelta, LocalTerminal, NativeMetrics } from 
 import type { CancelGenerationParams, CancelGenerationResult } from "../../../packages/contracts/enums.generated";
 import { fresh, validateConfig, geometryAudit, filterEvents, percentile, evaluateCandidate } from "../../../packages/visual/runtime.mjs";
 import type { Config, Finding, Level, PanelId } from "../../../packages/visual/runtime.mjs";
+import { skinVariables } from "../../../packages/visual/skin-view.mjs";
 import { Settings } from "./visual/Settings";
 import { RenderMonitor } from "./visual/RenderMonitor";
 import { emptyOverrides, resolveComponent, safeSnapshot } from "../../../packages/visual/foundation.mjs";
@@ -516,8 +517,8 @@ function App(){
  const commands=[{name:"Обновить приложение",run:()=>void updatePortable(),disabled:updateBusy||generating},{name:"Чат",run:()=>setPage("chat")},{name:"Обзор",run:()=>setPage("overview")},{name:"Настройки",run:()=>openSettings()},{name:"Обновить состояние",run:()=>void refreshStatus()},{name:"Аппаратный паспорт",run:()=>void refresh(),disabled:busy||status?.state!=="ready"},{name:"Уведомления",run:()=>setDrawer(v=>!v)},{name:"Консоль событий",run:()=>setConsoleOpen(v=>!v)},{name:"Аудит оформления",run:()=>{openSettings("accessibility");inspect(effective,true)}},{name:"Производительность",run:()=>openSettings("performance")}];
  const visibleEvents=filterEvents(events,active.notifications);
  const ram=usage(hardware);
- const skin=effective.skin; const p=skin.palette;
- const style={"--bg":p.bg,"--panel":p.panel,"--text":p.text,"--muted":p.muted,"--accent":p.accent,"--ok":p.ok,"--warn":p.warn,"--error":p.error,"--font-size":skin.fontSize+"px","--font":skin.font==="mono"?"Consolas, monospace":skin.font==="sans"?"Arial, sans-serif":"Segoe UI, system-ui, sans-serif","--padding":effective.component.cardPadding+"px","--radius":effective.component.cardRadius+"px"} as CSSProperties;
+ const skin=effective.skin;
+ const style=skinVariables(effective) as CSSProperties;
  const refreshAction=<button onClick={()=>void refresh()} disabled={busy||status?.state!=="ready"}>{busy?"Чтение…":"Обновить"}</button>;
  const systemDetails=<><dl><dt>Runtime</dt><dd>{status?.state??"Неизвестно"}</dd><dt>LLM Engine</dt><dd>{status?.inferenceAvailable?"Локальный механизм доступен; модель и GPU не проверены":"Локальный механизм недоступен"}</dd><dt>Изоляция</dt><dd>Не проверена в Visual</dd><dt>Модель требуется</dt><dd>{status?status.modelRequired?"Да":"Нет":"Неизвестно"}</dd></dl><p className="muted">Только разрешённая read-only диагностика. Системные команды не вызываются.</p></>;
  const adaptivePlan=localModel&&hardware?inferencePlan(localModel,hardware,inferenceSettings.backend):null;
