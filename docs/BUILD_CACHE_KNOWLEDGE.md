@@ -25,3 +25,6 @@ Production 50582402071 passed; log counts: 0 Downloaded, 13 Compiling. Fast 5058
 
 ## Desktop compatible target fallback
 Fast 50582825791 and Production 50582825772 passed. Production job 156079537426: zero downloads, 296 Compiling lines, 373 sccache hits, 100% hit rate; exact Worker v3 restored. Desktop target missed because both keys included changed root Cargo.lock. Added runner-image and Rust-version scoped fallback only for incremental target; Cargo validates fingerprints. Exact executable cache remains unchanged. New CI acceptance pending.
+
+## EXE Freeze
+Production 50583528918 and Fast 50583528905 passed. Desktop target and native worker restored, 0 downloads, 11 local Compiling lines vs 296, sccache 100%. EXE v2 hashes selected build configuration steps, actual staged worker bytes, native configuration, source and tool inputs, without full workflow hash. No executable fallback. Old caches retained; first v2 miss expected. Fresh CI and unrelated-edit reuse verification pending.

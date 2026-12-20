@@ -34,10 +34,14 @@ class IntegrationTests(unittest.TestCase):
             self.assertNotIn("github.sha", step)
             self.assertIn("hashFiles(", step)
         self.assertTrue(any("            drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-\n" in step for step in desktop))
-        executable = [step for step in steps if "key: drm-desktop-exe-v1-" in step]
+        executable = [step for step in steps if "key: drm-desktop-exe-v2-" in step]
         self.assertTrue(executable)
         for step in executable:
             self.assertNotIn("restore-keys:", step)
+            self.assertIn("steps.desktop_config.outputs.desktop", step)
+            self.assertIn("steps.native_config.outputs.worker", step)
+            self.assertIn("apps/desktop/src-tauri/binaries/*.exe", step)
+            self.assertNotIn("desktop-candidate.yml", step)
         worker = [step for step in steps if "key: drm-worker-v3-" in step]
         self.assertEqual(len(worker), 2)
         keys = []
