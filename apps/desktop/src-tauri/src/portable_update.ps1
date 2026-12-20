@@ -121,12 +121,12 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
     $releases = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $headers -TimeoutSec 20
-    $candidates = $releases | Where-Object { !$_.draft -and $_.prerelease -and $_.tag_name -cmatch '^(preview-)?v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' }
+    $candidates = $releases | Where-Object { !$_.draft -and $_.tag_name -cmatch '^(preview-)?v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' }
     if ($Tag) {
         $release = $candidates | Where-Object { [string]$_.tag_name -ceq $Tag } | Select-Object -First 1
         if (!$release) { return @{status='noRelease';version=$null;message="Preview $Tag не опубликован."} }
     } else {
-        $release = $candidates | Sort-Object -Property @{Expression={[version](($_.tag_name -replace '^(preview-)?v?','') -split '-')[0]};Descending=$true},@{Expression={[long](($_.tag_name -split '-')[-1])};Descending=$true} | Select-Object -First 1
+        $release = $candidates | Sort-Object -Property @{Expression={[version](($_.tag_name -replace '^(preview-)?v?','') -split '-')[0]};Descending=$true},@{Expression={[long](($_.tag_name -split '-')[-1])};Descending=$true},@{Expression={!$_.prerelease};Descending=$true},@{Expression={[datetime]$_.published_at};Descending=$true} | Select-Object -First 1
     }
     if (!$release) { return @{status='noRelease';version=$null;message='No published Preview.'} }
     $tag = [string]$release.tag_name

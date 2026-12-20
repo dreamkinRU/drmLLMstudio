@@ -28,6 +28,7 @@ pub struct PreviewInfo {
     pub tag: String,
     pub name: String,
     pub published_at: String,
+    pub prerelease: bool,
 }
 
 #[cfg(windows)]
@@ -38,10 +39,10 @@ pub fn list_previews(_app: &tauri::AppHandle) -> Result<Vec<PreviewInfo>, String
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $h = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
 $r = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $h -TimeoutSec 20
-$r | Where-Object { !$_.draft -and $_.prerelease -and $_.tag_name -cmatch '^(preview-)?v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' } |
-  Sort-Object -Property @{Expression={[version](($_.tag_name -replace '^(preview-)?v?','') -split '-')[0]};Descending=$true},@{Expression={[long](($_.tag_name -split '-')[-1])};Descending=$true} |
+$r | Where-Object { !$_.draft -and $_.tag_name -cmatch '^(preview-)?v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' } |
+  Sort-Object -Property @{Expression={[version](($_.tag_name -replace '^(preview-)?v?','') -split '-')[0]};Descending=$true},@{Expression={[long](($_.tag_name -split '-')[-1])};Descending=$true},@{Expression={!$_.prerelease};Descending=$true},@{Expression={[datetime]$_.published_at};Descending=$true} |
   Select-Object -First 20 |
-  ForEach-Object { @{tag=[string]$_.tag_name; name=[string]$_.name; publishedAt=[string]$_.published_at} } |
+  ForEach-Object { @{tag=[string]$_.tag_name; name=[string]$_.name; publishedAt=[string]$_.published_at; prerelease=[bool]$_.prerelease} } |
   ConvertTo-Json -Compress
 "#, "")?.output().map_err(|e| e.to_string())?;
     if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()); }
