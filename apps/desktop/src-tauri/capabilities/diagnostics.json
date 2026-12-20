@@ -5,6 +5,7 @@
     "main"
   ],
   "permissions": [
+    "allow-list-preview-releases",
     "allow-save-text-file",
     "allow-read-status",
     "allow-read-hardware",

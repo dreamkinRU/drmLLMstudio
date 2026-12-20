@@ -116,14 +116,22 @@ function Stage-ChangedFiles([string]$Root, [string]$Next, [scriptblock]$Download
     return @{downloaded=$downloaded;reused=$reused;bytes=$bytes}
 }
 
-function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [switch]$CheckOnly) {
+function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [switch]$CheckOnly, [string]$Tag = '') {
+    if (-not $Tag) { $Tag = [string]$env:DRM_UPDATE_TAG }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
     $releases = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $headers -TimeoutSec 20
-    $release = $releases | Where-Object { !$_.draft -and $_.prerelease -and $_.tag_name -cmatch '^preview-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' } | Sort-Object -Property @{Expression={[version](($_.tag_name -split '-')[1].TrimStart('v'))};Descending=$true},@{Expression={[long](($_.tag_name -split '-')[2])};Descending=$true} | Select-Object -First 1
+    $candidates = $releases | Where-Object { !$_.draft -and $_.prerelease -and $_.tag_name -cmatch '^(preview-)?v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' }
+    if ($Tag) {
+        $release = $candidates | Where-Object { [string]$_.tag_name -ceq $Tag } | Select-Object -First 1
+        if (!$release) { return @{status='noRelease';version=$null;message="Preview $Tag не опубликован."} }
+    } else {
+        $release = $candidates | Sort-Object -Property @{Expression={[version](($_.tag_name -replace '^(preview-)?v?','') -split '-')[0]};Descending=$true},@{Expression={[long](($_.tag_name -split '-')[-1])};Descending=$true} | Select-Object -First 1
+    }
     if (!$release) { return @{status='noRelease';version=$null;message='No published Preview.'} }
     $tag = [string]$release.tag_name
-    if ([version](($tag -split '-')[1].TrimStart('v')) -lt [version]$Current) {
+    if ($tag -cmatch '^(?:preview-)?v?([0-9]+\.[0-9]+\.[0-9]+)') { $tagVersion = [version]$Matches[1] } else { $tagVersion = [version]'0.0.0' }
+    if ($tagVersion -lt [version]$Current) {
         return @{status='current';version=$tag;message='Installed version is newer.'}
     }
     $assets = @{}

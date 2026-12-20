@@ -22,6 +22,34 @@ pub struct UpdateResult {
     download_bytes: Option<u64>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewInfo {
+    pub tag: String,
+    pub name: String,
+    pub published_at: String,
+}
+
+#[cfg(windows)]
+pub fn list_previews(_app: &tauri::AppHandle) -> Result<Vec<PreviewInfo>, String> {
+    let root = portable_root()?;
+    let output = powershell(&root, &root, "", r#"
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$h = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
+$r = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $h -TimeoutSec 20
+$r | Where-Object { !$_.draft -and $_.prerelease -and $_.tag_name -cmatch '^(preview-)?v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' } |
+  Sort-Object -Property @{Expression={[version](($_.tag_name -replace '^(preview-)?v?','') -split '-')[0]};Descending=$true},@{Expression={[long](($_.tag_name -split '-')[-1])};Descending=$true} |
+  Select-Object -First 20 |
+  ForEach-Object { @{tag=[string]$_.tag_name; name=[string]$_.name; publishedAt=[string]$_.published_at} } |
+  ConvertTo-Json -Compress
+"#, "")?.output().map_err(|e| e.to_string())?;
+    if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()); }
+    serde_json::from_slice(&output.stdout).map_err(|_| "Invalid preview list response".into())
+}
+#[cfg(not(windows))]
+pub fn list_previews(_: &tauri::AppHandle) -> Result<Vec<PreviewInfo>, String> { Err("Windows-only".into()) }
+
 fn portable_root() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     if exe.file_name().and_then(|name| name.to_str()) != Some("drmLLMstudio.exe") {
@@ -56,7 +84,7 @@ fn encode_command(source: &str) -> String {
 }
 
 #[cfg(windows)]
-fn powershell(root: &Path, stage: &Path, version: &str, action: &str) -> Result<Command, String> {
+fn powershell(root: &Path, stage: &Path, version: &str, action: &str, tag: &str) -> Result<Command, String> {
     let windows = std::env::var_os("SystemRoot").ok_or("SystemRoot unavailable")?;
     let executable = PathBuf::from(windows).join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let mut command = Command::new(executable);
@@ -74,28 +102,29 @@ fn powershell(root: &Path, stage: &Path, version: &str, action: &str) -> Result<
         .env("DRM_UPDATE_STAGE", stage)
         .env("DRM_UPDATE_VERSION", version)
         .env("DRM_UPDATE_PID", std::process::id().to_string())
+        .env("DRM_UPDATE_TAG", tag)
         .current_dir(root)
         .creation_flags(0x0800_0000);
     Ok(command)
 }
 
 #[cfg(windows)]
-pub fn check(app: &tauri::AppHandle) -> Result<UpdateResult, String> {
+pub fn check(app: &tauri::AppHandle, tag: Option<String>) -> Result<UpdateResult, String> {
     let root = portable_root()?;
     let version = app.package_info().version.to_string();
     let output = powershell(&root, &root, &version, r#"
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 try { Prepare-Portable $env:DRM_UPDATE_ROOT $env:DRM_UPDATE_STAGE $env:DRM_UPDATE_VERSION -CheckOnly | ConvertTo-Json -Compress }
 catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
-"#)?.output().map_err(|e| e.to_string())?;
+"#, tag.as_deref().unwrap_or(""))?.output().map_err(|e| e.to_string())?;
     if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()); }
     serde_json::from_slice(&output.stdout).map_err(|_| "Invalid update check response".into())
 }
 #[cfg(not(windows))]
-pub fn check(_: &tauri::AppHandle) -> Result<UpdateResult, String> { Err("Windows-only".into()) }
+pub fn check(_: &tauri::AppHandle, _tag: Option<String>) -> Result<UpdateResult, String> { Err("Windows-only".into()) }
 
 #[cfg(windows)]
-pub fn update(app: &tauri::AppHandle) -> Result<UpdateResult, String> {
+pub fn update(app: &tauri::AppHandle, tag: Option<String>) -> Result<UpdateResult, String> {
     let root = portable_root()?;
     let stage = root.join(STAGE);
     std::fs::create_dir(&stage).map_err(|e| format!(
@@ -109,7 +138,7 @@ pub fn update(app: &tauri::AppHandle) -> Result<UpdateResult, String> {
 try {
     Prepare-Portable $env:DRM_UPDATE_ROOT $env:DRM_UPDATE_STAGE $env:DRM_UPDATE_VERSION | ConvertTo-Json -Compress
 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
-"#)?.output().map_err(|e| format!("Не удалось запустить обновление: {e}"))?;
+"#, tag.as_deref().unwrap_or(""))?.output().map_err(|e| format!("Не удалось запустить обновление: {e}"))?;
         if !output.status.success() {
             return Err(format!("Portable не обновлён: {}", String::from_utf8_lossy(&output.stderr).trim()));
         }
@@ -123,7 +152,7 @@ try {
                 let mut helper_command = powershell(&root, &stage, latest, r#"
 [IO.File]::WriteAllText((Join-Path $env:DRM_UPDATE_STAGE 'helper-ready'), 'ready')
 Apply-Portable $env:DRM_UPDATE_ROOT $env:DRM_UPDATE_STAGE ([int]$env:DRM_UPDATE_PID) $env:DRM_UPDATE_VERSION
-"#)?;
+"#, "")?;
                 if let (Some(files), Some(reused), Some(bytes)) = (result.downloaded_files, result.reused_files, result.downloaded_bytes) {
                     helper_command.env("DRM_UPDATE_REPORT", format!("Downloaded files={files}; reused files={reused}; downloaded bytes={bytes}."));
                 }
@@ -163,7 +192,7 @@ Apply-Portable $env:DRM_UPDATE_ROOT $env:DRM_UPDATE_STAGE ([int]$env:DRM_UPDATE_
 }
 
 #[cfg(not(windows))]
-pub fn update(_: &tauri::AppHandle) -> Result<UpdateResult, String> {
+pub fn update(_: &tauri::AppHandle, _tag: Option<String>) -> Result<UpdateResult, String> {
     Err("Portable update is Windows-only".into())
 }
 
@@ -176,7 +205,7 @@ mod tests {
     fn embedded_powershell_launches_and_encodes_utf16() {
         assert_eq!(encode_command("a"), "YQA=");
         let root = std::env::temp_dir();
-        let output = powershell(&root, &root, "0.1.0", "Write-Output 'drm-update-ready'")
+        let output = powershell(&root, &root, "0.1.0", "Write-Output 'drm-update-ready'", "")
             .unwrap().output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "drm-update-ready");
