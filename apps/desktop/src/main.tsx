@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { connectLocalStream } from "./localStream";
-import { presentReply, replyCompletion, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage } from "./chatPresentation";
+import { presentReply, replyCompletion, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage, continuationProjection, continuationQuestion, continuationPrefix, continuationSeparator } from "./chatPresentation";
 import type { DisconnectStream, LocalDelta, LocalTerminal, NativeMetrics } from "./localStream";
 import type { CancelGenerationParams, CancelGenerationResult } from "../../../packages/contracts/enums.generated";
 import { fresh, validateConfig, geometryAudit, filterEvents, percentile, evaluateCandidate } from "../../../packages/visual/runtime.mjs";
@@ -70,8 +70,8 @@ const names: Record<PanelId,string> = {console:"Рабочая консоль",h
 const isModelPath = (path:string) => /\.gguf$/i.test(path) || /(?:^|[\\/])sha256-[a-f0-9]{64}$/i.test(path);
 // Conservative UTF-8 byte budget, not a tokenizer measurement.
 function continuationPrompt(question:string,answer:string,settings:InferenceSettings):string {
- const prefix="Продолжи предыдущий ответ с места остановки, не повторяя написанное. Исходный вопрос: ";
- const separator="\nПоследний фрагмент ответа:\n";
+ const prefix=continuationPrefix;
+ const separator=continuationSeparator;
  const budget=Math.max(0,settings.context-settings.maxNewTokens-512);
  const encoder=new TextEncoder();
  const clip=(value:string,limit:number,tail=false)=>{
@@ -81,7 +81,7 @@ function continuationPrompt(question:string,answer:string,settings:InferenceSett
    return (tail?kept.reverse():kept).join("");
  };
  const available=Math.max(0,budget-encoder.encode(prefix+separator).length);
- const q=clip(question,Math.floor(available/3));
+ const q=clip(continuationQuestion(question),Math.floor(available/3));
  return prefix+q+separator+clip(answer,available-encoder.encode(q).length,true);
 }
 const gib = (value:string|null|undefined) => value == null || !Number.isFinite(Number(value)) || Number(value)<0 ? "Неизвестно" : (Number(value)/1073741824).toFixed(2)+" GiB";
@@ -723,7 +723,7 @@ function App(){
    {dialoguePage.nextCursor&&<button disabled={pageBusy} onClick={()=>void loadDialoguePage(dialoguePage.nextCursor)}>{pageBusy?"Чтение…":"Ещё диалоги"}</button>}
  </section>}{dialogue&&<article className="history-list"><h3>Сохранённый диалог</h3><strong>Запрос</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.prompt}</p><strong>Ответ</strong><Reply raw={dialogue.text} state={dialogue.state}/><small>{dialogue.state}</small></article>}{(generating||liveText||nativeMetrics)&&<article className="history-list" aria-live="polite">
    <h3>{generating?"Генерация ответа…":"Ответ модели"}</h3>
-   <Reply raw={liveText} streaming={generating} state={liveTerminal} finishReason={metricFields(nativeMetrics).finish_reason}/>
+   <Reply raw={continuationProjection(livePrompt,liveText,generating)} streaming={generating} state={liveTerminal} finishReason={metricFields(nativeMetrics).finish_reason}/>
    {!!liveText&&!generating&&<button type="button" onClick={()=>{void (async()=>{try{await navigator.clipboard.writeText(presentReply(liveText).answer.trim()?presentReply(liveText).answer:presentReply(liveText).reasoning);notify("info","GGUF",presentReply(liveText).answer.trim()?"Ответ скопирован.":"Размышления скопированы.");}catch(error){notify("error","GGUF","Не удалось скопировать: "+String(error));}})()}}>{presentReply(liveText).answer.trim()?"Скопировать ответ":"Копировать размышления"}</button>}
    {nativeMetrics&&<pre className="native-metrics" aria-label="Фактические метрики декодирования">{nativeMetrics}</pre>}
  </article>}
@@ -762,12 +762,13 @@ function App(){
  const recentEntries=recentTurns.filter(entry=>!persistedIds.has(entry.generationId));
  const threadEntries=[...persistedEntries,...recentEntries];
  const savedLive=threadEntries.find(entry=>entry.generationId===liveGenerationId);
- const copyText=presentReply(savedLive?.text??liveText);
+ const copyText=presentReply(continuationProjection(livePrompt,savedLive?.text??liveText,generating));
  const renderTurn=(entry:SavedDialogue)=>{
    const finishReason=entry.generationId===liveGenerationId?metricsFields.finish_reason:undefined;
-   const reply=presentReply(entry.text);
+   const displayText=continuationProjection(entry.prompt,entry.text);
+   const reply=presentReply(displayText);
    const completion=replyCompletion(entry.text,entry.state,finishReason);
-   return <div key={entry.generationId} className="chat-turn"><article className="chat-message user"><small>Вы</small><p>{entry.prompt}</p></article><article className="chat-message assistant"><small>Модель · {completion.label??turnStateLabel[entry.state]??entry.state}</small><Reply raw={entry.text} state={entry.state} finishReason={finishReason}/>{!generating&&(reply.answer.trim()||reply.reasoning)&&<button className="copy-saved" onClick={()=>{void navigator.clipboard.writeText(reply.answer.trim()?reply.answer:reply.reasoning).catch(error=>notify("error","GGUF",String(error)));}}>{reply.answer.trim()?"Копировать":"Копировать размышления"}</button>}</article></div>;
+   return <div key={entry.generationId} className="chat-turn"><article className="chat-message user"><small>{entry.prompt.startsWith(continuationPrefix)?"Продолжение ответа":"Вы"}</small><p>{entry.prompt.startsWith(continuationPrefix)?"Продолжить":entry.prompt}</p></article><article className="chat-message assistant"><small>Модель · {completion.label??turnStateLabel[entry.state]??entry.state}</small><Reply raw={displayText} state={entry.state} finishReason={finishReason}/>{!generating&&(reply.answer.trim()||reply.reasoning)&&<button className="copy-saved" onClick={()=>{void navigator.clipboard.writeText(reply.answer.trim()?reply.answer:reply.reasoning).catch(error=>notify("error","GGUF",String(error)));}}>{reply.answer.trim()?"Копировать":"Копировать размышления"}</button>}</article></div>;
  };
  const chatSessionControls=<div className="history-controls"><select aria-label="Локальная сессия" disabled={generating} value={sessionId} onChange={event=>selectSession(event.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button disabled={sessionsBusy||generating} onClick={()=>void createSession()}>Новая сессия</button><button disabled={sessionsBusy||generating} onClick={()=>void refreshSessions()}>{sessionsBusy?"Поиск…":"Найти сессии"}</button><button disabled={pageBusy||!sessionId||generating} onClick={()=>void loadDialoguePage()}>Обновить диалог</button></div>;
  const chatWorkspace=<div className="chat-workspace">
@@ -786,13 +787,13 @@ function App(){
          {persistedEntries.map(renderTurn)}
          {dialoguePage?.nextCursor&&<button disabled={pageBusy||generating} onClick={()=>void loadDialoguePage(dialoguePage.nextCursor)}>Следующие сообщения</button>}
          {recentEntries.map(renderTurn)}
-         {livePrompt&&!threadEntries.some(entry=>entry.generationId===liveGenerationId)&&<div className="chat-turn"><article className="chat-message user"><small>Вы</small><p>{livePrompt}</p></article><article className="chat-message assistant"><small>{generating?(stopBusy?"Остановка…":"Генерация ответа…"):"Модель · "+(liveCompletion.label??turnStateLabel[liveTerminal??""]??"Завершено")}</small><Reply raw={liveText} streaming={generating} state={liveTerminal} finishReason={metricFields(nativeMetrics).finish_reason}/></article></div>}
+         {livePrompt&&!threadEntries.some(entry=>entry.generationId===liveGenerationId)&&<div className="chat-turn"><article className="chat-message user"><small>{livePrompt.startsWith(continuationPrefix)?"Продолжение ответа":"Вы"}</small><p>{livePrompt.startsWith(continuationPrefix)?"Продолжить":livePrompt}</p></article><article className="chat-message assistant"><small>{generating?(stopBusy?"Остановка…":"Генерация ответа…"):"Модель · "+(liveCompletion.label??turnStateLabel[liveTerminal??""]??"Завершено")}</small><Reply raw={liveText} streaming={generating} state={liveTerminal} finishReason={metricFields(nativeMetrics).finish_reason}/></article></div>}
          {threadEntries.length===0&&!livePrompt&&<div className="chat-welcome"><h3>{localModel?"Начните разговор":"Выберите локальную GGUF"}</h3><p>История хранится на этом компьютере.</p></div>}
        </div>
        {generationError&&<p role="alert" className="chat-error">{generationError}</p>}
        {historyError&&<p className="chat-error" role="status">{historyError}</p>}
        {!!(copyText.answer||copyText.reasoning)&&!generating&&!savedLive&&<button onClick={()=>void navigator.clipboard.writeText(copyText.answer.trim()?copyText.answer:copyText.reasoning).catch(error=>notify("error","GGUF",String(error)))}>{copyText.answer.trim()?"Скопировать ответ":"Копировать размышления"}</button>}
-       {!generating&&livePrompt&&liveCompletion.notice&&copyText.answer.trim()&&<button onClick={()=>void startGeneration(continuationPrompt(livePrompt,copyText.answer,inferenceSettings))}>Продолжить ответ</button>}
+       {!generating&&livePrompt&&(liveCompletion.notice||liveTerminal==="cancelled")&&copyText.answer.trim()&&<button onClick={()=>void startGeneration(continuationPrompt(livePrompt,copyText.answer,inferenceSettings))}>Продолжить ответ</button>}
        {!generating&&livePrompt&&liveCompletion.notice&&!copyText.answer.trim()&&<button onClick={()=>{setPromptText(livePrompt);setInferenceSettings(old=>({...old,responseMode:"fast"}));}}>Подготовить быстрый повтор</button>}
        {composer}
      </Panel>

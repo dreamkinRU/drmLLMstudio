@@ -57,3 +57,28 @@ export function mergeDialoguePage<T extends {generationId:string}>(previous:Dial
   return {entries:unique([...incoming.entries,...previous.entries.slice(incoming.entries.length)]),
     nextCursor:previous.nextCursor??previous.entries.at(-1)!.generationId};
 }
+
+/** Remove only an exact, substantial suffix/prefix overlap. Raw SQLite text is unchanged. */
+export function continuationDisplay(previous:string,next:string):string {
+  const a=previous.trimEnd(), b=next.trimStart();
+  for(let n=Math.min(a.length,b.length,8192);n>=24;n--){
+    if(a.slice(-n)===b.slice(0,n))return b.slice(n).trimStart();
+  }
+  return next;
+}
+export const continuationPrefix="Продолжи предыдущий ответ с места остановки, не повторяя написанное. Исходный вопрос: ";
+export const continuationSeparator="\nПоследний фрагмент ответа:\n";
+export function continuationQuestion(prompt:string):string {
+  if(!prompt.startsWith(continuationPrefix))return prompt;
+  const end=prompt.indexOf(continuationSeparator,continuationPrefix.length);
+  return end<0?prompt:prompt.slice(continuationPrefix.length,end);
+}
+export function continuationProjection(prompt:string,raw:string,streaming=false):string {
+  if(streaming||!prompt.startsWith(continuationPrefix))return raw;
+  const end=prompt.indexOf(continuationSeparator,continuationPrefix.length);
+  if(end<0)return raw;
+  const previous=prompt.slice(end+continuationSeparator.length);
+  const {answer,reasoning}=presentReply(raw);
+  const clean=continuationDisplay(previous,answer);
+  return clean===answer?raw:reasoning?"<think>"+reasoning+"</think>"+clean:clean;
+}
