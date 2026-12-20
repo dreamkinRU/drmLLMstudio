@@ -79,3 +79,5 @@
 .reply-markdown{white-space:pre-wrap;overflow-wrap:anywhere}.reply-markdown h3{margin:8px 0 4px}.reply-markdown pre{overflow:auto;white-space:pre;background:var(--bg);padding:8px;border-radius:4px}.reply-markdown code{font-family:Consolas,monospace}.reply-list{padding-left:12px}.reply-space{height:.6em}
 
 .reply-markdown table{border-collapse:collapse;width:100%;font-size:.9em}.reply-markdown td,.reply-markdown th{border:1px solid currentColor;padding:4px 8px;text-align:left}
+
+.tex-formula{font-family:Cambria Math,STIX Two Math,serif;white-space:pre-wrap;overflow-wrap:anywhere}.tex-display{display:block;text-align:center;padding:10px 0;overflow-x:auto}.tex-frac{display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;margin:0 .2em}.tex-frac>span:first-child{border-bottom:1px solid currentColor;padding:0 .2em}.tex-frac>span:last-child{padding:0 .2em}.tex-root>span{border-top:1px solid currentColor}.tex-formula sup,.tex-formula sub{font-size:.72em}

@@ -72,8 +72,41 @@ function HardwareDetails({hardware}:{hardware:Hardware|null}) {
   return <div className="hardware-detail"><dl><dt>CPU</dt><dd>{hardware.cpu??"Неизвестно"} · логических ядер: {hardware.logicalCpus??"—"}</dd><dt>RAM</dt><dd>{gib(hardware.ramAvailableBytes)} доступно / {gib(hardware.ramTotalBytes)}</dd><dt>ОС / архитектура</dt><dd>{hardware.os??"Неизвестно"} / {hardware.architecture}</dd></dl><h3>Графические адаптеры</h3>{hardware.gpus===null?<p className="muted">Данные недоступны</p>:hardware.gpus.length===0?<p>Адаптеры не обнаружены</p>:<ul>{hardware.gpus.map((g,i)=><li key={i}>{g.name} · {gib(g.dedicatedBytes)} выделено{g.software?" · программный адаптер":""}</li>)}</ul>}<p className="muted">Паспорт оборудования, не текущая загрузка GPU/VRAM.</p></div>;
 }
 const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
+// Offline, bounded TeX subset. Unknown commands remain visible as source.
+function Formula({source,display=false}:{source:string;display?:boolean}){
+ const symbols:Record<string,string>={alpha:"α",beta:"β",gamma:"γ",delta:"δ",theta:"θ",lambda:"λ",mu:"μ",pi:"π",sigma:"σ",phi:"φ",omega:"ω",Delta:"Δ",Sigma:"Σ",Omega:"Ω",times:"×",cdot:"·",pm:"±",leq:"≤",geq:"≥",neq:"≠",infty:"∞",sum:"∑",prod:"∏",int:"∫",partial:"∂",rightarrow:"→"};
+ let pos=0;
+ function atom(depth:number):React.ReactNode {
+  if(depth>32||pos>=source.length)throw Error("incomplete formula");
+  const ch=source[pos++];
+  if(ch==="{"){const children=sequence(depth+1);if(source[pos++]!=="}")throw Error("unclosed group");return <span>{children}</span>;}
+  if(ch==="\\"){
+   const name=source.slice(pos).match(/^[A-Za-z]+/)?.[0];
+   if(!name)return source[pos++]??"\\";
+   pos+=name.length;
+   if(name==="frac"){const top=atom(depth+1),bottom=atom(depth+1);return <span className="tex-frac"><span>{top}</span><span>{bottom}</span></span>;}
+   if(name==="sqrt")return <span className="tex-root">√<span>{atom(depth+1)}</span></span>;
+   if(name==="left"||name==="right")return atom(depth+1);
+   if(name==="text"||name==="mathrm"||name==="mathbf")return <span style={{fontStyle:"normal",fontWeight:name==="mathbf"?700:400}}>{atom(depth+1)}</span>;
+   return symbols[name]??"\\"+name;
+  }
+  return ch;
+ }
+ function sequence(depth:number):React.ReactNode[]{
+  const out:React.ReactNode[]=[];
+  while(pos<source.length&&source[pos]!=="}"){
+   const start=pos;
+   if(source[pos]==="^"||source[pos]==="_"){const sup=source[pos++]==="^";const child=atom(depth+1);out.push(sup?<sup key={start}>{child}</sup>:<sub key={start}>{child}</sub>);}
+   else out.push(<span key={start}>{atom(depth+1)}</span>);
+  }
+  return out;
+ }
+ let rendered:React.ReactNode=source;
+ try{if(source.length<=8192){rendered=sequence(0);if(pos!==source.length)rendered=source;}}catch{rendered=source;}
+ return <span className={display?"tex-formula tex-display":"tex-formula"} title={source}>{rendered}</span>;
+}
 function MarkdownReply({value}:{value:string}) {
- const inline=(line:string)=>line.split(/(\*\*[^*]+\*\*|`[^`]+`|~~[^~]+~~|\*[^*]+\*)/g).map((part,i)=>part.startsWith("**")&&part.endsWith("**")?<strong key={i}>{part.slice(2,-2)}</strong>:part.startsWith("`")&&part.endsWith("`")?<code key={i}>{part.slice(1,-1)}</code>:part.startsWith("~~")&&part.endsWith("~~")?<del key={i}>{part.slice(2,-2)}</del>:part.startsWith("*")&&part.endsWith("*")?<em key={i}>{part.slice(1,-1)}</em>:part);
+ const inline=(line:string)=>line.split(/(`[^`]+`|\\\([^\n]*?\\\)|(?<!\\)\$(?!\$)[^$\n]+(?<!\\)\$|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*]+\*)/g).map((part,i)=>part.startsWith("\\(")&&part.endsWith("\\)")?<Formula key={i} source={part.slice(2,-2)}/>:part.startsWith("$")&&part.endsWith("$")&&part.length>2?<Formula key={i} source={part.slice(1,-1)}/>:part.startsWith("**")&&part.endsWith("**")?<strong key={i}>{part.slice(2,-2)}</strong>:part.startsWith("`")&&part.endsWith("`")?<code key={i}>{part.slice(1,-1)}</code>:part.startsWith("~~")&&part.endsWith("~~")?<del key={i}>{part.slice(2,-2)}</del>:part.startsWith("*")&&part.endsWith("*")?<em key={i}>{part.slice(1,-1)}</em>:part);
  const cells=(line:string)=>line.trim().replace(/^\|/,"").replace(/\|$/,"").split(/(?<!\\)\|/).map(x=>x.trim().replace(/\\\|/g,"|"));
  const renderLines=(block:string)=>{
  const lines=block.split("\n");
@@ -94,7 +127,7 @@ function MarkdownReply({value}:{value:string}) {
  }
  return nodes;
  };
- return <div className="reply-markdown">{value.split(/(```[\s\S]*?(?:```|$))/g).map((block,i)=>block.startsWith("```")?<pre key={i}><code>{block.replace(/^```[^\n]*\n?/,"").replace(/```$/,"")}</code></pre>:<div key={i}>{renderLines(block)}</div>)}</div>;
+ return <div className="reply-markdown">{value.split(/(```[\s\S]*?(?:```|$)|(?<!\\)\$\$[\s\S]*?(?:\$\$|$)|\\\[[\s\S]*?(?:\\\]|$))/g).map((block,i)=>block.startsWith("$")&&block.endsWith("$")&&block.length>4?<Formula key={i} display source={block.slice(2,-2)}/>:block.startsWith("\\[")&&block.endsWith("\\]")?<Formula key={i} display source={block.slice(2,-2)}/>:block.startsWith("```")?<pre key={i}><code>{block.replace(/^```[^\n]*\n?/,"").replace(/```$/,"")}</code></pre>:<div key={i}>{renderLines(block)}</div>)}</div>;
 }
 function Reply({raw,streaming=false,state,finishReason}:{raw:string;streaming?:boolean;state?:string|null;finishReason?:string}){
  const {answer,reasoning}=presentReply(raw,streaming);
