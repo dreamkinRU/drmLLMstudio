@@ -24,7 +24,7 @@ type HistoryItem = { generationId: string; state: string; persistedSeq: string }
 type SavedDialogue = { generationId:string; sessionId:string; prompt:string; text:string; state:string };
 type DialoguePage = { entries:SavedDialogue[]; nextCursor:string|null };
 type ActiveGeneration = CancelGenerationParams;
-type LocalModel = {name:string;sizeBytes:string;mode:string;architecture?:string|null;contextLength?:number|null;visionCandidates?:string[]};
+type LocalModel = {name:string;sizeBytes:string;mode:string;architecture?:string|null;contextLength?:number|null;layers?:number|null;embeddingLength?:number|null;attentionHeads?:number|null;kvHeads?:number|null;keyLength?:number|null;valueLength?:number|null;fileType?:number|null;parameterCount?:number|null;visionCandidates?:string[]};
 type ModelCandidate = {name:string;path:string;sizeBytes:string};
 type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTokens:number;threads:number;gpuLayers:number;responseMode:"model_default"|"fast"};
 type Page = "chat" | "overview" | "settings";
@@ -747,6 +747,7 @@ function App(){
          <div className="vision-strip"><small className="muted">Модуль зрения</small><div>{localModel?.visionCandidates?.length?localModel.visionCandidates.join(", "):"Не обнаружен"}</div><small className="muted">{localModel?.visionCandidates?.length?"Подобран по имени и GGUF-архитектуре. Генерация с изображениями пока недоступна.":"Обработка изображений пока недоступна."}</small></div>
        </div>
        {(modelSettingsOpen||!localModel)&&modelSetup}
+       {modelSettingsOpen&&localModel&&<details><summary>Метаданные GGUF</summary><dl><dt>Контекст</dt><dd>{localModel.contextLength??"—"}</dd><dt>Слои</dt><dd>{localModel.layers??"—"}</dd><dt>Размерность</dt><dd>{localModel.embeddingLength??"—"}</dd><dt>Attention heads</dt><dd>{localModel.attentionHeads??"—"}</dd><dt>KV heads</dt><dd>{localModel.kvHeads??"—"}</dd><dt>Key dimension</dt><dd>{localModel.keyLength??"—"}</dd><dt>Value dimension</dt><dd>{localModel.valueLength??"—"}</dd><dt>GGUF file type</dt><dd>{localModel.fileType??"—"}</dd><dt>Параметры</dt><dd>{localModel.parameterCount??"—"}</dd></dl><small>Отсутствующие скалярные метаданные не вычисляются по имени файла.</small></details>}
      </Panel>
      <Panel id="chat-thread" title="Диалог" action={<span className="chip">{sessionId?"Локальная сессия":"Новый разговор"}</span>}>
        {chatSessionControls}

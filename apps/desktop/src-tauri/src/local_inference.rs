@@ -34,6 +34,14 @@ pub struct ModelInfo {
     pub size_bytes: String,
     pub architecture: Option<String>,
     pub context_length: Option<u64>,
+    pub layers: Option<u64>,
+    pub embedding_length: Option<u64>,
+    pub attention_heads: Option<u64>,
+    pub kv_heads: Option<u64>,
+    pub key_length: Option<u64>,
+    pub value_length: Option<u64>,
+    pub file_type: Option<u64>,
+    pub parameter_count: Option<u64>,
     pub vision_candidates: Vec<String>,
     pub mode: &'static str,
 }
@@ -295,11 +303,11 @@ impl LocalInference {
             let arch = drm_llm::gguf::inspect_architecture(&mut std::io::BufReader::new(file)).ok().flatten()?;
             drm_llm::gguf::is_projector_architecture(&arch).then(|| entry.path().to_string_lossy().into_owned())
         }).collect();
-        let context_length = architecture.as_deref().and_then(|arch| {
+        let parameters = architecture.as_deref().and_then(|arch| {
             let file = fs::File::open(&selected).ok()?;
-            drm_llm::gguf::inspect_context_length(&mut std::io::BufReader::new(file), arch)
-        });
-        Ok(ModelInfo { context_length, name, size_bytes: info.len().to_string(), mode: "local-resident", architecture, vision_candidates })
+            Some(drm_llm::gguf::inspect_model_parameters(&mut std::io::BufReader::new(file), arch))
+        }).unwrap_or_default();
+        Ok(ModelInfo { context_length: parameters.context_length, layers: parameters.layers, embedding_length: parameters.embedding_length, attention_heads: parameters.attention_heads, kv_heads: parameters.kv_heads, key_length: parameters.key_length, value_length: parameters.value_length, file_type: parameters.file_type, parameter_count: parameters.parameter_count, name, size_bytes: info.len().to_string(), mode: "local-resident", architecture, vision_candidates })
     }
 
     pub fn cancel(

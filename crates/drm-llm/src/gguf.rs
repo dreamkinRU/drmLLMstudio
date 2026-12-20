@@ -269,6 +269,70 @@ pub fn inspect_context_length(reader: &mut impl Read, architecture: &str) -> Opt
     None
 }
 
+/// Bounded scalar model metadata. Missing or unsupported fields remain unknown.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelParameters {
+    pub context_length: Option<u64>,
+    pub layers: Option<u64>,
+    pub embedding_length: Option<u64>,
+    pub attention_heads: Option<u64>,
+    pub kv_heads: Option<u64>,
+    pub key_length: Option<u64>,
+    pub value_length: Option<u64>,
+    pub file_type: Option<u64>,
+    pub parameter_count: Option<u64>,
+}
+
+pub fn inspect_model_parameters(reader: &mut impl Read, architecture: &str) -> ModelParameters {
+    let mut result = ModelParameters::default();
+    let Ok(header) = inspect_header(reader) else {
+        return result;
+    };
+    let mut bounded = reader.take(8 * 1024 * 1024);
+    let prefix = format!("{architecture}.");
+    for _ in 0..header.metadata_count.min(4096) {
+        let Ok(key) = read_string(&mut bounded, MAX_KEY_BYTES) else {
+            break;
+        };
+        let Ok(kind) = read_u32(&mut bounded) else {
+            break;
+        };
+        if kind == 9 {
+            break;
+        }
+        let Ok(value) = read_scalar(&mut bounded, kind) else {
+            break;
+        };
+        let number = match value {
+            MetadataValue::U32(v) => u64::from(v),
+            MetadataValue::U64(v) => v,
+            _ => continue,
+        };
+        if key == "general.file_type" {
+            result.file_type = Some(number);
+            continue;
+        }
+        if number == 0 {
+            continue;
+        }
+        if key == "general.parameter_count" {
+            result.parameter_count = Some(number);
+            continue;
+        }
+        match key.strip_prefix(&prefix) {
+            Some("context_length") => result.context_length = Some(number),
+            Some("block_count") => result.layers = Some(number),
+            Some("embedding_length") => result.embedding_length = Some(number),
+            Some("attention.head_count") => result.attention_heads = Some(number),
+            Some("attention.head_count_kv") => result.kv_heads = Some(number),
+            Some("attention.key_length") => result.key_length = Some(number),
+            Some("attention.value_length") => result.value_length = Some(number),
+            _ => {}
+        }
+    }
+    result
+}
+
 /// Estimate conventional attention KV storage (not recurrent or hybrid state).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct KvGeometry {
@@ -312,6 +376,37 @@ impl KvGeometry {
 #[cfg(test)]
 mod architecture_tests {
     use super::*;
+
+    #[test]
+    fn scalar_model_parameters_are_architecture_specific() {
+        let entries = [
+            ("qwen3.block_count", 32u32),
+            ("qwen3.context_length", 32768),
+            ("qwen3.attention.head_count", 32),
+            ("qwen3.attention.head_count_kv", 8),
+            ("qwen3.embedding_length", 4096),
+            ("llama.block_count", 99),
+            ("general.file_type", 0),
+        ];
+        let mut bytes = b"GGUF".to_vec();
+        bytes.extend(3u32.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        bytes.extend((entries.len() as u64).to_le_bytes());
+        for (key, value) in entries {
+            bytes.extend((key.len() as u64).to_le_bytes());
+            bytes.extend(key.as_bytes());
+            bytes.extend(4u32.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
+        }
+        let p = inspect_model_parameters(&mut bytes.as_slice(), "qwen3");
+        assert_eq!(p.layers, Some(32));
+        assert_eq!(p.context_length, Some(32768));
+        assert_eq!(p.attention_heads, Some(32));
+        assert_eq!(p.kv_heads, Some(8));
+        assert_eq!(p.embedding_length, Some(4096));
+        assert_eq!(p.file_type, Some(0));
+        assert_eq!(p.key_length, None);
+    }
 
     #[test]
     fn kv_budget_is_bounded() {
