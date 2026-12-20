@@ -114,63 +114,54 @@ function Stage-ChangedFiles([string]$Root, [string]$Next, [scriptblock]$Download
 function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [switch]$CheckOnly) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
-    try {
-        $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/latest' -Headers $headers -TimeoutSec 20
-    } catch {
-        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) {
-            return @{status='noRelease';version=$null;message='No published stable GitHub Release.'}
-        }
-        throw
-    }
-    if ($release.draft -or $release.prerelease -or $release.tag_name -cnotmatch '^v?[0-9]+\.[0-9]+\.[0-9]+$') {
-        throw 'No supported stable release version'
-    }
-    if ($Current -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid installed version' }
+    $releases = @(Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $headers -TimeoutSec 20)
+    $release = $releases | Where-Object { !$_.draft -and $_.prerelease -and $_.tag_name -cmatch '^preview-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' } | Sort-Object -Property @{Expression={[version](($_.tag_name -split '-')[1].TrimStart('v'))};Descending=$true},@{Expression={[long](($_.tag_name -split '-')[2])};Descending=$true} | Select-Object -First 1
+    if (!$release) { return @{status='noRelease';version=$null;message='No published Preview.'} }
     $tag = [string]$release.tag_name
-    if ([version]($tag.TrimStart('v')) -le [version]$Current) {
-        return @{status='current';version=$tag;message='No newer stable Portable version.'}
+    if ([version](($tag -split '-')[1].TrimStart('v')) -lt [version]$Current) {
+        return @{status='current';version=$tag;message='Installed version is newer.'}
     }
     $assets = @{}
+    [long]$total = 0
+    [long]$bytes = 0
     foreach ($name in $script:PortableNames) {
         $matchesForName = @($release.assets | Where-Object { $_.name -ceq $name })
-        if ($matchesForName.Count -eq 1) { $assets[$name] = $matchesForName[0] }
-        elseif ($matchesForName.Count -gt 1) { throw "Duplicate release asset: $name" }
+        if ($matchesForName.Count -ne 1) { throw "Missing or duplicate Preview asset: $name" }
+        $asset = $matchesForName[0]
+        if ($asset.state -ne 'uploaded' -or $asset.size -le 0 -or $asset.size -gt $script:Limit) { throw 'Invalid Preview asset size' }
+        if ($asset.digest -notmatch '^sha256:([0-9a-fA-F]{64})$') { throw 'Preview asset digest missing' }
+        $hash = $Matches[1]
+        $assets[$name] = $asset
+        $total += [long]$asset.size
+        $local = Join-Path $Root $name
+        Assert-RegularFile $local
+        if ((Get-FileHash -LiteralPath $local -Algorithm SHA256).Hash -ine $hash) { $bytes += [long]$asset.size }
     }
-    $delta = $assets.Count -eq $script:PortableNames.Count
-    if ($delta) {
-        [long]$total = 0
-        foreach ($asset in $assets.Values) {
-            if ($asset.state -ne 'uploaded' -or $asset.size -le 0 -or $asset.size -gt $script:Limit) { throw 'Invalid file update size' }
-            $total += [long]$asset.size
-        }
-        if ($total -gt $script:Limit) { throw 'File update inventory too large' }
-    }
-    $zipAsset = @($release.assets | Where-Object { $_.name -ceq $script:ZipName })
-    $shaAsset = @($release.assets | Where-Object { $_.name -ceq ($script:ZipName + '.sha256') })
-    if (!$delta -and ($zipAsset.Count -ne 1 -or $shaAsset.Count -ne 1)) {
-        throw 'Release has no complete file-update inventory or legacy Portable ZIP'
-    }
-    if ($CheckOnly) { return @{status='available';version=$tag;message="Update available: $tag"} }
+    if ($total -gt $script:Limit -or $assets['SHA256SUMS.txt'].size -gt 1024) { throw 'Preview inventory too large' }
+    if ($bytes -eq 0) { return @{status='current';version=$tag;message='Preview already installed.';downloadBytes=0} }
+    if ($CheckOnly) { return @{status='available';version=$tag;message="Preview available: $tag";downloadBytes=$bytes} }
     Assert-PortableFiles $Root
     $next = Join-Path $Stage 'next'
     New-Item -ItemType Directory -Path $next | Out-Null
-    if ($delta) {
-        $manifest = $assets['SHA256SUMS.txt']
-        if ($manifest.digest -notmatch '^sha256:[0-9a-fA-F]{64}$') { throw 'Release manifest digest missing' }
-        Save-ReleaseAsset $manifest $tag (Join-Path $next 'SHA256SUMS.txt') 1024
-        $stats = Stage-ChangedFiles $Root $next {
-            param($name,$destination)
-            Save-ReleaseAsset $assets[$name] $tag $destination $script:Limit
-        }
-        return @{status='staged';version=$tag;message="Downloaded $($stats.downloaded) files ($($stats.bytes) bytes), reused $($stats.reused).";downloadedFiles=$stats.downloaded;reusedFiles=$stats.reused;downloadedBytes=$stats.bytes}
+    $manifest = $assets['SHA256SUMS.txt']
+    $manifestPath = Join-Path $next 'SHA256SUMS.txt'
+    $localManifest = Join-Path $Root 'SHA256SUMS.txt'
+    [long]$manifestBytes = 0
+    if ((Get-FileHash -LiteralPath $localManifest -Algorithm SHA256).Hash -ieq $manifest.digest.Substring(7)) {
+        Copy-Item -LiteralPath $localManifest -Destination $manifestPath
+    } else {
+        Save-ReleaseAsset $manifest $tag $manifestPath 1024
+        $manifestBytes = $manifest.size
     }
-    # Compatibility only: older releases may have only a full ZIP.
-    $zip = Join-Path $Stage $script:ZipName
-    $sha = $zip + '.sha256'
-    Save-ReleaseAsset $zipAsset[0] $tag $zip $script:Limit
-    Save-ReleaseAsset $shaAsset[0] $tag $sha 1024
-    Expand-VerifiedPortable $zip $sha $next
-    return @{status='staged';version=$tag;message='Verified legacy Portable update.'}
+    $hashes = Read-PortableManifest $manifestPath -RequireReadme
+    foreach ($name in $script:PortableNames[0..2]) {
+        if ($hashes[$name] -ine $assets[$name].digest.Substring(7)) { throw "Preview manifest mismatch: $name" }
+    }
+    $stats = Stage-ChangedFiles $Root $next {
+        param($name,$destination)
+        Save-ReleaseAsset $assets[$name] $tag $destination $script:Limit
+    }
+    return @{status='staged';version=$tag;message="Preview staged: $tag";downloadedFiles=$stats.downloaded;reusedFiles=$stats.reused;downloadedBytes=($stats.bytes + $manifestBytes);downloadBytes=$bytes}
 }
 
 # DRM_APPLY_SECTION

@@ -19,12 +19,13 @@ pub struct UpdateResult {
     downloaded_files: Option<u32>,
     reused_files: Option<u32>,
     downloaded_bytes: Option<u64>,
+    download_bytes: Option<u64>,
 }
 
 fn portable_root() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     if exe.file_name().and_then(|name| name.to_str()) != Some("drmLLMstudio.exe") {
-        return Err("Обновление доступно только из распакованного Portable ZIP".into());
+        return Err("Обновление доступно только из папки Portable".into());
     }
     exe.parent().map(Path::to_path_buf).ok_or("Каталог Portable не найден".into())
 }
@@ -115,8 +116,8 @@ try {
         let mut result: UpdateResult = serde_json::from_slice(&output.stdout)
             .map_err(|_| "Неверный ответ проверки обновления")?;
         match result.status.as_str() {
-            "current" => result.message = format!("Новых стабильных версий нет (установлена v{version})"),
-            "noRelease" => result.message = "Опубликованного стабильного Portable Release пока нет".into(),
+            "current" => result.message = format!("Новых Preview-обновлений нет (установлена v{version})"),
+            "noRelease" => result.message = "Опубликованного Preview пока нет".into(),
             "staged" => {
                 let latest = result.version.as_deref().ok_or("Отсутствует версия обновления")?;
                 let mut helper_command = powershell(&root, &stage, latest, r#"
