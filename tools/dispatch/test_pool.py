@@ -11,10 +11,10 @@ import pool
 
 
 def example():
-    plan = {"wave":"w1", "base":"1"*40, "cards":[
+    plan = {"wave":"w1-1", "base":"1"*40, "cards":[
         dict(id=f"D1-{i:02}",files=[f"src/{i}.ts"],goal="extract",tests=["verify"],accept="checked")
         for i in range(10)]}
-    return plan, {"wave":"w1","slots":{c["id"]:pool.blank() for c in plan["cards"]}}
+    return plan, {"wave":"w1-1","slots":{c["id"]:pool.blank() for c in plan["cards"]}}
 
 
 class TestPool(unittest.TestCase):
@@ -33,6 +33,14 @@ class TestPool(unittest.TestCase):
         self.assertEqual(k,"D3-01")
         with self.assertRaises(ValueError):
             pool.transition(plan,s,"session-0002","claim",direction="D3")
+
+    def test_profile(self):
+        plan,state=example()
+        plan["cards"][4]["profile"]="React"
+        k,s=pool.transition(plan,state,"session-0001","claim",profile="React")
+        self.assertEqual(k,"D1-04")
+        with self.assertRaises(ValueError):
+            pool.transition(plan,s,"session-0002","claim",profile="React")
 
     def test_duplicates(self):
         plan,state=example()

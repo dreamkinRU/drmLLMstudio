@@ -8,7 +8,7 @@ import subprocess
 import time
 from pathlib import Path, PurePosixPath
 
-QUEUE = "coordination/w1"
+QUEUE = "coordination/w1-1"
 STATE = "tools/dispatch/state.json"
 MANIFEST = "tools/dispatch/wave.json"
 HEX = r"[a-f0-9]{40}"
@@ -21,7 +21,7 @@ def require(value, message):
 
 
 def validate(plan, state):
-    require(plan["wave"] == state["wave"] == "w1" and re.fullmatch(HEX, plan["base"]), "wave/base")
+    require(plan["wave"] == state["wave"] == "w1-1" and re.fullmatch(HEX, plan["base"]), "wave/base")
     cards = plan["cards"]
     require(len(cards) == len(state["slots"]) and cards, "count")
     ids, paths, sessions = set(), set(), set()
@@ -61,7 +61,7 @@ def blank():
     return dict(status="OPEN",session="",commit="",report="")
 
 
-def transition(plan, old, session, action, key=None, commit="", report="", direction=None):
+def transition(plan, old, session, action, key=None, commit="", report="", direction=None, profile=None):
     validate(plan, old)
     require(re.fullmatch(SESSION, session), "use a fresh session id")
     new = copy.deepcopy(old)
@@ -71,6 +71,10 @@ def transition(plan, old, session, action, key=None, commit="", report="", direc
         if held:
             require(key in (None,held), "one card per session")
             return held, new
+        if profile is not None:
+            require(profile and not direction and not key, "choose profile, task or direction")
+            key = next((c["id"] for c in plan["cards"] if c.get("profile")==profile and slots[c["id"]]["status"]=="OPEN"), None)
+            require(key, "profile unavailable")
         if direction:
             require(direction in ("D1","D2","D3") and not key, "choose direction or task")
         key = key or next((c["id"] for c in plan["cards"] if (not direction or c["id"].startswith(direction+"-")) and slots[c["id"]]["status"] == "OPEN"), None)
@@ -110,7 +114,7 @@ def read(head, path):
     return json.loads(git("show",head+":"+path))
 
 
-def publish(remote, session, action, key=None, commit="", report="", direction=None):
+def publish(remote, session, action, key=None, commit="", report="", direction=None, profile=None):
     # Never update a worktree or force-push. Each contender commits to the
     # exact parent it read. Only a fast-forward may win. Retry on contention.
     ref = "refs/heads/" + QUEUE
@@ -122,9 +126,9 @@ def publish(remote, session, action, key=None, commit="", report="", direction=N
             continue
         plan, old = read(head,MANIFEST), read(head,STATE)
         require(plan == approved, "manifest changed")
-        task, new = transition(plan,old,session,action,key,commit,report,direction)
+        task, new = transition(plan,old,session,action,key,commit,report,direction,profile)
         card = next(c for c in plan["cards"] if c["id"] == task)
-        branch = "work/w1/"+task.lower()+"-"+session
+        branch = "work/w1-1/"+task.lower()+"-"+session
         if new == old:
             return card, branch, new["slots"][task]
         if action == "review":
@@ -141,7 +145,7 @@ def publish(remote, session, action, key=None, commit="", report="", direction=N
             entries = [obj+"\t"+parts[i] if e.split("\t",1)[1] == parts[i] else e for e in entries]
             tree = git("mktree",data="\n".join(entries)+"\n")
             obj = "040000 tree "+tree
-        tip = git("commit-tree",tree,"-p",head,"-m",f"w1 {action} {task} {session}")
+        tip = git("commit-tree",tree,"-p",head,"-m",f"w1-1 {action} {task} {session}")
         require(read(tip,STATE)==new and git("diff","--name-only",head,tip)==STATE,"bad transaction")
         res = subprocess.run(["git","push","--quiet",remote,tip+":"+ref],capture_output=True)
         git("fetch","--quiet","--no-tags",remote,ref)
@@ -158,6 +162,7 @@ def publish(remote, session, action, key=None, commit="", report="", direction=N
 if __name__ == "__main__":
     p=argparse.ArgumentParser()
     p.add_argument("action",choices=["claim","review","blocked","verify","status"])
+    p.add_argument("--profile")
     p.add_argument("--direction",choices=["D1","D2","D3"])
     p.add_argument("--session")
     p.add_argument("--task")
@@ -177,5 +182,5 @@ if __name__ == "__main__":
     else:
         if not args.session:
             p.error("--session required")
-        print(json.dumps(publish(args.remote,args.session,args.action,args.task,args.commit,args.report,args.direction),
+        print(json.dumps(publish(args.remote,args.session,args.action,args.task,args.commit,args.report,args.direction,args.profile),
                          ensure_ascii=False,indent=2))

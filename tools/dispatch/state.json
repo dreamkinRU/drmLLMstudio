@@ -1,5 +1,5 @@
 {
-  "wave": "w1",
+  "wave": "w1-1",
   "slots": {
     "D1-01": {
       "status": "OPEN",
@@ -19,43 +19,43 @@
       "commit": "",
       "report": ""
     },
-    "D2-01": {
+    "D1-04": {
       "status": "OPEN",
       "session": "",
       "commit": "",
       "report": ""
     },
-    "D2-02": {
+    "D3-05": {
       "status": "OPEN",
       "session": "",
       "commit": "",
       "report": ""
     },
-    "D2-03": {
+    "D3-06": {
       "status": "OPEN",
       "session": "",
       "commit": "",
       "report": ""
     },
-    "D2-04": {
+    "D3-07": {
       "status": "OPEN",
       "session": "",
       "commit": "",
       "report": ""
     },
-    "D2-05": {
+    "D2-08": {
       "status": "OPEN",
       "session": "",
       "commit": "",
       "report": ""
     },
-    "D3-01": {
+    "D2-09": {
       "status": "OPEN",
       "session": "",
       "commit": "",
       "report": ""
     },
-    "D3-02": {
+    "D2-10": {
       "status": "OPEN",
       "session": "",
       "commit": "",
