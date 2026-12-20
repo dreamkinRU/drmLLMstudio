@@ -33,18 +33,20 @@ class IntegrationTests(unittest.TestCase):
             self.assertIn("hashFiles(", step)
             self.assertNotIn("github.sha", step)
             self.assertIn("hashFiles(", step)
-        worker = [step for step in steps if "key: drm-worker-v1-" in step]
+        worker = [step for step in steps if "key: drm-worker-v2-" in step]
         self.assertEqual(len(worker), 2)
         keys = []
         for step in worker:
             self.assertNotIn("restore-keys:", step)
             self.assertIn("steps.runner_image.outputs.image", step)
             self.assertIn("tools/llama-native/**", step)
-            self.assertIn("crates/**", step)
-            self.assertIn("Cargo.lock", step)
+            self.assertIn("crates/drm-llm/**", step)
+            self.assertNotIn("'crates/**'", step)
+            self.assertIn("1.100.1", step)
+            self.assertIn("tools/llama-native/**", step)
             self.assertIn("desktop-candidate.yml", step)
             self.assertIn("drm-stdio-local-worker.exe", step)
-            keys.append(re.search(r"(?m)^\s*key: (drm-worker-v1-.*)$", step).group(1))
+            keys.append(re.search(r"(?m)^\s*key: (drm-worker-v2-.*)$", step).group(1))
         self.assertEqual(keys[0], keys[1])
 
     def test_native_probes_only_restore_downloads(self):
