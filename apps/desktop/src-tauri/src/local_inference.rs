@@ -175,7 +175,7 @@ fn vision_family(name: &str) -> String {
         let p = p.strip_prefix("ud-").unwrap_or(p);
         p.starts_with("iq") || p.starts_with("tq") ||
         (p.starts_with('q') && p.as_bytes().get(1).is_some_and(|c| c.is_ascii_digit())) ||
-        matches!(*p, "bf16" | "f16" | "f32" | "ud")
+        matches!(p, "bf16" | "f16" | "f32" | "ud")
     }).unwrap_or(parts.len());
     parts[..end].join("-")
 }
