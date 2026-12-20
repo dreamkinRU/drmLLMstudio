@@ -43,3 +43,8 @@ Fast 50585174644: all three jobs passed; Core 156086748594 restored the previous
 
 ## Fingerprint diagnosis and exact source timestamp restoration
 Fast 50585429847 Core 156087521088 passed with eight local Compiling and zero Downloaded. Fingerprint log reports ChangedFile with newer checkout mtime than cached dep-lib reference for contracts, llm, platform, resources, runtime; policy, storage, composition follow stale dependency fingerprints. Production 50585429866 passed with zero Compiling/Downloaded. Introduce exact-cache-only restoration of original source timestamps, recorded after successful checks and guarded by SHA256 equality for every tracked Core input. Fallback caches never restore timestamps. No test bypass; Cargo still validates. First run seeds manifest; warm verification pending.
+
+
+## Verified warm replay: Core and Production zero recompilation
+
+On 2026-12-20, unchanged HEAD `53d0b212286bf3a1472cfd0652b26757f9af7012` was replayed. Fast run 50611907677, Core job 156171126256: PASS, zero Compiling and Downloaded lines, exact Core cache HIT, 52 content-verified source timestamps restored. Cargo profile durations 0.16s, 0.10s, 0.03s, 0.17s. Production run 50611907674, desktop job 156171131639: PASS, zero Compiling and Downloaded lines, exact Desktop target, Worker v3, Desktop EXE v2 and GGUF cache HIT. Browser and engineering passed; publish skipped. Previous cold-key attempt had 8 Fast and 11 Production Compiling lines. Preserve content verification before timestamp restoration; never restore timestamps for changed files or bypass Cargo validation. Zero recompilation applies to unchanged build inputs only. No further warm replay is required absent regression. Resume Product First.
