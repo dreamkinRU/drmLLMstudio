@@ -53,3 +53,12 @@ Current source safety changes: conventional auto-KV estimates are disabled for t
 ## User acceptance FAIL — visible worker console (2026-12-20)
 
 User observed a black drm-stdio-local-worker.exe console over the desktop GUI. At source 963cbed6, Windows ResidentWorker::spawn lacked CREATE_NO_WINDOW. The hotfix adds Windows CommandExt::creation_flags(0x0800_0000) directly to the existing spawn before .spawn(); stdin/stdout pipes, stderr placement log, process lifetime and native worker binary inputs are unchanged. Static guard is included in existing desktop preflight; actual Windows visibility, generation, Stop and history still require a new Portable user run. No version bump, no release, no native/cache/gate changes. Product First 2.0 is documented in AGENTS.md and DEVELOPMENT_REGULATION.md; no manual duplicate CI runs.
+
+
+## Product First 2.0 — iteration after console hotfix
+
+Baseline e5abc0ea: [Fast 50618926245](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/50618926245) Core Windows 71 s, browser 32 s, engineering 4 s; [Production 50618926333](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/50618926333) desktop job 203 s (Cargo fetch desktop 22 s, native fetch 3 s, target restore 9 s, integration tests 16 s, executable build 60 s). Exact worker cache HIT; desktop exact EXE MISS, compiler cache 9 hits / 0 misses. Portable artifact 17363307711; real CPU GGUF, streaming, Stop, SQLite reopen, resident warm model reuse PASS in CI. Interactive no-console on Windows 10 and RX 7800 XT Vulkan remain NOT RUN.
+
+New packet: restore exact Desktop EXE before fetching its Cargo sources/compiled target; skip those only on exact accepted EXE hit. Native build retains its own locked fetch on worker miss; eliminate unconditional redundant native fetch. Shared archive save occurs after required fetches. Native cache identities and accepted executable key expression unchanged; no gate or release scope change. Fast remains unchanged (71 s baseline, avoid cache invalidation for minor tweaks); no manual rerun. Actual timing improvement needs new CI evidence.
+
+UI: continue latest saved reply after restart, preserve a typed draft, warn on insufficient continuation budget, copy projected reply consistently, retry original question rather than nested continuation prompt, project saved answer in history, avoid treating adjacent dollar currency amounts as inline TeX. Raw SQLite/history and native inference contracts unchanged. No version bump, Portable only.
