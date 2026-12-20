@@ -51,6 +51,12 @@ function Assert-PortableFiles([string]$Folder) {
     foreach ($name in $hashes.Keys) { Assert-Hash (Join-Path $Folder $name) $hashes[$name] }
 }
 
+function Test-InstalledFile([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path)) { return $false }
+    Assert-RegularFile $Path
+    return $true
+}
+
 # DRM_PREPARE_SECTION
 function Expand-VerifiedPortable([string]$Zip, [string]$Checksum, [string]$Folder) {
     Assert-Hash $Zip (Read-Checksum $Checksum $script:ZipName)
@@ -96,8 +102,7 @@ function Stage-ChangedFiles([string]$Root, [string]$Next, [scriptblock]$Download
     $downloaded = 0; $reused = 0; [long]$bytes = 0
     foreach ($name in $script:PortableNames[0..2]) {
         $old = Join-Path $Root $name; $target = Join-Path $Next $name
-        Assert-RegularFile $old
-        if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ieq $hashes[$name]) {
+        if ((Test-InstalledFile $old) -and (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ieq $hashes[$name]) {
             Copy-Item -LiteralPath $old -Destination $target
             $reused++
         } else {
@@ -134,20 +139,18 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
         $assets[$name] = $asset
         $total += [long]$asset.size
         $local = Join-Path $Root $name
-        Assert-RegularFile $local
-        if ((Get-FileHash -LiteralPath $local -Algorithm SHA256).Hash -ine $hash) { $bytes += [long]$asset.size }
+        if (!(Test-InstalledFile $local) -or (Get-FileHash -LiteralPath $local -Algorithm SHA256).Hash -ine $hash) { $bytes += [long]$asset.size }
     }
     if ($total -gt $script:Limit -or $assets['SHA256SUMS.txt'].size -gt 1024) { throw 'Preview inventory too large' }
     if ($bytes -eq 0) { return @{status='current';version=$tag;message='Preview already installed.';downloadBytes=0} }
     if ($CheckOnly) { return @{status='available';version=$tag;message="Preview available: $tag";downloadBytes=$bytes} }
-    Assert-PortableFiles $Root
     $next = Join-Path $Stage 'next'
     New-Item -ItemType Directory -Path $next | Out-Null
     $manifest = $assets['SHA256SUMS.txt']
     $manifestPath = Join-Path $next 'SHA256SUMS.txt'
     $localManifest = Join-Path $Root 'SHA256SUMS.txt'
     [long]$manifestBytes = 0
-    if ((Get-FileHash -LiteralPath $localManifest -Algorithm SHA256).Hash -ieq $manifest.digest.Substring(7)) {
+    if ((Test-InstalledFile $localManifest) -and (Get-FileHash -LiteralPath $localManifest -Algorithm SHA256).Hash -ieq $manifest.digest.Substring(7)) {
         Copy-Item -LiteralPath $localManifest -Destination $manifestPath
     } else {
         Save-ReleaseAsset $manifest $tag $manifestPath 1024
@@ -167,10 +170,14 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
 # DRM_APPLY_SECTION
 # Only the fixed package inventory is replaced. Backups remain in the stage until commit.
 function Replace-PortableFiles([string]$Root, [string]$Next, [string]$Backup) {
-    Assert-PortableFiles $Root
     Assert-PortableFiles $Next
     foreach ($name in $script:PortableNames) {
         $incoming = Join-Path $Next $name; $installed = Join-Path $Root $name
+        if (!(Test-InstalledFile $installed)) {
+            [IO.File]::WriteAllText((Join-Path $Backup ($name + '.absent')), '')
+            [IO.File]::Move($incoming, $installed)
+            continue
+        }
         if ((Get-FileHash -LiteralPath $incoming).Hash -ieq (Get-FileHash -LiteralPath $installed).Hash) { continue }
         [IO.File]::Replace($incoming, $installed, (Join-Path $Backup $name))
     }
@@ -180,12 +187,14 @@ function Restore-PortableFiles([string]$Root, [string]$Backup) {
     foreach ($name in $script:PortableNames) {
         $old = Join-Path $Backup $name
         $target = Join-Path $Root $name
-        if ([IO.File]::Exists($old)) {
+        if ([IO.File]::Exists((Join-Path $Backup ($name + '.absent')))) {
+            if (Test-InstalledFile $target) { Remove-Item -LiteralPath $target -Force }
+        } elseif ([IO.File]::Exists($old)) {
             if ([IO.File]::Exists($target)) { [IO.File]::Replace($old, $target, ($old + ".failed")) }
             else { [IO.File]::Move($old, $target) }
         }
     }
-    Assert-PortableFiles $Root
+    Assert-RegularFile (Join-Path $Root 'drmLLMstudio.exe')
 }
 
 function Write-UpdateResult([string]$Root, [string]$Message) {
