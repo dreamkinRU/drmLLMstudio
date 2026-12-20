@@ -2,7 +2,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tauri::Manager;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
