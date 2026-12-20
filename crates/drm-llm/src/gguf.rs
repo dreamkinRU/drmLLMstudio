@@ -299,7 +299,12 @@ impl KvGeometry {
             .checked_mul(bytes_per_element)
     }
 
-    pub fn context_for_budget(self, budget: u64, limit: u64, bytes_per_element: u64) -> Option<u64> {
+    pub fn context_for_budget(
+        self,
+        budget: u64,
+        limit: u64,
+        bytes_per_element: u64,
+    ) -> Option<u64> {
         Some((budget / self.bytes_per_token(bytes_per_element)?).min(limit))
     }
 }
