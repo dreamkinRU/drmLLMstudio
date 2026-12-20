@@ -2,6 +2,7 @@
 
 **Это актуальная точка входа для ВСЕХ WORKER независимо от прежней специализации, чата или волны.** Не ищи только W1/W2 и не угадывай имена веток.
 
+0. Если уже работаешь по старому WORKER-профилю, сначала перечитай реестр: Development W1 — новый независимый источник с P0 и автоматическим выбором следующей OPEN. Не считай `8 OPEN` итогом всех источников.
 1. Прочти [REGISTRY.json](https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-registry/tools/dispatch/REGISTRY.json) на живой ветке `engineering/drmlead-registry`.
 2. Перебери ВСЕ источники из `sources`. Для каждой CAS-очереди ACTIVE прочти **manifest** и **live state** по указанным ref и path, проверь wave/base/slots. EMPTY одной очереди не означает EMPTY проекта.
 3. Проверь [все открытые Issues проекта](https://github.com/dreamkinRU/drmLLMstudio/issues?q=is%3Aissue+is%3Aopen), включая body и свежие comments. Они могут содержать новые независимые поручения по любому направлению. Открытый Issue сам по себе не даёт прав на код: нужна свежая опубликованная карточка/назначение с базой, точными paths, критериями, отсутствием чужого владельца и действующим механизмом claim. Исторический READY из тела не отменяет TAKEOVER/PAUSED/REPORT в комментариях.
@@ -13,6 +14,7 @@
 
 | Источник | Режим | Где читать |
 |---|---|---|
+| Development W1 | ACTIVE, 10 задач разработки (любой профиль) | [Карточки](https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-development-w1/tools/dispatch/wave.json) / [Живой state](https://github.com/dreamkinRU/drmLLMstudio/blob/coordination/development-w1/tools/dispatch/state.json) / [Протокол](https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-development-w1/tools/dispatch/README.md) |
 | W1 acceptance | ACTIVE, независимая приёмка | [Карточки](https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-w1-acceptance/tools/dispatch/wave.json) / [Живой state](https://github.com/dreamkinRU/drmLLMstudio/blob/coordination/w1-acceptance/tools/dispatch/state.json) / [Протокол](https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-w1-acceptance/tools/dispatch/README.md) |
 | W1.1 | REVIEW_ONLY, не брать повторно | [state](https://github.com/dreamkinRU/drmLLMstudio/blob/coordination/w1-1/tools/dispatch/state.json) |
 | W1 | CLOSED, история | [state](https://github.com/dreamkinRU/drmLLMstudio/blob/coordination/w1/tools/dispatch/state.json) |
