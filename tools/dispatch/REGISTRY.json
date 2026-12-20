@@ -10,6 +10,20 @@
   },
   "sources": [
     {
+      "id": "development-w1",
+      "type": "cas",
+      "stage": "ACTIVE",
+      "priority": -10,
+      "manifest_ref": "engineering/drmlead-development-w1",
+      "state_ref": "coordination/development-w1",
+      "manifest_path": "tools/dispatch/wave.json",
+      "state_path": "tools/dispatch/state.json",
+      "readme_path": "tools/dispatch/README.md",
+      "wave": "development-w1",
+      "base": "fd7da3a7ada28ad19bbafba368affc5957152759",
+      "scope": "Owner-authorized P0 development/regression/dispatcher wiring (B073/B074) + Auto Next. 10 independent tasks; any WORKER profile; no independent self-acceptance, no W2, Main untouched."
+    },
+    {
       "id": "w1-acceptance",
       "type": "cas",
       "stage": "ACTIVE",
