@@ -31,7 +31,7 @@ pub struct PreviewInfo {
 }
 
 #[cfg(windows)]
-pub fn list_previews(app: &tauri::AppHandle) -> Result<Vec<PreviewInfo>, String> {
+pub fn list_previews(_app: &tauri::AppHandle) -> Result<Vec<PreviewInfo>, String> {
     let root = portable_root()?;
     let output = powershell(&root, &root, "", r#"
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
