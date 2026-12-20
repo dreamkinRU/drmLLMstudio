@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { connectLocalStream } from "./localStream";
-import { presentReply, replyCompletion, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage, continuationProjection, continuationQuestion, continuationPrefix, continuationSeparator } from "./chatPresentation";
+import { presentReply, replyCompletion, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage, continuationProjection, continuationQuestion, continuationPrefix } from "./chatPresentation";
 import type { DisconnectStream, LocalDelta, LocalTerminal, NativeMetrics } from "./localStream";
 import type { CancelGenerationParams, CancelGenerationResult } from "../../../packages/contracts/enums.generated";
 import { fresh, validateConfig, geometryAudit, filterEvents, percentile, evaluateCandidate } from "../../../packages/visual/runtime.mjs";
@@ -14,159 +14,24 @@ import { emptyOverrides, resolveComponent, safeSnapshot } from "../../../package
 import type { Overrides } from "../../../packages/visual/foundation.mjs";
 import { runRules } from "../../../packages/visual/rules.mjs";
 import { createRenderScheduler } from "../../../packages/visual/plugins/drmrender/index.mjs";
+import { readStatus, readHardware, type Status, type Hardware } from "./platform/diagnostics";
+import { readLocalPreference, saveLocalPreference } from "./platform/preferences";
+import { updateLabel, type UpdateResult } from "./platform/updates";
+import { inferencePlan, isModelPath, type LocalModel, type ModelCandidate, type InferenceSettings } from "./models/plan";
+import { continuationPrompt } from "./chat/continuation";
+import { Reply } from "./chat/Reply";
+import { Panel, Metric } from "./visual/metrics";
+import { HardwareDetails, gib, usage } from "./visual/hardware";
 import "./style.css";
 
-type Status = { state: string; modelRequired: boolean; inferenceAvailable: boolean; appVersion?:string|null; updateResult?:string|null };
-type Gpu = { name: string; dedicatedBytes: string | null; software: boolean };
-type Hardware = { cpu: string | null; logicalCpus: number | null; ramTotalBytes: string | null; ramAvailableBytes: string | null; gpus: Gpu[] | null; os: string | null; architecture: string };
 type Event = { id: number; time: string; level: Level; source: string; message: string };
 type HistoryItem = { generationId: string; state: string; persistedSeq: string };
 type SavedDialogue = { generationId:string; sessionId:string; prompt:string; text:string; state:string };
 type DialoguePage = { entries:SavedDialogue[]; nextCursor:string|null };
 type ActiveGeneration = CancelGenerationParams;
-type LocalModel = {name:string;sizeBytes:string;mode:string;architecture?:string|null;contextLength?:number|null;layers?:number|null;embeddingLength?:number|null;attentionHeads?:number|null;kvHeads?:number|null;keyLength?:number|null;valueLength?:number|null;fileType?:number|null;parameterCount?:number|null;visionCandidates?:string[]};
-type ModelCandidate = {name:string;path:string;sizeBytes:string};
-type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTokens:number;threads:number;gpuLayers:number;responseMode:"model_default"|"fast"};
-// Conservative planning only: file size is a weight proxy, not a measured allocation.
-function inferencePlan(model:LocalModel,hardware:Hardware,backend:InferenceSettings["backend"]){
- const positive=(v:unknown)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>0;
- const weights=Number(model.sizeBytes),ram=Number(hardware.ramAvailableBytes);
- if(!positive(weights)||!positive(ram))return null;
- const arch=model.architecture?.toLowerCase()??"";
- // Only conventional attention architectures; hybrid/recurrent models need native measurements.
- const conventional=["llama","qwen2","mistral"].includes(arch);
- // qwen3 includes hybrid variants: never assume every layer has a conventional KV cache.
- const {layers,kvHeads,attentionHeads,embeddingLength}=model;
- const dim=positive(attentionHeads)&&positive(embeddingLength)&&(embeddingLength! % attentionHeads!) === 0?embeddingLength!/attentionHeads!:0;
- const key=model.keyLength??dim,value=model.valueLength??dim;
- const perToken=conventional&&positive(layers)&&positive(kvHeads)&&positive(key)&&positive(value)?2*layers!*kvHeads!*(key+value):null;
- const gpuCapacity=Math.max(0,...(hardware.gpus??[]).filter(g=>!g.software).map(g=>Number(g.dedicatedBytes)||0));
- // Dedicated capacity is not free VRAM. Reserve 25% plus 1 GiB for other allocations.
- const gpuBudget=backend==="cpu"?0:Math.max(0,Math.floor(gpuCapacity*.75)-2**30);
- const ramBudget=Math.max(0,Math.floor(ram*.8)-2**30);
- const limit=Math.min(32768,model.contextLength??2048);
- for(const context of [32768,16384,8192,4096,2048].filter(c=>c<=limit&&(perToken!==null||c<=2048))){
-   const kv=perToken===null?null:perToken*context;
-   // Unknown KV: no automatic GPU placement or memory-fit claim.
-   if(kv===null)return {context,gpuLayers:0,kv,ram:weights,vram:0,uncertain:true};
-   const gpuLayers=positive(layers)?Math.max(0,Math.min(layers!,Math.floor(Math.max(0,gpuBudget-kv)/weights*layers!))):0;
-   const gpuWeights=positive(layers)?Math.ceil(weights*gpuLayers/layers!):0;
-   const vram=gpuLayers>0?gpuWeights+kv:0;
-   const host=weights-gpuWeights+(gpuLayers===0?kv:0);
-   if(host<=ramBudget&&vram<=gpuBudget)return {context,gpuLayers,kv,ram:host,vram,uncertain:false};
- }
- return null;
-}
 type Page = "chat" | "overview" | "settings";
-type UpdateResult = { status:string; message:string; version:string|null; downloadBytes?:number|null };
-const updateSize=(bytes:number|null|undefined)=>bytes==null?"объём неизвестен":bytes<1024?`${bytes} Б`:bytes<1048576?`${(bytes/1024).toFixed(1)} КиБ`:`${(bytes/1048576).toFixed(1)} МиБ`;
-const updateLabel=(result:UpdateResult)=>`${result.version??"Preview"} · ${updateSize(result.downloadBytes)}`;
-function readLocalPreference(key:string, fallback:string):string {
-  try {return window.localStorage.getItem("drmLLMstudio."+key)||fallback;}
-  catch {return fallback;}
-}
-function saveLocalPreference(key:string,value:string):void {
-  try {window.localStorage.setItem("drmLLMstudio."+key,value);}
-  catch {/* A denied WebView storage must never block local inference. */}
-}
 const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
-const isModelPath = (path:string) => /\.gguf$/i.test(path) || /(?:^|[\\/])sha256-[a-f0-9]{64}$/i.test(path);
-// Conservative UTF-8 byte budget, not a tokenizer measurement.
-function continuationPrompt(question:string,answer:string,settings:InferenceSettings):string|null {
- const prefix=continuationPrefix;
- const separator=continuationSeparator;
- const budget=Math.max(0,settings.context-settings.maxNewTokens-512);
- const encoder=new TextEncoder();
- const clip=(value:string,limit:number,tail=false)=>{
-   const chars=Array.from(value);if(tail)chars.reverse();
-   let used=0;const kept:string[]=[];
-   for(const ch of chars){const size=encoder.encode(ch).length;if(used+size>limit)break;used+=size;kept.push(ch);}
-   return (tail?kept.reverse():kept).join("");
- };
- const available=Math.max(0,budget-encoder.encode(prefix+separator).length);
- const q=clip(continuationQuestion(question),Math.floor(available/3));
- const tail=clip(answer,available-encoder.encode(q).length,true);
- return q.trim()&&tail.trim()?prefix+q+separator+tail:null;
-}
-const gib = (value:string|null|undefined) => value == null || !Number.isFinite(Number(value)) || Number(value)<0 ? "Неизвестно" : (Number(value)/1073741824).toFixed(2)+" GiB";
-function usage(h:Hardware|null) {
-  if (!h || h.ramTotalBytes === null || h.ramAvailableBytes === null) return null;
-  const total=Number(h.ramTotalBytes), free=Number(h.ramAvailableBytes);
-  return Number.isFinite(total)&&Number.isFinite(free)&&total>0&&free>=0&&free<=total ? (total-free)/total*100 : null;
-}
-function Panel({title,action,children,id}:{title:string;action?:ReactNode;children:ReactNode;id:string}) {
-  return <section className="panel" data-audit={id}><div className="section-title"><h2>{title}</h2>{action}</div><div className="panel-body">{children}</div></section>;
-}
-function Metric({name,value,detail,progress}:{name:string;value:ReactNode;detail:string;progress?:number|null}) {
-  return <article className="metric" data-audit={name}><span className="metric-label">{name}</span><strong>{value}</strong><small>{detail}</small>{progress!=null&&<progress value={progress} max={100} aria-label={name}/>}</article>;
-}
-function HardwareDetails({hardware}:{hardware:Hardware|null}) {
-  if(!hardware)return <p className="muted">Аппаратный паспорт ещё не запрошен. Используйте кнопку «Обновить».</p>;
-  return <div className="hardware-detail"><dl><dt>CPU</dt><dd>{hardware.cpu??"Неизвестно"} · логических ядер: {hardware.logicalCpus??"—"}</dd><dt>RAM</dt><dd>{gib(hardware.ramAvailableBytes)} доступно / {gib(hardware.ramTotalBytes)}</dd><dt>ОС / архитектура</dt><dd>{hardware.os??"Неизвестно"} / {hardware.architecture}</dd></dl><h3>Графические адаптеры</h3>{hardware.gpus===null?<p className="muted">Данные недоступны</p>:hardware.gpus.length===0?<p>Адаптеры не обнаружены</p>:<ul>{hardware.gpus.map((g,i)=><li key={i}>{g.name} · {gib(g.dedicatedBytes)} выделено{g.software?" · программный адаптер":""}</li>)}</ul>}<p className="muted">Паспорт оборудования, не текущая загрузка GPU/VRAM.</p></div>;
-}
 const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
-// Offline, bounded TeX subset. Unknown commands remain visible as source.
-function Formula({source,display=false}:{source:string;display?:boolean}){
- const symbols:Record<string,string>={alpha:"α",beta:"β",gamma:"γ",delta:"δ",theta:"θ",lambda:"λ",mu:"μ",pi:"π",sigma:"σ",phi:"φ",omega:"ω",Delta:"Δ",Sigma:"Σ",Omega:"Ω",times:"×",cdot:"·",pm:"±",leq:"≤",geq:"≥",neq:"≠",infty:"∞",sum:"∑",prod:"∏",int:"∫",partial:"∂",rightarrow:"→"};
- let pos=0;
- function atom(depth:number):React.ReactNode {
-  if(depth>32||pos>=source.length)throw Error("incomplete formula");
-  const ch=source[pos++];
-  if(ch==="{"){const children=sequence(depth+1);if(source[pos++]!=="}")throw Error("unclosed group");return <span>{children}</span>;}
-  if(ch==="\\"){
-   const name=source.slice(pos).match(/^[A-Za-z]+/)?.[0];
-   if(!name)return source[pos++]??"\\";
-   pos+=name.length;
-   if(name==="frac"){const top=atom(depth+1),bottom=atom(depth+1);return <span className="tex-frac"><span>{top}</span><span>{bottom}</span></span>;}
-   if(name==="sqrt")return <span className="tex-root">√<span>{atom(depth+1)}</span></span>;
-   if(name==="left"||name==="right")return atom(depth+1);
-   if(name==="text"||name==="mathrm"||name==="mathbf")return <span style={{fontStyle:"normal",fontWeight:name==="mathbf"?700:400}}>{atom(depth+1)}</span>;
-   return symbols[name]??"\\"+name;
-  }
-  return ch;
- }
- function sequence(depth:number):React.ReactNode[]{
-  const out:React.ReactNode[]=[];
-  while(pos<source.length&&source[pos]!=="}"){
-   const start=pos;
-   if(source[pos]==="^"||source[pos]==="_"){const sup=source[pos++]==="^";const child=atom(depth+1);out.push(sup?<sup key={start}>{child}</sup>:<sub key={start}>{child}</sub>);}
-   else out.push(<span key={start}>{atom(depth+1)}</span>);
-  }
-  return out;
- }
- let rendered:React.ReactNode=source;
- try{if(source.length<=8192){rendered=sequence(0);if(pos!==source.length)rendered=source;}}catch{rendered=source;}
- return <span className={display?"tex-formula tex-display":"tex-formula"} title={source}>{rendered}</span>;
-}
-function MarkdownReply({value}:{value:string}) {
- const inline=(line:string)=>line.split(/(`[^`]+`|\\\([^\n]*?\\\)|(?<!\\)\$(?![\s$])[^$\n]+(?<!\\)\$(?!\d)|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*]+\*)/g).map((part,i)=>part.startsWith("\\(")&&part.endsWith("\\)")?<Formula key={i} source={part.slice(2,-2)}/>:part.startsWith("$")&&part.endsWith("$")&&part.length>2?<Formula key={i} source={part.slice(1,-1)}/>:part.startsWith("**")&&part.endsWith("**")?<strong key={i}>{part.slice(2,-2)}</strong>:part.startsWith("`")&&part.endsWith("`")?<code key={i}>{part.slice(1,-1)}</code>:part.startsWith("~~")&&part.endsWith("~~")?<del key={i}>{part.slice(2,-2)}</del>:part.startsWith("*")&&part.endsWith("*")?<em key={i}>{part.slice(1,-1)}</em>:part);
- const cells=(line:string)=>line.trim().replace(/^\|/,"").replace(/\|$/,"").split(/(?<!\\)\|/).map(x=>x.trim().replace(/\\\|/g,"|"));
- const renderLines=(block:string)=>{
- const lines=block.split("\n");
- const nodes:React.ReactNode[]=[];
- for(let j=0;j<lines.length;j++){
- const line=lines[j];
- if(line.includes("|")&&j+1<lines.length&&cells(lines[j+1]).length===cells(line).length&&cells(lines[j+1]).every(x=>/^:?-{3,}:?$/.test(x))){
- const headers=cells(line),align=cells(lines[++j]).map(x=>x.endsWith(":")?(x.startsWith(":")?"center":"right"):"left") as ("left"|"center"|"right")[];
- const rows:string[][]=[];
- while(j+1<lines.length&&lines[j+1].includes("|")&&cells(lines[j+1]).length===headers.length)rows.push(cells(lines[++j]));
- nodes.push(<div key={j} style={{overflowX:"auto"}}><table style={{borderCollapse:"collapse",width:"100%"}}><thead><tr>{headers.map((x,k)=><th key={k} style={{padding:6,border:"1px solid currentColor",textAlign:align[k]}}>{inline(x)}</th>)}</tr></thead><tbody>{rows.map((row,k)=><tr key={k}>{row.map((x,m)=><td key={m} style={{padding:6,border:"1px solid currentColor",textAlign:align[m]}}>{inline(x)}</td>)}</tr>)}</tbody></table></div>);
- continue;
- }
- if(/^\s*>/.test(line)){nodes.push(<blockquote key={j} style={{borderLeft:"3px solid currentColor",paddingLeft:12,margin:"8px 0",opacity:0.9}}>{inline(line.replace(/^\s*>\s?/,""))}</blockquote>);continue;}
- const heading=line.match(/^#{1,6}\s+(.*)$/);
- const indent=Math.min(8,Math.floor((line.match(/^\s*/)?.[0].replace(/\t/g,"    ").length??0)/2));
- nodes.push(/^\s*\d+\.\s+/.test(line)?<div className="reply-list" style={{paddingInlineStart:12+indent*16}} key={j}>{inline(line.trimStart())}</div>:heading?<h3 key={j}>{inline(heading[1])}</h3>:/^\s*[-*]\s+/.test(line)?<div className="reply-list" style={{paddingInlineStart:12+indent*16}} key={j}>• {inline(line.replace(/^\s*[-*]\s+/,""))}</div>:/^\s*---+\s*$/.test(line)?<hr key={j}/>:line?<div key={j}>{inline(line)}</div>:<div key={j} className="reply-space"/>);
- }
- return nodes;
- };
- return <div className="reply-markdown">{value.split(/(```[\s\S]*?(?:```|$)|(?<!\\)\$\$[\s\S]*?(?:\$\$|$)|\\\[[\s\S]*?(?:\\\]|$))/g).map((block,i)=>block.startsWith("$")&&block.endsWith("$")&&block.length>4?<Formula key={i} display source={block.slice(2,-2)}/>:block.startsWith("\\[")&&block.endsWith("\\]")?<Formula key={i} display source={block.slice(2,-2)}/>:block.startsWith("```")?<pre key={i}><code>{block.replace(/^```[^\n]*\n?/,"").replace(/```$/,"")}</code></pre>:<div key={i}>{renderLines(block)}</div>)}</div>;
-}
-function Reply({raw,streaming=false,state,finishReason}:{raw:string;streaming?:boolean;state?:string|null;finishReason?:string}){
- const {answer,reasoning}=presentReply(raw,streaming);
- const notice=streaming?null:replyCompletion(raw,state,finishReason).notice;
- return <>{reasoning&&<details className="chat-reasoning"><summary>Размышления модели</summary><p>{reasoning}</p></details>}{answer?<MarkdownReply value={answer}/>:streaming?<p className="muted">{reasoning?"Модель размышляет…":"Обработка запроса…"}</p> :!reasoning&&!notice?<p className="muted">Ответ отсутствует</p>:null}{notice&&<p className="chat-error">{notice}</p>}</>;
-}
 function App(){
  const [page,setPage]=useState<Page>("chat"),[tab,setTab]=useState("appearance"),[active,setActive]=useState<Config>(fresh),[draft,setDraft]=useState<Config>(fresh),[previous,setPrevious]=useState<Config|null>(null);
  const [overrides,setOverrides]=useState<Overrides>(emptyOverrides),[draftOverrides,setDraftOverrides]=useState<Overrides>(emptyOverrides),[previousOverrides,setPreviousOverrides]=useState<Overrides>(emptyOverrides);
@@ -247,7 +112,7 @@ function App(){
    }).catch(()=>{/* Manual scan reports actionable folder errors. */});
    return ()=>{open=false;};
  },[notify]);
- const refreshStatus=useCallback(async()=>{try{const result=await invoke<Status>("read_status");if(mounted.current){setStatus(result);notify("info","Core","Состояние ядра: "+result.state)}}catch{notify("error","Core","Не удалось получить состояние ядра")}},[notify]);
+ const refreshStatus=useCallback(async()=>{try{const result=await readStatus();if(mounted.current){setStatus(result);notify("info","Core","Состояние ядра: "+result.state)}}catch{notify("error","Core","Не удалось получить состояние ядра")}},[notify]);
  useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false;sessionRequest.current++;historyRequest.current++}},[refreshStatus]);
  async function createSession(){
    if(sessionsBusy||generationStartingRef.current||activeLocalRef.current)return;
@@ -622,7 +487,7 @@ function App(){
      setUpdateMessage(message);notify("warning","Portable",message);
    }finally{updateBusyRef.current=false;if(mounted.current)setUpdateBusy(false);}
  }
- const refresh=useCallback(async()=>{if(inflight.current)return;inflight.current=true;setBusy(true);try{const result=await invoke<Hardware>("read_hardware");if(mounted.current){setHardware(result);notify("info","Core","Аппаратный паспорт получен")}}catch{notify("error","Core","Аппаратный паспорт недоступен")}finally{inflight.current=false;if(mounted.current)setBusy(false)}},[notify]);
+ const refresh=useCallback(async()=>{if(inflight.current)return;inflight.current=true;setBusy(true);try{const result=await readHardware();if(mounted.current){setHardware(result);notify("info","Core","Аппаратный паспорт получен")}}catch{notify("error","Core","Аппаратный паспорт недоступен")}finally{inflight.current=false;if(mounted.current)setBusy(false)}},[notify]);
  useEffect(()=>{
    if(page!=="chat"||!generating||status?.state!=="ready")return;
    void refresh();
