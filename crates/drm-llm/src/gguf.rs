@@ -246,6 +246,32 @@ pub fn is_projector_architecture(architecture: &str) -> bool {
     )
 }
 
+// Skip bounded metadata arrays without allocating their contents.
+fn skip_metadata_array(reader: &mut impl Read) -> Result<(), MetadataError> {
+    let kind = read_u32(reader)?;
+    let count = read_u64(reader)?;
+    if count > MAX_ARRAY_ELEMENTS {
+        return Err(MetadataError::ExcessiveCount);
+    }
+    for _ in 0..count {
+        if kind == 8 {
+            let length = read_u64(reader)?;
+            if length > MAX_STRING_BYTES {
+                return Err(MetadataError::ExcessiveLength);
+            }
+            if std::io::copy(&mut reader.take(length), &mut std::io::sink())
+                .map_err(|_| MetadataError::Truncated)?
+                != length
+            {
+                return Err(MetadataError::Truncated);
+            }
+        } else {
+            read_scalar(reader, kind)?;
+        }
+    }
+    Ok(())
+}
+
 /// Read scalar context metadata before tokenizer arrays, with bounded I/O.
 pub fn inspect_context_length(reader: &mut impl Read, architecture: &str) -> Option<u64> {
     let header = inspect_header(reader).ok()?;
@@ -298,7 +324,10 @@ pub fn inspect_model_parameters(reader: &mut impl Read, architecture: &str) -> M
             break;
         };
         if kind == 9 {
-            break;
+            if skip_metadata_array(&mut bounded).is_err() {
+                break;
+            }
+            continue;
         }
         let Ok(value) = read_scalar(&mut bounded, kind) else {
             break;
