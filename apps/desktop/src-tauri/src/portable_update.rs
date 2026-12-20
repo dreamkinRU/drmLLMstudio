@@ -43,7 +43,7 @@ $r | Where-Object { !$_.draft -and $_.prerelease -and $_.tag_name -cmatch '^(pre
   Select-Object -First 20 |
   ForEach-Object { @{tag=[string]$_.tag_name; name=[string]$_.name; publishedAt=[string]$_.published_at} } |
   ConvertTo-Json -Compress
-"# , ""))?.output().map_err(|e| e.to_string())?;
+"#, "")?.output().map_err(|e| e.to_string())?;
     if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()); }
     serde_json::from_slice(&output.stdout).map_err(|_| "Invalid preview list response".into())
 }
