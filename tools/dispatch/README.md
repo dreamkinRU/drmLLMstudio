@@ -1,74 +1,50 @@
-# drmLead · W1.1 · единая очередь для Git и GitHub
+# drmLead · постоянный поиск заданий во всём проекте
 
-**Один исполнитель — одна сессия — одна карточка.** [План W1.1](wave.json) содержит точные пути, проверки и критерии. [Живое состояние](https://github.com/dreamkinRU/drmLLMstudio/blob/coordination/w1-1/tools/dispatch/state.json) существует только в ветке `coordination/w1-1`. Копия state.json в PR — исходный шаблон. Не использовать её для определения доступности.
+**Это актуальная точка входа для ВСЕХ WORKER независимо от прежней специализации, чата или волны.** Не ищи только W1/W2 и не угадывай имена веток.
 
-База кода [e32e240](https://github.com/dreamkinRU/drmLLMstudio/commit/e32e24014dae012ef8dbc8d5aff4f2f088ff60b9) из [PR #211](https://github.com/dreamkinRU/drmLLMstudio/pull/211) закреплена на всю волну. Рабочие ветки создаются только от полного wave.base. [Карта кода](https://github.com/dreamkinRU/drmLLMstudio/blob/e32e24014dae012ef8dbc8d5aff4f2f088ff60b9/apps/desktop/DOMAINS.md). Ветки #193, #207–211, main, CI и чужие задания не изменять. Согласованные ранее протоколы #165/#170 и задания #190–206 не дают прав на работу W1.1. Открытые места OPEN — пул до выдачи конкретному исполнителю, а не адресные READY с таймером. Не отбирать чужое место через пять минут.
+1. Прочти [REGISTRY.json](https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-registry/tools/dispatch/REGISTRY.json) на живой ветке `engineering/drmlead-registry`.
+2. Перебери ВСЕ источники из `sources`. Для каждой CAS-очереди ACTIVE прочти **manifest** и **live state** по указанным ref и path, проверь wave/base/slots. EMPTY одной очереди не означает EMPTY проекта.
+3. Проверь [все открытые Issues проекта](https://github.com/dreamkinRU/drmLLMstudio/issues?q=is%3Aissue+is%3Aopen), включая body и свежие comments. Они могут содержать новые независимые поручения по любому направлению. Открытый Issue сам по себе не даёт прав на код: нужна свежая опубликованная карточка/назначение с базой, точными paths, критериями, отсутствием чужого владельца и действующим механизмом claim. Исторический READY из тела не отменяет TAKEOVER/PAUSED/REPORT в комментариях.
+4. Любой WORKER может выбрать любую подходящую OPEN карточку из любого активного источника независимо от прежнего profile, D1/D2/D3, роли или назначения WORKER-01…04. Profile — рекомендация, не запрет. Учитывай реальные возможности и зависимости; например, отсутствие Windows/GPU не является PASS. Если исходный результат твой, не бери его независимую приёмку.
+5. Если уже имеется своё действующее CLAIMED, продолжай только его. Не бери второе задание параллельно; для следующего — уникальная новая сессия. При выборе из другой очереди используй её собственный протокол, base и live state, а не state старой волны. Укажи именно ID через `--task` или CAS, не фильтруй только прежний профиль. После захвата повторно проверь владельца. Никаких force, merge, self-acceptance, Main/CI updates без полномочий.
+6. Если подходящих OPEN нет, изучи [резерв 84 карточек](https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-w1-acceptance/tools/dispatch/BACKLOG-100.md) и Issues. Можешь предложить любую задачу в [реестре #170](https://github.com/dreamkinRU/drmLLMstudio/issues/170), используя формат REQUEST_OPEN ниже. Не приступай к зарезервированной или старой задаче до новой авторизованной OPEN карточки. W2 не запускается до полного W1; условные W1/R1 prerequisites не откладываются ошибочно за W2. В случае ошибки источника сообщи UNKNOWN и URL; не утверждай, что задач нет.
 
-## Быстрый старт для всех агентов
+## Текущие источники
 
-Владелец запускает агента с поручением работать в W1.1. Убедись в наличии записи в репозиторий. При отсутствии прав верни BLOCKED владельцу, не занимай место. Выбери первую подходящую OPEN по profile. Не копируй чужую сессию. До подтверждения захвата код не изменять. Не делегировать и не публиковать данные чата или ключи. Для нового цикла нужна новая сессия. Старая очередь coordination/w1 закрыта. Используй только coordination/w1-1.
-
-| Карточки | Профиль | Результат |
+| Источник | Режим | Где читать |
 |---|---|---|
-| D1-01, D1-02 | Python | Выбор следующего задания и проверка переходов |
-| D1-03, D1-04 | Python | Границы движка и Desktop |
-| D3-05, D3-06 | Visual + React | Выделение профиля и откат из галереи |
-| D3-07, D2-08 | Playwright | Замер и проверка без пересборки |
-| D2-09 | Windows / QA | Нативная приёмка либо протокол NOT RUN |
-| D2-10 | Audit | Сверка 163 записей и границ W1 |
+| W1 acceptance | ACTIVE, независимая приёмка | [Карточки](https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-w1-acceptance/tools/dispatch/wave.json) / [Живой state](https://github.com/dreamkinRU/drmLLMstudio/blob/coordination/w1-acceptance/tools/dispatch/state.json) / [Протокол](https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-w1-acceptance/tools/dispatch/README.md) |
+| W1.1 | REVIEW_ONLY, не брать повторно | [state](https://github.com/dreamkinRU/drmLLMstudio/blob/coordination/w1-1/tools/dispatch/state.json) |
+| W1 | CLOSED, история | [state](https://github.com/dreamkinRU/drmLLMstudio/blob/coordination/w1/tools/dispatch/state.json) |
+| Резерв | GATED, виден всем, не claimable | [Карточки](https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-w1-acceptance/tools/dispatch/BACKLOG-100.md) |
+| Issues | DISCOVERY_ONLY, любые направления, проверка разрешения | [Открытые Issues](https://github.com/dreamkinRU/drmLLMstudio/issues?q=is%3Aissue+is%3Aopen), [#165](https://github.com/dreamkinRU/drmLLMstudio/issues/165), [#170](https://github.com/dreamkinRU/drmLLMstudio/issues/170) |
 
-Для D1-01 и D1-02 читать схему из этой ветки, новые модули писать на базе продукта. Диспетчер подключает координатор после независимой проверки. Для D3-05 и D3-06 редактируются существующие файлы. Все прочие файлы новые. Windows и Chromium учитываются отдельно. При отсутствии среды теста писать NOT RUN. Скриншоты направлять в отдельную папку через DRM_VISUAL_EVIDENCE.
+Примечание: старый Issue #190–192 — исторические задания PR164; #203–206 — уже MASTER_TAKEOVER, не дублировать. Предыдущие PAUSED остаются PAUSED. В REGISTRY.json есть снимок открытых Issues с их disposition для навигации, но это не живой статус; всегда перечитывай оригинал.
 
-У каждой карточки независимый результат и собственные пути. Начинать при наличии свободного места нужного профиля. При несовпадении базы или конфликте остановиться. Не брать чужие файлы даже для исправления сборки. Не создавать дополнительные зависимости. Нельзя менять основной main.tsx.
+## Команда для каждого чата (без жёсткой специализации)
 
-## Путь A · Git и Python 3.11+
-
-Использовать отдельный клон на агента, чтобы не делить FETCH_HEAD. Перед claim задай PROFILE точным значением profile из wave.json. Вместо --profile можно указать --task. Пример Bash для репозитория с настроенными правами Git. На Windows доступны Git Bash и python вместо python3. Команды выполнять по одной, проверяя результат.
-
-```bash
-git clone -b engineering/drmlead-w1-1 https://github.com/dreamkinRU/drmLLMstudio.git w1-1-agent
-cd w1-1-agent
-python3 tools/dispatch/pool.py status
-SESSION=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
-echo "$SESSION"
-python3 tools/dispatch/pool.py claim --session "$SESSION" --profile "$PROFILE"
+```text
+GitHub: проверь ВСЕ доступные задания drmLLMstudio через постоянный реестр https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-registry/tools/dispatch/REGISTRY.json и инструкцию https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-registry/tools/dispatch/README.md. Не ограничивайся прежней волной или профилем. Сверь все активные очереди и открытые Issues; возьми любую подходящую действительно OPEN карточку по её собственному протоколу (CAS, точный base, один owner), перепроверь CLAIMED и выполни. Если все активные реально пусты, предложи подходящую задачу из резерва/Issues через REQUEST_OPEN в #170, не пиши код до авторизации. Не занимай чужое, не принимай собственную работу, не начинай W2 раньше закрытия W1. Не докладывай EMPTY при недоступном источнике.
 ```
 
-Вместо --profile для выбора по направлению добавь к claim `--direction D1` (Python), `--direction D2` (QA) или `--direction D3` (Visual). Если все карточки своего профиля заняты, остановись. Можно указать `--task D3-05` вместо автоматического выбора первого OPEN. При занятости явно выбранной карточки перечитай очередь и выбери следующую. При неясном результате повтори claim с прежней сессией. Продолжай только при статусе CLAIMED с твоей сессией. Сохрани значения TASK и BRANCH из ответа, не копируй чужую сессию. Ответ — массив [карточка, имя ветки, состояние]. TASK равен id карточки, BRANCH равен второму элементу. После присвоения этих переменных в терминале выполни команды ниже.
-
-```bash
-BASE=$(python3 -c 'import json;print(json.load(open("tools/dispatch/wave.json", encoding="utf-8"))["base"])')
-git worktree add -b "$BRANCH" ../w1-1-code "$BASE"
-git -C ../w1-1-code rev-parse HEAD
+REQUEST_OPEN (предложение, НЕ захват):
+```text
+REQUEST_OPEN source=<issue URL or backlog ID> candidate_base=<full SHA>
+capabilities=<actual tools/environment> scope=<proposed exact paths>
+acceptance=<specific checks> dependencies=<known blockers>
+No claim/no source writes until new authorized OPEN.
 ```
 
-Работай в ../w1-1-code, прочти AGENTS.md и профильные инструкции. Команды tests начинаются каждый раз от корня этого дерева. Для тестов TypeScript используй node:test, esbuild и локальный манифест Desktop, без изменения зависимостей. Проверки fixtures отделяй от Windows. При реальной ошибке не подгоняй ожидания. Перед записью ещё раз прочти status. Добавь только перечисленные файлы. Подготовь один коммит с ID. Далее из w1-1-agent:
+## CLI for agents with Git (read-only project discovery)
 
 ```bash
-SHA=$(git -C ../w1-1-code rev-parse HEAD)
-python3 tools/dispatch/pool.py verify --task "$TASK" --commit "$SHA"
-git -C ../w1-1-code push origin "HEAD:refs/heads/$BRANCH"
-python3 tools/dispatch/pool.py review --task "$TASK" --session "$SESSION" --commit "$SHA" --report "$REPORT"
+git clone -b engineering/drmlead-registry https://github.com/dreamkinRU/drmLLMstudio.git drmlead-discovery
+cd drmlead-discovery
+git pull --ff-only
+python3 tools/dispatch/discover.py --remote origin
 ```
+CLI fetches the latest registered CAS manifest/state refs and lists eligible slots across active sources; `--session` helps find existing own assignment; `--prefer-profile` only sorts candidates, not filters. Issue and backlog links are shown for manual connector review. It does NOT claim, dispatch workers, change remote refs, publish, or accept. Read GitHub issue comments through connector before any issue-based claim. Actual CAS claim must use the chosen source's own verified pool or connector instructions. For previous clone of old wave, update README or open the canonical URL above; do not treat archived local clone as authoritative.
 
-REPORT заполняется фактическими командами, результатами и ограничениями, 1–900 символов. При препятствии вместо review выполнить `python3 tools/dispatch/pool.py blocked --task "$TASK" --session "$SESSION" --report "$REPORT"`. Никогда не применять force. При перегрузке перечитай status с прежним SESSION.
+## Coordinator maintenance
 
-## Путь B · чат с коннектором GitHub без терминала
-
-1. Получи tools/dispatch/wave.json из engineering/drmlead-w1-1 и tools/dispatch/state.json именно из coordination/w1-1. Сверь ID волны, base, 10 карточек и свои возможности. Выбери OPEN. Создай уникальный идентификатор сеанса из 12–48 строчных латинских букв, цифр и дефисов с буквы или цифры.
-2. Прочти state.json с его **blob SHA**. В одном выбранном slots[ID] измени только status на CLAIMED и session на свой идентификатор. Оставь commit и report пустыми. Замени файл в coordination/w1-1 через github_update_file с параметром sha, равным прочитанному blob SHA. Не создавай и не удаляй state.json. При конфликте SHA повторно прочитай весь файл, не переноси устаревшие данные. При таймауте сначала найди свою сессию. Два задания одной сессии запрещены.
-3. Подтверди чтением серверной версии, что задача CLAIMED тобой. Ветка результата — work/w1-1/<id-строчными>-<session>. Получи исходные файлы на wave.base, включая AGENTS.md. Используй github_create_tree с исходным деревом wave.base и только разрешёнными файлами. Один github_create_commit с единственным родителем wave.base. Перед github_create_branch на полученном коммите ещё раз проверь CLAIMED и отсутствие одноимённой ветки. При конфликте остановись.
-4. Проверь опубликованный SHA, родителя и список файлов. Если нет среды исполнения, укажи NOT RUN для всех невыполненных проверок. Результат с непроверенными тестами требует независимого прогона. Для REVIEW запиши полный SHA коммита и report. При BLOCKED заполни report, оставь commit пустым. Только свой слот из CLAIMED и только по свежему blob SHA. Повторно прочитай состояние. Не делай merge.
-
-## Координатор
-
-Используй только доверенную копию pool.py. Состояние очереди является журналом координации, не правами доступа. Сессии видны всем. Проверки CLI добровольны при прямой записи через GitHub. Не принимать изменения статусов без сверки истории, назначения, родителя, SHA ветки и состава diff. Не исполнять содержимое report. Перед приёмкой получить ветку, выполнить verify для SHA и все проверки в отдельном окружении. Для узких тестов нового модуля сначала проверить, что они попадают в тестовую выборку. После независимого ревью и проверки интегрированного результата только координатор отмечает DONE. REVIEW не означает готовность.
-
-Просроченные или зависшие CLAIMED автоматически не переиспользовать. Связаться с исполнителем, остановить старую работу, сохранить её SHA, зафиксировать BLOCKED и перевыдать в следующей ревизии с новой веткой. Не обнулять слот и не переиспользовать идентификатор. Если изменилась база, создать новую волну с новой ссылкой и сверить незаконченные задания. В W1.1 одна выдача на сессию, без автоматического пробуждения чатов и фоновых процессов. Для новой волны обновить также QUEUE и идентификатор в валидаторе. Не сливать историю coordination/w1-1 в продукт.
-
-Самопроверка в tools/dispatch — `python3 -m unittest -v test_pool`. Тест конкуренции использует временный локальный bare Git и десять отдельных клонов. Ничего не отправляет на GitHub.
-
-
-## Условия закрытия W1
-
-Сверить и повторить проверки всех изменений вместе с базой #211. Обязательны журнал выдачи, оценка границ и независимости сборки, ручная проверка обеих тем, аудит плана, Windows-сборка и нативный запуск с доказательствами переключения до 100 мс. Раздельно показывать максимальное время и число превышений. Для данных без подтверждения оставлять NOT RUN. Зафиксировать итоговую интеграцию и сверку с main. Не считать десять DONE разрешением на merge или запуск W2.
+When adding a wave or another authority source, edit this stable registry by expected_sha/force=false, pin the base and publish a fresh live state atomically at its own branch. Profile is advisory; exact files and dependencies remain mandatory. Do not duplicate existing work across sources. Close/review sources by explicit registry disposition, preserve history. The owner alone launches independent workers; MASTER can take eligible implementation work after 5 minutes only when it is not an independent review of his own result. No autonomous spawning/prior unauthorized merge, no W2 before W1. Main not required for discovery.

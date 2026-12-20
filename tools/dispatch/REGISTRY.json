@@ -1,0 +1,333 @@
+{
+  "schema": 1,
+  "project": "dreamkinRU/drmLLMstudio",
+  "policy": {
+    "role": "WORKER may choose any eligible task in any domain and source; profile is advisory. Owner launches workers, MASTER never launches or self-accepts.",
+    "claim": "A registered active queue source is authoritative for OPEN. Issue listing is discovery only; a task is claimable only after fresh explicit authorized assignment/CAS source. Existing owner and original author restrictions remain. One fresh session per task; never claim if another task is held.",
+    "no_empty": "If one source is full/closed, examine every active source; if a live source cannot be read, report unknown, not zero. Do not guess W2.",
+    "gates": "W1 must be completed before W2; reserve is visible but not executable, gated W1 work is activated by coordinator after dependencies.",
+    "main": "unchanged; no merge or force"
+  },
+  "sources": [
+    {
+      "id": "w1-acceptance",
+      "type": "cas",
+      "stage": "ACTIVE",
+      "priority": 0,
+      "manifest_ref": "engineering/drmlead-w1-acceptance",
+      "state_ref": "coordination/w1-acceptance",
+      "manifest_path": "tools/dispatch/wave.json",
+      "state_path": "tools/dispatch/state.json",
+      "readme_path": "tools/dispatch/README.md",
+      "wave": "w1-acceptance",
+      "base": "fd7da3a7ada28ad19bbafba368affc5957152759",
+      "scope": "Independent evidence for W1, any suitable skill. Cannot be reviewed by original author; Windows hardware claims require real environment."
+    },
+    {
+      "id": "w1-1",
+      "type": "cas",
+      "stage": "REVIEW_ONLY",
+      "priority": 10,
+      "manifest_ref": "engineering/drmlead-w1-1",
+      "state_ref": "coordination/w1-1",
+      "manifest_path": "tools/dispatch/wave.json",
+      "state_path": "tools/dispatch/state.json",
+      "readme_path": "tools/dispatch/README.md",
+      "wave": "w1-1",
+      "base": "e32e24014dae012ef8dbc8d5aff4f2f088ff60b9",
+      "scope": "10 original MASTER reports awaiting independent review. Do not reopen or self-accept."
+    },
+    {
+      "id": "w1",
+      "type": "cas",
+      "stage": "CLOSED",
+      "priority": 20,
+      "manifest_ref": "engineering/drmlead-w1",
+      "state_ref": "coordination/w1",
+      "manifest_path": "tools/dispatch/wave.json",
+      "state_path": "tools/dispatch/state.json",
+      "readme_path": "tools/dispatch/README.md",
+      "wave": "w1",
+      "base": "b37db380b67dd51caaaa1f8779717124abe1236d",
+      "scope": "Closed original wave; read history only."
+    },
+    {
+      "id": "project-reserve",
+      "type": "backlog",
+      "stage": "GATED",
+      "priority": 30,
+      "ref": "engineering/drmlead-w1-acceptance",
+      "path": "tools/dispatch/backlog-100.json",
+      "index_path": "tools/dispatch/BACKLOG-100.md",
+      "scope": "84 concrete reserved tasks spanning all domains. 2 W1 wiring, 6 conditional R1, 76 after W1. Submit proposal to coordinator if suitable, no unapproved claim or implementation."
+    },
+    {
+      "id": "github-issues",
+      "type": "issues",
+      "stage": "DISCOVERY_ONLY",
+      "priority": 40,
+      "url": "https://github.com/dreamkinRU/drmLLMstudio/issues?q=is%3Aissue+is%3Aopen",
+      "protocol": "https://github.com/dreamkinRU/drmLLMstudio/issues/165",
+      "registry": "https://github.com/dreamkinRU/drmLLMstudio/issues/170",
+      "scope": "Search all open project issues regardless of domain. Open issue is not OPEN task. Read body plus all newest comments, verify owner/base/write paths and claim authority, request fresh scope if missing. Never duplicate historical tasks."
+    }
+  ],
+  "legacy_issue_snapshot": {
+    "observed": "2026-12-20",
+    "classification_is_not_live_permission": true,
+    "issues": [
+      {
+        "number": 206,
+        "title": "[PF193] READY R1 WORKER-04 — Project organization",
+        "disposition": "MASTER_TAKEOVER_NO_RECLAIM",
+        "evidence": "See latest MASTER_TAKEOVER and MASTER REPORT PARTIAL in issue"
+      },
+      {
+        "number": 205,
+        "title": "[PF193] READY R1 WORKER-03 — Markdown and TeX",
+        "disposition": "MASTER_TAKEOVER_NO_RECLAIM",
+        "evidence": "See latest MASTER_TAKEOVER and MASTER REPORT PARTIAL in issue"
+      },
+      {
+        "number": 204,
+        "title": "[PF193] READY R1 WORKER-02 — Continuation and history",
+        "disposition": "MASTER_TAKEOVER_NO_RECLAIM",
+        "evidence": "See latest MASTER_TAKEOVER and MASTER REPORT PARTIAL in issue"
+      },
+      {
+        "number": 203,
+        "title": "[PF193] READY R1 WORKER-01 — GGUF and hybrid memory",
+        "disposition": "MASTER_TAKEOVER_NO_RECLAIM",
+        "evidence": "See latest MASTER_TAKEOVER and MASTER REPORT PARTIAL in issue"
+      },
+      {
+        "number": 192,
+        "title": "[drmLead TASK] PF-UI — WORKER-04 — READY R3",
+        "disposition": "HISTORICAL_NO_RECLAIM",
+        "evidence": "#170 comment 7885284677"
+      },
+      {
+        "number": 191,
+        "title": "[drmLead TASK] PF-CORE — WORKER-03 — READY R3",
+        "disposition": "HISTORICAL_NO_RECLAIM",
+        "evidence": "#170 comment 7885284677"
+      },
+      {
+        "number": 190,
+        "title": "[drmLead TASK] PF-NATIVE — WORKER-01 — READY R3",
+        "disposition": "HISTORICAL_NO_RECLAIM",
+        "evidence": "#170 comment 7885284677"
+      },
+      {
+        "number": 189,
+        "title": "Решение владельца: Product First — сначала рабочее приложение, затем защиты",
+        "disposition": "REFERENCE_OR_EPIC",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 188,
+        "title": "[drmLead TASK] G2-SUPERVISOR — WORKER-03 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 187,
+        "title": "[drmLead TASK] G2-RECOVERY-STATE — WORKER-03 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 186,
+        "title": "[drmLead TASK] G2-BOOTSTRAP-CONTRACT — WORKER-03 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 185,
+        "title": "[drmLead TASK] G05-OWNER-ATOMIC — WORKER-04 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 184,
+        "title": "[drmLead TASK] G2-RESIDUAL-CONTAINMENT — WORKER-02 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 183,
+        "title": "[drmLead TASK] G05-OWNER-CORE — WORKER-04 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 182,
+        "title": "[drmLead TASK] G05-SID-ARCH — WORKER-03 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 181,
+        "title": "[drmLead TASK] G3-BROWSER-FIX — WORKER-04 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 180,
+        "title": "[drmLead TASK] G05-OWNER-STORAGE — WORKER-04 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 179,
+        "title": "[drmLead TASK] G2-NATIVE-POLICY-TESTS — WORKER-03 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 177,
+        "title": "[drmLead TASK] G3-REAL-WORKER — POOL — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 176,
+        "title": "[drmLead TASK] G3-UI-ACCEPTANCE — WORKER-04 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 175,
+        "title": "[drmLead TASK] G2-PERMIT-CONTRACT — WORKER-02 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 174,
+        "title": "[drmLead TASK] G2-RW-PATCH-PLAN — WORKER-01 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 170,
+        "title": "[drmLead REGISTRY] Multi-Agent v0.2",
+        "disposition": "REFERENCE_OR_EPIC",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 169,
+        "title": "[drmLead TASK] G05-SID-01 — WORKER-01 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 168,
+        "title": "[drmLead TASK] G05-OWN-02 — WORKER-01 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 166,
+        "title": "[drmLead TASK] G05-AUTH-01 — WORKER-01 — PAUSED",
+        "disposition": "PAUSED",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 165,
+        "title": "[drmLead Queue] MASTER — operating protocol v0.1",
+        "disposition": "REFERENCE_OR_EPIC",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 159,
+        "title": "R1: native trust, Windows isolation and protected inference — release blockers & agent handoff",
+        "disposition": "REFERENCE_OR_EPIC",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 150,
+        "title": "P0: Resume v1 — durable agent development checkpoint and recovery",
+        "disposition": "NEEDS_FRESH_SCOPE",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 101,
+        "title": "P2: Approved execution plan authorization contract (unblocks #97)",
+        "disposition": "NEEDS_FRESH_SCOPE",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 100,
+        "title": "P2: Trusted automatic PR report publication (follow-up #79)",
+        "disposition": "NEEDS_FRESH_SCOPE",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 99,
+        "title": "P2: Testing Center execution integration feasibility and adapter (follow-up #78)",
+        "disposition": "NEEDS_FRESH_SCOPE",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 98,
+        "title": "P2: Integrate artifact cache into orchestration (follow-up #77)",
+        "disposition": "NEEDS_FRESH_SCOPE",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 97,
+        "title": "P2: MCP scoped execution adapter (follow-up #76)",
+        "disposition": "NEEDS_FRESH_SCOPE",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 80,
+        "title": "P3: Comparative load benchmarks",
+        "disposition": "NEEDS_FRESH_SCOPE",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 79,
+        "title": "P2: Automatic PR reports",
+        "disposition": "NEEDS_FRESH_SCOPE",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 78,
+        "title": "P2: Testing Center Desktop Integration",
+        "disposition": "NEEDS_FRESH_SCOPE",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 77,
+        "title": "P2: Build artifact cache",
+        "disposition": "NEEDS_FRESH_SCOPE",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 76,
+        "title": "P2: MCP Execution Bridge",
+        "disposition": "NEEDS_FRESH_SCOPE",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 25,
+        "title": "Epic: Local-first Engineering Runtime — executor, cache, index, snapshots, orchestration",
+        "disposition": "REFERENCE_OR_EPIC",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 6,
+        "title": "CI: Shared build environment + trusted main cache + isolated PR overlays",
+        "disposition": "REFERENCE_OR_EPIC",
+        "evidence": "Read current issue and comments"
+      },
+      {
+        "number": 2,
+        "title": "Visual: итоговое дизайн-ревью и передача спецификации Product Manager",
+        "disposition": "REFERENCE_OR_EPIC",
+        "evidence": "Read current issue and comments"
+      }
+    ]
+  }
+}
