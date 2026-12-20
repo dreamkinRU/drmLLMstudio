@@ -548,6 +548,7 @@ async fn list_preview_releases(app: tauri::AppHandle) -> Result<Vec<portable_upd
     portable_update::list_previews(&app)
 }
 
+#[tauri::command]
 async fn check_portable_update(app: tauri::AppHandle, tag: Option<String>) -> Result<portable_update::UpdateResult, String> {
     tauri::async_runtime::spawn_blocking(move || portable_update::check(&app, tag))
         .await.map_err(|_| "Update check task failed".to_owned())?
