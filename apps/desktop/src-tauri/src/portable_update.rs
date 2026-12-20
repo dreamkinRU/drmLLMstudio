@@ -22,7 +22,7 @@ pub struct UpdateResult {
     download_bytes: Option<u64>,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewInfo {
     pub tag: String,
