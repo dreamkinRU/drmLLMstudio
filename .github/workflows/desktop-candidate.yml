@@ -416,3 +416,33 @@ jobs:
           fi
           gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" --notes "Individual Portable files for in-app hash-based updates."
           gh release edit "$tag" --draft=false --latest
+
+  publish_preview:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 193 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/product-quality-vulkan-20261214'
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: drmLLMstudio-Portable
+      - name: Publish Preview individual files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="preview-v$version-$GITHUB_RUN_NUMBER"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Preview already exists; refusing to overwrite"
+            exit 1
+          fi
+          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt --draft --prerelease --target "$PREVIEW_SHA" --title "drmLLMstudio Preview $version ($GITHUB_RUN_NUMBER)" --notes "Production verified individual Portable files."
+          gh release edit "$tag" --draft=false --prerelease --latest=false
