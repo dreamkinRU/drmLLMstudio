@@ -438,6 +438,49 @@ mod architecture_tests {
     }
 
     #[test]
+    fn bounded_array_skip_preserves_following_scalar_metadata() {
+        let mut bytes = b"GGUF".to_vec();
+        bytes.extend(3u32.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        bytes.extend(2u64.to_le_bytes());
+        let key = b"tokenizer.ggml.tokens";
+        bytes.extend((key.len() as u64).to_le_bytes());
+        bytes.extend(key);
+        bytes.extend(9u32.to_le_bytes()); // array
+        bytes.extend(8u32.to_le_bytes()); // string elements
+        bytes.extend(2u64.to_le_bytes());
+        for token in [b"hi".as_slice(), b"bye".as_slice()] {
+            bytes.extend((token.len() as u64).to_le_bytes());
+            bytes.extend(token);
+        }
+        let key = b"qwen3.context_length";
+        bytes.extend((key.len() as u64).to_le_bytes());
+        bytes.extend(key);
+        bytes.extend(4u32.to_le_bytes());
+        bytes.extend(32768u32.to_le_bytes());
+        let params = inspect_model_parameters(&mut bytes.as_slice(), "qwen3");
+        assert_eq!(params.context_length, Some(32768));
+    }
+
+    #[test]
+    fn bounded_array_skip_rejects_truncated_string_data() {
+        let mut bytes = b"GGUF".to_vec();
+        bytes.extend(3u32.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        bytes.extend(2u64.to_le_bytes());
+        let key = b"tokenizer.ggml.tokens";
+        bytes.extend((key.len() as u64).to_le_bytes());
+        bytes.extend(key);
+        bytes.extend(9u32.to_le_bytes());
+        bytes.extend(8u32.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        bytes.extend(128u64.to_le_bytes()); // truncated payload
+        bytes.extend(b"short");
+        let params = inspect_model_parameters(&mut bytes.as_slice(), "qwen3");
+        assert_eq!(params.context_length, None);
+    }
+
+    #[test]
     fn kv_budget_is_bounded() {
         let geometry = KvGeometry {
             layers: 32,

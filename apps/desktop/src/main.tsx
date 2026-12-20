@@ -34,7 +34,8 @@ function inferencePlan(model:LocalModel,hardware:Hardware,backend:InferenceSetti
  if(!positive(weights)||!positive(ram))return null;
  const arch=model.architecture?.toLowerCase()??"";
  // Only conventional attention architectures; hybrid/recurrent models need native measurements.
- const conventional=["llama","qwen2","qwen3","mistral"].includes(arch);
+ const conventional=["llama","qwen2","mistral"].includes(arch);
+ // qwen3 includes hybrid variants: never assume every layer has a conventional KV cache.
  const {layers,kvHeads,attentionHeads,embeddingLength}=model;
  const dim=positive(attentionHeads)&&positive(embeddingLength)&&(embeddingLength! % attentionHeads!) === 0?embeddingLength!/attentionHeads!:0;
  const key=model.keyLength??dim,value=model.valueLength??dim;
