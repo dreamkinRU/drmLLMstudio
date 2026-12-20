@@ -22,3 +22,6 @@ Worker v3 and compact v2 keys use SHA-256 of the relevant workflow step bodies (
 
 ## Native Freeze first CI
 Production 50582402071 passed; log counts: 0 Downloaded, 13 Compiling. Fast 50582402013 failed because root Cargo.lock was stale. Removed orphan windows-sys 0.61.2 and windows-link 0.2.1 left after termcolor/winapi-util removal. No dependency upgrades, no cache deletion. Locked CI verification pending.
+
+## Desktop compatible target fallback
+Fast 50582825791 and Production 50582825772 passed. Production job 156079537426: zero downloads, 296 Compiling lines, 373 sccache hits, 100% hit rate; exact Worker v3 restored. Desktop target missed because both keys included changed root Cargo.lock. Added runner-image and Rust-version scoped fallback only for incremental target; Cargo validates fingerprints. Exact executable cache remains unchanged. New CI acceptance pending.
