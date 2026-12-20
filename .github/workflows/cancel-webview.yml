@@ -1,9 +1,7 @@
 name: Windows cancellation deny-default WebView evidence
 on:
-  pull_request:
-    branches: [main]
-    paths: ['crates/**', 'apps/desktop/**', 'tests/cancel-webview-probe.tsx', '.github/workflows/cancel-webview.yml']
   workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

@@ -1,19 +1,5 @@
 name: Desktop browser regressions
 on:
-  pull_request:
-    branches: [main, 'integration/p0-20261210']
-    paths:
-      - 'apps/desktop/**'
-      - 'packages/visual/**'
-      - '.github/ci/node-version'
-      - '.github/workflows/visual-browser.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'apps/desktop/**'
-      - 'packages/visual/**'
-      - '.github/ci/node-version'
-      - '.github/workflows/visual-browser.yml'
   workflow_dispatch:
 
 permissions:

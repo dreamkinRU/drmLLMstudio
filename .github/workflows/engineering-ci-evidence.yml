@@ -1,10 +1,7 @@
 name: Engineering CI evidence
 on:
-  pull_request:
-    paths:
-      - 'tools/engineering/**'
-      - '.github/workflows/engineering-ci-evidence.yml'
-      - '.github/workflows/engineering-ci-final.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
   actions: read

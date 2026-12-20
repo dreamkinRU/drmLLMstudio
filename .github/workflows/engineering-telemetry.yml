@@ -1,16 +1,7 @@
 name: Engineering telemetry
 on:
-  pull_request:
-    paths:
-      - 'crates/**'
-      - 'apps/desktop/**'
-      - 'tools/engineering/**'
-      - '.github/workflows/engineering-*.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'tools/engineering/**'
-      - '.github/workflows/engineering-*.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

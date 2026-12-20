@@ -1,11 +1,11 @@
-name: Windows desktop candidate
+name: Production
 on:
   pull_request:
     branches: [main]
-    paths: ['apps/desktop/**', 'packages/visual/**', 'crates/**', '.github/workflows/desktop-candidate.yml', '.github/ci/**', 'tools/engineering/**', '.github/workflows/engineering-ci-evidence.yml', '.github/workflows/engineering-ci-final.yml']
+    paths: ['apps/desktop/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml']
   push:
     branches: [main]
-    paths: ['apps/desktop/**', 'packages/visual/**', 'crates/**', '.github/workflows/desktop-candidate.yml', '.github/ci/**']
+    paths: ['apps/desktop/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -334,3 +334,29 @@ jobs:
           path: desktop-artifact/pe-observation.json
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          name: drmLLMstudio-Portable
+      - name: Publish accepted technical update payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c drmLLMstudio-Portable.zip.sha256
+          version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Version already published; bump version for next update"
+            exit 0
+          fi
+          gh release create "$tag" drmLLMstudio-Portable.zip drmLLMstudio-Portable.zip.sha256 --target "$GITHUB_SHA" --title "drmLLMstudio $version" --notes "Technical in-app update payload." --latest

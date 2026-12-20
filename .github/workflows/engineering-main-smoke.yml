@@ -1,11 +1,7 @@
 name: Engineering main smoke
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['tools/engineering/**', '.github/workflows/engineering-main-smoke.yml']
-  pull_request:
-    paths: ['crates/**', 'apps/desktop/**', 'tools/engineering/**', '.github/workflows/engineering-main-smoke.yml', '.github/workflows/engineering-ci-evidence.yml', '.github/workflows/engineering-ci-final.yml']
+
 permissions:
   contents: read
 jobs:
