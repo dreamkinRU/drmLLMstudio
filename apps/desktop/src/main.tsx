@@ -36,7 +36,7 @@ function inferencePlan(model:LocalModel,hardware:Hardware,backend:InferenceSetti
  // Only conventional attention architectures; hybrid/recurrent models need native measurements.
  const conventional=["llama","qwen2","qwen3","mistral"].includes(arch);
  const {layers,kvHeads,attentionHeads,embeddingLength}=model;
- const dim=positive(attentionHeads)&&positive(embeddingLength)&&embeddingLength!%attentionHeads!===0?embeddingLength!/attentionHeads!:0;
+ const dim=positive(attentionHeads)&&positive(embeddingLength)&&(embeddingLength! % attentionHeads!) === 0?embeddingLength!/attentionHeads!:0;
  const key=model.keyLength??dim,value=model.valueLength??dim;
  const perToken=conventional&&positive(layers)&&positive(kvHeads)&&positive(key)&&positive(value)?2*layers!*kvHeads!*(key+value):null;
  const gpuCapacity=Math.max(0,...(hardware.gpus??[]).filter(g=>!g.software).map(g=>Number(g.dedicatedBytes)||0));
