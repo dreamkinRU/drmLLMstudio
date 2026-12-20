@@ -89,7 +89,8 @@ function MarkdownReply({value}:{value:string}) {
  }
  if(/^\s*>/.test(line)){nodes.push(<blockquote key={j} style={{borderLeft:"3px solid currentColor",paddingLeft:12,margin:"8px 0",opacity:0.9}}>{inline(line.replace(/^\s*>\s?/,""))}</blockquote>);continue;}
  const heading=line.match(/^#{1,6}\s+(.*)$/);
- nodes.push(/^\s*\d+\.\s+/.test(line)?<div className="reply-list" key={j}>{inline(line)}</div>:heading?<h3 key={j}>{inline(heading[1])}</h3>:/^\s*[-*]\s+/.test(line)?<div className="reply-list" key={j}>• {inline(line.replace(/^\s*[-*]\s+/,""))}</div>:/^\s*---+\s*$/.test(line)?<hr key={j}/>:line?<div key={j}>{inline(line)}</div>:<div key={j} className="reply-space"/>);
+ const indent=Math.min(8,Math.floor((line.match(/^\s*/)?.[0].replace(/\t/g,"    ").length??0)/2));
+ nodes.push(/^\s*\d+\.\s+/.test(line)?<div className="reply-list" style={{paddingInlineStart:12+indent*16}} key={j}>{inline(line.trimStart())}</div>:heading?<h3 key={j}>{inline(heading[1])}</h3>:/^\s*[-*]\s+/.test(line)?<div className="reply-list" style={{paddingInlineStart:12+indent*16}} key={j}>• {inline(line.replace(/^\s*[-*]\s+/,""))}</div>:/^\s*---+\s*$/.test(line)?<hr key={j}/>:line?<div key={j}>{inline(line)}</div>:<div key={j} className="reply-space"/>);
  }
  return nodes;
  };
