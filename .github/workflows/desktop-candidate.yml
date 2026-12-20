@@ -467,7 +467,7 @@ jobs:
           $stage = Join-Path $root '.drm-portable-update'
           New-Item -ItemType Directory -Path $root,$stage | Out-Null
           $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
-          $old = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/preview-v0.1.7-506' -Headers $headers
+          $old = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/preview-v0.1.7-511' -Headers $headers
           foreach ($name in $script:PortableNames) {
             $asset = $old.assets | Where-Object { $_.name -ceq $name }
             Save-ReleaseAsset $asset $old.tag_name (Join-Path $root $name) $script:Limit
@@ -490,7 +490,7 @@ jobs:
           Assert-PortableFiles $root
           if ((Get-FileHash (Join-Path $root 'drm-stdio-local-worker.exe')).Hash -ne $worker) { throw 'Worker changed' }
           if ([IO.File]::ReadAllText($sentinel) -ne 'preserve') { throw 'User data changed' }
-          $after = Prepare-Portable $root $root '0.1.7' -CheckOnly
+          $after = Prepare-Portable $root $root '0.1.8' -CheckOnly
           if ($after.status -ne 'current') { throw 'Update is not idempotent' }
           Write-Host "PASS real network differential update, restart and preserved data: $report"
           Get-Process drmLLMstudio -ErrorAction SilentlyContinue | Stop-Process -Force
