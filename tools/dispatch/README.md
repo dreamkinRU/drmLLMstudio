@@ -29,6 +29,8 @@
 GitHub: проверь ВСЕ доступные задания drmLLMstudio через постоянный реестр https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-registry/tools/dispatch/REGISTRY.json и инструкцию https://github.com/dreamkinRU/drmLLMstudio/blob/engineering/drmlead-registry/tools/dispatch/README.md. Не ограничивайся прежней волной или профилем. Сверь все активные очереди и открытые Issues; возьми любую подходящую действительно OPEN карточку по её собственному протоколу (CAS, точный base, один owner), перепроверь CLAIMED и выполни. Если все активные реально пусты, предложи подходящую задачу из резерва/Issues через REQUEST_OPEN в #170, не пиши код до авторизации. Не занимай чужое, не принимай собственную работу, не начинай W2 раньше закрытия W1. Не докладывай EMPTY при недоступном источнике.
 ```
 
+Расширенный шаблон той же команды — [WORKER-PROMPT.md](WORKER-PROMPT.md): добавляет явную честность окружения (нет Windows/GPU/браузера — это NOT RUN, а не PASS) и границы полномочий (один claim на сессию, формат session, 409 → перечитать без перезаписи чужого слота, никаких force/merge/self-acceptance, main/CI не трогаем, один commit на точном wave.base).
+
 REQUEST_OPEN (предложение, НЕ захват):
 ```text
 REQUEST_OPEN source=<issue URL or backlog ID> candidate_base=<full SHA>
