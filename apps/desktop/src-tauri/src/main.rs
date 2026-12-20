@@ -544,17 +544,21 @@ async fn generate_local(
 }
 
 #[tauri::command]
-async fn check_portable_update(app: tauri::AppHandle) -> Result<portable_update::UpdateResult, String> {
-    tauri::async_runtime::spawn_blocking(move || portable_update::check(&app))
+async fn list_preview_releases(app: tauri::AppHandle) -> Result<Vec<portable_update::PreviewInfo>, String> {
+    portable_update::list_previews(&app)
+}
+
+async fn check_portable_update(app: tauri::AppHandle, tag: Option<String>) -> Result<portable_update::UpdateResult, String> {
+    tauri::async_runtime::spawn_blocking(move || portable_update::check(&app, tag))
         .await.map_err(|_| "Update check task failed".to_owned())?
 }
 
 #[tauri::command]
-async fn update_portable(state: State<'_, Host>, app: tauri::AppHandle) -> Result<portable_update::UpdateResult, String> {
+async fn update_portable(state: State<'_, Host>, app: tauri::AppHandle, tag: Option<String>) -> Result<portable_update::UpdateResult, String> {
     let runtime = Arc::clone(&state.1);
     runtime.begin_update()?;
     let handle = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || portable_update::update(&handle))
+    let result = tauri::async_runtime::spawn_blocking(move || portable_update::update(&handle, tag))
         .await.map_err(|_| "Portable update task failed".to_owned()).and_then(|r| r);
     if result.as_ref().is_ok_and(|r| r.status == "staged") {
         // The helper waits for the process to exit before touching either EXE.
@@ -731,7 +735,7 @@ fn main() {
     let host = Host::new().expect("core initialization");
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![save_text_file, read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, check_portable_update, update_portable])
+        .invoke_handler(tauri::generate_handler![save_text_file, list_preview_releases, read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, check_portable_update, update_portable])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(|app, event| {

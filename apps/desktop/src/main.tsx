@@ -17,7 +17,7 @@ import { runRules } from "../../../packages/visual/rules.mjs";
 import { createRenderScheduler } from "../../../packages/visual/plugins/drmrender/index.mjs";
 import { readStatus, readHardware, type Status, type Hardware } from "./platform/diagnostics";
 import { readLocalPreference, saveLocalPreference } from "./platform/preferences";
-import { updateLabel, type UpdateResult } from "./platform/updates";
+import { updateLabel, type UpdateResult, type PreviewRelease } from "./platform/updates";
 import { inferencePlan, isModelPath, type LocalModel, type ModelCandidate, type InferenceSettings } from "./models/plan";
 import { continuationPrompt } from "./chat/continuation";
 import { Reply } from "./chat/Reply";
@@ -51,6 +51,9 @@ function App(){
  const [updateBusy,setUpdateBusy]=useState(false),[updateMessage,setUpdateMessage]=useState<string|null>(null);
  const updateBusyRef=useRef(false);
  const [availableUpdate,setAvailableUpdate]=useState<UpdateResult|null>(null);
+ const [previews,setPreviews]=useState<PreviewRelease[]|null>(null);
+ const [previewsOpen,setPreviewsOpen]=useState(false);
+ const [previewsBusy,setPreviewsBusy]=useState(false);
  useEffect(()=>{
    let alive=true, checking=false;
    const check=async()=>{
@@ -473,12 +476,27 @@ function App(){
      if(mounted.current&&activeLocalRef.current===generation){setStopBusy(false);setGenerationError("Отмена отклонена: "+String(error));notify("error","Core","Отмена отклонена: "+String(error));}
    }
  }
- async function updatePortable(){
+ async function loadPreviews(){
+   if(previewsBusy)return;
+   setPreviewsBusy(true);
+   try{
+     const list=await invoke<PreviewRelease[]>("list_preview_releases");
+     if(mounted.current)setPreviews(list);
+   }catch(error){
+     if(mounted.current){setPreviews([]);notify("warning","Portable","Список Preview недоступен: "+String(error));}
+   }finally{if(mounted.current)setPreviewsBusy(false);}
+ }
+ async function togglePreviews(){
+   const next=!previewsOpen;
+   setPreviewsOpen(next);
+   if(next&&previews===null)void loadPreviews();
+ }
+ async function updatePortable(tag?:string){
    if(updateBusyRef.current||generationStartingRef.current||generating)return;
    updateBusyRef.current=true;
-   setUpdateBusy(true);setUpdateMessage("Сравнение SHA-256, загрузка только изменённых файлов…");
+   setUpdateBusy(true);setUpdateMessage(tag?"Установка "+tag+"…":"Сравнение SHA-256, загрузка только изменённых файлов…");
    try{
-     const result=await invoke<UpdateResult>("update_portable");
+     const result=await invoke<UpdateResult>("update_portable",tag?{tag}:{});
      if(!mounted.current)return;
      setUpdateMessage(result.message);
      notify("info","Portable",result.message);
@@ -694,7 +712,7 @@ function App(){
  status:<Panel id="system" title={names.status}>{systemDetails}</Panel>,
  plugins:<Panel id="plugins" title={names.plugins}><div className="plugin-row"><div><strong>drmRender</strong><small>Профиль Visual: {active.render.profile}</small></div><span className="chip">DOM / SVG</span></div><div className="plugin-row"><div><strong>drmEvolutionEngine</strong><small>Изолированное сравнение конфигураций</small></div><span className="chip">Лаборатория</span></div><button onClick={()=>openSettings("performance")}>Performance Inspector</button><RenderMonitor ram={ram} sample={hardware} mode={active.render.profile}/><p className="muted">drmRender: реальные поверхности в этой панели. drmEvolutionEngine: только лабораторный адаптер; live host не подключён.</p></Panel>};
  return <div ref={shell} className={"visual-shell density-"+skin.density+(skin.motion?" motion":"")+(effective.render.profile==="economy"?" economy":"")} style={style}>
-  <header className="topbar"><div className="brand"><div className="logo" aria-hidden="true">drm</div><div><h1>drmLLMstudio</h1></div></div><span className="branch-label">{status?.appVersion??"—"} · Portable · Preview</span><button type="button" onClick={()=>void updatePortable()} disabled={updateBusy||generating} className="update-action" title="Проверить обновление, установить и перезапустить приложение">{updateBusy?"Обновление…":availableUpdate?"Обновить до "+updateLabel(availableUpdate):"Обновить приложение"}</button><button className="search" onClick={()=>{setQuery("");setPaletteOpen(true)}}>⌕ Поиск команд <kbd>Ctrl+K</kbd></button><button onClick={()=>setDrawer(v=>!v)} aria-expanded={drawer}>Уведомления <span className="count">{visibleEvents.filter(e=>e.level!=="info").length}</span></button><button onClick={()=>openSettings()}>Настройки</button></header>
+  <header className="topbar"><div className="brand"><div className="logo" aria-hidden="true">drm</div><div><h1>drmLLMstudio</h1></div></div><span className="branch-label">{status?.appVersion??"—"} · Portable · Preview</span><button type="button" onClick={()=>void togglePreviews()} aria-expanded={previewsOpen} disabled={previewsBusy} title="Список опубликованных Preview-релизов">{previewsBusy?"Превью…":"Превью"}</button><button type="button" onClick={()=>void updatePortable()} disabled={updateBusy||generating} className="update-action" title="Проверить обновление, установить и перезапустить приложение">{updateBusy?"Обновление…":availableUpdate?"Обновить до "+updateLabel(availableUpdate):"Обновить приложение"}</button><button className="search" onClick={()=>{setQuery("");setPaletteOpen(true)}}>⌕ Поиск команд <kbd>Ctrl+K</kbd></button><button onClick={()=>setDrawer(v=>!v)} aria-expanded={drawer}>Уведомления <span className="count">{visibleEvents.filter(e=>e.level!=="info").length}</span></button><button onClick={()=>openSettings()}>Настройки</button></header>{previewsOpen&&<section className="preview-panel" aria-label="Preview-обновления"><div className="section-title"><h2>Preview-обновления</h2><button onClick={()=>setPreviewsOpen(false)} aria-label="Закрыть превью">×</button></div>{previews===null?<p className="muted">Загрузка…</p>:previews.length===0?<p className="muted">Опубликованных Preview нет.</p>:<ul>{previews.map(pv=><li key={pv.tag}><b>{pv.tag}</b> <small>{pv.name} · {pv.publishedAt.slice(0,10)}</small> <button type="button" disabled={updateBusy||generating} onClick={()=>void updatePortable(pv.tag)}>Установить</button></li>)}</ul>}</section>}
   <div className="workspace"><aside className="sidebar" aria-label="Навигация"><nav><button aria-current={page==="chat"?"page":undefined} onClick={()=>setPage("chat")}>▣ Чат</button><button aria-current={page==="overview"?"page":undefined} onClick={()=>setPage("overview")}>◈ Обзор</button><button onClick={()=>{setPage("overview");void refresh()}} disabled={status?.state!=="ready"||busy}>▤ Ресурсы</button><button onClick={()=>openSettings("performance")}>◫ Производительность</button><button onClick={()=>openSettings("layout")}>⊞ Компоновка</button><button onClick={()=>openSettings("accessibility")}>✓ Аудит</button><button aria-current={page==="settings"?"page":undefined} onClick={()=>openSettings()}>⚙ Настройки</button></nav></aside>
   <main className={"content page-"+page}><div className="page-title"><div><h2>{page==="chat"?"Чат":page==="overview"?"Центр управления":"Настройки интерфейса"}</h2></div><div className="page-actions">{page!=="settings"?<><button onClick={()=>void refreshStatus()}>Статус</button></>:<><button onClick={()=>setPreview(v=>!v)} aria-pressed={preview}>{preview?"Закрыть preview":"Предпросмотр"}</button><button onClick={apply} className="primary" disabled={applying}>Применить</button></>}</div></div>
   {page==="chat"?chatWorkspace:page==="overview"?<><div className="metrics"><Metric name="Runtime" value={status?.state??"—"} detail="Состояние Core"/><Metric name="CPU" value={hardware?.logicalCpus??"—"} detail={hardware?"Логических ядер":"Паспорт не запрошен"}/><Metric name="RAM" value={gib(hardware?.ramTotalBytes)} detail={ram===null?"Нет снимка":"Занято "+ram.toFixed(1)+"%"} progress={ram}/><Metric name="GPU" value={hardware?.gpus?.length??"—"} detail="Число адаптеров"/><Metric name="LLM" value={status?.inferenceAvailable?"Доступен":"—"} detail="Генерация не подключена"/></div>
