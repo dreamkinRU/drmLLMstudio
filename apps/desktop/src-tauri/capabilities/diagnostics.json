@@ -5,6 +5,7 @@
     "main"
   ],
   "permissions": [
+    "allow-save-text-file",
     "allow-read-status",
     "allow-read-hardware",
     "allow-list-sessions",
