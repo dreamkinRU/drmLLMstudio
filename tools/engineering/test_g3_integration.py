@@ -96,8 +96,10 @@ class IntegrationTests(unittest.TestCase):
         self.assertNotIn("--bundles nsis", desktop)
         self.assertIn("npm ci --prefer-offline", desktop)
         self.assertIn("name: drmLLMstudio-Portable", desktop)
-        self.assertIn("drmLLMstudio-Portable.zip.sha256", desktop)
-        self.assertIn("Expand-VerifiedPortable", desktop)
+        self.assertIn("sha256sum -c SHA256SUMS.txt", desktop)
+        self.assertIn("Assert-PortableFiles", desktop)
+        self.assertIn("gh release create \"$tag\" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt", desktop)
+        self.assertNotIn("Compress-Archive -Path desktop-artifact", desktop)
         self.assertIn("--self-check", desktop)
         self.assertIn("test_portable_update.ps1", desktop)
 

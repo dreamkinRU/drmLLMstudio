@@ -53,6 +53,33 @@ try {
     if ((Get-FileHash -LiteralPath (Join-Path $installed 'drmLLMstudio.exe')).Hash -ne $after) { throw 'New EXE missing' }
     if ([IO.File]::ReadAllText((Join-Path $installed 'user-data.txt')) -ne 'preserve me') { throw 'User data changed' }
 
+    # A new release changes Desktop only; worker and README are read locally.
+    $delta = Join-Path $root 'delta'
+    $deltaNext = Join-Path $root 'delta-next'
+    $deltaBackup = Join-Path $root 'delta-backup'
+    New-Item -ItemType Directory -Path $delta,$deltaNext,$deltaBackup | Out-Null
+    foreach ($name in $script:PortableNames[0..2]) {
+        Copy-Item -LiteralPath (Join-Path $installed $name) -Destination (Join-Path $delta $name)
+    }
+    [IO.File]::WriteAllText((Join-Path $delta 'drmLLMstudio.exe'), 'changed desktop only')
+    $script:PortableNames[0..2] | ForEach-Object {
+        "$((Get-FileHash -LiteralPath (Join-Path $delta $_)).Hash)  $_"
+    } | Set-Content -Encoding ascii (Join-Path $deltaNext 'SHA256SUMS.txt')
+    $stats = Stage-ChangedFiles $installed $deltaNext {
+        param($name,$target)
+        if ($name -ne 'drmLLMstudio.exe') { throw "Unchanged file downloaded: $name" }
+        Copy-Item -LiteralPath (Join-Path $delta $name) -Destination $target
+    }
+    if ($stats.downloaded -ne 1 -or $stats.reused -ne 2 -or $stats.bytes -le 0) { throw 'Incorrect differential download counts' }
+    $workerBefore = (Get-Item (Join-Path $installed 'drm-stdio-local-worker.exe')).LastWriteTimeUtc
+    Replace-PortableFiles $installed $deltaNext $deltaBackup
+    if (Test-Path (Join-Path $deltaBackup 'drm-stdio-local-worker.exe')) { throw 'Unchanged worker was replaced' }
+    if ((Get-Item (Join-Path $installed 'drm-stdio-local-worker.exe')).LastWriteTimeUtc -ne $workerBefore) { throw 'Unchanged worker timestamp changed' }
+    Assert-PortableFiles $installed
+    Restore-PortableFiles $installed $deltaBackup
+    Assert-PortableFiles $installed
+    Write-Host 'PASS differential file staging, no worker download/replacement, rollback'
+
     # A correctly hashed archive with an extra entry still must not be extracted.
     [IO.File]::WriteAllText((Join-Path $source 'unexpected.txt'), 'extra')
     Remove-Item -LiteralPath $zip -Force

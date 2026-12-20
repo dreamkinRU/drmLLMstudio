@@ -318,8 +318,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/drm-reference-acceptance.gguf
           key: ${{ steps.gguf_cache.outputs.cache-primary-key }}
-      # Packaging-only change: verify exact EXE cache survives unrelated CI edits.
-      - name: Package Portable folder with SHA-256
+      - name: Stage individual Portable update files with SHA-256
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -327,25 +326,21 @@ jobs:
           Copy-Item apps/desktop/src-tauri/target/release/drmLLMstudio.exe desktop-artifact/
           Copy-Item apps/desktop/README.md desktop-artifact/README.md
           Copy-Item apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe desktop-artifact/drm-stdio-local-worker.exe
-          @('drmLLMstudio.exe','drm-stdio-local-worker.exe') | ForEach-Object {
+          @('drmLLMstudio.exe','drm-stdio-local-worker.exe','README.md') | ForEach-Object {
             $hash = (Get-FileHash (Join-Path desktop-artifact $_) -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $_"
           } | Set-Content -Encoding ascii desktop-artifact/SHA256SUMS.txt
-          Compress-Archive -Path desktop-artifact/* -DestinationPath drmLLMstudio-Portable.zip -Force
-          $zipHash = (Get-FileHash drmLLMstudio-Portable.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$zipHash  drmLLMstudio-Portable.zip" | Set-Content -Encoding ascii drmLLMstudio-Portable.zip.sha256
           Get-Content desktop-artifact/SHA256SUMS.txt
-          Get-Content drmLLMstudio-Portable.zip.sha256
-      - name: Verify the emitted Portable ZIP and run its executable
+      - name: Verify the emitted Portable files and run executable
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           . ./apps/desktop/src-tauri/src/portable_update.ps1
-          $unpacked = Join-Path $env:RUNNER_TEMP ("drm-zip-verify-" + $env:GITHUB_RUN_ID)
-          New-Item -ItemType Directory -Path $unpacked | Out-Null
-          Expand-VerifiedPortable (Join-Path $PWD 'drmLLMstudio-Portable.zip') (Join-Path $PWD 'drmLLMstudio-Portable.zip.sha256') $unpacked
-          $p = Start-Process -FilePath (Join-Path $unpacked 'drmLLMstudio.exe') -ArgumentList '--self-check' -WorkingDirectory $unpacked -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Portable ZIP self-check failed: $($p.ExitCode)" }
+          $folder = Join-Path $PWD 'desktop-artifact'
+          Assert-PortableFiles $folder
+          $null = Read-PortableManifest (Join-Path $folder 'SHA256SUMS.txt') -RequireReadme
+          $p = Start-Process -FilePath (Join-Path $folder 'drmLLMstudio.exe') -ArgumentList '--self-check' -WorkingDirectory $folder -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Portable self-check failed: $($p.ExitCode)" }
       - name: Save accepted incremental native target
         if: steps.worker_cache.outputs.cache-hit != 'true' && steps.native_target.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
@@ -382,8 +377,10 @@ jobs:
         with:
           name: drmLLMstudio-Portable
           path: |
-            drmLLMstudio-Portable.zip
-            drmLLMstudio-Portable.zip.sha256
+            desktop-artifact/drmLLMstudio.exe
+            desktop-artifact/drm-stdio-local-worker.exe
+            desktop-artifact/README.md
+            desktop-artifact/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -409,7 +406,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          sha256sum -c drmLLMstudio-Portable.zip.sha256
+          sha256sum -c SHA256SUMS.txt
           version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json"))["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
@@ -417,4 +414,5 @@ jobs:
             echo "Version already published; bump version for next update"
             exit 0
           fi
-          gh release create "$tag" drmLLMstudio-Portable.zip drmLLMstudio-Portable.zip.sha256 --target "$GITHUB_SHA" --title "drmLLMstudio $version" --notes "Technical in-app update payload." --latest
+          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" --notes "Individual Portable files for in-app hash-based updates."
+          gh release edit "$tag" --draft=false --latest

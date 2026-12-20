@@ -1,6 +1,6 @@
 # Portable 0.1.7 — candidate inventory
 
-PR #193. Version authority: `apps/desktop/src-tauri/tauri.conf.json`. Do not bump until acceptance. Distribution is Portable only; retain the technical in-app updater ZIP, no NSIS or additional distribution archive.
+PR #193. Version authority: `apps/desktop/src-tauri/tauri.conf.json`. Do not bump until acceptance. Distribution is Portable only; individual in-app file updates, no NSIS or recurring distribution ZIP.
 
 - GGUF metadata: `crates/drm-llm/src/gguf.rs`.
 - Chat projection and continuation: `apps/desktop/src/chatPresentation.ts`.
@@ -62,3 +62,8 @@ Baseline e5abc0ea: [Fast 50618926245](https://github.com/dreamkinRU/drmLLMstudio
 New packet: restore exact Desktop EXE before fetching its Cargo sources/compiled target; skip those only on exact accepted EXE hit. Native build retains its own locked fetch on worker miss; eliminate unconditional redundant native fetch. Shared archive save occurs after required fetches. Native cache identities and accepted executable key expression unchanged; no gate or release scope change. Fast remains unchanged (71 s baseline, avoid cache invalidation for minor tweaks); no manual rerun. Actual timing improvement needs new CI evidence.
 
 UI: continue latest saved reply after restart, preserve a typed draft, warn on insufficient continuation budget, copy projected reply consistently, retry original question rather than nested continuation prompt, project saved answer in history, avoid treating adjacent dollar currency amounts as inline TeX. Raw SQLite/history and native inference contracts unchanged. No version bump, Portable only.
+
+
+## Primary product goal — one-click differential update (2026-12-20)
+
+Owner corrected the priority: users must not download a full archive for each change. Existing updater was ZIP-only and GET releases/latest returned 404 (no stable Release). Previous fcfb360 Fast 50620608082 and Production 50620608100 both PASS. New protocol: stable immutable versioned release carries two EXEs, README and SHA256SUMS.txt with all three data-file hashes. Read manifest first, verify release asset digest, compare actual installed SHA-256, download only changed files, stage with local copies, verify entire inventory, replace only changed files, self-check and restart/rollback. Legacy ZIP fallback remains only for old release compatibility. CI stages individual files, uses unavoidable Actions artifact transport (not a nested distribution ZIP), publishes individual assets only under existing main release scope. No stable Release yet; existing ZIP-only applications require one-time bootstrap, and physical update acceptance remains pending. Candidate update channel requires explicit release decision; no Draft/main change or premature publication. No version bump until acceptance. Primary acceptance: changed app EXE downloads; unchanged worker is neither downloaded nor replaced; user data preserved, restart succeeds.

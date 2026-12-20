@@ -195,8 +195,7 @@ function App(){
      finally{checking=false;}
    };
    void check();
-   const timer=setInterval(()=>void check(),60000);
-   return()=>{alive=false;clearInterval(timer);};
+   return()=>{alive=false;};
  },[]);
  const [generationError,setGenerationError]=useState<string|null>(null);
  const [modelSettingsOpen,setModelSettingsOpen]=useState(true);
@@ -609,7 +608,7 @@ function App(){
  async function updatePortable(){
    if(updateBusyRef.current||generationStartingRef.current||generating)return;
    updateBusyRef.current=true;
-   setUpdateBusy(true);setUpdateMessage("Проверка, загрузка и проверка SHA-256 Portable…");
+   setUpdateBusy(true);setUpdateMessage("Сравнение SHA-256, загрузка только изменённых файлов…");
    try{
      const result=await invoke<UpdateResult>("update_portable");
      if(!mounted.current)return;

@@ -16,6 +16,9 @@ pub struct UpdateResult {
     pub status: String,
     message: String,
     version: Option<String>,
+    downloaded_files: Option<u32>,
+    reused_files: Option<u32>,
+    downloaded_bytes: Option<u64>,
 }
 
 fn portable_root() -> Result<PathBuf, String> {
@@ -56,7 +59,12 @@ fn powershell(root: &Path, stage: &Path, version: &str, action: &str) -> Result<
     let windows = std::env::var_os("SystemRoot").ok_or("SystemRoot unavailable")?;
     let executable = PathBuf::from(windows).join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let mut command = Command::new(executable);
-    let encoded = encode_command(&format!("{SCRIPT}\n{action}"));
+    // Only the required embedded section is transmitted, keeping the Windows
+    // command under the CreateProcess limit without external script files.
+    let (common, rest) = SCRIPT.split_once("# DRM_PREPARE_SECTION").ok_or("Updater section missing")?;
+    let (prepare, apply) = rest.split_once("# DRM_APPLY_SECTION").ok_or("Updater apply section missing")?;
+    let section = if action.contains("Apply-Portable ") { apply } else { prepare };
+    let encoded = encode_command(&format!("{common}\n{section}\n{action}"));
     if encoded.len() > 30_000 { return Err("Embedded updater exceeds Windows command length".into()); }
     command
         .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
@@ -111,10 +119,14 @@ try {
             "noRelease" => result.message = "Опубликованного стабильного Portable Release пока нет".into(),
             "staged" => {
                 let latest = result.version.as_deref().ok_or("Отсутствует версия обновления")?;
-                let mut helper = powershell(&root, &stage, latest, r#"
+                let mut helper_command = powershell(&root, &stage, latest, r#"
 [IO.File]::WriteAllText((Join-Path $env:DRM_UPDATE_STAGE 'helper-ready'), 'ready')
 Apply-Portable $env:DRM_UPDATE_ROOT $env:DRM_UPDATE_STAGE ([int]$env:DRM_UPDATE_PID) $env:DRM_UPDATE_VERSION
-"#)?.spawn().map_err(|e| format!("Не удалось запустить замену файлов: {e}"))?;
+"#)?;
+                if let (Some(files), Some(reused), Some(bytes)) = (result.downloaded_files, result.reused_files, result.downloaded_bytes) {
+                    helper_command.env("DRM_UPDATE_REPORT", format!("Downloaded files={files}; reused files={reused}; downloaded bytes={bytes}."));
+                }
+                let mut helper = helper_command.spawn().map_err(|e| format!("Не удалось запустить замену файлов: {e}"))?;
                 // Do not close the working UI if PowerShell could not parse/start.
                 let ready = stage.join("helper-ready");
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -130,7 +142,13 @@ Apply-Portable $env:DRM_UPDATE_ROOT $env:DRM_UPDATE_STAGE ([int]$env:DRM_UPDATE_
                     }
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
-                result.message = format!("Версия {latest} проверена. Перезапуск приложения…");
+                result.message = match (result.downloaded_files, result.reused_files, result.downloaded_bytes) {
+                    (Some(files), Some(reused), Some(bytes)) => format!(
+                        "Версия {latest}: загружено файлов {files} ({:.2} МиБ), повторно использовано {reused}. Перезапуск…",
+                        bytes as f64 / 1048576.0
+                    ),
+                    _ => format!("Версия {latest} проверена. Перезапуск приложения…"),
+                };
             }
             _ => return Err("Неизвестный результат обновления".into()),
         }
