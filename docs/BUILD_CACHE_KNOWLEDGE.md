@@ -16,3 +16,6 @@ Production [50581739694](https://github.com/dreamkinRU/drmLLMstudio/actions/runs
 
 ## Pending
 Native/compact key isolation, compatible desktop target fallback, root lock repair and fresh Fast/Production acceptance are not yet verified.
+
+## Native Freeze implementation
+Worker v3 and compact v2 keys use SHA-256 of the relevant workflow step bodies (including flags and SDK pin), via `.github/ci/native-cache-identity.py`, plus actual source/tool inputs. Unrelated workflow edits no longer invalidate these exact keys. One initial namespace miss is expected; existing incremental native target keys and old caches remain intact. CI verification pending.

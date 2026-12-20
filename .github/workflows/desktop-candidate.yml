@@ -139,20 +139,24 @@ jobs:
           key: drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'apps/desktop/scripts/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml') }}
           restore-keys: |
             drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-
+      - name: Identify native build configuration
+        id: native_config
+        shell: bash
+        run: python .github/ci/native-cache-identity.py >> "$GITHUB_OUTPUT"
       - name: Restore exact native worker binary
         id: worker_cache
         if: steps.runner_image.outputs.image != ''
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
-          key: drm-worker-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/workflows/desktop-candidate.yml') }}
+          key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Restore compact compiler tools
         id: compact_cache
         if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: portable-dist/dependencies
-          key: drm-compact-v1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('.github/ci/compact-*.ps1', '.github/workflows/desktop-candidate.yml') }}
+          key: drm-compact-v2-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.compact }}-${{ hashFiles('.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Install pinned Vulkan SDK for Windows native worker
         if: steps.worker_cache.outputs.cache-hit != 'true' && steps.compact_cache.outputs.cache-hit != 'true'
         shell: pwsh
@@ -354,7 +358,7 @@ jobs:
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
-          key: drm-worker-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/workflows/desktop-candidate.yml') }}
+          key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Save exact accepted Desktop executable
         if: steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
