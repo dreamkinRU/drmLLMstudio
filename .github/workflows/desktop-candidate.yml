@@ -208,8 +208,17 @@ jobs:
         run: |
           "Compact tools cache hit=${{ steps.compact_cache.outputs.cache-hit }}" >> $env:GITHUB_STEP_SUMMARY
           "Native CMake jobs=1 (existing MSVC C1041 workaround)" >> $env:GITHUB_STEP_SUMMARY
+      - name: Restore exact accepted Desktop executable
+        id: desktop_exe
+        if: steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
+          key: drm-desktop-exe-v1-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'apps/desktop/scripts/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml') }}
       - uses: mozilla-actions/sccache-action@v0.0.11
+        if: steps.desktop_exe.outputs.cache-hit != 'true'
       - name: Native integration tests
+        if: steps.desktop_exe.outputs.cache-hit != 'true'
         env:
           SCCACHE_GHA_ENABLED: 'true'
           RUSTC_WRAPPER: sccache
@@ -217,6 +226,7 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 test --release --locked
       - name: Build executable
+        if: steps.desktop_exe.outputs.cache-hit != 'true'
         env:
           SCCACHE_GHA_ENABLED: 'true'
           RUSTC_WRAPPER: sccache
@@ -224,7 +234,7 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 build --release --locked
       - name: Report compiler cache statistics
-        if: always()
+        if: always() && steps.desktop_exe.outputs.cache-hit != 'true'
         run: sccache --show-stats
       - name: Native executable smoke
         shell: pwsh
@@ -293,6 +303,16 @@ jobs:
         with:
           path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
           key: drm-worker-v1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('tools/llama-native/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml') }}
+      - name: Save exact accepted Desktop executable
+        if: steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
+          key: ${{ steps.desktop_exe.outputs.cache-primary-key }}
+      - name: Report Desktop binary reuse
+        shell: pwsh
+        run: |
+          "Desktop exact cache hit=${{ steps.desktop_exe.outputs.cache-hit }} SHA256=$((Get-FileHash apps/desktop/src-tauri/target/release/drmLLMstudio.exe).Hash)" >> $env:GITHUB_STEP_SUMMARY
       - name: Observe executable PE metadata
         shell: pwsh
         run: |
