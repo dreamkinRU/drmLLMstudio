@@ -117,7 +117,7 @@ function App(){
    if(previous&&isModelPath(previous)){
      void invoke<LocalModel>("select_local_model",{path:previous}).then(info=>{
        if(!open||!mounted.current)return;
-       setModelPath(previous);setSelectedModelPath(previous);setLocalModel(info);
+       setModelPath(previous);setSelectedModelPath(previous);setLocalModel(info);setModelSettingsOpen(false);
        notify("info","GGUF","Восстановлен выбранный файл "+info.name+" (загрузка при генерации).");
      }).catch(error=>{
        if(!open||!mounted.current)return;
@@ -222,7 +222,7 @@ function App(){
        setLocalModel(info);
        setSelectedModelPath(path);
        setNativeMetrics(null);setLiveTerminal(null);
-
+       if(page==="chat")setModelSettingsOpen(false);
        setGenerationError(null);
        notify("info","GGUF","Выбран "+info.name+". Загрузка произойдёт при запуске генерации.");
        await refreshStatus();
