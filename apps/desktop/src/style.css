@@ -81,3 +81,11 @@
 .reply-markdown table{border-collapse:collapse;width:100%;font-size:.9em}.reply-markdown td,.reply-markdown th{border:1px solid currentColor;padding:4px 8px;text-align:left}
 
 .tex-formula{font-family:Cambria Math,STIX Two Math,serif;white-space:pre-wrap;overflow-wrap:anywhere}.tex-display{display:block;text-align:center;padding:10px 0;overflow-x:auto}.tex-frac{display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;margin:0 .2em}.tex-frac>span:first-child{border-bottom:1px solid currentColor;padding:0 .2em}.tex-frac>span:last-child{padding:0 .2em}.tex-root>span{border-top:1px solid currentColor}.tex-formula sup,.tex-formula sub{font-size:.72em}
+
+/* Compact workspace: prioritize dialogue and keep secondary information accessible. */
+.model-strip{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.vision-strip{flex:1 1 150px;min-width:0;border-inline-start:1px solid var(--line);padding-inline-start:8px;overflow-wrap:anywhere;font-size:.88em}
+.update-action{border-color:var(--accent);white-space:nowrap}
+.bottom-dock .console-toggle{padding:3px 10px;font-size:.85em}
+.status-bar{font-variant-numeric:tabular-nums;padding-block:4px}
+@media(min-width:981px){.chat-main>.panel:first-child>.panel-body{padding:8px;gap:6px}.chat-main>.panel:last-child>.panel-body{padding:8px}.chat-main .history-controls{gap:4px}.chat-main .history-controls button,.chat-main .history-controls select{padding:4px 7px;font-size:.85em}.chat-main .composer textarea{min-height:48px;max-height:25vh}.chat-resources .section-title{padding:4px 8px}.chat-resources .section-title button{padding:3px 6px;font-size:.85em}}
