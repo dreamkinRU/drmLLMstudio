@@ -7,6 +7,7 @@ use ts_rs::TS;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct GenerateParams {
     pub session_id: String,
@@ -19,6 +20,7 @@ pub struct GenerateParams {
 /// Cancellation is scoped to the authenticated session AND generation.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct CancelGenerationParams {
     pub session_id: String,
@@ -28,6 +30,7 @@ pub struct CancelGenerationParams {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(rename_all = "snake_case")]
 pub enum CancellationOutcome {
     Requested,
     AlreadyStopping,
@@ -38,6 +41,7 @@ pub enum CancellationOutcome {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct CancelGenerationResult {
     pub generation_id: String,
@@ -46,6 +50,7 @@ pub struct CancelGenerationResult {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct LoadParams {
     pub artifact_id: String,
@@ -56,6 +61,7 @@ pub struct LoadParams {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct RegisterParams {
     pub broker_selection: String,
@@ -64,6 +70,7 @@ pub struct RegisterParams {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(rename_all = "snake_case")]
 pub enum RegistrationMode {
     Reference,
     Import,
@@ -71,6 +78,7 @@ pub enum RegistrationMode {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct SettingsPatch {
     pub scope: String,
@@ -80,6 +88,7 @@ pub struct SettingsPatch {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct CreateSessionParams {
     pub session_id: String,
@@ -87,6 +96,7 @@ pub struct CreateSessionParams {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct ReadGenerationParams {
     pub generation_id: String,
@@ -94,6 +104,7 @@ pub struct ReadGenerationParams {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct ReadHistoryParams {
     pub session_id: String,
@@ -105,6 +116,7 @@ pub struct ReadHistoryParams {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct HistoryEntry {
     pub generation_id: String,
@@ -115,32 +127,44 @@ pub struct HistoryEntry {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "command", content = "params")]
+#[ts(tag = "command", content = "params")]
 #[serde(deny_unknown_fields)]
 pub enum Command {
     #[serde(rename = "system.get_status")]
+    #[ts(rename = "system.get_status")]
     GetStatus,
     #[serde(rename = "hardware.get_snapshot")]
+    #[ts(rename = "hardware.get_snapshot")]
     HardwareSnapshot,
     #[serde(rename = "models.register")]
+    #[ts(rename = "models.register")]
     RegisterModel(RegisterParams),
     #[serde(rename = "inference.load")]
+    #[ts(rename = "inference.load")]
     Load(LoadParams),
     #[serde(rename = "inference.generate")]
+    #[ts(rename = "inference.generate")]
     Generate(GenerateParams),
     #[serde(rename = "inference.cancel_generation")]
+    #[ts(rename = "inference.cancel_generation")]
     CancelGeneration(CancelGenerationParams),
     #[serde(rename = "sessions.create")]
+    #[ts(rename = "sessions.create")]
     CreateSession(CreateSessionParams),
     #[serde(rename = "sessions.get_generation")]
+    #[ts(rename = "sessions.get_generation")]
     ReadGeneration(ReadGenerationParams),
     #[serde(rename = "sessions.read_history")]
+    #[ts(rename = "sessions.read_history")]
     ReadHistory(ReadHistoryParams),
     #[serde(rename = "settings.patch")]
+    #[ts(rename = "settings.patch")]
     PatchSettings(SettingsPatch),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct OperationRequest {
     pub contract_version: String,
@@ -150,6 +174,7 @@ pub struct OperationRequest {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct StructuredError {
     pub code: String,
@@ -164,6 +189,7 @@ pub struct StructuredError {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct OperationStatus {
     pub operation_id: String,
@@ -174,6 +200,7 @@ pub struct OperationStatus {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct Delta {
     pub generation_id: String,
@@ -185,6 +212,7 @@ pub struct Delta {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
     pub generation_id: String,
@@ -206,6 +234,7 @@ impl Snapshot {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct MetricSample {
     pub metric_id: String,
@@ -216,6 +245,7 @@ pub struct MetricSample {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct Capability {
     pub name: String,

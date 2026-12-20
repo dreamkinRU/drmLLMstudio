@@ -9,7 +9,7 @@ pub const CONTRACT_VERSION: &str = "0.2";
 macro_rules! contract_enum {
     ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
-        pub enum $name { $(#[serde(rename = $wire)] $variant),+ }
+        pub enum $name { $(#[serde(rename = $wire)] #[ts(rename = $wire)] $variant),+ }
         impl $name {
             pub const WIRE_VALUES: &'static [&'static str] = &[$($wire),+];
 
