@@ -99,7 +99,8 @@ jobs:
             drm-shared-v1-windows-x64-cargo-
       - name: Fetch locked Windows dependencies
         working-directory: .
-        run: cargo +1.85.0 fetch --locked --target x86_64-pc-windows-msvc
+        shell: bash
+        run: cargo +1.85.0 fetch --locked --offline --target x86_64-pc-windows-msvc || cargo +1.85.0 fetch --locked --target x86_64-pc-windows-msvc
       - name: Identify runner image
         id: runner_image
         shell: pwsh
@@ -109,12 +110,14 @@ jobs:
           } else {
             Write-Warning "Hosted image identity unavailable; skip compiled cache"
           }
-      - name: Cache compiled core outputs for this revision only
+      - name: Cache compatible compiled core outputs
         if: steps.runner_image.outputs.image != ''
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: target
           key: drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ github.sha }}
+          restore-keys: |
+            drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-
       - name: Core architecture fitness
         run: python scripts/check_core_architecture.py
       - name: Workspace build
