@@ -33,7 +33,9 @@ test("invalid skin and critical contrast never replace last known good", () => {
   assert.equal(report.findings.some(f => f.severity === "CRITICAL"), true);
   assert.notEqual(session.current().active.skin.palette.text, session.current().active.skin.palette.bg);
   session.edit(d => { d.skin.palette.bg = "url(https://invalid)"; return d; });
-  assert.throws(() => session.apply());
+  const invalid = session.apply();
+  assert.equal(invalid.applied, false);
+  assert.equal(invalid.findings.some(f => f.id === "SKIN-SCHEMA" && f.severity === "CRITICAL"), true);
   assert.equal(session.current().active.skin.palette.bg, fresh().skin.palette.bg);
 });
 
