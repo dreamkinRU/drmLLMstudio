@@ -46,8 +46,15 @@ export function createTauriAdapter(): CoreAdapter {
         };
         throw error;
       }
-      // Host owns pagination and always uses a fixed page size of 20.
-      return read<HistoryPage>("read_dialogue_page", { sessionId, after });
+      const page = await read<HistoryPage>("read_dialogue_page", { sessionId, after });
+      // Contract §3.3: limit is the maximum number of entries returned.
+      // Host page size (20) is an internal detail; truncate client-side and
+      // resume after the last returned entry id.
+      if (page.entries.length <= limit) {
+        return page;
+      }
+      const entries = page.entries.slice(0, limit);
+      return { entries, nextCursor: entries[entries.length - 1].generationId };
     },
     readGeneration: (generationId) =>
       read<HistoryRecord>("read_generation", { generationId }),
