@@ -1,6 +1,6 @@
 // Transactional drmSkin draft state. No React, native host, DOM, or network.
 // A valid draft does not become active until it passes the full audit.
-import { fresh, validateConfig, auditConfig, importConfig, exportConfig } from "./runtime.mjs";
+import { fresh, validateConfig, auditConfig, importConfig, exportConfig } from "../runtime.mjs";
 
 export function createSkinSession(initial = fresh()) {
   let active = validateConfig(initial);
