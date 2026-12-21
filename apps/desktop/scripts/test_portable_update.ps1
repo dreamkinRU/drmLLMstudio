@@ -17,6 +17,24 @@ function Assert-Throws([scriptblock]$Action, [string]$Reason) {
     if (-not $rejected) { throw "Expected rejection: $Reason" }
 }
 try {
+    # Mixed real release tag shapes: stable tags are not Int64, numeric run
+    # numbers sort numerically, and drafts/non-version tags never participate.
+    $releases = @(
+        @{tag_name='v0.1.8'; draft=$false; prerelease=$false; published_at='2026-01-02T00:00:00Z'},
+        @{tag_name='preview-v0.1.9-9'; draft=$false; prerelease=$true; published_at='2026-01-04T00:00:00Z'},
+        @{tag_name='preview-v0.1.9-10'; draft=$false; prerelease=$true; published_at='2026-01-03T00:00:00Z'},
+        @{tag_name='v0.1.9'; draft=$false; prerelease=$false; published_at='2026-01-05T00:00:00Z'},
+        @{tag_name='v0.2.0'; draft=$true; prerelease=$false; published_at='2026-01-06T00:00:00Z'},
+        @{tag_name='nightly'; draft=$false; prerelease=$true; published_at='2026-01-07T00:00:00Z'}
+    )
+    $sorted = @(Get-SortedPortableReleases $releases | ForEach-Object { $_.tag_name })
+    if (($sorted -join ',') -cne 'preview-v0.1.9-10,preview-v0.1.9-9,v0.1.9,v0.1.8') {
+        throw ('Incorrect mixed release ordering: ' + ($sorted -join ','))
+    }
+    $stableOnly = @(Get-SortedPortableReleases @($releases[0],$releases[3]))
+    if ($stableOnly.Count -ne 2 -or $stableOnly[0].tag_name -cne 'v0.1.9') { throw 'Stable-only release ordering failed' }
+    Write-Host 'PASS mixed stable and Preview release ordering, numeric suffixes and draft filtering'
+
     $installed = Join-Path $root 'old installation'
     $source = Join-Path $root 'release payload'
     $next = Join-Path $root 'next'
