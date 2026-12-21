@@ -1,11 +1,16 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { invoke } from "@tauri-apps/api/core";
+import { createTauriAdapter } from "./adapters/tauri-adapter";
+import { createSession as createNativeSession, listSessions as listNativeSessions } from "./adapters/sessions";
+import { selectLocalModel, listLocalModels, configureLocalInference, generateLocal, cancelGeneration } from "./adapters/local-inference";
+import { checkPortableUpdate, listPreviewReleases, updatePortable as invokePortableUpdate } from "./adapters/updater";
+import { saveTextFile } from "./adapters/export";
+import { readLegacyHistory } from "./adapters/legacy-history";
 import { connectLocalStream } from "./localStream";
 import { presentReply, replyCompletion, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage, continuationProjection, continuationQuestion, continuationPrefix } from "./chatPresentation";
 import type { DisconnectStream, LocalDelta, LocalTerminal, NativeMetrics } from "./localStream";
-import type { CancelGenerationParams, CancelGenerationResult } from "../../../packages/contracts/enums.generated";
+import type { CancelGenerationParams, HistoryEntry, HistoryPage, HistoryRecord, StatusResult, HardwarePassport } from "../../../packages/contracts/enums.generated";
 import { fresh, validateConfig, geometryAudit, filterEvents, percentile, evaluateCandidate } from "../../../packages/visual/runtime.mjs";
 import type { Config, Finding, Level, PanelId } from "../../../packages/visual/runtime.mjs";
 import { skinVariables } from "../../../packages/visual/skin-view.mjs";
@@ -15,7 +20,7 @@ import { emptyOverrides, resolveComponent, safeSnapshot } from "../../../package
 import type { Overrides } from "../../../packages/visual/foundation.mjs";
 import { runRules } from "../../../packages/visual/rules.mjs";
 import { createRenderScheduler } from "../../../packages/visual/plugins/drmrender/index.mjs";
-import { readStatus, readHardware, type Status, type Hardware } from "./platform/diagnostics";
+
 import { readLocalPreference, saveLocalPreference } from "./platform/preferences";
 import { updateLabel, previewPublishedLabel, installedBuildLabel, type UpdateResult, type PreviewRelease } from "./platform/updates";
 import { inferencePlan, isModelPath, type LocalModel, type ModelCandidate, type InferenceSettings } from "./models/plan";
@@ -26,10 +31,11 @@ import { HardwareDetails, gib, usage } from "./visual/hardware";
 import "./style.css";
 
 type Event = { id: number; time: string; level: Level; source: string; message: string };
-type HistoryItem = { generationId: string; state: string; persistedSeq: string };
-type SavedDialogue = { generationId:string; sessionId:string; prompt:string; text:string; state:string };
-type DialoguePage = { entries:SavedDialogue[]; nextCursor:string|null };
+type HistoryItem = HistoryEntry;
+type SavedDialogue = HistoryRecord;
+type DialoguePage = HistoryPage;
 type ActiveGeneration = CancelGenerationParams;
+const coreAdapter = createTauriAdapter();
 type Page = "chat" | "overview" | "settings";
 const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
 const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
@@ -37,7 +43,7 @@ function App(){
  const [page,setPage]=useState<Page>("chat"),[tab,setTab]=useState("appearance"),[active,setActive]=useState<Config>(fresh),[draft,setDraft]=useState<Config>(fresh),[previous,setPrevious]=useState<Config|null>(null);
  const [overrides,setOverrides]=useState<Overrides>(emptyOverrides),[draftOverrides,setDraftOverrides]=useState<Overrides>(emptyOverrides),[previousOverrides,setPreviousOverrides]=useState<Overrides>(emptyOverrides);
  const [preview,setPreview]=useState(false),[applying,setApplying]=useState(false),[findings,setFindings]=useState<Finding[]>([]),[message,setMessage]=useState("Настройки действуют в текущем сеансе.");
- const [status,setStatus]=useState<Status|null>(null),[hardware,setHardware]=useState<Hardware|null>(null),[busy,setBusy]=useState(false),[events,setEvents]=useState<Event[]>([]);
+ const [status,setStatus]=useState<StatusResult|null>(null),[hardware,setHardware]=useState<HardwarePassport|null>(null),[busy,setBusy]=useState(false),[events,setEvents]=useState<Event[]>([]);
  const [drawer,setDrawer]=useState(false),[consoleOpen,setConsoleOpen]=useState(false),[paletteOpen,setPaletteOpen]=useState(false),[query,setQuery]=useState("");
  const [measuring,setMeasuring]=useState(false),[benchmark,setBenchmark]=useState<{direct:number|null;batched:number|null;gain:number;wins:number;accepted:boolean}|null>(null);
  const [sessionId,setSessionId]=useState(""),[sessions,setSessions]=useState<string[]|null>(null),[sessionsBusy,setSessionsBusy]=useState(false),[history,setHistory]=useState<HistoryItem[]|null>(null),[historyBusy,setHistoryBusy]=useState(false);
@@ -60,7 +66,7 @@ function App(){
      if(checking||updateBusyRef.current)return;
      checking=true;
      try{
-       const result=await invoke<UpdateResult>("check_portable_update");
+       const result=await checkPortableUpdate();
        if(alive)setAvailableUpdate(result.status==="available"?result:null);
      }catch{/* Offline checks must not interrupt chat. */}
      finally{checking=false;}
@@ -101,7 +107,7 @@ function App(){
    let open=true;
    const previous=readLocalPreference("lastModel","");
    if(previous&&isModelPath(previous)){
-     void invoke<LocalModel>("select_local_model",{path:previous}).then(info=>{
+     void selectLocalModel(previous).then(info=>{
        if(!open||!mounted.current)return;
        setModelPath(previous);setSelectedModelPath(previous);setLocalModel(info);setModelSettingsOpen(false);
        notify("info","GGUF","Восстановлен выбранный файл "+info.name+" (загрузка при генерации).");
@@ -111,19 +117,19 @@ function App(){
        notify("warning","GGUF","Предыдущий файл модели недоступен: "+String(error));
      });
    }
-   void invoke<ModelCandidate[]>("list_local_models",{directory:readLocalPreference("modelDirectory","E:\\_AI\\_LLM\\")}).then(found=>{
+   void listLocalModels(readLocalPreference("modelDirectory","E:\\_AI\\_LLM\\")).then(found=>{
      if(open&&mounted.current)setModelCandidates(found);
    }).catch(()=>{/* Manual scan reports actionable folder errors. */});
    return ()=>{open=false;};
  },[notify]);
- const refreshStatus=useCallback(async()=>{try{const result=await readStatus();if(mounted.current){setStatus(result);notify("info","Core","Состояние ядра: "+result.state)}}catch{notify("error","Core","Не удалось получить состояние ядра")}},[notify]);
+ const refreshStatus=useCallback(async()=>{try{const result=await coreAdapter.readStatus();if(mounted.current){setStatus(result);notify("info","Core","Состояние ядра: "+result.state)}}catch{notify("error","Core","Не удалось получить состояние ядра")}},[notify]);
  useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false;sessionRequest.current++;historyRequest.current++}},[refreshStatus]);
  async function createSession(){
    if(sessionsBusy||generationStartingRef.current||activeLocalRef.current)return;
    const request=++sessionRequest.current;
    setSessionsBusy(true);
    try{
-     const id=await invoke<string>("create_session",{sessionId:crypto.randomUUID()});
+     const id=await createNativeSession(crypto.randomUUID());
      if(mounted.current&&sessionRequest.current===request){
        setSessions(previous=>Array.from(new Set([...(previous??[]),id])).sort());
        selectSession(id);
@@ -139,7 +145,7 @@ function App(){
    const request=++sessionRequest.current;
    setSessionsBusy(true);
    try{
-     const result=await invoke<string[]>("list_sessions");
+     const result=await listNativeSessions();
      if(mounted.current&&sessionRequest.current===request)setSessions(result);
    }catch(error){
      if(mounted.current&&sessionRequest.current===request){setSessions(null);notify("error","Core","Список сессий недоступен: "+String(error));}
@@ -161,7 +167,7 @@ function App(){
  async function openDialogue(id:string){
    const request=++dialogueRequest.current;
    setDialogue(null);
-   try { const result=await invoke<SavedDialogue>("read_generation",{generationId:id});
+   try { const result=await coreAdapter.readGeneration(id);
      if(mounted.current&&request===dialogueRequest.current&&result.sessionId===sessionId)setDialogue(result);
    } catch(error){if(mounted.current&&request===dialogueRequest.current)notify("error","Core","Диалог недоступен: "+String(error));}
  }
@@ -171,7 +177,7 @@ function App(){
    setHistoryError(null);
    setPageBusy(true);
    try {
-     const result=await invoke<DialoguePage>("read_dialogue_page",{sessionId,after});
+     const result=await coreAdapter.readHistory(sessionId,20,after??undefined);
      if(mounted.current&&pageRequest.current===request){
        setDialoguePage(previous=>mergeDialoguePage(previous,result,!!after));
      }
@@ -183,7 +189,7 @@ function App(){
    if(modelScanBusy||generating||!modelDirectory.trim())return;
    setModelScanBusy(true);
    try{
-     const found=await invoke<ModelCandidate[]>("list_local_models",{directory:modelDirectory.trim()});
+     const found=await listLocalModels(modelDirectory.trim());
      if(mounted.current){setModelCandidates(found);setGenerationError(found.length?null:"В выбранном каталоге файлы GGUF не найдены.");notify("info","GGUF","Найдено моделей: "+found.length);}
    }catch(error){if(mounted.current){setModelCandidates([]);setGenerationError("Не удалось прочитать каталог моделей: "+String(error));}}
    finally{if(mounted.current)setModelScanBusy(false);}
@@ -199,7 +205,7 @@ function App(){
    }
    setModelBusy(true);
    try {
-     const info=await invoke<LocalModel>("select_local_model",{path});
+     const info=await selectLocalModel(path);
      if(mounted.current){
        // A discovered model selection and a manually entered path must share
        // the same confirmed input; otherwise a successful native selection
@@ -259,16 +265,16 @@ function App(){
    try {
      let sendSessionId=sessionId.trim();
      if(!sendSessionId){
-       sendSessionId=await invoke<string>("create_session",{sessionId:crypto.randomUUID()});
+       sendSessionId=await createNativeSession(crypto.randomUUID());
        if(!sendSessionId)throw Error("Core вернул пустой идентификатор сессии");
        if(!mounted.current)return;
        setSessions(previous=>Array.from(new Set([...(previous??[]),sendSessionId])).sort());
        selectSession(sendSessionId,true);
        setLivePrompt(submittedPrompt);
      }
-     await invoke<InferenceSettings>("configure_local_inference",{settings:inferenceSettings});
+     await configureLocalInference(inferenceSettings);
      if(!mounted.current)return;
-     const identity=await invoke<ActiveGeneration>("generate_local",{sessionId:sendSessionId,prompt:submittedPrompt});
+     const identity=await generateLocal(sendSessionId,submittedPrompt);
      if(!mounted.current)return;
      activeLocalRef.current=identity;
      setActiveGeneration(identity);
@@ -411,7 +417,7 @@ function App(){
    const current=()=>mounted.current&&historyRequest.current===request;
    setHistoryBusy(true);
    try{
-     const result=await invoke<HistoryItem[]>("read_history",{sessionId:id,limit:101,after});
+     const result=await readLegacyHistory(id,101,after);
      if(current()){setHistory(result.slice(0,100));setNextHistory(result.length>100?result[99].generationId:null);notify("info","Core","История сессии "+id+": "+result.length+" генераций")}
    }catch{
      if(current()){setHistory(null);setNextHistory(null);notify("error","Core","Не удалось получить историю сессии "+id)}
@@ -424,7 +430,7 @@ function App(){
    const internal=(window as unknown as {__TAURI_INTERNALS__?:{transformCallback?:unknown}}).__TAURI_INTERNALS__;
    if(typeof internal?.transformCallback!=="function")return;
    let open=true;const request=++sessionRequest.current;
-   void invoke<string[]>("list_sessions").then(result=>{
+   void listNativeSessions().then(result=>{
      if(!open||!mounted.current||sessionRequest.current!==request)return;
      setSessions(result);
      const previous=readLocalPreference("lastSession","");
@@ -436,7 +442,7 @@ function App(){
    if(page!=="chat"||!sessionId||generating){setPageBusy(false);return;}
    const request=++pageRequest.current;
    setPageBusy(true);setHistoryError(null);
-   void invoke<DialoguePage>("read_dialogue_page",{sessionId,after:null}).then(result=>{
+   void coreAdapter.readHistory(sessionId,20).then(result=>{
      if(mounted.current&&pageRequest.current===request)setDialoguePage(previous=>mergeDialoguePage(previous,result,false));
    }).catch(error=>{
      if(mounted.current&&pageRequest.current===request){setHistoryError("Диалоги недоступны: "+String(error));notify("error","Core","Диалоги недоступны: "+String(error));}
@@ -449,7 +455,7 @@ function App(){
    if(!sessionId||!liveGenerationId||!liveTerminal||generating)return;
    const id=liveGenerationId,owner=sessionId;
    let open=true;
-   void invoke<SavedDialogue>("read_generation",{generationId:id}).then(record=>{
+   void coreAdapter.readGeneration(id).then(record=>{
      if(!open||!mounted.current||selectedSessionRef.current!==owner||record.sessionId!==owner||record.generationId!==id)return;
      setRecentTurns(previous=>[...previous.filter(item=>item.generationId!==id),record]);
    }).catch(()=>{/* The live persisted fragments remain visible; page refresh retries storage. */});
@@ -460,9 +466,7 @@ function App(){
    if(!generation||stopBusy)return;
    setStopBusy(true);
    try{
-     const result=await invoke<CancelGenerationResult>("cancel_generation",{
-       ...generation,operationId:"stop-"+(++seq.current)
-     });
+     const result=await cancelGeneration(generation,"stop-"+(++seq.current));
      if(result.generationId!==generation.generationId)throw Error("cancellation identity mismatch");
      // Ignore a late Stop reply once another generation has taken ownership.
      if(!mounted.current||activeLocalRef.current!==generation)return;
@@ -480,7 +484,7 @@ function App(){
    if(previewsBusy)return;
    setPreviewsBusy(true);
    try{
-     const list=await invoke<PreviewRelease[]>("list_preview_releases");
+     const list=await listPreviewReleases();
      if(mounted.current)setPreviews(list);
    }catch(error){
      if(mounted.current){setPreviews([]);notify("warning","Portable","Список Preview недоступен: "+String(error));}
@@ -496,7 +500,7 @@ function App(){
    updateBusyRef.current=true;
    setUpdateBusy(true);setUpdateMessage(tag?"Установка "+tag+"…":"Сравнение SHA-256, загрузка только изменённых файлов…");
    try{
-     const result=await invoke<UpdateResult>("update_portable",tag?{tag}:{});
+     const result=await invokePortableUpdate(tag);
      if(!mounted.current)return;
      setUpdateMessage(result.message);
      notify("info","Portable",result.message);
@@ -506,7 +510,7 @@ function App(){
      setUpdateMessage(message);notify("warning","Portable",message);
    }finally{updateBusyRef.current=false;if(mounted.current)setUpdateBusy(false);}
  }
- const refresh=useCallback(async()=>{if(inflight.current)return;inflight.current=true;setBusy(true);try{const result=await readHardware();if(mounted.current){setHardware(result);notify("info","Core","Аппаратный паспорт получен")}}catch{notify("error","Core","Аппаратный паспорт недоступен")}finally{inflight.current=false;if(mounted.current)setBusy(false)}},[notify]);
+ const refresh=useCallback(async()=>{if(inflight.current)return;inflight.current=true;setBusy(true);try{const result=await coreAdapter.readHardware();if(mounted.current){setHardware(result);notify("info","Core","Аппаратный паспорт получен")}}catch{notify("error","Core","Аппаратный паспорт недоступен")}finally{inflight.current=false;if(mounted.current)setBusy(false)}},[notify]);
  useEffect(()=>{
    if(page!=="chat"||!generating||status?.state!=="ready")return;
    void refresh();
@@ -517,7 +521,7 @@ function App(){
  useEffect(()=>{const key=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setPaletteOpen(v=>!v)}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[]);
  useEffect(()=>{const d=paletteDialog.current;if(!d)return;if(paletteOpen&&!d.open)d.showModal();if(!paletteOpen&&d.open)d.close()},[paletteOpen]);
  function openSettings(t="appearance"){setPage("settings");setTab(t)}
- async function saveFile(name:string,content:string):Promise<string>{try{return await invoke<string>("save_text_file",{name,content})}catch{const url=URL.createObjectURL(new Blob([content],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000);return name}}
+ async function saveFile(name:string,content:string):Promise<string>{try{return await saveTextFile(name,content)}catch{const url=URL.createObjectURL(new Blob([content],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000);return name}}
  function inspect(c:Config,includeGeometry:boolean){try{const issues=runRules(c);if(includeGeometry&&shell.current)issues.push(...geometryAudit(Array.from(shell.current.querySelectorAll<HTMLElement>("[data-audit]")).map(e=>({id:e.dataset.audit??"panel",width:e.clientWidth,scrollWidth:e.scrollWidth}))));setFindings(issues);return issues}catch(e){const issues:Finding[]=[{id:"CORE-SCHEMA",severity:"CRITICAL",message:e instanceof Error?e.message:"Недопустимая конфигурация"}];setFindings(issues);return issues}}
  function apply(){try{safeSnapshot({version:1,config:draft,overrides:draftOverrides})}catch(e){setMessage(e instanceof Error?e.message:"Invalid snapshot");return}const issues=inspect(draft,false);if(issues.some(i=>i.severity==="CRITICAL")){setMessage("Применение заблокировано: исправьте ошибки аудита.");return}setApplying(true);setPreview(true)}
  useLayoutEffect(()=>{if(!applying)return;const issues=inspect(draft,true);setApplying(false);setPreview(false);if(issues.some(i=>i.severity==="CRITICAL"||i.severity==="ERROR")){setMessage("Аудит заблокировал применение. Черновик сохранён.");notify("warning","Visual","Конфигурация отклонена аудитом");return}setPrevious(active);setPreviousOverrides(overrides);setOverrides(draftOverrides);setActive(validateConfig(draft));setMessage("Настройки применены к текущему сеансу.");notify("info","Visual","Конфигурация проверена и применена")},[applying,draft,active,notify,draftOverrides,overrides]);
