@@ -478,6 +478,8 @@ jobs:
           [IO.File]::WriteAllText($sentinel,'preserve')
           $worker = (Get-FileHash (Join-Path $root 'drm-stdio-local-worker.exe')).Hash
           $tag = 'preview-v0.1.9-' + $env:GITHUB_RUN_NUMBER
+          $automatic = Prepare-Portable $root $stage '0.1.8' -CheckOnly
+          if ($automatic.status -ne 'available' -or $automatic.version -ne $tag) { throw ('Automatic release selection failed: ' + ($automatic | ConvertTo-Json -Compress)) }
           $check = Prepare-Portable $root $stage '0.1.8' -CheckOnly -Tag $tag
           if ($check.status -ne 'available' -or $check.downloadBytes -le 0) { throw ('Expected changed Preview: ' + ($check | ConvertTo-Json -Compress)) }
           $result = Prepare-Portable $root $stage '0.1.8' -Tag $tag
