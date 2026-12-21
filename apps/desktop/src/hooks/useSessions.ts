@@ -25,10 +25,11 @@ type Params = {
  setLiveText: Dispatch<SetStateAction<string>>;
  setLiveGenerationId: Dispatch<SetStateAction<string>>;
  setLiveTerminal: Dispatch<SetStateAction<string | null>>;
+ setNativeMetrics: Dispatch<SetStateAction<string | null>>;
  liveText: string; livePrompt: string; liveGenerationId: string; liveTerminal: string | null;
  page: "chat" | "overview" | "settings"; generating: boolean;
 };
-export function useSessions({adapter,services,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating}: Params) {
+export function useSessions({adapter,services,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,setNativeMetrics,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating}: Params) {
  const coreAdapter=adapter;
  const { createSession: createNativeSession, listSessions: listNativeSessions,
    readLegacyHistory, isNativeHost } = services;
@@ -78,7 +79,7 @@ export function useSessions({adapter,services,notify,mounted,generationStartingR
    const request=++dialogueRequest.current;
    setDialogue(null);
    try { const result=await coreAdapter.readGeneration(id);
-     if(mounted.current&&request===dialogueRequest.current&&result.sessionId===sessionId)setDialogue(result);
+     if(mounted.current&&request===dialogueRequest.current&&selectedSessionRef.current===sessionId&&result.sessionId===sessionId&&result.generationId===id)setDialogue(result);
    } catch(error){if(mounted.current&&request===dialogueRequest.current&&selectedSessionRef.current===sessionId)notify("error","Core","Диалог недоступен: "+String(error));}
  }
  async function loadDialoguePage(after:string|null=null){
@@ -88,6 +89,7 @@ export function useSessions({adapter,services,notify,mounted,generationStartingR
    setPageBusy(true);
    try {
      const result=await coreAdapter.readHistory(sessionId,20,after??undefined);
+     if(result.entries.some(entry=>entry.sessionId!==sessionId))throw Error("Core вернул историю другой сессии");
      if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){
        setDialoguePage(previous=>mergeDialoguePage(previous,result,!!after));
      }
@@ -111,7 +113,7 @@ export function useSessions({adapter,services,notify,mounted,generationStartingR
    setPageBusy(false);
    setDialogue(null);
    setSessionId(id);
-   setLivePrompt("");setLiveText("");setLiveGenerationId("");setLiveTerminal(null);
+   setLivePrompt("");setLiveText("");setLiveGenerationId("");setLiveTerminal(null);setNativeMetrics(null);
    setHistory(null);
    setNextHistory(null);
    setHistoryBusy(false);
@@ -133,7 +135,7 @@ export function useSessions({adapter,services,notify,mounted,generationStartingR
  }
  // Restore only an existing, owned session returned by native storage.
  useEffect(()=>{
-   if(!isNativeHost())return;
+   if(!isNativeHost()&&!services.fixture)return;
    let open=true;const request=++sessionRequest.current;
    void listNativeSessions().then(result=>{
      if(!open||!mounted.current||sessionRequest.current!==request)return;
@@ -148,6 +150,7 @@ export function useSessions({adapter,services,notify,mounted,generationStartingR
    const request=++pageRequest.current;
    setPageBusy(true);setHistoryError(null);
    void coreAdapter.readHistory(sessionId,20).then(result=>{
+     if(result.entries.some(entry=>entry.sessionId!==sessionId))throw Error("Core вернул историю другой сессии");
      if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId)setDialoguePage(previous=>mergeDialoguePage(previous,result,false));
    }).catch(error=>{
      if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){setHistoryError("Диалоги недоступны: "+String(error));notify("error","Core","Диалоги недоступны: "+String(error));}

@@ -54,6 +54,7 @@ export function useChat(services: ChatServices){
  const [previewsOpen,setPreviewsOpen]=useState(false);
  const [previewsBusy,setPreviewsBusy]=useState(false);
  useEffect(()=>{
+   if(services.fixture)return;
    let alive=true, checking=false;
    const check=async()=>{
      if(checking||updateBusyRef.current)return;
@@ -114,7 +115,7 @@ export function useChat(services: ChatServices){
    return ()=>{open=false;};
  },[notify]);
  const refreshStatus=useCallback(async()=>{try{const result=await coreAdapter.readStatus();if(mounted.current){setStatus(result);notify("info","Core","Состояние ядра: "+result.state)}}catch{notify("error","Core","Не удалось получить состояние ядра")}},[notify]);
- const {sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,nextHistory,setNextHistory,selectedSessionRef,historyRequest,sessionRequest,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,createSession,refreshSessions,openDialogue,loadDialoguePage,selectSession,loadHistory}=useSessions({adapter:coreAdapter,services,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating});
+ const {sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,nextHistory,setNextHistory,selectedSessionRef,historyRequest,sessionRequest,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,createSession,refreshSessions,openDialogue,loadDialoguePage,selectSession,loadHistory}=useSessions({adapter:coreAdapter,services,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,setNativeMetrics,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating});
  useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false;sessionRequest.current++;historyRequest.current++}},[refreshStatus]);
  async function scanLocalModels(){
    if(modelScanBusy||generating||!modelDirectory.trim())return;
@@ -207,6 +208,7 @@ export function useChat(services: ChatServices){
      if(!mounted.current)return;
      const identity=await generateLocal(sendSessionId,submittedPrompt);
      if(!mounted.current)return;
+     if(identity.sessionId!==sendSessionId)throw Error("Core вернул генерацию другой сессии");
      activeLocalRef.current=identity;
      setActiveGeneration(identity);
      setLiveGenerationId(identity.generationId);
@@ -383,7 +385,7 @@ export function useChat(services: ChatServices){
  function openSettings(t="appearance"){setPage("settings");setTab(t)}
  async function saveFile(name:string,content:string):Promise<string>{try{return await saveTextFile(name,content)}catch{const url=URL.createObjectURL(new Blob([content],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000);return name}}
  function inspect(c:Config,includeGeometry:boolean){try{const issues=runRules(c);if(includeGeometry&&shell.current)issues.push(...geometryAudit(Array.from(shell.current.querySelectorAll<HTMLElement>("[data-audit]")).map(e=>({id:e.dataset.audit??"panel",width:e.clientWidth,scrollWidth:e.scrollWidth}))));setFindings(issues);return issues}catch(e){const issues:Finding[]=[{id:"CORE-SCHEMA",severity:"CRITICAL",message:e instanceof Error?e.message:"Недопустимая конфигурация"}];setFindings(issues);return issues}}
- function apply(){try{safeSnapshot({version:1,config:draft,overrides:draftOverrides})}catch(e){setMessage(e instanceof Error?e.message:"Invalid snapshot");return}const issues=inspect(draft,false);if(issues.some(i=>i.severity==="CRITICAL")){setMessage("Применение заблокировано: исправьте ошибки аудита.");return}setApplying(true);setPreview(true)}
+ function apply(){if(applying)return;try{safeSnapshot({version:1,config:draft,overrides:draftOverrides})}catch(e){setMessage(e instanceof Error?e.message:"Invalid snapshot");return}const issues=inspect(draft,false);if(issues.some(i=>i.severity==="CRITICAL")){setMessage("Применение заблокировано: исправьте ошибки аудита.");return}setApplying(true);setPreview(true)}
  useLayoutEffect(()=>{if(!applying)return;const issues=inspect(draft,true);setApplying(false);setPreview(false);if(issues.some(i=>i.severity==="CRITICAL"||i.severity==="ERROR")){setMessage("Аудит заблокировал применение. Черновик сохранён.");notify("warning","Visual","Конфигурация отклонена аудитом");return}setPrevious(active);setPreviousOverrides(overrides);setOverrides(draftOverrides);setActive(validateConfig(draft));setMessage("Настройки применены к текущему сеансу.");notify("info","Visual","Конфигурация проверена и применена")},[applying,draft,active,notify,draftOverrides,overrides]);
  function restore(){if(!previous)return;setDraft(previous);setPrevious(active);setActive(previous);setDraftOverrides(previousOverrides);setPreviousOverrides(overrides);setOverrides(previousOverrides);setPreview(false);setFindings([]);setMessage("Предыдущая проверенная конфигурация восстановлена.");notify("info","Visual","Выполнен откат конфигурации")}
  function reset(){setDraft(fresh());setDraftOverrides(emptyOverrides());setPreview(false);setMessage("Заводская конфигурация подготовлена в черновике.")}

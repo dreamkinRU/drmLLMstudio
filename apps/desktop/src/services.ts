@@ -6,6 +6,7 @@ import type { UpdateResult, PreviewRelease } from "./platform/updates";
 import type { DisconnectStream, LocalDelta, LocalTerminal, NativeMetrics } from "./localStream";
 
 export interface ChatServices {
+  readonly fixture?: true;
   core: CoreAdapter;
   isNativeHost(): boolean;
   createSession(sessionId: string): Promise<string>;

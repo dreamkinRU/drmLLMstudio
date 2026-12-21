@@ -8,6 +8,7 @@ const unsupported = async (): Promise<never> => {
 
 export function createFixtureServices(): ChatServices {
   return {
+    fixture: true,
     core: createFixtureAdapter(),
     isNativeHost: () => false,
     createSession: unsupported,
@@ -21,12 +22,12 @@ export function createFixtureServices(): ChatServices {
       );
     },
     selectLocalModel: unsupported,
-    listLocalModels: async () => [],
+    listLocalModels: unsupported,
     configureLocalInference: unsupported,
     generateLocal: unsupported,
     cancelGeneration: unsupported,
     checkPortableUpdate: unsupported,
-    listPreviewReleases: async () => [],
+    listPreviewReleases: unsupported,
     updatePortable: unsupported,
     saveTextFile: unsupported,
     connectLocalStream: unsupported,
