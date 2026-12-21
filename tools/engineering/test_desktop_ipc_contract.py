@@ -11,7 +11,8 @@ TAURI = ROOT / "apps" / "desktop" / "src-tauri"
 SOURCE = (TAURI / "src" / "main.rs").read_text(encoding="utf-8")
 BUILD = (TAURI / "build.rs").read_text(encoding="utf-8")
 CAP = json.loads((TAURI / "capabilities" / "diagnostics.json").read_text(encoding="utf-8"))
-FRONTEND = (ROOT / "apps" / "desktop" / "src" / "main.tsx").read_text(encoding="utf-8")
+FRONTEND = (ROOT / "apps" / "desktop" / "src" / "hooks" / "useChat.ts").read_text(encoding="utf-8")
+INFERENCE = (ROOT / "apps" / "desktop" / "src" / "adapters" / "local-inference.ts").read_text(encoding="utf-8")
 
 def command_names(source: str, pattern: str) -> list[str]:
     match = re.search(pattern, source, re.DOTALL)
@@ -42,10 +43,10 @@ assert set(permissions) == expected, (
     f"Capabilities missing {expected-set(permissions)}, "
     f"unexpected {set(permissions)-expected}"
 )
-assert 'invoke<InferenceSettings>("configure_local_inference"' in FRONTEND, (
+assert 'invoke<InferenceSettings>("configure_local_inference"' in INFERENCE, (
     "Frontend must configure inference through the scoped Tauri command"
 )
-assert 'invoke<ActiveGeneration>("generate_local"' in FRONTEND, (
+assert 'invoke<CancelGenerationParams>("generate_local"' in INFERENCE, (
     "Frontend generation command changed without updating this guard"
 )
 stream = (ROOT / "apps" / "desktop" / "src" / "localStream.ts").read_text(encoding="utf-8")
