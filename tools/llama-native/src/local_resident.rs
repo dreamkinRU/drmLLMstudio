@@ -138,7 +138,7 @@ fn terminal_outcome(
                 Finish::Cancelled => "cancelled",
             };
             let report = format!(
-                "{latest}\\nelapsed_ms={}\\ndecode_ms={}\\ngenerated_tokens={}\\noutput_token_limit={}\\nfinish_reason={finish_reason}\\ntokens_per_second={rate}\\n",
+                "{latest}\nelapsed_ms={}\ndecode_ms={}\ngenerated_tokens={}\noutput_token_limit={}\nfinish_reason={finish_reason}\ntokens_per_second={rate}\n",
                 generation.elapsed.as_millis(), decode.as_millis(),
                 generation.generated_tokens, profile.output_tokens,
             );
@@ -172,7 +172,7 @@ mod terminal_outcome_tests {
     fn immediate_eog_preserves_actual_zero_token_metrics_but_terminal_stays_failed() {
         let (report, error) = terminal_outcome(
             Ok(generation("", 0, Finish::EndOfGeneration)),
-            "stage=prefill\\nprompt_tokens=17", profile(), 0,
+            "stage=prefill\nprompt_tokens=17", profile(), 0,
         );
         let report = report.expect("valid zero-output completion has native metrics");
         assert_eq!(error.as_deref(), Some("Model returned no text"));
@@ -181,14 +181,14 @@ mod terminal_outcome_tests {
         assert!(report.contains("finish_reason=end_of_generation"));
         assert!(report.contains("decode_ms=20"));
         assert!(report.contains("output_token_limit=128"));
-        assert!(report.contains("tokens_per_second=\\n"));
+        assert!(report.contains("tokens_per_second=\n"));
     }
 
     #[test]
     fn nonempty_answer_retains_success_and_measured_final_rate() {
         let (report, error) = terminal_outcome(
             Ok(generation("hello", 3, Finish::TokenLimit)),
-            "stage=decoding\\nresponse_policy=model_default", profile(), 1,
+            "stage=decoding\nresponse_policy=model_default", profile(), 1,
         );
         assert!(error.is_none());
         let report = report.unwrap();
