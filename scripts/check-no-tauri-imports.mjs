@@ -25,9 +25,7 @@ const ADAPTER_BOUNDARY = "apps/desktop/src/adapters/";
 // Temporary allowlist: files that still import Tauri before migration completes.
 // Every entry must be removed as its migration lands; do not add new entries.
 const ALLOWLIST = new Set([
-  "apps/desktop/src/main.tsx", // decomposition: follow-up issue (contract §4)
   "apps/desktop/src/localStream.ts", // stream migration deferred to contract v0.2 (§3.4)
-  "apps/desktop/src/platform/diagnostics.ts", // replaced by adapter; delete after migration
 ]);
 
 function* sourceFiles(dir) {

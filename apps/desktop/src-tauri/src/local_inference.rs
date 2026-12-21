@@ -217,10 +217,9 @@ pub(super) fn validate_model_kind(path: &Path) -> Result<(), String> {
 }
 
 fn valid_model(path: &Path) -> Result<fs::Metadata, String> {
-    let blob = path.file_name().and_then(|x| x.to_str()).and_then(|x| x.strip_prefix("sha256-")).is_some_and(|x| x.len() == 64 && x.bytes().all(|c| c.is_ascii_hexdigit()));
+    let name = path.file_name().and_then(|x| x.to_str());
     if !path.is_absolute()
-        || !(blob || path.extension().and_then(|x| x.to_str())
-            .is_some_and(|x| x.eq_ignore_ascii_case("gguf")))
+        || !name.is_some_and(drm_llm::local_wire::is_resident_model_file_name)
     {
         return Err("Select an absolute .gguf file path".into());
     }
@@ -295,6 +294,10 @@ impl LocalInference {
             self.resident.lock().map_err(|_| "resident runtime unavailable")?.take();
         }
         state.model = Some(selected.clone());
+        let name = fs::File::open(&selected).ok()
+            .and_then(|file| drm_llm::gguf::inspect_name(&mut std::io::BufReader::new(file)).ok().flatten())
+            .filter(|value| !value.trim().is_empty() && !value.chars().any(char::is_control))
+            .unwrap_or(name);
         let architecture = fs::File::open(&selected).ok().and_then(|file| drm_llm::gguf::inspect_architecture(&mut std::io::BufReader::new(file)).ok().flatten());
         let vision_candidates = selected.parent().into_iter().flat_map(|dir| [Some(dir), dir.parent()]).flatten().filter_map(|dir| fs::read_dir(dir).ok()).flatten().take(512).filter_map(Result::ok).filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())).filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();

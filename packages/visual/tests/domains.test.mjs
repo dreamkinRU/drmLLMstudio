@@ -6,9 +6,18 @@ const source = path => readFileSync(new URL("../../../apps/desktop/src/" + path,
 
 test("read-only diagnostic commands have a single desktop adapter", () => {
   const app = source("main.tsx");
+  const chat = source("hooks/useChat.ts");
+  const sessions = source("hooks/useSessions.ts");
+  assert.ok(app.split("\n").length < 200, "main.tsx is a thin composition root");
+  assert.match(chat, /function useChat/);
+  assert.match(chat, /async function startGeneration/);
+  assert.match(chat, /deliverTerminal/);
+  assert.match(sessions, /function useSessions/);
+  assert.match(sessions, /async function loadDialoguePage/);
+  assert.doesNotMatch(chat + sessions, /@tauri-apps\/api|\binvoke\s*\(/);
   for (const command of ["read_status", "read_hardware"]) {
     assert.ok(!app.includes(command));
-    assert.equal(source("platform/diagnostics.ts").split(command).length - 1, 1);
+    assert.equal(source("adapters/tauri-adapter.ts").split('"'+command+'"').length - 1, 1);
   }
 });
 

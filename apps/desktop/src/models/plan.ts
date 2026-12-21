@@ -1,4 +1,4 @@
-import type { Hardware } from "../platform/diagnostics";
+import type { HardwarePassport as Hardware } from "../../../../packages/contracts/enums.generated";
 
 export type LocalModel = {name:string;sizeBytes:string;mode:string;architecture?:string|null;contextLength?:number|null;layers?:number|null;embeddingLength?:number|null;attentionHeads?:number|null;kvHeads?:number|null;keyLength?:number|null;valueLength?:number|null;fileType?:number|null;parameterCount?:number|null;visionCandidates?:string[]};
 export type ModelCandidate = {name:string;path:string;sizeBytes:string};
