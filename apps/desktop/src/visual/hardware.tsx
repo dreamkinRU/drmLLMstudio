@@ -1,5 +1,5 @@
 import React from "react";
-import type { Hardware } from "../platform/diagnostics";
+import type { HardwarePassport as Hardware } from "../../../../packages/contracts/enums.generated";
 
 export const gib = (value:string|null|undefined) => value == null || !Number.isFinite(Number(value)) || Number(value)<0 ? "Неизвестно" : (Number(value)/1073741824).toFixed(2)+" GiB";
 export function usage(h:Hardware|null) {

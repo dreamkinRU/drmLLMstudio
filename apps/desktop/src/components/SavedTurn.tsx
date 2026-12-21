@@ -1,9 +1,9 @@
-import type { HistoryRecord } from "../../../../packages/contracts/enums.generated";
+import type { DisplayTurn } from "../hooks/useSessions";
 import { presentReply, replyCompletion, continuationProjection, continuationPrefix } from "../chatPresentation";
 import { Reply } from "../chat/Reply";
 const stateLabels:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
 export function SavedTurn({entry,finishReason,latestSaved,generating,canContinue,onCopy,onContinue}:{
- entry:HistoryRecord; finishReason?:string; latestSaved:boolean; generating:boolean; canContinue:boolean;
+ entry:DisplayTurn; finishReason?:string; latestSaved:boolean; generating:boolean; canContinue:boolean;
  onCopy:(reply:ReturnType<typeof presentReply>)=>void; onContinue:(question:string,answer:string)=>void;
 }){
  const displayText=continuationProjection(entry.prompt,entry.text);

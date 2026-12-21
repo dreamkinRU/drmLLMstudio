@@ -8,7 +8,7 @@ export function ChatComposer({inferenceSettings,setInferenceSettings,nativeMetri
  promptText:string;setPromptText:Dispatch<SetStateAction<string>>;selectedModelPath:string;modelPath:string;modelBusy:boolean;sessionsBusy:boolean;
  activeGeneration:CancelGenerationParams|null;stopBusy:boolean;onSend:()=>Promise<void>;onStop:()=>Promise<void>;
 }){
- const composer=<><div className="history-controls">
+ return <><div className="history-controls">
    <label>Режим ответа <select aria-label="Режим ответа" value={inferenceSettings.responseMode} disabled={!localModel||generating||updateBusy}
       onChange={event=>setInferenceSettings(old=>({...old,responseMode:event.target.value as InferenceSettings["responseMode"]}))}>
      <option value="model_default">Как настроена модель</option><option value="fast">Быстрый ответ (совместимые Qwen)</option>

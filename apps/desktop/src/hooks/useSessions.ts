@@ -9,6 +9,7 @@ import { isNativeHost } from "../adapters/environment";
 import { readLocalPreference, saveLocalPreference } from "../platform/preferences";
 import { mergeDialoguePage } from "../chatPresentation";
 type HistoryItem = HistoryEntry;
+export type DisplayTurn = Pick<HistoryRecord, "generationId" | "sessionId" | "prompt" | "text"> & { state: string };
 type SavedDialogue = HistoryRecord;
 type DialoguePage = HistoryPage;
 type ActiveGeneration = CancelGenerationParams;
@@ -63,7 +64,7 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
  }
  const [dialoguePage,setDialoguePage]=useState<DialoguePage|null>(null);
  const [historyError,setHistoryError]=useState<string|null>(null);
- const [recentTurns,setRecentTurns]=useState<SavedDialogue[]>([]);
+ const [recentTurns,setRecentTurns]=useState<DisplayTurn[]>([]);
  useLayoutEffect(()=>{
    const thread=threadRef.current;if(!thread)return;
    if(followThread.current)thread.scrollTop=thread.scrollHeight;
