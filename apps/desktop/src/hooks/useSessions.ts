@@ -81,7 +81,7 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
    } catch(error){if(mounted.current&&request===dialogueRequest.current&&selectedSessionRef.current===sessionId)notify("error","Core","Диалог недоступен: "+String(error));}
  }
  async function loadDialoguePage(after:string|null=null){
-   if(pageBusy||!sessionId||generationStartingRef.current||activeLocalRef.current)return;
+   if(!sessionId||generationStartingRef.current||activeLocalRef.current)return;
    const request=++pageRequest.current;
    setHistoryError(null);
    setPageBusy(true);
