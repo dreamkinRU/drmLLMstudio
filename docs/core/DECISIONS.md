@@ -178,3 +178,28 @@
 | S11-10 | B — Final Specification + Progressive Implementation Discovery | APPROVED |
 
 S06-10 остаётся исторически OPEN, resolved-by S10-10/S11-10; отдельный ответ не выдумывать. S11-09 заменяет прежнюю неопределённость номера первого релиза. MTS: [SPECIFICATION](../SPECIFICATION.md).
+## Уточнение S06-01 (2026-12-21, issue #236, вариант B подтверждён владельцем)
+
+Применение утверждённого «S06-01 B — Single Owner Architecture» к двум режимам исполнения:
+каждый процесс модели имеет ровно одного владельца в своём домене; двойное владение одним PID запрещено.
+
+- **Локальный CPU-режим (Product First):** процессы принадлежат desktop host
+  (LocalInference/ResidentWorker, apps/desktop/src-tauri). Core владеет только персистентностью
+  (DurableChat/SQLite через start_process_local_chat) и НЕ регистрирует локальные процессы
+  в WorkerSupervisor/generations. Закреплено регресс-тестом
+  `local_chat_does_not_register_processes_in_core` (cfg(windows), Core/Windows CI).
+- **Protected-режим:** процессы принадлежат Core (WorkerSupervisor + llm_quarantine);
+  host ими не владеет. bind_generation_worker на момент уточнения — #[allow(dead_code)],
+  protected-путь ещё не живой.
+- **Shutdown локального пути:** Host::stop обязан вызывать LocalInference::stop_all() ДО
+  Core::shutdown(); локальные процессы невидимы для shutdown-gate Core. Порядок зафиксирован
+  комментарием в apps/desktop/src-tauri/src/main.rs и покрыт существующим self_check.
+- **Отмена:** локальные генерации отменяет LocalInference::cancel (проверка
+  session/generation/epoch), protected — Core policy; смешение authority запрещено.
+- **Resource-учёт:** локальный режим вне ResourceGovernor (Budget ram_bytes=0 до measured
+  planner) — осознанное ограничение Product First, не скрывать за «единым учётом».
+- **Пересмотр:** единый владелец (поглощение локального пути WorkerSupervisor) пересматривается
+  на G4, когда protected-путь станет живым и measured planner будет доступен.
+
+Доказательства и сравнение вариантов A/B/C: issue #236. Проверка пути каждой модели:
+одновременное управление одним PID в коде не обнаружено (2026-12-21).

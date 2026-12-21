@@ -253,6 +253,74 @@ pub struct Capability {
     pub reason: Option<String>,
 }
 
+/// Adapter contract v0.1: read-only status projection for Visual.
+/// Host-enriched fields (app version, release tag, update result) are filled
+/// by the trusted host after Core returns the runtime status.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct StatusResult {
+    pub state: String,
+    pub model_required: bool,
+    pub inference_available: bool,
+    pub app_version: Option<String>,
+    pub release_tag: Option<String>,
+    pub update_result: Option<String>,
+}
+
+/// Adapter contract v0.1: single GPU adapter projection.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct GpuInfo {
+    pub name: String,
+    pub dedicated_bytes: Option<String>,
+    pub software: bool,
+}
+
+/// Adapter contract v0.1: read-only hardware passport for Visual.
+/// Byte counts are canonical decimal strings; null means unknown, not zero.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct HardwarePassport {
+    pub cpu: Option<String>,
+    pub logical_cpus: Option<u32>,
+    pub ram_total_bytes: Option<String>,
+    pub ram_available_bytes: Option<String>,
+    pub gpus: Option<Vec<GpuInfo>>,
+    pub os: Option<String>,
+    pub architecture: String,
+}
+
+/// Adapter contract v0.1: full durable generation record for Visual.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct HistoryRecord {
+    pub generation_id: String,
+    pub session_id: String,
+    pub prompt: String,
+    pub text: String,
+    pub state: GenerationState,
+    #[ts(type = "string")]
+    pub persisted_seq: Sequence,
+}
+
+/// Adapter contract v0.1: paginated history page for Visual.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct HistoryPage {
+    pub entries: Vec<HistoryRecord>,
+    pub next_cursor: Option<String>,
+}
+
 pub fn typescript_dtos() -> String {
     let mut out = crate::typescript_enums();
     macro_rules! decls {
@@ -282,7 +350,12 @@ pub fn typescript_dtos() -> String {
         Delta,
         Snapshot,
         MetricSample,
-        Capability
+        Capability,
+        StatusResult,
+        GpuInfo,
+        HardwarePassport,
+        HistoryRecord,
+        HistoryPage
     );
     out
 }

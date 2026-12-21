@@ -45,6 +45,19 @@ pub enum CoreReply {
     Rejected,
 }
 
+/// Map a durable storage record into the shared adapter DTO (contract v0.1).
+/// Trusted composition-root boundary: call only after Core ownership checks pass.
+pub fn history_record_dto(record: &GenerationRecord) -> drm_contracts::dto::HistoryRecord {
+    drm_contracts::dto::HistoryRecord {
+        generation_id: record.id.clone(),
+        session_id: record.session_id.clone(),
+        prompt: record.prompt.clone(),
+        text: record.text.clone(),
+        state: record.state,
+        persisted_seq: record.persisted_seq,
+    }
+}
+
 pub struct Core {
     runtime: Runtime,
     storage: Option<Arc<StorageWorker>>,
@@ -2733,6 +2746,43 @@ mod tests {
             c.submit("a", generation),
             Err(CoreError::Unsupported)
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn local_chat_does_not_register_processes_in_core() {
+        // S06-01 clarification (issue #236, DECISIONS.md 2026-12-21): local Product
+        // First chats are host-owned; Core provides persistence only and must not
+        // adopt local processes into WorkerSupervisor or the generations registry.
+        let mut c = core();
+        c.start().unwrap();
+        c.activate_storage(PathBuf::from(":memory:")).unwrap();
+        let caller = Core::process_principal().unwrap();
+        c.configure_grant(
+            &caller,
+            Action::CreateSession,
+            Scope::Resource("local-session".into()),
+            Some(Grant::Allow),
+        )
+        .unwrap();
+        let create = request(Command::CreateSession(CreateSessionParams {
+            session_id: "local-session".into(),
+        }));
+        assert!(matches!(
+            c.submit(&caller, create),
+            Ok(CoreReply::Completed(CoreResult::SessionCreated { .. }))
+        ));
+        let chat = c.start_process_local_chat(
+            "local-generation".into(),
+            "local-session".into(),
+            "local-epoch".into(),
+            "prompt".into(),
+        );
+        assert!(chat.is_ok());
+        assert!(c.workers.is_empty());
+        assert_eq!(c.active_generations(), 0);
+        drop(chat);
+        c.shutdown().unwrap();
     }
 }
 
