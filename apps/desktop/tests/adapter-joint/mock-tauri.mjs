@@ -3,11 +3,9 @@
 // - host errors are plain Strings (Result<T, String> wire), like the real host.
 // Used by entry.ts joint acceptance: Tauri adapter (via this mock) vs browser fixture
 // must behave identically per docs/contracts/ADAPTER_CONTRACT.md §6.
-const records = [
-  { generationId: "fixture-1", sessionId: "fixture-session", prompt: "[fixture] Hello", text: "[fixture] Hello from the browser.", state: "completed", persistedSeq: "1" },
-  { generationId: "fixture-2", sessionId: "fixture-session", prompt: "[fixture] Explain the demo", text: "[fixture] Synthetic history.", state: "completed", persistedSeq: "2" },
-  { generationId: "fixture-3", sessionId: "fixture-session", prompt: "[fixture] Stop example", text: "[fixture] Partial response.", state: "cancelled", persistedSeq: "3" },
-];
+// Records come from the fixture itself (single source of synthetic data).
+import { fixtureRecords } from "../../../../packages/visual/adapter-fixture.ts";
+const records = fixtureRecords;
 
 export async function invoke(cmd, args) {
   if (cmd === "read_status") {

@@ -2,11 +2,25 @@
 import { ADAPTER_CONTRACT_VERSION, type CoreAdapter } from "./adapter";
 import type { HistoryRecord, StructuredError } from "../contracts/enums.generated";
 
-const records: readonly HistoryRecord[] = [
-  { generationId: "fixture-1", sessionId: "fixture-session", prompt: "[fixture] Hello", text: "[fixture] Hello from the browser.", state: "completed", persistedSeq: "1" },
-  { generationId: "fixture-2", sessionId: "fixture-session", prompt: "[fixture] Explain the demo", text: "[fixture] Synthetic history.", state: "completed", persistedSeq: "2" },
-  { generationId: "fixture-3", sessionId: "fixture-session", prompt: "[fixture] Stop example", text: "[fixture] Partial response.", state: "cancelled", persistedSeq: "3" },
-];
+// Single source of synthetic history for the fixture AND the joint-acceptance
+// host mock (apps/desktop/tests/adapter-joint/mock-tauri.mjs imports this).
+// 45 records so host-level pagination (fixed page 20) and cursor recomputation
+// across multiple host pages are exercised, not just single-page reads.
+export const fixtureRecords: readonly HistoryRecord[] = Array.from(
+  { length: 45 },
+  (_, index): HistoryRecord => {
+    const n = index + 1;
+    return {
+      generationId: `fixture-${n}`,
+      sessionId: "fixture-session",
+      prompt: `[fixture] Prompt ${n}`,
+      text: `[fixture] Synthetic response ${n}.`,
+      state: n % 3 === 0 ? "cancelled" : "completed",
+      persistedSeq: String(n),
+    };
+  },
+);
+const records = fixtureRecords;
 
 function fixtureError(code: string, category: string, message: string): StructuredError {
   return { code, category, operationId: "fixture-read", message: "[fixture] " + message,

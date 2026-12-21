@@ -1,5 +1,6 @@
 // Type-check the actual Rust-generated bindings, not a handwritten replacement.
 import type { OperationRequest, Delta, Snapshot, HistoryEntry } from "./enums.generated";
+import type { StatusResult, GpuInfo, HardwarePassport, HistoryRecord, HistoryPage } from "./enums.generated";
 
 export const request: OperationRequest = {
     contractVersion: "0.2",
@@ -54,3 +55,45 @@ export const historyEntry: HistoryEntry = {
     state: "completed",
     persistedSeq: "12",
 };
+
+// Adapter v0.1 DTOs (added with the adapter contract): type-level wire fixtures.
+export const statusResult: StatusResult = {
+    state: "ready",
+    modelRequired: false,
+    inferenceAvailable: true,
+    appVersion: "0.1.10",
+    releaseTag: "v0.1.10",
+    updateResult: null,
+};
+
+export const gpuInfo: GpuInfo = { name: "GPU", dedicatedBytes: "8589934592", software: false };
+
+export const hardwarePassport: HardwarePassport = {
+    cpu: "CPU",
+    logicalCpus: 8,
+    ramTotalBytes: "17179869184",
+    ramAvailableBytes: null,
+    gpus: [gpuInfo],
+    os: "Windows",
+    architecture: "x86_64",
+};
+
+export const historyRecord: HistoryRecord = {
+    generationId: "g1",
+    sessionId: "s1",
+    prompt: "p",
+    text: "t",
+    state: "completed",
+    persistedSeq: "9007199254740993",
+};
+
+export const historyPage: HistoryPage = { entries: [historyRecord], nextCursor: "g1" };
+
+// @ts-expect-error - persistedSeq is an exact decimal string, never a JS number
+export const invalidRecord: HistoryRecord = { ...historyRecord, persistedSeq: 12 };
+
+// @ts-expect-error - state is the GenerationState enum, not an arbitrary string
+export const invalidState: HistoryRecord = { ...historyRecord, state: "done" };
+
+// @ts-expect-error - unknown fields are rejected by the generated wire shape
+export const invalidStatus: StatusResult = { ...statusResult, extra: true };
