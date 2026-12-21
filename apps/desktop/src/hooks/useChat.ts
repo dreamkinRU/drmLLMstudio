@@ -281,9 +281,10 @@ export function useChat(){
    activeLocalRef.current=null;
    setActiveGeneration(null);
    setGenerating(false);setStopBusy(false);setLiveTerminal(payload.state);
-   if(payload.error&&payload.state!=="cancelled"){
-     setGenerationError(payload.state+": "+payload.error);
-     notify("error","GGUF",payload.state+": "+payload.error);
+   if(payload.state!=="cancelled"&&(payload.error||lastDeltaSeq.current===0n)){
+     const detail=payload.error||"Генерация завершилась без полученного текста. Повторите запрос; проверьте журнал GGUF.";
+     setGenerationError(payload.state+": "+detail);
+     notify("error","GGUF",payload.state+": "+detail);
    }else notify("info","GGUF","Генерация: "+payload.state);
  },[matchesLocal,notify]);
  useEffect(()=>{
