@@ -6,8 +6,10 @@ Status: **PROPOSED** (interface stable for implementation). This document define
 
 Implementation status (2026-12-21, PR #231):
 - **Core side: IMPLEMENTED** (commit `a8ee14d`) — DTOs in `drm-contracts`, Tauri commands return contract DTOs, `enums.generated.ts` regenerated. Verified on pinned Rust 1.85.0: build/test/clippy/fmt/TS-parity/architecture PASS. Desktop Tauri build covered by CI only (sandbox lacks glib).
-- **Visual side: IN PROGRESS** — split into issues #232 (adapter.ts), #233 (adapter-fixture.ts), #234 (tauri-adapter.ts). main.tsx decomposition and diagnostics.ts migration are follow-up issues.
+- **Visual side: IN PROGRESS** — split into issues #232 (adapter.ts), #233 (adapter-fixture.ts), #234 (tauri-adapter.ts). main.tsx decomposition and diagnostics.ts migration are follow-up issues (#235).
 - **Boundary guard: ADDED** — `scripts/check-no-tauri-imports.mjs` (allowlist mode now, `--strict` after migration).
+
+**Unblocking note for workers:** implementation on #232–#234 may start IMMEDIATELY in draft PRs branched from `vibe/adapter-contract-b13ef1` (contains the generated DTO types). Sign-off (§8) gates only merge to `main`, NOT the start of implementation — this was already allowed by §8 and is restated here after worker feedback. Order: #232 first, then #233 and #234 in parallel, then joint acceptance (§6).
 
 ---
 
@@ -77,83 +79,52 @@ packages/contracts/
 
 ```typescript
 // packages/visual/adapter.ts — platform-agnostic, NO Tauri/DOM/Node imports.
-// Types below are re-exported from @drm/contracts (packages/contracts/enums.generated.ts).
-// This file is normative: both workers implement against this exact shape.
+// Normative for v0.1.
+//
+// DTO types are ALREADY generated (PR #231, commit a8ee14d) in
+// packages/contracts/enums.generated.ts: StatusResult, GpuInfo, HardwarePassport,
+// HistoryRecord, HistoryPage, HistoryEntry, StructuredError, GenerationState.
+// IMPORT them — never redeclare DTO interfaces locally.
+//
+// Import path from packages/visual/: "../contracts/enums.generated"
+// (one level up, no ".ts" extension: project uses moduleResolution "Bundler",
+// see apps/desktop/tsconfig.json; same style as main.tsx imports).
 
 import type {
   StructuredError,
-  OperationStatus,
-  HistoryEntry,
-  GenerationState,
-  EvidenceStatus,
-  Capability,
-} from "../../contracts/enums.generated.ts";
+  StatusResult,
+  HardwarePassport,
+  HistoryRecord,
+  HistoryPage,
+} from "../contracts/enums.generated";
+
+export type {
+  StructuredError,
+  StatusResult,
+  HardwarePassport,
+  HistoryRecord,
+  HistoryPage,
+} from "../contracts/enums.generated";
 
 export const ADAPTER_CONTRACT_VERSION = "0.1" as const;
-
-// ---- Status (maps to Command::GetStatus → CoreResult) ----
-// Rust DTO to be added by Core-worker as `StatusResult` in drm-contracts/dto.rs.
-// Frontend MUST use the generated type once exported; the structural shape below
-// is the semantic contract until then.
-export interface StatusResult {
-  state: string;
-  modelRequired: boolean;
-  inferenceAvailable: boolean;
-  appVersion: string | null;
-  releaseTag: string | null;
-  updateResult: string | null;
-}
-
-// ---- Hardware (maps to Command::HardwareSnapshot → CoreResult) ----
-// Rust DTO to be added by Core-worker as `HardwarePassport` in drm-contracts/dto.rs.
-export interface GpuInfo {
-  name: string;
-  dedicatedBytes: string | null;
-  software: boolean;
-}
-export interface HardwarePassport {
-  cpu: string | null;
-  logicalCpus: number | null;
-  ramTotalBytes: string | null;
-  ramAvailableBytes: string | null;
-  gpus: GpuInfo[] | null;
-  os: string | null;
-  architecture: string;
-}
-
-// ---- History entry with full record (extends generated HistoryEntry) ----
-// Rust DTO to be added by Core-worker as `HistoryRecord` in drm-contracts/dto.rs.
-export interface HistoryRecord {
-  generationId: string;
-  sessionId: string;
-  prompt: string;
-  text: string;
-  state: GenerationState;
-  persistedSeq: string; // canonical uint64 decimal string
-}
-
-export interface HistoryPage {
-  entries: HistoryRecord[];
-  nextCursor: string | null;
-}
 
 // ---- The adapter interface ----
 export interface CoreAdapter {
   readonly contractVersion: typeof ADAPTER_CONTRACT_VERSION;
 
-  /** Read-only. Maps to Command::GetStatus. No confirmation required. */
+  /** Read-only. Maps to Tauri "read_status" (Command::GetStatus). */
   readStatus(): Promise<StatusResult>;
 
-  /** Read-only. Maps to Command::HardwareSnapshot. No confirmation required. */
+  /** Read-only. Maps to Tauri "read_hardware" (Command::HardwareSnapshot). */
   readHardware(): Promise<HardwarePassport>;
 
-  /** Read-only. Maps to Command::ReadHistory with pagination. */
+  /**
+   * Read-only. Maps to Tauri "read_dialogue_page" → HistoryPage.
+   * Host page size is fixed at 20; validate limit 1..=20 (see issue #234).
+   */
   readHistory(sessionId: string, limit: number, after?: string): Promise<HistoryPage>;
 
-  /**
-   * Read-only. Maps to Command::ReadGeneration.
-   * Returns full persisted record for a single generation.
-   */
+  /** Read-only. Maps to Tauri "read_generation" (Command::ReadGeneration). */
   readGeneration(generationId: string): Promise<HistoryRecord>;
 }
 
