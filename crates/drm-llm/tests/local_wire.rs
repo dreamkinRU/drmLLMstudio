@@ -95,12 +95,11 @@ fn token_limit_reasoning_only_preserves_raw_and_skips_history() {
     assert_eq!(replayed, raw);
     assert_eq!(assistant_context(&replayed), None);
     let mut request = generate(4, ResponseMode::ModelDefault);
-    if let Request::Generate { history, .. } = &mut request {
-        history.push(Turn {
-            user: "q".into(),
-            assistant: String::new(),
-        });
-    }
+    let Request::Generate { history, .. } = &mut request;
+    history.push(Turn {
+        user: "q".into(),
+        assistant: String::new(),
+    });
     assert!(!request.valid());
 }
 
@@ -153,26 +152,21 @@ fn bounded_continuation_caps_history_prompt_and_output_bytes() {
         assistant: "a".repeat(16),
     };
     let mut request = generate(5, ResponseMode::Fast);
-    if let Request::Generate { history, .. } = &mut request {
-        *history = (0..MAX_HISTORY).map(|_| turn()).collect();
-    }
+    let Request::Generate { history, .. } = &mut request;
+    *history = (0..MAX_HISTORY).map(|_| turn()).collect();
     assert!(request.valid());
-    if let Request::Generate { history, .. } = &mut request {
-        history.push(turn());
-    }
+    let Request::Generate { history, .. } = &mut request;
+    history.push(turn());
     assert!(!request.valid());
     let mut request = generate(5, ResponseMode::Fast);
-    if let Request::Generate {
+    let Request::Generate {
         prompt, history, ..
-    } = &mut request
-    {
-        *history = vec![];
-        *prompt = "p".repeat(MAX_PROMPT_BYTES);
-    }
+    } = &mut request;
+    *history = vec![];
+    *prompt = "p".repeat(MAX_PROMPT_BYTES);
     assert!(request.valid());
-    if let Request::Generate { prompt, .. } = &mut request {
-        prompt.push('x');
-    }
+    let Request::Generate { prompt, .. } = &mut request;
+    prompt.push('x');
     assert!(!request.valid());
     let mut gate = TurnGate::new(6).unwrap();
     assert!(gate.delta(6, 1, &"x".repeat(64 * 1024)).is_ok());
