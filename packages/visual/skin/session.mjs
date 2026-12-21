@@ -6,7 +6,6 @@ export function createSkinSession(initial = fresh()) {
   let active = validateConfig(initial);
   let draft = validateConfig(active);
   let previous = null;
-  let discarded = false;
   const clone = value => structuredClone(value);
   return {
     current() { return { active: clone(active), draft: clone(draft), canRestore: previous !== null }; },
