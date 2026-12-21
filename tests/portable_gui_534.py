@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
+from http.client import HTTPConnection
 from contextlib import closing
 
 from playwright.sync_api import sync_playwright, expect
@@ -45,22 +45,32 @@ def download(url, path, digest):
     verify(path, digest)
 
 
-def view(pw):
+def view(pw, process=None):
     # Only the isolated WebView2 launched in this test job gets debugging flags.
     endpoint = 'http://127.0.0.1:9234'
     deadline = time.monotonic() + 50
+    last = None
     while time.monotonic() < deadline:
+        if process and process.poll() is not None:
+            raise RuntimeError(f'Desktop exited before rendering: {process.returncode}')
         try:
-            with urllib.request.urlopen(endpoint + '/json/list', timeout=2) as response:
-                if any(t.get('type') == 'page' and 'tauri.localhost' in t['url'] for t in json.load(response)):
-                    break
-        except OSError:
-            pass
+            with closing(HTTPConnection("127.0.0.1", 9234, timeout=2)) as conn:
+                conn.request('GET', '/json/list')
+                targets = json.load(conn.getresponse())
+            pages = [t['url'] for t in targets if t.get('type') in ('page', 'webview')]
+            if pages != last:
+                print('Test WebView pages:', pages)
+                last = pages
+            if any('tauri.localhost' in url or url.startswith('tauri://') for url in pages):
+                break
+        except OSError as exc:
+            last = str(exc)
         time.sleep(0.5)
     else:
-        raise TimeoutError('Desktop WebView2 did not appear')
+        raise TimeoutError(f'Desktop WebView2 did not appear: {last}')
     browser = pw.chromium.connect_over_cdp(endpoint, timeout=15000)
-    page = next(p for c in browser.contexts for p in c.pages if 'tauri.localhost' in p.url)
+    page = next(p for c in browser.contexts for p in c.pages
+                if 'tauri.localhost' in p.url or p.url.startswith('tauri://'))
     page.set_default_timeout(30000)
     page.locator('.update-action').wait_for()
     return page
@@ -89,11 +99,12 @@ def run(pw, source):
              model, '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b')
     print('Verified source files and model', source)
     env = dict(os.environ, APPDATA=str(data), WEBVIEW2_USER_DATA_FOLDER=str(data/'browser'),
-               WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-address=127.0.0.1 --remote-debugging-port=9234')
+               WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9234')
     old = subprocess.Popen([str(root/BINARY)], env=env, cwd=root)
+    print('Launched test Desktop', old.pid)
     page = None
     try:
-        page = view(pw)
+        page = view(pw, old)
         print('Original UI ready', page.locator('.branch-label').inner_text())
         page.locator('select:has(option[value=cpu])').select_option('cpu')
         page.get_by_label('Контекст', exact=True).select_option('2048')
@@ -142,11 +153,15 @@ def run(pw, source):
             print('Footer:', page.locator('.status-update').inner_text(timeout=3000))
             page.screenshot(path=proof/'last.png', timeout=5000)
         if old.poll() is None:
+            print('Window state before test cleanup:')
+            subprocess.run(['powershell.exe', '-NoProfile', '-Command',
+                            f'Get-Process -Id {old.pid} | Format-List MainWindowTitle,Responding,StartTime'])
             old.terminate()
 
 
 if __name__ == '__main__':
     if os.environ.get('GITHUB_ACTIONS') != 'true' or sys.platform != 'win32':
         raise SystemExit('Disposable Windows GitHub runner required')
+    sys.stdout.reconfigure(encoding='utf-8')
     with sync_playwright() as runtime:
         run(runtime, sys.argv[1])
