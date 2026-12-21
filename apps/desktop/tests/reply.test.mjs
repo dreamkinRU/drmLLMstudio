@@ -17,7 +17,7 @@ const compiled = await build({
 });
 assert.equal(compiled.outputFiles.length, 1);
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].contents).toString('base64')}`;
-const { presentReply, replyCompletion } = await import(moduleUrl);
+const { presentReply, replyCompletion, mergeDialoguePage, continuationProjection, continuationPrefix, continuationSeparator } = await import(moduleUrl);
 
 test('partial think opening is concealed during streaming, without mutating raw text', () => {
   for (const raw of ['<', '<t', '<th', '<thi', '<think', '<think>']) {
@@ -74,4 +74,43 @@ test('failed and cancelled generations do not claim a successful terminal answer
     assert.deepEqual(replyCompletion(raw, state, 'token_limit'), { label: null, notice: null });
     assert.equal(raw, '<think>Неполное рассуждение');
   }
+});
+
+test('late history snapshots cannot reopen a terminal turn after Stop or restart', () => {
+  for (const state of ['cancelled', 'interrupted', 'failed', 'completed']) {
+    const saved = Object.freeze({generationId: 'g1', state, text: 'Сохранено'});
+    const previous = {entries: [saved], nextCursor: 'g1'};
+    for (const lateState of ['created', 'streaming', 'stopping']) {
+      const late = {...saved, state: lateState, text: 'Поздний фрагмент'};
+      for (const append of [true, false]) {
+        const merged = mergeDialoguePage(previous, {entries: [late], nextCursor: null}, append);
+        assert.deepEqual(merged, {entries: [saved], nextCursor: null});
+      }
+    }
+  }
+});
+
+test('overlapping pages allow completion once and retain the resumed tail on refresh', () => {
+  const live = {generationId: 'a', state: 'streaming', text: 'Часть'};
+  const done = {...live, state: 'completed', text: 'Полный ответ'};
+  const tail = {generationId: 'b', state: 'cancelled', text: 'Остановлено'};
+  const previous = {entries: [live], nextCursor: 'a'};
+  const page = {entries: [done, done, live, tail], nextCursor: 'b'};
+  const loaded = mergeDialoguePage(previous, page, true);
+  assert.deepEqual(loaded, {entries: [done, tail], nextCursor: 'b'});
+  assert.deepEqual(mergeDialoguePage(loaded, previous, false), loaded);
+  assert.equal(previous.entries[0].state, 'streaming');
+  const other = {entries: [{...live, generationId: 'c'}], nextCursor: null};
+  assert.deepEqual(mergeDialoguePage(loaded, other, false), other);
+});
+
+test('continuation trims repeated answer only after streaming and keeps reasoning separate', () => {
+  const suffix = 'Достаточно длинный фрагмент сохранённого ответа.';
+  const prompt = continuationPrefix + 'Вопрос' + continuationSeparator + suffix;
+  const raw = '<think>План</think>' + suffix + ' Продолжение.';
+  assert.equal(continuationProjection(prompt, raw, true), raw);
+  const projected = continuationProjection(prompt, raw);
+  assert.deepEqual(presentReply(projected), {reasoning: 'План', answer: 'Продолжение.'});
+  assert.equal(continuationProjection(prompt, raw), projected);
+  assert.equal(continuationProjection('Вопрос', raw), raw);
 });
