@@ -10,6 +10,12 @@ const SCRIPT: &str = include_str!("portable_update.ps1");
 const STAGE: &str = ".drm-portable-update";
 const RESULT: &str = ".drm-portable-update-result.txt";
 
+// Release identity is compiled into the executable, not read from a mutable
+// marker or guessed from the base Tauri version. Local builds have no tag.
+pub fn release_tag() -> Option<&'static str> {
+    option_env!("DRM_BUILD_RELEASE_TAG").filter(|tag| !tag.is_empty() && *tag != "local")
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateResult {
@@ -102,6 +108,7 @@ fn powershell(root: &Path, stage: &Path, version: &str, action: &str, tag: &str)
         .env("DRM_UPDATE_VERSION", version)
         .env("DRM_UPDATE_PID", std::process::id().to_string())
         .env("DRM_UPDATE_TAG", tag)
+        .env("DRM_INSTALLED_TAG", release_tag().unwrap_or(""))
         .current_dir(root)
         .creation_flags(0x0800_0000);
     Ok(command)
@@ -144,8 +151,9 @@ try {
         let mut result: UpdateResult = serde_json::from_slice(&output.stdout)
             .map_err(|_| "Неверный ответ проверки обновления")?;
         match result.status.as_str() {
-            "current" => result.message = format!("Новых Preview-обновлений нет (установлена v{version})"),
-            "noRelease" => result.message = "Опубликованного Preview пока нет".into(),
+            "current" => result.message = format!("Сборка {} уже установлена (SHA-256 совпадает)", result.version.as_deref().unwrap_or("—")),
+            "older" => result.message = format!("Выбранная сборка {} старее установленной {}. Автоматический откат не выполнен.", result.version.as_deref().unwrap_or("—"), release_tag().map(str::to_owned).unwrap_or_else(|| version.clone())),
+            "noRelease" => { if let Some(tag) = tag.as_deref() { result.message = format!("Сборка {tag} не опубликована"); } else { result.message = "Опубликованного Preview пока нет".into(); } },
             "staged" => {
                 let latest = result.version.as_deref().ok_or("Отсутствует версия обновления")?;
                 let mut helper_command = powershell(&root, &stage, latest, r#"

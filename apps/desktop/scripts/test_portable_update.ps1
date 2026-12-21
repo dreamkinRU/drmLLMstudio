@@ -41,6 +41,29 @@ try {
     $backup = Join-Path $root 'backup'
     New-Fixture $installed 'old'
     New-Fixture $source 'new'
+    # Exercise exact selected tag and actual files, not only semantic version.
+    $mockAssets = @($script:PortableNames | ForEach-Object {
+        $path = Join-Path $source $_
+        @{name=$_; state='uploaded'; size=(Get-Item $path).Length; digest=('sha256:'+(Get-FileHash $path).Hash.ToLowerInvariant())}
+    })
+    $mockReleases = @(@{tag_name='preview-v0.1.9-10';draft=$false;prerelease=$true;published_at='2026-01-03T00:00:00Z';assets=$mockAssets})
+    function Invoke-RestMethod { param($Uri,$Headers,$TimeoutSec); $mockReleases }
+    $savedTag = $env:DRM_UPDATE_TAG; $savedInstalled = $env:DRM_INSTALLED_TAG
+    try {
+        $env:DRM_UPDATE_TAG = ''; $env:DRM_INSTALLED_TAG = 'preview-v0.1.9-11'
+        $automatic = Prepare-Portable $installed $root '0.1.9' -CheckOnly
+        if ($automatic.status -ne 'older') { throw 'Automatic Preview downgrade was not blocked' }
+        $manual = Prepare-Portable $installed $root '0.1.9' -CheckOnly -Tag 'preview-v0.1.9-10'
+        if ($manual.status -ne 'available' -or $manual.version -ne 'preview-v0.1.9-10' -or $manual.downloadBytes -le 0) { throw 'Manual same-version different build not offered' }
+        $identical = Prepare-Portable $source $root '0.1.9' -CheckOnly -Tag 'preview-v0.1.9-10'
+        if ($identical.status -ne 'current' -or $identical.version -ne 'preview-v0.1.9-10' -or $identical.downloadBytes -ne 0) { throw 'Exact installed tag not recognized' }
+        $older = Prepare-Portable $source $root '0.2.0' -CheckOnly -Tag 'preview-v0.1.9-10'
+        if ($older.status -ne 'older') { throw 'Semantic downgrade not blocked' }
+        Write-Host 'PASS exact manual Preview selection, hash equality and automatic downgrade guard'
+    } finally {
+        Remove-Item Function:\Invoke-RestMethod
+        $env:DRM_UPDATE_TAG = $savedTag; $env:DRM_INSTALLED_TAG = $savedInstalled
+    }
     New-Item -ItemType Directory -Path $next,$backup | Out-Null
     [IO.File]::WriteAllText((Join-Path $installed 'user-data.txt'), 'preserve me')
     $zip = Join-Path $root $script:ZipName

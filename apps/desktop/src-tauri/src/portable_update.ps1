@@ -129,6 +129,7 @@ function Get-SortedPortableReleases($Releases) {
 
 function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [switch]$CheckOnly, [string]$Tag = '') {
     if (-not $Tag) { $Tag = [string]$env:DRM_UPDATE_TAG }
+    $explicitTag = [bool]$Tag
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
     $releases = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $headers -TimeoutSec 20
@@ -143,7 +144,14 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
     $tag = [string]$release.tag_name
     if ($tag -cmatch '^(?:preview-)?v?([0-9]+\.[0-9]+\.[0-9]+)') { $tagVersion = [version]$Matches[1] } else { $tagVersion = [version]'0.0.0' }
     if ($tagVersion -lt [version]$Current) {
-        return @{status='current';version=$tag;message='Installed version is newer.'}
+        return @{status='older';version=$tag;message='Installed version is newer.'}
+    }
+    # Manual selection may restore another build of the same semantic version;
+    # automatic discovery must not downgrade an installed Preview run.
+    if (!$explicitTag -and $tagVersion -eq [version]$Current -and $env:DRM_INSTALLED_TAG -cmatch '-([0-9]+)$') {
+        $installedRun = [long]$Matches[1]
+        $targetRun = if ($tag -cmatch '-([0-9]+)$') { [long]$Matches[1] } else { [long]0 }
+        if ($targetRun -lt $installedRun) { return @{status='older';version=$tag;message='Installed Preview is newer.'} }
     }
     $assets = @{}
     [long]$total = 0
