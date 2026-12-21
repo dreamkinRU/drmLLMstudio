@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import type { CSSProperties, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { createTauriAdapter } from "./adapters/tauri-adapter";
+import { isNativeHost } from "./adapters/environment";
 import { createSession as createNativeSession, listSessions as listNativeSessions } from "./adapters/sessions";
 import { selectLocalModel, listLocalModels, configureLocalInference, generateLocal, cancelGeneration } from "./adapters/local-inference";
 import { checkPortableUpdate, listPreviewReleases, updatePortable as invokePortableUpdate } from "./adapters/updater";
@@ -20,7 +21,6 @@ import { emptyOverrides, resolveComponent, safeSnapshot } from "../../../package
 import type { Overrides } from "../../../packages/visual/foundation.mjs";
 import { runRules } from "../../../packages/visual/rules.mjs";
 import { createRenderScheduler } from "../../../packages/visual/plugins/drmrender/index.mjs";
-
 import { readLocalPreference, saveLocalPreference } from "./platform/preferences";
 import { updateLabel, previewPublishedLabel, installedBuildLabel, type UpdateResult, type PreviewRelease } from "./platform/updates";
 import { inferencePlan, isModelPath, type LocalModel, type ModelCandidate, type InferenceSettings } from "./models/plan";
@@ -102,8 +102,7 @@ function App(){
  // Restore only the user's previously chosen path. Browsers without native
  // Tauri IPC do not try to connect or show synthetic successful model loads.
  useEffect(()=>{
-   const internal=(window as unknown as {__TAURI_INTERNALS__?:{transformCallback?:unknown}}).__TAURI_INTERNALS__;
-   if(typeof internal?.transformCallback!=="function")return;
+   if(!isNativeHost())return;
    let open=true;
    const previous=readLocalPreference("lastModel","");
    if(previous&&isModelPath(previous)){
@@ -351,8 +350,7 @@ function App(){
    }else notify("info","GGUF","Генерация: "+payload.state);
  },[matchesLocal,notify]);
  useEffect(()=>{
-   const internal=(window as unknown as {__TAURI_INTERNALS__?:{transformCallback?:unknown}}).__TAURI_INTERNALS__;
-   if(typeof internal?.transformCallback!=="function")return;
+   if(!isNativeHost())return;
    let closed=false;
    let disconnect:DisconnectStream|null=null;
    let connecting:Promise<boolean>|null=null;
@@ -427,8 +425,7 @@ function App(){
  }
  // Restore only an existing, owned session returned by native storage.
  useEffect(()=>{
-   const internal=(window as unknown as {__TAURI_INTERNALS__?:{transformCallback?:unknown}}).__TAURI_INTERNALS__;
-   if(typeof internal?.transformCallback!=="function")return;
+   if(!isNativeHost())return;
    let open=true;const request=++sessionRequest.current;
    void listNativeSessions().then(result=>{
      if(!open||!mounted.current||sessionRequest.current!==request)return;
