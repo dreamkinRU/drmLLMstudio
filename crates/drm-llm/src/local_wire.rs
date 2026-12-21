@@ -9,6 +9,20 @@ pub const MAX_FRAME: usize = 1024 * 1024;
 pub const MAX_HISTORY: usize = 24;
 pub const MAX_PROMPT_BYTES: usize = 128 * 1024;
 
+/// Resident-path model file identity: an Ollama content-addressed blob name
+/// (`sha256-<64 hex>`) or a `.gguf` extension. The host remains the single
+/// authority for content validation; this is only the shared file-name rule
+/// used by host selection and both worker layout checks.
+pub fn is_resident_model_file_name(name: &str) -> bool {
+    if let Some(digest) = name.strip_prefix("sha256-") {
+        return digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit());
+    }
+    std::path::Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Turn {
@@ -185,6 +199,19 @@ pub fn receive<T: for<'de> Deserialize<'de>>(input: &mut impl Read) -> io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resident_model_file_name_accepts_gguf_and_ollama_blob() {
+        assert!(is_resident_model_file_name("model.gguf"));
+        assert!(is_resident_model_file_name("MODEL.GGUF"));
+        assert!(is_resident_model_file_name(&format!("sha256-{}", "a".repeat(64))));
+        assert!(!is_resident_model_file_name(&format!("sha256-{}", "a".repeat(63))));
+        assert!(!is_resident_model_file_name(&format!("sha256-{}", "g".repeat(64))));
+        assert!(!is_resident_model_file_name("sha256-not-a-digest"));
+        assert!(!is_resident_model_file_name("model.bin"));
+        assert!(!is_resident_model_file_name(".gguf"));
+        assert!(!is_resident_model_file_name("model."));
+        assert!(!is_resident_model_file_name(""));
+    }
     #[test]
     fn bounded_stream_round_trip_and_truncation() {
         let v = Request::Generate {

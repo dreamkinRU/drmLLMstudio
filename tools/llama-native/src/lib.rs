@@ -885,8 +885,8 @@ fn serve_staged_worker<R: std::io::Read + Send>(
     let model_path = match direct {
         Some(path) => {
             let path = std::path::PathBuf::from(path);
-            if !path.is_absolute() || !path.extension().and_then(|v| v.to_str())
-                .is_some_and(|v| v.eq_ignore_ascii_case("gguf")) {
+            if !path.is_absolute() || !path.file_name().and_then(|v| v.to_str())
+                .is_some_and(drm_llm::local_wire::is_resident_model_file_name) {
                 return Err("invalid local model path".into());
             }
             path
