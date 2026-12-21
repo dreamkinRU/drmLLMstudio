@@ -1,6 +1,7 @@
 import React, { useState } from "react";
+import "./SkinStudio.css";
 import type { ChangeEvent, CSSProperties } from "react";
-import { fresh, importConfig } from "../runtime.mjs";
+import { fresh } from "../runtime.mjs";
 import type { Config, Palette, PanelId } from "../runtime.mjs";
 import { skinVariables } from "../skin-view.mjs";
 import { createSkinSession } from "./session.mjs";
