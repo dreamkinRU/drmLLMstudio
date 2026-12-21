@@ -418,7 +418,7 @@ jobs:
           gh release edit "$tag" --draft=false --latest
 
   publish_preview:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 193 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/product-quality-vulkan-20261214'
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 220 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/portable-0.1.9'
     needs: desktop
     runs-on: ubuntu-latest
     permissions:
@@ -448,7 +448,7 @@ jobs:
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
   accept_preview_update:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 193 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/product-quality-vulkan-20261214'
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 220 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/portable-0.1.9'
     needs: publish_preview
     runs-on: windows-2025-vs2026
     timeout-minutes: 10
@@ -467,7 +467,7 @@ jobs:
           $stage = Join-Path $root '.drm-portable-update'
           New-Item -ItemType Directory -Path $root,$stage | Out-Null
           $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
-          $old = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/preview-v0.1.7-511' -Headers $headers
+          $old = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/v0.1.8' -Headers $headers
           foreach ($name in $script:PortableNames) {
             $asset = $old.assets | Where-Object { $_.name -ceq $name }
             Save-ReleaseAsset $asset $old.tag_name (Join-Path $root $name) $script:Limit
@@ -477,9 +477,10 @@ jobs:
           $sentinel = Join-Path $root 'user-data.txt'
           [IO.File]::WriteAllText($sentinel,'preserve')
           $worker = (Get-FileHash (Join-Path $root 'drm-stdio-local-worker.exe')).Hash
-          $check = Prepare-Portable $root $stage '0.1.7' -CheckOnly
+          $tag = 'preview-v0.1.9-' + $env:GITHUB_RUN_NUMBER
+          $check = Prepare-Portable $root $stage '0.1.8' -CheckOnly -Tag $tag
           if ($check.status -ne 'available' -or $check.downloadBytes -le 0) { throw ('Expected changed Preview: ' + ($check | ConvertTo-Json -Compress)) }
-          $result = Prepare-Portable $root $stage '0.1.7'
+          $result = Prepare-Portable $root $stage '0.1.8' -Tag $tag
           if ($result.status -ne 'staged' -or $result.downloadedFiles -ne 2 -or $result.reusedFiles -ne 1 -or $result.downloadedBytes -ne $check.downloadBytes) { throw ('Differential network update failed: ' + ($result | ConvertTo-Json -Compress)) }
           $env:DRM_UPDATE_REPORT = "Downloaded files=$($result.downloadedFiles); reused files=$($result.reusedFiles); downloaded bytes=$($result.downloadedBytes)."
           $parent = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList '/c exit 0' -PassThru
@@ -490,7 +491,7 @@ jobs:
           Assert-PortableFiles $root
           if ((Get-FileHash (Join-Path $root 'drm-stdio-local-worker.exe')).Hash -ne $worker) { throw 'Worker changed' }
           if ([IO.File]::ReadAllText($sentinel) -ne 'preserve') { throw 'User data changed' }
-          $after = Prepare-Portable $root $root '0.1.8' -CheckOnly
+          $after = Prepare-Portable $root $root '0.1.9' -CheckOnly -Tag $tag
           if ($after.status -ne 'current') { throw 'Update is not idempotent' }
           Write-Host "PASS real network differential update, restart and preserved data: $report"
           Get-Process drmLLMstudio -ErrorAction SilentlyContinue | Stop-Process -Force
