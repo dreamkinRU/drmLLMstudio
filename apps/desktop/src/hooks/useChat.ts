@@ -271,7 +271,8 @@ export function useChat(){
  const deliverTerminal=useCallback((payload:LocalTerminal)=>{
    const identity=activeLocalRef.current;
    if(!identity){
-     if(startingLocalRef.current){
+     if(startingLocalRef.current&&pendingLocalRef.current.length<8192){
+       // Bound pre-identity terminal events just like pending deltas.
        pendingLocalRef.current.push({kind:"terminal",payload});
      }
      return;
