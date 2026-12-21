@@ -30,6 +30,9 @@ export function createFixtureAdapter(): CoreAdapter {
         throw fixtureError("contract.invalid_params", "contract", "Limit must be 1..20.");
       }
       const matching = records.filter(record => record.sessionId === sessionId);
+      if (matching.length === 0) {
+        throw fixtureError("storage.not_found", "storage", "Unknown session.");
+      }
       const index = after === undefined ? -1 : matching.findIndex(record => record.generationId === after);
       if (after !== undefined && index === -1) {
         throw fixtureError("storage.not_found", "storage", "Unknown history cursor.");
