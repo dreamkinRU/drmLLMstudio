@@ -26,6 +26,7 @@ wry = { version = "=0.53.2", default-features = false }
 serde = { version = "=1.0.219", features = ["derive"] }
 serde_json = "=1.0.140"
 drm-composition = { path = "../../../crates/drm-composition" }
+drm-storage = { path = "../../../crates/drm-storage" }
 drm-contracts = { path = "../../../crates/drm-contracts" }
 drm-policy = { path = "../../../crates/drm-policy" }
 drm-resources = { path = "../../../crates/drm-resources" }
