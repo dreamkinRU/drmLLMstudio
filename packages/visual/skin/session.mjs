@@ -6,6 +6,7 @@ export function createSkinSession(initial = fresh()) {
   let active = validateConfig(initial);
   let draft = validateConfig(active);
   let previous = null;
+  let discarded = false;
   const clone = value => structuredClone(value);
   return {
     current() { return { active: clone(active), draft: clone(draft), canRestore: previous !== null }; },
@@ -23,8 +24,13 @@ export function createSkinSession(initial = fresh()) {
     importDraft(raw) { draft = importConfig(raw, draft); return clone(draft); },
     exportDraft(kind = "skin") { return exportConfig(draft, kind); },
     apply() {
-      const candidate = validateConfig(draft);
-      const findings = auditConfig(candidate);
+      let candidate, findings;
+      try {
+        candidate = validateConfig(draft);
+        findings = auditConfig(candidate);
+      } catch (error) {
+        return { applied: false, findings: [{ id: "SKIN-SCHEMA", severity: "CRITICAL", message: error instanceof Error ? error.message : "Invalid skin" }] };
+      }
       if (findings.some(x => x.severity === "CRITICAL" || x.severity === "ERROR")) {
         return { applied: false, findings };
       }
