@@ -1,8 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
-use drm_composition::{Core, CoreReply, CoreResult};
-use drm_contracts::{dto::{CancelGenerationParams, CancelGenerationResult, Command, OperationRequest, ReadHistoryParams}, CONTRACT_VERSION};
+use drm_composition::{history_record_dto, Core, CoreReply, CoreResult};
+use drm_contracts::{
+    dto::{
+        CancelGenerationParams, CancelGenerationResult, Command, HistoryEntry, HistoryPage,
+        HistoryRecord, HardwarePassport, GpuInfo, OperationRequest, ReadHistoryParams,
+        StatusResult,
+    },
+    CONTRACT_VERSION,
+};
 use drm_policy::{Action, Grant, Scope};
 use drm_resources::Budget;
 use serde::Serialize;
@@ -19,45 +26,6 @@ const CALLER: &str = "desktop-diagnostics";
 
 #[derive(Clone)]
 struct Host(Arc<Mutex<Core>>, Arc<local_inference::LocalInference>);
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Status {
-    state: String,
-    model_required: bool,
-    inference_available: bool,
-    app_version: Option<String>,
-    release_tag: Option<String>,
-    update_result: Option<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Gpu {
-    name: String,
-    dedicated_bytes: Option<String>,
-    software: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct HistoryItem {
-    generation_id: String,
-    state: String,
-    persisted_seq: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Hardware {
-    cpu: Option<String>,
-    logical_cpus: Option<usize>,
-    ram_total_bytes: Option<String>,
-    ram_available_bytes: Option<String>,
-    gpus: Option<Vec<Gpu>>,
-    os: Option<String>,
-    architecture: String,
-}
 
 impl Host {
     fn new() -> Result<Self, String> {
@@ -104,10 +72,10 @@ impl Host {
             .map_err(|e| e.0.to_string())
     }
 
-    fn status(&self) -> Result<Status, String> {
+    fn status(&self) -> Result<StatusResult, String> {
         match self.query(Command::GetStatus)? {
-            CoreResult::Status(value) => Ok(Status {
-                state: format!("{:?}", value.state).to_ascii_lowercase(),
+            CoreResult::Status(value) => Ok(StatusResult {
+                state: value.state.as_str().to_owned(),
                 model_required: value.model_required,
                 inference_available: self.1.available(),
                 app_version: None,
@@ -118,18 +86,23 @@ impl Host {
         }
     }
 
-    fn hardware(&self) -> Result<Hardware, String> {
+    fn hardware(&self) -> Result<HardwarePassport, String> {
         match self.query(Command::HardwareSnapshot)? {
-            CoreResult::Hardware(value) => Ok(Hardware {
+            CoreResult::Hardware(value) => Ok(HardwarePassport {
                 cpu: value.cpu_brand,
-                logical_cpus: value.logical_cpus,
+                logical_cpus: value.logical_cpus.and_then(|n| u32::try_from(n).ok()),
                 ram_total_bytes: value.ram_total_bytes.map(|n| n.to_string()),
                 ram_available_bytes: value.ram_available_bytes.map(|n| n.to_string()),
-                gpus: value.gpus.map(|adapters| adapters.into_iter().map(|gpu| Gpu {
-                    name: gpu.name,
-                    dedicated_bytes: gpu.dedicated_bytes.map(|n| n.to_string()),
-                    software: gpu.software,
-                }).collect()),
+                gpus: value.gpus.map(|adapters| {
+                    adapters
+                        .into_iter()
+                        .map(|gpu| GpuInfo {
+                            name: gpu.name,
+                            dedicated_bytes: gpu.dedicated_bytes.map(|n| n.to_string()),
+                            software: gpu.software,
+                        })
+                        .collect()
+                }),
                 os: value.os,
                 architecture: value.architecture.into(),
             }),
@@ -159,7 +132,7 @@ impl Host {
 
     /// Local durable history read. Storage activates lazily on first use under
     /// the OS app-data directory; local CPU mode reuses the same owned sessions.
-    fn history(&self, session_id: String, limit: u32, after: Option<String>) -> Result<Vec<HistoryItem>, String> {
+    fn history(&self, session_id: String, limit: u32, after: Option<String>) -> Result<Vec<HistoryEntry>, String> {
         if session_id.is_empty()
             || session_id.len() > 128
             || session_id.chars().any(char::is_control)
@@ -184,10 +157,10 @@ impl Host {
         match core.submit_process_history(request).map_err(|e| format!("{e:?}"))? {
             CoreReply::Completed(CoreResult::History(entries)) => Ok(entries
                 .iter()
-                .map(|entry| HistoryItem {
+                .map(|entry| HistoryEntry {
                     generation_id: entry.generation_id.clone(),
-                    state: format!("{:?}", entry.state).to_ascii_lowercase(),
-                    persisted_seq: entry.persisted_seq.to_string(),
+                    state: entry.state,
+                    persisted_seq: entry.persisted_seq,
                 })
                 .collect()),
             _ => Err("unexpected core response".into()),
@@ -266,7 +239,7 @@ impl Host {
 }
 
 #[tauri::command]
-async fn read_status(state: State<'_, Host>, app: tauri::AppHandle) -> Result<Status, String> {
+async fn read_status(state: State<'_, Host>, app: tauri::AppHandle) -> Result<StatusResult, String> {
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut status = host.status()?;
@@ -279,7 +252,7 @@ async fn read_status(state: State<'_, Host>, app: tauri::AppHandle) -> Result<St
 }
 
 #[tauri::command]
-async fn read_hardware(state: State<'_, Host>) -> Result<Hardware, String> {
+async fn read_hardware(state: State<'_, Host>) -> Result<HardwarePassport, String> {
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || host.hardware())
         .await.map_err(|_| "diagnostic task failed".to_owned())?
@@ -307,30 +280,13 @@ async fn list_sessions(state: State<'_, Host>) -> Result<Vec<String>, String> {
         .await.map_err(|_| "diagnostic task failed".to_owned())?
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SavedDialogue {
-    generation_id: String,
-    session_id: String,
-    prompt: String,
-    text: String,
-    state: String,
-}
-
 /// Exact set of user-owned persisted generation IDs; no untrusted model access.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DialoguePage {
-    entries: Vec<SavedDialogue>,
-    next_cursor: Option<String>,
-}
-
 #[tauri::command]
 async fn read_dialogue_page(
     state: State<'_, Host>,
     session_id: String,
     after: Option<String>,
-) -> Result<DialoguePage, String> {
+) -> Result<HistoryPage, String> {
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The Core's SQLite ownership check happens before each history read.
@@ -358,20 +314,14 @@ async fn read_dialogue_page(
             if record.session_id != session_id {
                 return Err("generation session mismatch".into());
             }
-            entries.push(SavedDialogue {
-                generation_id: record.id,
-                session_id: record.session_id,
-                prompt: record.prompt,
-                text: record.text,
-                state: format!("{:?}", record.state).to_ascii_lowercase(),
-            });
+            entries.push(history_record_dto(&record));
         }
-        Ok(DialoguePage { entries, next_cursor })
+        Ok(HistoryPage { entries, next_cursor })
     }).await.map_err(|_| "dialogue page read failed".to_owned())?
 }
 
 #[tauri::command]
-async fn read_generation(state: State<'_, Host>, generation_id: String) -> Result<SavedDialogue, String> {
+async fn read_generation(state: State<'_, Host>, generation_id: String) -> Result<HistoryRecord, String> {
     if generation_id.is_empty() || generation_id.len() > 128 || generation_id.chars().any(char::is_control) {
         return Err("invalid generation identity".into());
     }
@@ -385,13 +335,9 @@ async fn read_generation(state: State<'_, Host>, generation_id: String) -> Resul
             request: Command::ReadGeneration(drm_contracts::dto::ReadGenerationParams { generation_id }),
         };
         match core.submit_process_generation(request).map_err(|e| format!("{e:?}"))? {
-            CoreReply::Completed(CoreResult::HistoricalGeneration(record)) => Ok(SavedDialogue {
-                generation_id: record.id,
-                session_id: record.session_id,
-                prompt: record.prompt,
-                text: record.text,
-                state: format!("{:?}", record.state).to_ascii_lowercase(),
-            }),
+            CoreReply::Completed(CoreResult::HistoricalGeneration(record)) => {
+                Ok(history_record_dto(&record))
+            }
             _ => Err("unexpected generation response".into()),
         }
     }).await.map_err(|_| "dialogue read failed".to_owned())?
@@ -403,7 +349,7 @@ async fn read_history(
     session_id: String,
     limit: u32,
     after: Option<String>,
-) -> Result<Vec<HistoryItem>, String> {
+) -> Result<Vec<HistoryEntry>, String> {
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || host.history(session_id, limit, after))
         .await.map_err(|_| "diagnostic task failed".to_owned())?
@@ -693,7 +639,9 @@ fn installed_product_acceptance(model: PathBuf) -> Result<String, String> {
         let history = reopened.history("product-acceptance".into(), 10, None)?;
         if history.len() != records.len() { return Err("SQLite history count after restart mismatch".into()); }
         for (generation_id, text, state) in &records {
-            if !history.iter().any(|entry| &entry.generation_id == generation_id && &entry.state == state) {
+            if !history.iter().any(|entry| {
+                &entry.generation_id == generation_id && entry.state.as_str() == state.as_str()
+            }) {
                 return Err("SQLite history state mismatch".into());
             }
             let request = OperationRequest {

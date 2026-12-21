@@ -45,6 +45,19 @@ pub enum CoreReply {
     Rejected,
 }
 
+/// Map a durable storage record into the shared adapter DTO (contract v0.1).
+/// Trusted composition-root boundary: call only after Core ownership checks pass.
+pub fn history_record_dto(record: &GenerationRecord) -> drm_contracts::dto::HistoryRecord {
+    drm_contracts::dto::HistoryRecord {
+        generation_id: record.id.clone(),
+        session_id: record.session_id.clone(),
+        prompt: record.prompt.clone(),
+        text: record.text.clone(),
+        state: record.state,
+        persisted_seq: record.persisted_seq,
+    }
+}
+
 pub struct Core {
     runtime: Runtime,
     storage: Option<Arc<StorageWorker>>,
