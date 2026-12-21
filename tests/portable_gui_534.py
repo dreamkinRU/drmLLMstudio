@@ -105,7 +105,10 @@ try {
     if ($env:TEST_STEP -eq 'before') {
         $null=FindControl '^Обновить (до|приложение)' 35
         SetField '^Путь к GGUF$' $env:TEST_MODEL
-        ClickControl '^Подключить GGUF        SetField '^Ввод сообщения$' 'Once upon a time'
+        ClickControl '^Подключить GGUF$'
+        Start-Sleep -Seconds 3
+        SaveWindow
+        SetField '^Ввод сообщения$' 'Once upon a time'
         ClickControl '^Отправить$'
         $null=FindControl '^Копировать' 100
         SaveWindow
@@ -132,96 +135,6 @@ try {
                TEST_APP=str(exe), TEST_MODEL=str(model))
     subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File', str(script)],
                    env=env, timeout=220, check=True)
-
-
-def record(db):
-    with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as con:
-        rows = con.execute('SELECT id,session_id,prompt,state,persisted_seq,bytes_written FROM generations').fetchall()
-        fragments = con.execute('SELECT generation_id,seq,text FROM checkpoints ORDER BY rowid').fetchall()
-    assert len(rows) == 1 and rows[0][2:4] == (PROMPT, 'completed') and rows[0][5] > 0, rows
-    assert fragments and all(r[0] == rows[0][0] for r in fragments)
-    return rows, fragments
-
-
-def run(source):
-    root = Path(tempfile.mkdtemp(prefix='portable-gui-'))
-    proof = Path('gui-proof')
-    proof.mkdir(exist_ok=True)
-    data = root / 'isolated'
-    data.mkdir()
-    model = data / 'stories260K.gguf'
-    db = data / 'drmLLMstudio' / 'history.sqlite3'
-    for name, digest in assets(source).items():
-        download(f'https://github.com/dreamkinRU/drmLLMstudio/releases/download/{source}/{name}', root/name, digest)
-    download('https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf',
-             model, '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b')
-    print('Verified source files and model', source)
-    env = dict(os.environ, APPDATA=str(data), WEBVIEW2_USER_DATA_FOLDER=str(data/'browser'),
-               WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--force-renderer-accessibility')
-    old = subprocess.Popen([str(root/BINARY)], env=env, cwd=root)
-    print('Launched test Desktop', old.pid)
-    try:
-        desktop('before', root/BINARY, model, proof)
-        before = record(db)
-        print('PASS generated chat in old GUI. Clicking embedded update action.')
-        desktop('update', root/BINARY, model, proof)
-        old.wait(timeout=150)
-        report = root/'.drm-portable-update-result.txt'
-        deadline = time.monotonic() + 90
-        while not report.exists() and time.monotonic() < deadline:
-            time.sleep(0.5)
-        status = report.read_text(encoding='utf-8-sig')
-        print(status)
-        assert f'Updated to {TARGET}.' in status
-        assert 'Downloaded files=1' in status and 'reused files=2' in status
-        for name, digest in assets(TARGET).items():
-            verify(root/name, digest)
-        desktop('after', root/BINARY, model, proof)
-        assert record(db) == before
-        print('PASS automatic restart, exact target EXE, same SQLite turn and checkpoints, visible answer and repeat check')
-    finally:
-        if old.poll() is None:
-            print('Window state before test cleanup:')
-            subprocess.run(['powershell.exe', '-NoProfile', '-Command',
-                            f'Get-Process -Id {old.pid} | Format-List MainWindowTitle,Responding,StartTime'])
-            old.terminate()
-
-
-if __name__ == '__main__':
-    if os.environ.get('GITHUB_ACTIONS') != 'true' or sys.platform != 'win32':
-        raise SystemExit('Disposable Windows GitHub runner required')
-    sys.stdout.reconfigure(encoding='utf-8')
-    run(sys.argv[1])
-
-        Start-Sleep -Seconds 3
-        SaveWindow
-        SetField '^Ввод сообщения$' 'Once upon a time'
-        ClickControl '^Отправить$'
-        $null=FindControl '^Копировать$' 75
-        SaveWindow
-    } elseif ($env:TEST_STEP -eq 'update') {
-        ClickControl '^Обновить до .*534'
-    } else {
-        $null=FindControl 'preview-v0\.1\.9-534' 40
-        $null=FindControl 'Once upon a time' 30
-        $null=FindControl '^Копировать$'
-        SaveWindow
-        ClickControl '^Превью$'
-        ClickControl '^Проверить$'
-        $null=FindControl 'уже установлена'
-        SaveWindow
-    }
-} catch {
-    SaveWindow
-    throw
-}
-"""
-    script = exe.parent / 'control.ps1'
-    script.write_text(code, encoding='utf-8-sig')
-    env = dict(os.environ, TEST_STEP=stage, TEST_SHOT=str((proof/f'{stage}.png').resolve()),
-               TEST_APP=str(exe), TEST_MODEL=str(model))
-    subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File', str(script)],
-                   env=env, timeout=165, check=True)
 
 
 def record(db):
