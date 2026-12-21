@@ -263,6 +263,8 @@ pub fn typescript_enums() -> String {
 }
 
 pub mod dto;
+#[cfg(test)]
+mod fixtures;
 pub mod stream;
 
 impl serde::Serialize for Sequence {

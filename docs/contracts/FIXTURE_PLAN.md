@@ -39,3 +39,36 @@
 
 ## Required fixture metadata
 caseId, semanticContractVersion, initialState, ordered actions, expected authoritative state/effects/errors, test environment, actual evidence. Generated TS and Rust fixtures checked against same contract; exact enum/field compatibility and serialization fixed before dependent code. Sequence strings canonical uint64 decimal, no leading zeros except zero, reject overflow. Golden changes reviewed; no secrets/real paths. Runtime assertions, commands, test logs and independent sign-off recorded in linked Issues/PR.
+## Execution evidence appendix — 2026-12-21 (branch vibe/contract-fixtures-b13ef1)
+
+Append-only record of which golden cases now have executable evidence. Cases not
+listed here remain NOT RUN with the reasons given in the plan (native Windows/GPU,
+storage engine, CHAT-01 replay authorization, real inference). Commands and results
+are reproducible from the branch; CI re-runs them on every PR.
+
+### Implemented as Rust tests — `crates/drm-contracts/src/fixtures.rs` (cfg(test))
+Command: `cargo +1.85.0 test -p drm-contracts --locked` → 10 passed / 0 failed (incl. pre-existing sequence test).
+
+| Case | Test | Result | Scope note |
+|---|---|---|---|
+| FX-ST-01 | `fx_st_01_duplicate_delta_classified_not_appended` | PASS | classification level; text-exactly-once is UI/storage side |
+| FX-ST-02 | `fx_st_02_gap_requires_resync_not_blind_append` | PASS | watermark not advanced by a gap |
+| FX-ST-04 | `fx_st_04_epoch_change_forces_resync_reset` | PASS (partial) | epoch reset only; stale-epoch ignore after authoritative snapshot = CHAT-01, NOT RUN |
+| FX-ST-05 | `fx_st_05_uint64_boundaries_exact_beyond_js_number` | PASS | 2^53/2^53+1 exact, canonical form, overflow reject, u64::MAX |
+| FX-ST-06 | `fx_st_06_terminal_state_locks_stream` | PASS (partial) | terminal lock only; status/snapshot query after lost notification = storage, NOT RUN |
+| FX-OP-07 | `fx_op_07_unknown_contract_version_rejected` | PASS (partial) | version half; unknown command discriminant covered by TS fixture below |
+| — | `fx_snapshot_watermarks_persisted_never_exceeds_through` | PASS | Snapshot invariant persistedThroughSeq <= throughSeq |
+| — | `fx_op_state_machine_rejects_invalid_transitions` | PASS | OperationState transition graph, terminal immutability |
+| — | `fx_sequence_zero_is_watermark_not_delta` | PASS | zero watermark valid, zero delta rejected |
+
+### Implemented as TypeScript wire fixtures — `packages/contracts/compatibility.fixture.ts`
+Command: `npx -y -p typescript@5.8.3 tsc --strict --noEmit --moduleResolution Bundler --module ESNext --target ES2022 packages/contracts/compatibility.fixture.ts` → PASS (exit 0; every `@ts-expect-error` verified to actually error).
+
+- FX-OP-07 command half: `@ts-expect-error` on `system.exec` (pre-existing).
+- FX-ST-05 TS half: `@ts-expect-error` on numeric `seq` (pre-existing) plus new adapter DTO fixtures: StatusResult, GpuInfo, HardwarePassport, HistoryRecord, HistoryPage with negative tests (numeric persistedSeq, arbitrary state string, unknown field) — all `@ts-expect-error` verified.
+
+### Extended joint acceptance — `apps/desktop/tests/adapter-joint/`
+Command: `node apps/desktop/tests/adapter-joint/run.mjs` → JOINT_ACCEPTANCE_PASS, 22 checks (was 7).
+- Synthetic history extended to 45 records (single source: `fixtureRecords` exported from `packages/visual/adapter-fixture.ts`, imported by the host mock) so host fixed-page-20 pagination is now exercised end-to-end.
+- New evidence: three host pages with absolute cursors fixture-20 → fixture-40 → null (tail of 5) on BOTH implementations; client-side truncation limit=7 with recomputed cursor fixture-7 and continuation; invalid limits 0 / 21 / 2.5; readGeneration first and last records.
+- Known documented gap unchanged: domain-error code parity on the Tauri path (host `Result<T,String>` wire) — tracked in #242, printed as INFO, not asserted.
