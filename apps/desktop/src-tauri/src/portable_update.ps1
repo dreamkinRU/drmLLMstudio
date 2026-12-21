@@ -122,8 +122,8 @@ function Get-SortedPortableReleases($Releases) {
     $Releases |
         Where-Object { !$_.draft -and $_.tag_name -cmatch '^(preview-)?v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' } |
         Sort-Object -Property @{Expression={[version](($_.tag_name -replace '^(preview-)?v?','') -split '-')[0]};Descending=$true},
-            @{Expression={if ($_.tag_name -cmatch '-([0-9]+)$') { [long]$Matches[1] } else { [long]0 }};Descending=$true},
             @{Expression={!$_.prerelease};Descending=$true},
+            @{Expression={if ($_.tag_name -cmatch '-([0-9]+)$') { [long]$Matches[1] } else { [long]0 }};Descending=$true},
             @{Expression={[datetime]$_.published_at};Descending=$true}
 }
 
@@ -146,12 +146,13 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
     if ($tagVersion -lt [version]$Current) {
         return @{status='older';version=$tag;message='Installed version is newer.'}
     }
-    # Manual selection may restore another build of the same semantic version;
-    # automatic discovery must not downgrade an installed Preview run.
-    if (!$explicitTag -and $tagVersion -eq [version]$Current -and $env:DRM_INSTALLED_TAG -cmatch '-([0-9]+)$') {
-        $installedRun = [long]$Matches[1]
+    # Stable outranks every Preview of the same version. Manual choice is explicit.
+    if (!$explicitTag -and $tagVersion -eq [version]$Current -and $release.prerelease) {
+        $installed = $env:DRM_INSTALLED_TAG
         $targetRun = if ($tag -cmatch '-([0-9]+)$') { [long]$Matches[1] } else { [long]0 }
-        if ($targetRun -lt $installedRun) { return @{status='older';version=$tag;message='Installed Preview is newer.'} }
+        if ($installed -ceq "v$Current" -or ($installed -cmatch '-([0-9]+)$' -and $targetRun -lt [long]$Matches[1])) {
+            return @{status='older';version=$tag;message='Installed build is newer.'}
+        }
     }
     $assets = @{}
     [long]$total = 0

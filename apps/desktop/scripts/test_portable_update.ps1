@@ -28,7 +28,7 @@ try {
         @{tag_name='nightly'; draft=$false; prerelease=$true; published_at='2026-01-07T00:00:00Z'}
     )
     $sorted = @(Get-SortedPortableReleases $releases | ForEach-Object { $_.tag_name })
-    if (($sorted -join ',') -cne 'preview-v0.1.9-10,preview-v0.1.9-9,v0.1.9,v0.1.8') {
+    if (($sorted -join ',') -cne 'v0.1.9,preview-v0.1.9-10,preview-v0.1.9-9,v0.1.8') {
         throw ('Incorrect mixed release ordering: ' + ($sorted -join ','))
     }
     $stableOnly = @(Get-SortedPortableReleases @($releases[0],$releases[3]))
@@ -59,6 +59,18 @@ try {
         if ($identical.status -ne 'current' -or $identical.version -ne 'preview-v0.1.9-10' -or $identical.downloadBytes -ne 0) { throw 'Exact installed tag not recognized' }
         $older = Prepare-Portable $source $root '0.2.0' -CheckOnly -Tag 'preview-v0.1.9-10'
         if ($older.status -ne 'older') { throw 'Semantic downgrade not blocked' }
+        $env:DRM_INSTALLED_TAG = 'v0.1.9'
+        $noStable = Prepare-Portable $installed $root '0.1.9' -CheckOnly
+        if ($noStable.status -ne 'older') { throw 'Stable must not switch to a same-version Preview when the stable asset is absent' }
+        $mockReleases += @{tag_name='v0.1.9';draft=$false;prerelease=$false;published_at='2026-01-02T00:00:00Z';assets=$mockAssets}
+        $current = Prepare-Portable $source $root '0.1.9' -CheckOnly
+        if ($current.status -ne 'current' -or $current.version -ne 'v0.1.9' -or $current.downloadBytes -ne 0) { throw 'Stable must stay on stable' }
+        $selected = Prepare-Portable $installed $root '0.1.9' -CheckOnly -Tag 'preview-v0.1.9-10'
+        if ($selected.status -ne 'available' -or $selected.version -ne 'preview-v0.1.9-10') { throw 'Manual Preview selection lost' }
+        $env:DRM_INSTALLED_TAG = 'preview-v0.1.9-11'
+        $promote = Prepare-Portable $installed $root '0.1.9' -CheckOnly
+        if ($promote.status -ne 'available' -or $promote.version -ne 'v0.1.9' -or $promote.downloadBytes -le 0) { throw 'Preview to stable promotion blocked' }
+        Write-Host 'PASS stable preference, explicit Preview choice and same-version promotion'
         Write-Host 'PASS exact manual Preview selection, hash equality and automatic downgrade guard'
     } finally {
         Remove-Item Function:\Invoke-RestMethod
