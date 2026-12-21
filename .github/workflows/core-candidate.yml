@@ -173,6 +173,11 @@ jobs:
           node-version-file: .github/ci/node-version
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
+      - name: Проверить границы импортов Tauri (adapter contract v0.1)
+        # Allowlist-режим: падает только на НОВЫХ нарушителях вне apps/desktop/src/adapters/.
+        # После декомпозиции main.tsx (#235) и миграции diagnostics.ts переключить на --strict
+        # и очистить ALLOWLIST; localStream.ts останется исключением до v0.2 (stream, §3.4 контракта).
+        run: node scripts/check-no-tauri-imports.mjs
       - name: Собрать Desktop и плагины
         working-directory: apps/desktop
         run: |
