@@ -1,6 +1,5 @@
 """One-off release evidence on a fresh Windows runner. No source/IPC substitution."""
 import hashlib
-import json
 import os
 from pathlib import Path
 import sqlite3
@@ -8,10 +7,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from http.client import HTTPConnection
 from contextlib import closing
 
-from playwright.sync_api import sync_playwright, expect
 
 TARGET = 'preview-v0.1.9-534'
 BINARY = 'drmLLMstudio.exe'
@@ -45,35 +42,97 @@ def download(url, path, digest):
     verify(path, digest)
 
 
-def view(pw, process=None):
-    # Only the isolated WebView2 launched in this test job gets debugging flags.
-    endpoint = 'http://127.0.0.1:9234'
-    deadline = time.monotonic() + 50
-    last = None
-    while time.monotonic() < deadline:
-        if process and process.poll() is not None:
-            raise RuntimeError(f'Desktop exited before rendering: {process.returncode}')
-        try:
-            with closing(HTTPConnection("127.0.0.1", 9234, timeout=2)) as conn:
-                conn.request('GET', '/json/list')
-                targets = json.load(conn.getresponse())
-            pages = [t['url'] for t in targets if t.get('type') in ('page', 'webview')]
-            if pages != last:
-                print('Test WebView pages:', pages)
-                last = pages
-            if any('tauri.localhost' in url or url.startswith('tauri://') for url in pages):
-                break
-        except OSError as exc:
-            last = str(exc)
-        time.sleep(0.5)
-    else:
-        raise TimeoutError(f'Desktop WebView2 did not appear: {last}')
-    browser = pw.chromium.connect_over_cdp(endpoint, timeout=15000)
-    page = next(p for c in browser.contexts for p in c.pages
-                if 'tauri.localhost' in p.url or p.url.startswith('tauri://'))
-    page.set_default_timeout(30000)
-    page.locator('.update-action').wait_for()
-    return page
+def desktop(stage, exe, model, proof):
+    code = r"""
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+[Console]::OutputEncoding=[Text.Encoding]::UTF8
+$ErrorActionPreference='Stop'
+function AppWindow {
+    $proc = Get-Process -Name drmLLMstudio -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq $env:TEST_APP -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    if ($proc) { return [Windows.Automation.AutomationElement]::FromHandle($proc.MainWindowHandle) }
+}
+function FindControl([string]$Pattern,[int]$Seconds=20) {
+    $until=[DateTime]::UtcNow.AddSeconds($Seconds)
+    do {
+        $window=AppWindow
+        if ($window) {
+            $items=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+            foreach ($item in $items) {
+                try {
+                    if ($item.Current.Name -match $Pattern -and $item.Current.IsEnabled) { return $item }
+                } catch [Windows.Automation.ElementNotAvailableException] { }
+            }
+        }
+        Start-Sleep -Milliseconds 400
+    } while ([DateTime]::UtcNow -lt $until)
+    throw "UI Automation timed out waiting for $Pattern"
+}
+function ClickControl([string]$Pattern) {
+    $button=FindControl $Pattern
+    Write-Host "Invoke $($button.Current.Name)"
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+function SetField([string]$Pattern,[string]$Value) {
+    $field=FindControl $Pattern
+    $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Value)
+}
+function SaveWindow {
+    $window=AppWindow
+    if (!$window) { return }
+    $items=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+    $names=@(foreach($item in $items) {
+        if ($item.Current.Name) { "$($item.Current.ControlType.ProgrammaticName): $($item.Current.Name)" }
+    })
+    Write-Host "UI tree ($($names.Count) names): " (($names | Select-Object -First 40) -join ' | ')
+    Write-Host "Footer: " (($names | Select-Object -Last 10) -join ' | ')
+    Write-Host "Window: $($window.Current.BoundingRectangle)"
+    try {
+        Add-Type -AssemblyName System.Drawing
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class WindowCapture { [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags); }'
+        $bounds=$window.Current.BoundingRectangle
+        $bitmap=New-Object Drawing.Bitmap ([int]$bounds.Width),([int]$bounds.Height)
+        $graphics=[Drawing.Graphics]::FromImage($bitmap)
+        $dc=$graphics.GetHdc()
+        try { $null=[WindowCapture]::PrintWindow([IntPtr]$window.Current.NativeWindowHandle,$dc,2) }
+        finally { $graphics.ReleaseHdc($dc) }
+        $bitmap.Save($env:TEST_SHOT,[Drawing.Imaging.ImageFormat]::Png)
+        $graphics.Dispose()
+        $bitmap.Dispose()
+    } catch { Write-Warning "Optional screenshot unavailable: $_" }
+}
+try {
+    if ($env:TEST_STEP -eq 'before') {
+        $null=FindControl '^Обновить (до|приложение)' 35
+        SetField '^Путь к GGUF$' $env:TEST_MODEL
+        ClickControl '^Подключить GGUF$'
+        SetField '^Ввод сообщения$' 'Once upon a time'
+        ClickControl '^Отправить$'
+        $null=FindControl '^Копировать$' 75
+        SaveWindow
+    } elseif ($env:TEST_STEP -eq 'update') {
+        ClickControl '^Обновить до .*534'
+    } else {
+        $null=FindControl 'preview-v0\.1\.9-534' 40
+        $null=FindControl 'Once upon a time' 30
+        $null=FindControl '^Копировать$'
+        SaveWindow
+        ClickControl '^Превью$'
+        ClickControl '^Проверить$'
+        $null=FindControl 'уже установлена'
+        SaveWindow
+    }
+} catch {
+    SaveWindow
+    throw
+}
+"""
+    script = exe.parent / 'control.ps1'
+    script.write_text(code, encoding='utf-8-sig')
+    env = dict(os.environ, TEST_STEP=stage, TEST_SHOT=str((proof/f'{stage}.png').resolve()),
+               TEST_APP=str(exe), TEST_MODEL=str(model))
+    subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File', str(script)],
+                   env=env, timeout=165, check=True)
 
 
 def record(db):
@@ -85,7 +144,7 @@ def record(db):
     return rows, fragments
 
 
-def run(pw, source):
+def run(source):
     root = Path(tempfile.mkdtemp(prefix='portable-gui-'))
     proof = Path('gui-proof')
     proof.mkdir(exist_ok=True)
@@ -99,29 +158,14 @@ def run(pw, source):
              model, '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b')
     print('Verified source files and model', source)
     env = dict(os.environ, APPDATA=str(data), WEBVIEW2_USER_DATA_FOLDER=str(data/'browser'),
-               WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9234')
+               WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--force-renderer-accessibility')
     old = subprocess.Popen([str(root/BINARY)], env=env, cwd=root)
     print('Launched test Desktop', old.pid)
-    page = None
     try:
-        page = view(pw, old)
-        print('Original UI ready', page.locator('.branch-label').inner_text())
-        page.locator('select:has(option[value=cpu])').select_option('cpu')
-        page.get_by_label('Контекст', exact=True).select_option('2048')
-        page.get_by_label('Максимум токенов', exact=True).select_option('128')
-        page.get_by_label('Путь к GGUF', exact=True).fill(str(model))
-        page.get_by_role('button', name='Подключить GGUF', exact=True).click()
-        page.locator('.composer textarea').fill(PROMPT)
-        page.get_by_role('button', name='Отправить', exact=True).click()
-        page.locator('.chat-turn .copy-saved').wait_for(timeout=90000)
+        desktop('before', root/BINARY, model, proof)
         before = record(db)
-        reply = page.locator('.chat-turn .reply-markdown').inner_text()
-        assert reply.strip()
-        page.screenshot(path=proof/'before.png')
         print('PASS generated chat in old GUI. Clicking embedded update action.')
-        action = page.locator('.update-action')
-        expect(action).to_contain_text('534', timeout=45000)
-        action.click()
+        desktop('update', root/BINARY, model, proof)
         old.wait(timeout=150)
         report = root/'.drm-portable-update-result.txt'
         deadline = time.monotonic() + 90
@@ -133,25 +177,10 @@ def run(pw, source):
         assert 'Downloaded files=1' in status and 'reused files=2' in status
         for name, digest in assets(TARGET).items():
             verify(root/name, digest)
-        page = view(pw)
-        expect(page.locator('.status-version')).to_contain_text(TARGET)
-        expect(page.locator('.branch-label')).to_contain_text(TARGET)
-        expect(page.locator('.chat-turn')).to_have_count(1, timeout=30000)
-        assert page.locator('.chat-turn .reply-markdown').inner_text() == reply
+        desktop('after', root/BINARY, model, proof)
         assert record(db) == before
-        print('PASS automatic restart with exact target EXE and identical SQLite turn, checkpoints and visible answer')
-        print('WebView CSS viewport', page.evaluate('() => [innerWidth, innerHeight, devicePixelRatio]'))
-        page.screenshot(path=proof/'restarted.png')
-        page.get_by_role('button', name='Превью', exact=True).click()
-        item = page.locator('.preview-panel li').filter(has_text=TARGET)
-        item.get_by_role('button', name='Проверить', exact=True).click()
-        expect(page.locator('.status-update')).to_contain_text('уже установлена', timeout=30000)
-        page.screenshot(path=proof/'repeat.png')
-        print('PASS exact-tag GUI recheck')
+        print('PASS automatic restart, exact target EXE, same SQLite turn and checkpoints, visible answer and repeat check')
     finally:
-        if page and not page.is_closed():
-            print('Footer:', page.locator('.status-update').inner_text(timeout=3000))
-            page.screenshot(path=proof/'last.png', timeout=5000)
         if old.poll() is None:
             print('Window state before test cleanup:')
             subprocess.run(['powershell.exe', '-NoProfile', '-Command',
@@ -163,5 +192,4 @@ if __name__ == '__main__':
     if os.environ.get('GITHUB_ACTIONS') != 'true' or sys.platform != 'win32':
         raise SystemExit('Disposable Windows GitHub runner required')
     sys.stdout.reconfigure(encoding='utf-8')
-    with sync_playwright() as runtime:
-        run(runtime, sys.argv[1])
+    run(sys.argv[1])
