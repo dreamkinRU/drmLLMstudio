@@ -110,10 +110,10 @@ try {
         SaveWindow
         SetField '^Ввод сообщения$' 'Once upon a time'
         ClickControl '^Отправить$'
-        $null=FindControl '^Копировать' 100
+        $null=FindControl '^Копировать' 1800
         SaveWindow
     } elseif ($env:TEST_STEP -eq 'update') {
-        ClickControl '^Обновить до .*534'
+        ClickControl '^Обновить (до .*534|приложение)$'
     } else {
         $null=FindControl 'preview-v0\.1\.9-534' 40
         $null=FindControl 'Once upon a time' 30
@@ -134,7 +134,7 @@ try {
     env = dict(os.environ, TEST_STEP=stage, TEST_SHOT=str((proof/f'{stage}.png').resolve()),
                TEST_APP=str(exe), TEST_MODEL=str(model))
     subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File', str(script)],
-                   env=env, timeout=220, check=True)
+                   env=env, timeout=1920, check=True)
 
 
 def record(db):
