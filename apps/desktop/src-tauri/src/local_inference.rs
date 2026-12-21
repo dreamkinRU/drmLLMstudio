@@ -217,10 +217,9 @@ pub(super) fn validate_model_kind(path: &Path) -> Result<(), String> {
 }
 
 fn valid_model(path: &Path) -> Result<fs::Metadata, String> {
-    let blob = path.file_name().and_then(|x| x.to_str()).and_then(|x| x.strip_prefix("sha256-")).is_some_and(|x| x.len() == 64 && x.bytes().all(|c| c.is_ascii_hexdigit()));
+    let name = path.file_name().and_then(|x| x.to_str());
     if !path.is_absolute()
-        || !(blob || path.extension().and_then(|x| x.to_str())
-            .is_some_and(|x| x.eq_ignore_ascii_case("gguf")))
+        || !name.is_some_and(drm_llm::local_wire::is_resident_model_file_name)
     {
         return Err("Select an absolute .gguf file path".into());
     }

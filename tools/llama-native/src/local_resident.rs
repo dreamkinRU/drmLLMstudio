@@ -16,7 +16,7 @@ pub fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), String>
     if cwd.file_name().and_then(|v| v.to_str()) != Some("rw")
         || std::env::var_os("DRM_HOST_ONLY_CANARY").is_some()
         || !path.is_absolute()
-        || !path.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("gguf"))
+        || !path.file_name().and_then(|v| v.to_str()).is_some_and(local_wire::is_resident_model_file_name)
     {
         return Err("invalid resident worker layout".into());
     }
