@@ -25,3 +25,42 @@ test("unknown presets, executable styling and malformed colors are rejected", ()
   assert.throws(() => validateSkin({...skin, css:"body{}"}));
   assert.throws(() => validateSkin({...skin, palette:{...skin.palette, bg:"red"}}));
 });
+
+import { createSkinSession } from "../skin/session.mjs";
+
+test("repeated apply and restore preserve non-skin state and isolate snapshots", () => {
+  const initial = fresh();
+  initial.behavior.interval = 60;
+  const session = createSkinSession(initial);
+  for (let i = 0; i < 30; i++) {
+    const before = session.current().active;
+    session.edit(c => ({...c, skin:{...c.skin,fontSize: i % 2 ? 18 : 19}}));
+    assert.deepEqual(session.current().active, before);
+    assert.equal(session.apply().applied, true);
+    assert.deepEqual(session.current().active.behavior, initial.behavior);
+    assert.deepEqual(session.current().active.workspace, initial.workspace);
+    const snapshot = session.current();
+    snapshot.active.skin.fontSize = 99;
+    assert.notEqual(session.current().active.skin.fontSize, 99);
+    assert.equal(session.restore(), true);
+    assert.deepEqual(session.current().active, before);
+  }
+});
+
+test("invalid imports and failed apply preserve active and rollback state", () => {
+  const session = createSkinSession();
+  session.edit(c => ({...c,skin:{...c.skin,fontSize:18}}));
+  assert.equal(session.apply().applied,true);
+  const before = session.current();
+  for (const raw of ["{", "x".repeat(65537), '{"format":"drmskin","version":2}']) {
+    assert.throws(() => session.importDraft(raw));
+    assert.deepEqual(session.current(),before);
+  }
+  session.edit(c => ({...c,skin:{...c.skin,palette:{...c.skin.palette,accent:"invalid"}}}));
+  assert.equal(session.apply().applied,false);
+  assert.deepEqual(session.current().active,before.active);
+  session.cancel();
+  assert.deepEqual(session.current(),before);
+  assert.equal(session.restore(),true);
+  assert.deepEqual(session.current().active,fresh());
+});
