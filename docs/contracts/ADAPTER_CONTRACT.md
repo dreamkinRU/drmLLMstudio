@@ -2,7 +2,12 @@
 
 [Shared semantic contract](CONTRACTS.md) · [Fixture plan](FIXTURE_PLAN.md) · [Integration](../INTEGRATION.md) · [Recovery plan](../product/recovery/README.md)
 
-Status: **PROPOSED**. This document defines the versioned adapter interface for recovery step 3 («Отвязать интеграцию»). It does not replace CONTRACTS.md v0.2; it narrows the scope to the Visual↔Core boundary. Rust `drm-contracts` remains source of truth for DTOs. No code exists yet; both workers implement against this document.
+Status: **PROPOSED** (interface stable for implementation). This document defines the versioned adapter interface for recovery step 3 («Отвязать интеграцию»). It does not replace CONTRACTS.md v0.2; it narrows the scope to the Visual↔Core boundary. Rust `drm-contracts` remains source of truth for DTOs.
+
+Implementation status (2026-12-21, PR #231):
+- **Core side: IMPLEMENTED** (commit `a8ee14d`) — DTOs in `drm-contracts`, Tauri commands return contract DTOs, `enums.generated.ts` regenerated. Verified on pinned Rust 1.85.0: build/test/clippy/fmt/TS-parity/architecture PASS. Desktop Tauri build covered by CI only (sandbox lacks glib).
+- **Visual side: IN PROGRESS** — split into issues #232 (adapter.ts), #233 (adapter-fixture.ts), #234 (tauri-adapter.ts). main.tsx decomposition and diagnostics.ts migration are follow-up issues.
+- **Boundary guard: ADDED** — `scripts/check-no-tauri-imports.mjs` (allowlist mode now, `--strict` after migration).
 
 ---
 
@@ -225,9 +230,9 @@ Rules:
 
 ---
 
-## 5. Core-side routing (Core-worker scope)
+## 5. Core-side routing (IMPLEMENTED in PR #231, commit `a8ee14d`)
 
-### 5.1 New DTOs to add in `crates/drm-contracts/src/dto.rs`
+### 5.1 New DTOs in `crates/drm-contracts/src/dto.rs` (added in `a8ee14d`)
 
 ```rust
 // Add to dto.rs; export via typescript_dtos! macro.
@@ -295,7 +300,7 @@ pub struct HistoryPage {
 
 Register all four in `typescript_dtos!()` and regenerate `packages/contracts/enums.generated.ts` via CI (never hand-edit the generated file).
 
-### 5.2 Tauri command changes in `apps/desktop/src-tauri/src/main.rs`
+### 5.2 Tauri command changes in `apps/desktop/src-tauri/src/main.rs` (applied in `a8ee14d`)
 
 | Current command | Change |
 |---|---|
