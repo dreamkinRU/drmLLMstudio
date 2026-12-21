@@ -183,6 +183,10 @@ jobs:
         run: |
           npm ci --prefer-offline
           npm run build
+      - name: Проверить joint acceptance адаптеров (contract §6)
+        # Требует наличия adapter.ts/adapter-fixture.ts/tauri-adapter.ts в ветке
+        # (интеграционная ветка адаптера v0.1); на ветках без адаптеров шаг отсутствует.
+        run: node apps/desktop/tests/adapter-joint/run.mjs
       - name: Проверить Desktop и Render Monitor в Chrome из образа
         env:
           DRM_VISUAL_EVIDENCE: ${{ runner.temp }}/visual-evidence
