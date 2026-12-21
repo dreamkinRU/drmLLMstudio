@@ -1,13 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { createTauriAdapter } from "../adapters/tauri-adapter";
-import { isNativeHost } from "../adapters/environment";
-import { createSession as createNativeSession, listSessions as listNativeSessions } from "../adapters/sessions";
-import { selectLocalModel, listLocalModels, configureLocalInference, generateLocal, cancelGeneration } from "../adapters/local-inference";
-import { checkPortableUpdate, listPreviewReleases, updatePortable as invokePortableUpdate } from "../adapters/updater";
-import { saveTextFile } from "../adapters/export";
-import { readLegacyHistory } from "../adapters/legacy-history";
-import { connectLocalStream } from "../localStream";
 import { presentReply, replyCompletion, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage, continuationProjection, continuationQuestion, continuationPrefix } from "../chatPresentation";
 import type { DisconnectStream, LocalDelta, LocalTerminal, NativeMetrics } from "../localStream";
 import type { CancelGenerationParams, HistoryEntry, HistoryPage, HistoryRecord, StatusResult, HardwarePassport } from "../../../../packages/contracts/enums.generated";
@@ -28,16 +20,20 @@ import { Reply } from "../chat/Reply";
 import { Panel, Metric } from "../visual/metrics";
 import { HardwareDetails, gib, usage } from "../visual/hardware";
 import { useSessions } from "./useSessions";
+import type { ChatServices } from "../services";
 type Event = { id: number; time: string; level: Level; source: string; message: string };
 type HistoryItem = HistoryEntry;
 type SavedDialogue = HistoryRecord;
 type DialoguePage = HistoryPage;
 type ActiveGeneration = CancelGenerationParams;
-const coreAdapter = createTauriAdapter();
 type Page = "chat" | "overview" | "settings";
 const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
 const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
-export function useChat(){
+export function useChat(services: ChatServices){
+ const { core: coreAdapter, isNativeHost, createSession: createNativeSession,
+   selectLocalModel, listLocalModels, configureLocalInference, generateLocal,
+   cancelGeneration, checkPortableUpdate, listPreviewReleases,
+   updatePortable: invokePortableUpdate, saveTextFile, connectLocalStream } = services;
  const [page,setPage]=useState<Page>("chat"),[tab,setTab]=useState("appearance"),[active,setActive]=useState<Config>(fresh),[draft,setDraft]=useState<Config>(fresh),[previous,setPrevious]=useState<Config|null>(null);
  const [overrides,setOverrides]=useState<Overrides>(emptyOverrides),[draftOverrides,setDraftOverrides]=useState<Overrides>(emptyOverrides),[previousOverrides,setPreviousOverrides]=useState<Overrides>(emptyOverrides);
  const [preview,setPreview]=useState(false),[applying,setApplying]=useState(false),[findings,setFindings]=useState<Finding[]>([]),[message,setMessage]=useState("Настройки действуют в текущем сеансе.");
@@ -118,7 +114,7 @@ export function useChat(){
    return ()=>{open=false;};
  },[notify]);
  const refreshStatus=useCallback(async()=>{try{const result=await coreAdapter.readStatus();if(mounted.current){setStatus(result);notify("info","Core","Состояние ядра: "+result.state)}}catch{notify("error","Core","Не удалось получить состояние ядра")}},[notify]);
- const {sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,nextHistory,setNextHistory,selectedSessionRef,historyRequest,sessionRequest,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,createSession,refreshSessions,openDialogue,loadDialoguePage,selectSession,loadHistory}=useSessions({adapter:coreAdapter,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating});
+ const {sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,nextHistory,setNextHistory,selectedSessionRef,historyRequest,sessionRequest,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,createSession,refreshSessions,openDialogue,loadDialoguePage,selectSession,loadHistory}=useSessions({adapter:coreAdapter,services,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating});
  useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false;sessionRequest.current++;historyRequest.current++}},[refreshStatus]);
  async function scanLocalModels(){
    if(modelScanBusy||generating||!modelDirectory.trim())return;

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "npm run verify:visual && tsc --noEmit && node build.mjs",
+    "build:browser-fixture": "tsc --noEmit && node build-browser-fixture.mjs",
     "verify:visual": "node verify-visual.mjs"
   },
   "dependencies": {

@@ -3,11 +3,9 @@ import type { Dispatch, SetStateAction } from "react";
 import type { CoreAdapter } from "../../../../packages/visual/adapter";
 import type { CancelGenerationParams, HistoryEntry, HistoryPage, HistoryRecord } from "../../../../packages/contracts/enums.generated";
 import type { Level } from "../../../../packages/visual/runtime.mjs";
-import { createSession as createNativeSession, listSessions as listNativeSessions } from "../adapters/sessions";
-import { readLegacyHistory } from "../adapters/legacy-history";
-import { isNativeHost } from "../adapters/environment";
 import { readLocalPreference, saveLocalPreference } from "../platform/preferences";
 import { mergeDialoguePage } from "../chatPresentation";
+import type { ChatServices } from "../services";
 type HistoryItem = HistoryEntry;
 export type DisplayTurn = Pick<HistoryRecord, "generationId" | "sessionId" | "prompt" | "text"> & { state: string };
 type SavedDialogue = HistoryRecord;
@@ -15,6 +13,7 @@ type DialoguePage = HistoryPage;
 type ActiveGeneration = CancelGenerationParams;
 type Params = {
  adapter: CoreAdapter;
+ services: ChatServices;
  notify: (level: Level, source: string, message: string) => void;
  mounted: {current: boolean};
  generationStartingRef: {current: boolean};
@@ -29,8 +28,10 @@ type Params = {
  liveText: string; livePrompt: string; liveGenerationId: string; liveTerminal: string | null;
  page: "chat" | "overview" | "settings"; generating: boolean;
 };
-export function useSessions({adapter,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating}: Params) {
+export function useSessions({adapter,services,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating}: Params) {
  const coreAdapter=adapter;
+ const { createSession: createNativeSession, listSessions: listNativeSessions,
+   readLegacyHistory, isNativeHost } = services;
  const [sessionId,setSessionId]=useState(""),[sessions,setSessions]=useState<string[]|null>(null),[sessionsBusy,setSessionsBusy]=useState(false),[history,setHistory]=useState<HistoryItem[]|null>(null),[historyBusy,setHistoryBusy]=useState(false);
  const selectedSessionRef=useRef("");
  async function createSession(){
