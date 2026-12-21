@@ -1,17 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
-use drm_composition::{history_record_dto, Core, CoreReply, CoreResult};
+use drm_composition::{history_record_dto, Core, CoreError, CoreReply, CoreResult};
 use drm_contracts::{
     dto::{
         CancelGenerationParams, CancelGenerationResult, Command, HistoryEntry, HistoryPage,
         HistoryRecord, HardwarePassport, GpuInfo, OperationRequest, ReadHistoryParams,
-        StatusResult,
+        StatusResult, StructuredError,
     },
-    CONTRACT_VERSION,
+    RetryDisposition, CONTRACT_VERSION,
 };
 use drm_policy::{Action, Grant, Scope};
 use drm_resources::Budget;
+use drm_storage::StorageError;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -23,6 +24,79 @@ mod resident_worker;
 mod portable_update;
 
 const CALLER: &str = "desktop-diagnostics";
+
+/** Host-originated errors preserve domain identity. A failed IPC connection
+ * is classified by the TypeScript adapter, never by the native host. */
+fn host_read_error(
+    operation: &str, code: &str, category: &str, retry: RetryDisposition, message: &str,
+) -> StructuredError {
+    StructuredError {
+        code: code.into(),
+        category: category.into(),
+        operation_id: operation.into(),
+        message: message.into(),
+        retry,
+        state_impact: "none".into(),
+        suggested_action: None,
+        diagnostic_id: None,
+    }
+}
+
+fn host_unavailable(operation: &str) -> StructuredError {
+    host_read_error(
+        operation, "core.unavailable", "core", RetryDisposition::Manual,
+        "The requested local operation is unavailable.",
+    )
+}
+
+fn core_read_error(operation: &str, failure: CoreError) -> StructuredError {
+    match failure {
+        // SQLite does not distinguish absent from foreign-owned rows. Neither
+        // should the public IPC error: do not disclose another user's history.
+        CoreError::StorageFailure(StorageError::Missing | StorageError::AccessDenied) => {
+            host_read_error(operation, "storage.not_found", "storage", RetryDisposition::Forbidden,
+                "The requested local record was not found.")
+        }
+        CoreError::StorageFailure(StorageError::InvalidInput) => {
+            host_read_error(operation, "contract.invalid_params", "contract", RetryDisposition::Forbidden,
+                "The local read parameters are invalid.")
+        }
+        CoreError::Policy(_) => host_read_error(
+            operation, "policy.denied", "policy", RetryDisposition::Forbidden,
+            "The local read was denied.",
+        ),
+        _ => host_unavailable(operation),
+    }
+}
+
+#[derive(Debug)]
+enum HostReadFailure {
+    InvalidInput,
+    Core(CoreError),
+    Internal,
+}
+
+impl HostReadFailure {
+    fn structured(self, operation: &str) -> StructuredError {
+        match self {
+            Self::InvalidInput => host_read_error(
+                operation, "contract.invalid_params", "contract", RetryDisposition::Forbidden,
+                "The local read parameters are invalid.",
+            ),
+            Self::Core(error) => core_read_error(operation, error),
+            Self::Internal => host_unavailable(operation),
+        }
+    }
+}
+
+// Existing local self-checks return String and use '?'. The Tauri read
+// command boundary instead converts failures to generated StructuredError.
+impl From<HostReadFailure> for String {
+    fn from(error: HostReadFailure) -> Self {
+        format!("{error:?}")
+    }
+}
+
 
 #[derive(Clone)]
 struct Host(Arc<Mutex<Core>>, Arc<local_inference::LocalInference>);
@@ -132,7 +206,7 @@ impl Host {
 
     /// Local durable history read. Storage activates lazily on first use under
     /// the OS app-data directory; local CPU mode reuses the same owned sessions.
-    fn history(&self, session_id: String, limit: u32, after: Option<String>) -> Result<Vec<HistoryEntry>, String> {
+    fn history(&self, session_id: String, limit: u32, after: Option<String>) -> Result<Vec<HistoryEntry>, HostReadFailure> {
         if session_id.is_empty()
             || session_id.len() > 128
             || session_id.chars().any(char::is_control)
@@ -143,10 +217,10 @@ impl Host {
                     || cursor.chars().any(char::is_control)
             })
         {
-            return Err("invalid history request".into());
+            return Err(HostReadFailure::InvalidInput);
         }
-        let mut core = self.0.lock().map_err(|_| "core unavailable")?;
-        Self::ensure_storage(&mut core)?;
+        let mut core = self.0.lock().map_err(|_| HostReadFailure::Internal)?;
+        Self::ensure_storage(&mut core).map_err(|_| HostReadFailure::Internal)?;
         // IPC session identifiers are not proof of ownership.
         // Only trusted host configuration may grant history access.
         let request = OperationRequest {
@@ -154,7 +228,7 @@ impl Host {
             operation_id: "desktop-history".into(),
             request: Command::ReadHistory(ReadHistoryParams { session_id, limit, after }),
         };
-        match core.submit_process_history(request).map_err(|e| format!("{e:?}"))? {
+        match core.submit_process_history(request).map_err(HostReadFailure::Core)? {
             CoreReply::Completed(CoreResult::History(entries)) => Ok(entries
                 .iter()
                 .map(|entry| HistoryEntry {
@@ -163,7 +237,7 @@ impl Host {
                     persisted_seq: entry.persisted_seq,
                 })
                 .collect()),
-            _ => Err("unexpected core response".into()),
+            _ => Err(HostReadFailure::Internal),
         }
     }
 
@@ -242,23 +316,23 @@ impl Host {
 }
 
 #[tauri::command]
-async fn read_status(state: State<'_, Host>, app: tauri::AppHandle) -> Result<StatusResult, String> {
+async fn read_status(state: State<'_, Host>, app: tauri::AppHandle) -> Result<StatusResult, StructuredError> {
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut status = host.status()?;
+        let mut status = host.status().map_err(|_| host_unavailable("read_status"))?;
         status.app_version = Some(app.package_info().version.to_string());
         status.release_tag = portable_update::release_tag().map(str::to_owned);
         status.update_result = portable_update::last_result();
         Ok(status)
     })
-        .await.map_err(|_| "diagnostic task failed".to_owned())?
+        .await.map_err(|_| host_unavailable("read_status"))?
 }
 
 #[tauri::command]
-async fn read_hardware(state: State<'_, Host>) -> Result<HardwarePassport, String> {
+async fn read_hardware(state: State<'_, Host>) -> Result<HardwarePassport, StructuredError> {
     let host = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || host.hardware())
-        .await.map_err(|_| "diagnostic task failed".to_owned())?
+    tauri::async_runtime::spawn_blocking(move || host.hardware().map_err(|_| host_unavailable("read_hardware")))
+        .await.map_err(|_| host_unavailable("read_hardware"))?
 }
 
 #[tauri::command]
@@ -289,19 +363,20 @@ async fn read_dialogue_page(
     state: State<'_, Host>,
     session_id: String,
     after: Option<String>,
-) -> Result<HistoryPage, String> {
+) -> Result<HistoryPage, StructuredError> {
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The Core's SQLite ownership check happens before each history read.
         // Never reinterpret user-supplied generation IDs as a trust grant.
-        let history = host.history(session_id.clone(), 21, after)?;
+        let history = host.history(session_id.clone(), 21, after)
+            .map_err(|e| e.structured("read_dialogue_page"))?;
         let next_cursor = if history.len() > 20 {
             Some(history[19].generation_id.clone())
         } else {
             None
         };
         let mut entries = Vec::with_capacity(history.len().min(20));
-        let mut core = host.0.lock().map_err(|_| "core unavailable")?;
+        let mut core = host.0.lock().map_err(|_| host_unavailable("read_dialogue_page"))?;
         for entry in history.into_iter().take(20) {
             let request = OperationRequest {
                 contract_version: CONTRACT_VERSION.into(),
@@ -310,40 +385,44 @@ async fn read_dialogue_page(
                     generation_id: entry.generation_id,
                 }),
             };
-            let record = match core.submit_process_generation(request).map_err(|e| format!("{e:?}"))? {
+            let record = match core.submit_process_generation(request)
+                .map_err(|e| core_read_error("read_dialogue_page", e))? {
                 CoreReply::Completed(CoreResult::HistoricalGeneration(record)) => record,
-                _ => return Err("unavailable generation record".into()),
+                _ => return Err(host_unavailable("read_dialogue_page")),
             };
             if record.session_id != session_id {
-                return Err("generation session mismatch".into());
+                return Err(host_read_error("read_dialogue_page", "storage.not_found",
+                    "storage", RetryDisposition::Forbidden, "The requested local record was not found."));
             }
             entries.push(history_record_dto(&record));
         }
         Ok(HistoryPage { entries, next_cursor })
-    }).await.map_err(|_| "dialogue page read failed".to_owned())?
+    }).await.map_err(|_| host_unavailable("read_dialogue_page"))?
 }
 
 #[tauri::command]
-async fn read_generation(state: State<'_, Host>, generation_id: String) -> Result<HistoryRecord, String> {
+async fn read_generation(state: State<'_, Host>, generation_id: String) -> Result<HistoryRecord, StructuredError> {
     if generation_id.is_empty() || generation_id.len() > 128 || generation_id.chars().any(char::is_control) {
-        return Err("invalid generation identity".into());
+        return Err(host_read_error("read_generation", "contract.invalid_params", "contract",
+            RetryDisposition::Forbidden, "The generation identifier is invalid."));
     }
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut core = host.0.lock().map_err(|_| "core unavailable")?;
-        Host::ensure_storage(&mut core)?;
+        let mut core = host.0.lock().map_err(|_| host_unavailable("read_generation"))?;
+        Host::ensure_storage(&mut core).map_err(|_| host_unavailable("read_generation"))?;
         let request = OperationRequest {
             contract_version: CONTRACT_VERSION.into(),
             operation_id: "desktop-read-generation".into(),
             request: Command::ReadGeneration(drm_contracts::dto::ReadGenerationParams { generation_id }),
         };
-        match core.submit_process_generation(request).map_err(|e| format!("{e:?}"))? {
+        match core.submit_process_generation(request)
+            .map_err(|e| core_read_error("read_generation", e))? {
             CoreReply::Completed(CoreResult::HistoricalGeneration(record)) => {
                 Ok(history_record_dto(&record))
             }
-            _ => Err("unexpected generation response".into()),
+            _ => Err(host_unavailable("read_generation")),
         }
-    }).await.map_err(|_| "dialogue read failed".to_owned())?
+    }).await.map_err(|_| host_unavailable("read_generation"))?
 }
 
 #[tauri::command]
@@ -352,10 +431,11 @@ async fn read_history(
     session_id: String,
     limit: u32,
     after: Option<String>,
-) -> Result<Vec<HistoryEntry>, String> {
+) -> Result<Vec<HistoryEntry>, StructuredError> {
     let host = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || host.history(session_id, limit, after))
-        .await.map_err(|_| "diagnostic task failed".to_owned())?
+    tauri::async_runtime::spawn_blocking(move || host.history(session_id, limit, after)
+        .map_err(|e| e.structured("read_history")))
+        .await.map_err(|_| host_unavailable("read_history"))?
 }
 
 /// Only a typed request; never grant a cancellation to an unowned generation.
@@ -800,4 +880,20 @@ mod tests {
         assert!(host.query(Command::CreateSession(drm_contracts::dto::CreateSessionParams { session_id: "blocked".into() })).is_err());
         host.stop().unwrap();
     }
+    #[test]
+    fn read_domain_errors_have_distinct_codes_without_ownership_leaks() {
+        for failure in [StorageError::Missing, StorageError::AccessDenied] {
+            let error = core_read_error("read_generation", CoreError::StorageFailure(failure));
+            assert_eq!(error.code, "storage.not_found");
+            assert_eq!(error.category, "storage");
+            assert_eq!(error.retry, RetryDisposition::Forbidden);
+            assert_eq!(serde_json::to_value(&error).unwrap()["operationId"], "read_generation");
+        }
+        let invalid = HostReadFailure::InvalidInput.structured("read_history");
+        assert_eq!(invalid.code, "contract.invalid_params");
+        assert_eq!(invalid.operation_id, "read_history");
+        let storage_invalid = core_read_error("read_history", CoreError::StorageFailure(StorageError::InvalidInput));
+        assert_eq!(storage_invalid.code, "contract.invalid_params");
+    }
+
 }
