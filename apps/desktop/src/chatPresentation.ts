@@ -31,19 +31,25 @@ export function replyCompletion(raw:string,state:string|null|undefined,finishRea
 
 export function metricFields(report:string|null):Record<string,string> {
   const fields:Record<string,string>=Object.create(null);
-  for(const line of (report??"").split("\n")){
+  for(const line of (report??"").split(/\r?\n/)){
     const i=line.indexOf("=");if(i>0)fields[line.slice(0,i)]=line.slice(i+1);
   }
   return fields;
 }
 export function mergeMetricReport(previous:string|null,latest:string):string {
-  // Phase-only/unknown reports cannot erase earlier measured values.
-  return Object.entries({...metricFields(previous),...metricFields(latest)}).map(([k,v])=>k+"="+v).join("\n");
+  const prior=metricFields(previous),incoming=metricFields(latest);
+  const backendChanged=!!incoming.backend?.trim()&&!!prior.backend?.trim()&&incoming.backend!==prior.backend;
+  const merged:Record<string,string>=Object.assign(Object.create(null),prior);
+  for(const [key,value] of Object.entries(incoming)){
+    if(!backendChanged&&value.trim()===""&&merged[key]?.trim())continue;
+    merged[key]=value;
+  }
+  return Object.entries(merged).map(([k,v])=>k+"="+v).join("\n");
 }
 export function measuredVram(fields:Record<string,string>):{used:number;total:number}|null {
   if(fields.backend!=="vulkan"||!fields.gpu_total_bytes?.trim()||!fields.gpu_free_bytes?.trim())return null;
   const total=Number(fields.gpu_total_bytes),free=Number(fields.gpu_free_bytes);
-  return Number.isFinite(total)&&total>0&&Number.isFinite(free)&&free>=0&&free<=total?{used:total-free,total}:null;
+  return Number.isSafeInteger(total)&&total>0&&Number.isSafeInteger(free)&&free>=0&&free<=total?{used:total-free,total}:null;
 }
 export type DialoguePage<T>={entries:T[];nextCursor:string|null};
 const terminalStates=new Set(["completed","cancelled","failed","interrupted"]);
