@@ -78,7 +78,7 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
    setDialogue(null);
    try { const result=await coreAdapter.readGeneration(id);
      if(mounted.current&&request===dialogueRequest.current&&result.sessionId===sessionId)setDialogue(result);
-   } catch(error){if(mounted.current&&request===dialogueRequest.current)notify("error","Core","Диалог недоступен: "+String(error));}
+   } catch(error){if(mounted.current&&request===dialogueRequest.current&&selectedSessionRef.current===sessionId)notify("error","Core","Диалог недоступен: "+String(error));}
  }
  async function loadDialoguePage(after:string|null=null){
    if(pageBusy||!sessionId||generationStartingRef.current||activeLocalRef.current)return;
@@ -91,7 +91,7 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
        setDialoguePage(previous=>mergeDialoguePage(previous,result,!!after));
      }
    } catch(error) {
-     if(mounted.current&&pageRequest.current===request){setHistoryError("Не удалось загрузить диалоги: "+String(error));notify("error","Core","Не удалось загрузить диалоги: "+String(error));}
+     if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){setHistoryError("Не удалось загрузить диалоги: "+String(error));notify("error","Core","Не удалось загрузить диалоги: "+String(error));}
    } finally {if(mounted.current&&pageRequest.current===request)setPageBusy(false);}
  }
  const historyRequest=useRef(0);
@@ -149,7 +149,7 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
    void coreAdapter.readHistory(sessionId,20).then(result=>{
      if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId)setDialoguePage(previous=>mergeDialoguePage(previous,result,false));
    }).catch(error=>{
-     if(mounted.current&&pageRequest.current===request){setHistoryError("Диалоги недоступны: "+String(error));notify("error","Core","Диалоги недоступны: "+String(error));}
+     if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){setHistoryError("Диалоги недоступны: "+String(error));notify("error","Core","Диалоги недоступны: "+String(error));}
    }).finally(()=>{if(mounted.current&&pageRequest.current===request)setPageBusy(false)});
    return ()=>{pageRequest.current++};
  },[page,sessionId,generating,notify]);
