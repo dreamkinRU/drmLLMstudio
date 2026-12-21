@@ -232,6 +232,9 @@ impl Host {
     }
 
     fn stop(&self) -> Result<(), String> {
+        // S06-01 (issue #236, DECISIONS.md clarification 2026-12-21): local processes are
+        // host-owned and invisible to Core's shutdown gate. stop_all() MUST run before
+        // Core::shutdown(); do not reorder.
         self.1.stop_all()?;
         self.0.lock().map_err(|_| "core unavailable")?
             .shutdown().map_err(|e| format!("{e:?}"))
