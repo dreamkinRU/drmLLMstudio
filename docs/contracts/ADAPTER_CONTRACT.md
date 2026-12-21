@@ -120,7 +120,15 @@ export interface CoreAdapter {
 
   /**
    * Read-only. Maps to Tauri "read_dialogue_page" → HistoryPage.
-   * Host page size is fixed at 20; validate limit 1..=20 (see issue #234).
+   * Normative semantics (pinned 2026-12-21 after #239/#240 review):
+   * - limit: integer 1..=20 = MAX entries returned. Adapters truncate
+   *   client-side; host page size 20 is an internal detail. When truncating,
+   *   nextCursor = generationId of the LAST RETURNED entry (host resumes
+   *   after that id). When not truncating, nextCursor comes from the host.
+   * - after: generationId cursor; unknown cursor → storage.not_found.
+   * - unknown sessionId → storage.not_found (§3.5); never an empty page.
+   * - ALL implementations (Tauri, fixture) must behave identically for the
+   *   same (sessionId, limit, after) — required for joint acceptance (§6).
    */
   readHistory(sessionId: string, limit: number, after?: string): Promise<HistoryPage>;
 
