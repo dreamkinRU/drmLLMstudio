@@ -87,7 +87,7 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
    setPageBusy(true);
    try {
      const result=await coreAdapter.readHistory(sessionId,20,after??undefined);
-     if(mounted.current&&pageRequest.current===request){
+     if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){
        setDialoguePage(previous=>mergeDialoguePage(previous,result,!!after));
      }
    } catch(error) {
@@ -119,7 +119,7 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
    const id=sessionId.trim();
    if(historyBusy||!id)return;
    const request=++historyRequest.current;
-   const current=()=>mounted.current&&historyRequest.current===request;
+   const current=()=>mounted.current&&historyRequest.current===request&&selectedSessionRef.current===id;
    setHistoryBusy(true);
    try{
      const result=await readLegacyHistory(id,101,after);
@@ -147,7 +147,7 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
    const request=++pageRequest.current;
    setPageBusy(true);setHistoryError(null);
    void coreAdapter.readHistory(sessionId,20).then(result=>{
-     if(mounted.current&&pageRequest.current===request)setDialoguePage(previous=>mergeDialoguePage(previous,result,false));
+     if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId)setDialoguePage(previous=>mergeDialoguePage(previous,result,false));
    }).catch(error=>{
      if(mounted.current&&pageRequest.current===request){setHistoryError("Диалоги недоступны: "+String(error));notify("error","Core","Диалоги недоступны: "+String(error));}
    }).finally(()=>{if(mounted.current&&pageRequest.current===request)setPageBusy(false)});
