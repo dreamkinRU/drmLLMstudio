@@ -64,3 +64,94 @@ test('false extensions and malformed blob names are rejected', () => {
     assert.equal(isModelPath(path), false, path);
   }
 });
+
+test('invalid GPU capacity never enables automatic offload', () => {
+  for (const dedicatedBytes of ['Infinity', '1e309', 'NaN', '1.5', '-1']) {
+    const plan = inferencePlan(model, {
+      ...hardware,
+      gpus: [{ software: false, dedicatedBytes }],
+    }, 'auto');
+    assert.ok(plan, dedicatedBytes);
+    assert.equal(plan.gpuLayers, 0, dedicatedBytes);
+    assert.equal(plan.vram, 0, dedicatedBytes);
+  }
+});
+
+test('an invalid GPU sample does not erase a valid GPU capacity', () => {
+  const validHardware = {
+    ...hardware,
+    gpus: [{ software: false, dedicatedBytes: String(2 * GiB) }],
+  };
+  const valid = inferencePlan(model, validHardware, 'auto');
+  const mixed = inferencePlan(model, {
+    ...validHardware,
+    gpus: [...validHardware.gpus, { software: false, dedicatedBytes: 'Infinity' }],
+  }, 'auto');
+  assert.deepEqual(mixed, valid);
+});
+
+test('GPU capacity overflow falls back to conservative host planning', () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  const plan = inferencePlan(model, {
+    ...hardware,
+    gpus: [
+      { software: false, dedicatedBytes: String(max) },
+      { software: false, dedicatedBytes: String(max) },
+    ],
+  }, 'auto');
+  assert.ok(plan);
+  assert.equal(plan.gpuLayers, 0);
+  assert.equal(plan.vram, 0);
+});
+
+test('valid multiple GPUs retain their aggregate capacity', () => {
+  const plan = inferencePlan(model, {
+    ...hardware,
+    gpus: [
+      { software: false, dedicatedBytes: String(8 * GiB) },
+      { software: false, dedicatedBytes: String(8 * GiB) },
+    ],
+  }, 'auto');
+  assert.deepEqual(plan, inferencePlan(model, hardware, 'auto'));
+});
+
+test('unsafe geometry arithmetic cannot produce a precise plan', () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  const plan = inferencePlan({
+    ...model,
+    sizeBytes: String(max),
+    contextLength: 32768,
+    layers: max,
+    kvHeads: max,
+    keyLength: max,
+    valueLength: max,
+    attentionHeads: 1,
+    embeddingLength: 1,
+  }, {
+    ramAvailableBytes: String(max),
+    gpus: [{ software: false, dedicatedBytes: String(max) }],
+  }, 'auto');
+  assert.equal(plan, null);
+});
+
+test('large KV values fall back to a smaller safe context', () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  const plan = inferencePlan({
+    ...model,
+    contextLength: 32768,
+    layers: 1,
+    kvHeads: 1,
+    keyLength: 2 ** 39,
+    valueLength: 2 ** 39,
+    attentionHeads: 1,
+    embeddingLength: 1,
+  }, {
+    ramAvailableBytes: String(max),
+    gpus: [{ software: false, dedicatedBytes: String(max) }],
+  }, 'auto');
+  assert.ok(plan);
+  assert.equal(plan.context, 2048);
+  for (const key of ['context', 'gpuLayers', 'kv', 'ram', 'vram']) {
+    assert.ok(Number.isSafeInteger(plan[key]) && plan[key] >= 0, key);
+  }
+});
