@@ -116,23 +116,43 @@ function Stage-ChangedFiles([string]$Root, [string]$Next, [scriptblock]$Download
     return @{downloaded=$downloaded;reused=$reused;bytes=$bytes}
 }
 
+# Shared ordering for automatic update and the Preview picker.
+# A stable tag (vX.Y.Z) has no numeric run suffix; never cast it to Int64.
+function Get-SortedPortableReleases($Releases) {
+    $Releases |
+        Where-Object { !$_.draft -and $_.tag_name -cmatch '^(preview-)?v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' } |
+        Sort-Object -Property @{Expression={[version](($_.tag_name -replace '^(preview-)?v?','') -split '-')[0]};Descending=$true},
+            @{Expression={!$_.prerelease};Descending=$true},
+            @{Expression={if ($_.tag_name -cmatch '-([0-9]+)$') { [long]$Matches[1] } else { [long]0 }};Descending=$true},
+            @{Expression={[datetime]$_.published_at};Descending=$true}
+}
+
 function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [switch]$CheckOnly, [string]$Tag = '') {
     if (-not $Tag) { $Tag = [string]$env:DRM_UPDATE_TAG }
+    $explicitTag = [bool]$Tag
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
     $releases = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $headers -TimeoutSec 20
-    $candidates = $releases | Where-Object { !$_.draft -and $_.tag_name -cmatch '^(preview-)?v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' }
+    $candidates = @(Get-SortedPortableReleases $releases)
     if ($Tag) {
         $release = $candidates | Where-Object { [string]$_.tag_name -ceq $Tag } | Select-Object -First 1
         if (!$release) { return @{status='noRelease';version=$null;message="Preview $Tag не опубликован."} }
     } else {
-        $release = $candidates | Sort-Object -Property @{Expression={[version](($_.tag_name -replace '^(preview-)?v?','') -split '-')[0]};Descending=$true},@{Expression={[long](($_.tag_name -split '-')[-1])};Descending=$true},@{Expression={!$_.prerelease};Descending=$true},@{Expression={[datetime]$_.published_at};Descending=$true} | Select-Object -First 1
+        $release = $candidates | Select-Object -First 1
     }
     if (!$release) { return @{status='noRelease';version=$null;message='No published Preview.'} }
     $tag = [string]$release.tag_name
     if ($tag -cmatch '^(?:preview-)?v?([0-9]+\.[0-9]+\.[0-9]+)') { $tagVersion = [version]$Matches[1] } else { $tagVersion = [version]'0.0.0' }
     if ($tagVersion -lt [version]$Current) {
-        return @{status='current';version=$tag;message='Installed version is newer.'}
+        return @{status='older';version=$tag;message='Installed version is newer.'}
+    }
+    # Stable outranks every Preview of the same version. Manual choice is explicit.
+    if (!$explicitTag -and $tagVersion -eq [version]$Current -and $release.prerelease) {
+        $installed = $env:DRM_INSTALLED_TAG
+        $targetRun = if ($tag -cmatch '-([0-9]+)$') { [long]$Matches[1] } else { [long]0 }
+        if ($installed -ceq "v$Current" -or ($installed -cmatch '-([0-9]+)$' -and $targetRun -lt [long]$Matches[1])) {
+            return @{status='older';version=$tag;message='Installed build is newer.'}
+        }
     }
     $assets = @{}
     [long]$total = 0

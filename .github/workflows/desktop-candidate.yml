@@ -216,6 +216,23 @@ jobs:
         run: |
           "Compact tools cache hit=${{ steps.compact_cache.outputs.cache-hit }}" >> $env:GITHUB_STEP_SUMMARY
           "Native CMake jobs=1 (existing MSVC C1041 workaround)" >> $env:GITHUB_STEP_SUMMARY
+      - name: Identify exact published build tag
+        id: release_identity
+        shell: bash
+        env:
+          IS_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 220 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/portable-0.1.9' }}
+        run: |
+          set -euo pipefail
+          version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag=local
+          if [[ "$IS_PREVIEW" == "true" ]]; then
+            tag="preview-v$version-$GITHUB_RUN_NUMBER"
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            tag="v$version"
+          fi
+          echo "DRM_BUILD_RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Identify desktop executable configuration
         id: desktop_config
         shell: bash
@@ -226,7 +243,7 @@ jobs:
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
-          key: drm-desktop-exe-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.desktop_config.outputs.desktop }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/binaries/*.exe', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'apps/desktop/scripts/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', 'apps/desktop/launch-trust/**', 'apps/desktop/public/**', 'apps/desktop/src-tauri/icons/**', '.cargo/**', 'rust-toolchain*') }}
+          key: drm-desktop-exe-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.desktop_config.outputs.desktop }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/binaries/*.exe', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'apps/desktop/scripts/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', 'apps/desktop/launch-trust/**', 'apps/desktop/public/**', 'apps/desktop/src-tauri/icons/**', '.cargo/**', 'rust-toolchain*') }}-${{ steps.release_identity.outputs.tag }}
       - name: Fetch locked Windows dependencies
         if: steps.desktop_exe.outputs.cache-hit != 'true'
         working-directory: apps/desktop/src-tauri
@@ -341,6 +358,11 @@ jobs:
           $null = Read-PortableManifest (Join-Path $folder 'SHA256SUMS.txt') -RequireReadme
           $p = Start-Process -FilePath (Join-Path $folder 'drmLLMstudio.exe') -ArgumentList '--self-check' -WorkingDirectory $folder -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Portable self-check failed: $($p.ExitCode)" }
+          if ($env:DRM_BUILD_RELEASE_TAG -ne "local") {
+            $identity = Start-Process -FilePath (Join-Path $folder 'drmLLMstudio.exe') -ArgumentList @('--verify-build-tag', $env:DRM_BUILD_RELEASE_TAG) -WorkingDirectory $folder -Wait -PassThru
+            if ($identity.ExitCode -ne 0) { throw "Embedded release tag mismatch: $env:DRM_BUILD_RELEASE_TAG" }
+            Write-Host "PASS embedded build tag $env:DRM_BUILD_RELEASE_TAG"
+          }
       - name: Save accepted incremental native target
         if: steps.worker_cache.outputs.cache-hit != 'true' && steps.native_target.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
@@ -407,7 +429,7 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum -c SHA256SUMS.txt
-          version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json"))["version"])')
+          version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
           if gh release view "$tag" >/dev/null 2>&1; then
@@ -418,7 +440,7 @@ jobs:
           gh release edit "$tag" --draft=false --latest
 
   publish_preview:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 193 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/product-quality-vulkan-20261214'
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 220 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/portable-0.1.9'
     needs: desktop
     runs-on: ubuntu-latest
     permissions:
@@ -437,7 +459,7 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum -c SHA256SUMS.txt
-          version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json"))["version"])')
+          version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="preview-v$version-$GITHUB_RUN_NUMBER"
           if gh release view "$tag" >/dev/null 2>&1; then
@@ -448,7 +470,7 @@ jobs:
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
   accept_preview_update:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 193 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/product-quality-vulkan-20261214'
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 220 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/portable-0.1.9'
     needs: publish_preview
     runs-on: windows-2025-vs2026
     timeout-minutes: 10
@@ -467,7 +489,7 @@ jobs:
           $stage = Join-Path $root '.drm-portable-update'
           New-Item -ItemType Directory -Path $root,$stage | Out-Null
           $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
-          $old = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/preview-v0.1.7-511' -Headers $headers
+          $old = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/v0.1.8' -Headers $headers
           foreach ($name in $script:PortableNames) {
             $asset = $old.assets | Where-Object { $_.name -ceq $name }
             Save-ReleaseAsset $asset $old.tag_name (Join-Path $root $name) $script:Limit
@@ -477,9 +499,12 @@ jobs:
           $sentinel = Join-Path $root 'user-data.txt'
           [IO.File]::WriteAllText($sentinel,'preserve')
           $worker = (Get-FileHash (Join-Path $root 'drm-stdio-local-worker.exe')).Hash
-          $check = Prepare-Portable $root $stage '0.1.7' -CheckOnly
+          $tag = 'preview-v0.1.9-' + $env:GITHUB_RUN_NUMBER
+          $automatic = Prepare-Portable $root $stage '0.1.8' -CheckOnly
+          if ($automatic.status -ne 'available' -or $automatic.version -ne $tag) { throw ('Automatic release selection failed: ' + ($automatic | ConvertTo-Json -Compress)) }
+          $check = Prepare-Portable $root $stage '0.1.8' -CheckOnly -Tag $tag
           if ($check.status -ne 'available' -or $check.downloadBytes -le 0) { throw ('Expected changed Preview: ' + ($check | ConvertTo-Json -Compress)) }
-          $result = Prepare-Portable $root $stage '0.1.7'
+          $result = Prepare-Portable $root $stage '0.1.8' -Tag $tag
           if ($result.status -ne 'staged' -or $result.downloadedFiles -ne 2 -or $result.reusedFiles -ne 1 -or $result.downloadedBytes -ne $check.downloadBytes) { throw ('Differential network update failed: ' + ($result | ConvertTo-Json -Compress)) }
           $env:DRM_UPDATE_REPORT = "Downloaded files=$($result.downloadedFiles); reused files=$($result.reusedFiles); downloaded bytes=$($result.downloadedBytes)."
           $parent = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList '/c exit 0' -PassThru
@@ -490,7 +515,9 @@ jobs:
           Assert-PortableFiles $root
           if ((Get-FileHash (Join-Path $root 'drm-stdio-local-worker.exe')).Hash -ne $worker) { throw 'Worker changed' }
           if ([IO.File]::ReadAllText($sentinel) -ne 'preserve') { throw 'User data changed' }
-          $after = Prepare-Portable $root $root '0.1.8' -CheckOnly
-          if ($after.status -ne 'current') { throw 'Update is not idempotent' }
+          $after = Prepare-Portable $root $root '0.1.9' -CheckOnly -Tag $tag
+          if ($after.status -ne 'current' -or $after.version -ne $tag -or $after.downloadBytes -ne 0) { throw 'Update is not idempotent for exact tag' }
+          $identity = Start-Process -FilePath (Join-Path $root 'drmLLMstudio.exe') -ArgumentList @('--verify-build-tag', $tag) -WorkingDirectory $root -Wait -PassThru
+          if ($identity.ExitCode -ne 0) { throw 'Updated binary reports wrong build tag' }
           Write-Host "PASS real network differential update, restart and preserved data: $report"
           Get-Process drmLLMstudio -ErrorAction SilentlyContinue | Stop-Process -Force

@@ -47,7 +47,7 @@
 .bottom-dock .watchdog{display:flex;flex-direction:column;min-width:0}
 .bottom-dock .console-toggle{align-self:flex-start;text-align:left;white-space:nowrap}
 .bottom-dock .event-log{max-height:min(160px,24vh);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
-.status-bar{display:flex;align-items:center;justify-content:flex-start;flex-wrap:nowrap;white-space:nowrap;min-width:0;gap:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;padding:5px 10px;overscroll-behavior-inline:contain;line-height:1.55}
+.status-bar{display:flex;align-items:center;justify-content:flex-start;flex-wrap:nowrap;white-space:nowrap;min-width:0;gap:0;overflow:hidden;overflow:clip;max-width:100%;padding:5px 10px;line-height:1.55}
 .status-bar>span{flex:0 0 auto;padding-inline:9px;border-inline-start:1px solid var(--line)}
 .status-bar>span:first-child{padding-left:0;border-inline-start:0}
 .status-bar strong,.status-bar .status-version{color:var(--text);font-weight:600}

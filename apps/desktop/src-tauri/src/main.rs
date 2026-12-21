@@ -27,6 +27,7 @@ struct Status {
     model_required: bool,
     inference_available: bool,
     app_version: Option<String>,
+    release_tag: Option<String>,
     update_result: Option<String>,
 }
 
@@ -110,6 +111,7 @@ impl Host {
                 model_required: value.model_required,
                 inference_available: self.1.available(),
                 app_version: None,
+                release_tag: None,
                 update_result: None,
             }),
             _ => Err("unexpected status response".into()),
@@ -269,6 +271,7 @@ async fn read_status(state: State<'_, Host>, app: tauri::AppHandle) -> Result<St
     tauri::async_runtime::spawn_blocking(move || {
         let mut status = host.status()?;
         status.app_version = Some(app.package_info().version.to_string());
+        status.release_tag = portable_update::release_tag().map(str::to_owned);
         status.update_result = portable_update::last_result();
         Ok(status)
     })
@@ -729,6 +732,10 @@ fn main() {
         let report = match &result { Ok(value) => value.clone(), Err(error) => format!("FAIL {error}") };
         let saved = std::fs::write(&args[3], format!("{report}\\n")).is_ok();
         std::process::exit(if saved && result.is_ok() { 0 } else { 1 });
+    }
+    if args.get(1).and_then(|arg| arg.to_str()) == Some("--verify-build-tag") {
+        let expected = args.get(2).and_then(|arg| arg.to_str());
+        std::process::exit(if expected.is_some() && expected == portable_update::release_tag() { 0 } else { 1 });
     }
     if std::env::args().nth(1).as_deref() == Some("--self-check") {
         std::process::exit(if self_check().is_ok() { 0 } else { 1 });

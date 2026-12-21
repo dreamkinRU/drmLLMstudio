@@ -10,6 +10,12 @@ const SCRIPT: &str = include_str!("portable_update.ps1");
 const STAGE: &str = ".drm-portable-update";
 const RESULT: &str = ".drm-portable-update-result.txt";
 
+// Release identity is compiled into the executable, not read from a mutable
+// marker or guessed from the base Tauri version. Local builds have no tag.
+pub fn release_tag() -> Option<&'static str> {
+    option_env!("DRM_BUILD_RELEASE_TAG").filter(|tag| !tag.is_empty() && *tag != "local")
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateResult {
@@ -39,11 +45,9 @@ pub fn list_previews(_app: &tauri::AppHandle) -> Result<Vec<PreviewInfo>, String
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $h = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
 $r = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $h -TimeoutSec 20
-$r | Where-Object { !$_.draft -and $_.tag_name -cmatch '^(preview-)?v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' } |
-  Sort-Object -Property @{Expression={[version](($_.tag_name -replace '^(preview-)?v?','') -split '-')[0]};Descending=$true},@{Expression={[long](($_.tag_name -split '-')[-1])};Descending=$true},@{Expression={!$_.prerelease};Descending=$true},@{Expression={[datetime]$_.published_at};Descending=$true} |
-  Select-Object -First 20 |
-  ForEach-Object { @{tag=[string]$_.tag_name; name=[string]$_.name; publishedAt=[string]$_.published_at; prerelease=[bool]$_.prerelease} } |
-  ConvertTo-Json -Compress
+$items = @(Get-SortedPortableReleases $r | Select-Object -First 20 |
+  ForEach-Object { @{tag=[string]$_.tag_name; name=[string]$_.name; publishedAt=[string]$_.published_at; prerelease=[bool]$_.prerelease} })
+ConvertTo-Json -InputObject $items -Compress
 "#, "")?.output().map_err(|e| e.to_string())?;
     if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()); }
     serde_json::from_slice(&output.stdout).map_err(|_| "Invalid preview list response".into())
@@ -104,6 +108,7 @@ fn powershell(root: &Path, stage: &Path, version: &str, action: &str, tag: &str)
         .env("DRM_UPDATE_VERSION", version)
         .env("DRM_UPDATE_PID", std::process::id().to_string())
         .env("DRM_UPDATE_TAG", tag)
+        .env("DRM_INSTALLED_TAG", release_tag().unwrap_or(""))
         .current_dir(root)
         .creation_flags(0x0800_0000);
     Ok(command)
@@ -146,8 +151,9 @@ try {
         let mut result: UpdateResult = serde_json::from_slice(&output.stdout)
             .map_err(|_| "Неверный ответ проверки обновления")?;
         match result.status.as_str() {
-            "current" => result.message = format!("Новых Preview-обновлений нет (установлена v{version})"),
-            "noRelease" => result.message = "Опубликованного Preview пока нет".into(),
+            "current" => result.message = format!("Сборка {} уже установлена (SHA-256 совпадает)", result.version.as_deref().unwrap_or("—")),
+            "older" => result.message = format!("Выбранная сборка {} старее установленной {}. Автоматический откат не выполнен.", result.version.as_deref().unwrap_or("—"), release_tag().map(str::to_owned).unwrap_or_else(|| version.clone())),
+            "noRelease" => { if let Some(tag) = tag.as_deref() { result.message = format!("Сборка {tag} не опубликована"); } else { result.message = "Опубликованного Preview пока нет".into(); } },
             "staged" => {
                 let latest = result.version.as_deref().ok_or("Отсутствует версия обновления")?;
                 let mut helper_command = powershell(&root, &stage, latest, r#"

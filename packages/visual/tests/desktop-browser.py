@@ -25,7 +25,8 @@ try:
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_init_script("""window.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => {
           (window.fixtureCalls ||= []).push(cmd);
-          if (cmd === 'read_status') return {state:'ready',modelRequired:false,inferenceAvailable:!!window.fixtureInference};
+          if (cmd === 'read_status') return {state:'ready',modelRequired:false,inferenceAvailable:!!window.fixtureInference,appVersion:'0.1.9',releaseTag:'preview-v0.1.9-531'};
+          if (cmd === 'list_preview_releases') return [{tag:'preview-v0.1.9-531',name:'Fixture Preview',publishedAt:'2026-12-21T11:27:18',prerelease:true}];
           if (cmd === 'read_hardware') return {cpu:'Fixture CPU',logicalCpus:8,ramTotalBytes:'17179869184',ramAvailableBytes:'8589934592',gpus:[{name:'Fixture GPU',dedicatedBytes:'4294967296',software:false}],os:'Fixture OS',architecture:'x86_64'};
           if (cmd === 'list_sessions') return ['A','B','C','D','E'];
           if (cmd === 'read_dialogue_page') return {entries:[{generationId:'dialogue-A',sessionId:args.sessionId,prompt:'Fixture prompt',text:'Fixture reply',state:'completed'}],nextCursor:null};
@@ -42,6 +43,12 @@ try:
         expect(page.locator("[data-audit=chat-model]")).to_be_visible()
         expect(page.get_by_role("log",name="Сообщения диалога")).to_be_visible()
         expect(page.get_by_role("button",name="Отправить",exact=True)).to_be_disabled()
+        expect(page.locator(".status-version")).to_contain_text("preview-v0.1.9-531")
+        expect(page.locator(".status-bar")).not_to_contain_text("Industrial Glass")
+        page.get_by_role("button",name="Превью",exact=True).click()
+        expect(page.locator(".preview-panel")).to_contain_text("2026-12-21 11:27")
+        expect(page.locator(".preview-panel").get_by_role("button",name="Проверить")).to_be_visible()
+        page.get_by_role("button",name="Закрыть превью").click()
         # The workspace, not the document or bottom dock, scrolls. Both rows
         # are fully within the viewport before and after the console opens.
         for width,height in ((1240,760),(1100,480),(640,480),(390,844)):
@@ -54,11 +61,13 @@ try:
                     const w=document.querySelector('.workspace'),dock=document.querySelector('.bottom-dock');
                     const button=document.querySelector('.console-toggle'),bar=document.querySelector('.status-bar');
                     w.scrollTop=w.scrollHeight;
+                    bar.scrollLeft=200;
                     const b=button.getBoundingClientRect(),f=bar.getBoundingClientRect(),d=dock.getBoundingClientRect(),r=w.getBoundingClientRect();
-                    return {footerBottom:f.bottom,consoleTop:b.top,consoleBottom:b.bottom,footerTop:f.top,
+                    return {footerScroll:bar.scrollLeft,footerOverflow:getComputedStyle(bar).overflowX,footerBottom:f.bottom,consoleTop:b.top,consoleBottom:b.bottom,footerTop:f.top,
                       workspaceBottom:r.bottom,dockTop:d.top,bodyScroll:document.documentElement.scrollHeight,
                       bodyWidth:document.documentElement.scrollWidth,scrollTop:w.scrollTop,workspaceOverflow:w.scrollHeight>w.clientHeight};
                 }""")
+                assert layout['footerScroll']==0 and layout['footerOverflow']=='clip', layout
                 assert abs(layout['footerBottom']-height)<=2 and layout['consoleTop']>=0, (width,height,opened,layout)
                 assert layout['consoleBottom']<=layout['footerTop']+2, (width,height,opened,layout)
                 assert layout['workspaceBottom']<=layout['dockTop']+2, layout
@@ -151,7 +160,8 @@ try:
         expect(page.get_by_label("Ввод сообщения недоступен")).to_be_disabled()
         expect(page.get_by_role("button", name="Отправить", exact=True)).to_be_disabled()
         expect(page.get_by_role("button", name="Остановить генерацию")).to_be_disabled()
-        assert set(page.evaluate("window.fixtureCalls")) <= {"read_status", "read_hardware", "read_history", "list_sessions", "read_dialogue_page", "check_portable_update"}
+        assert set(page.evaluate("window.fixtureCalls")) <= {"read_status", "read_hardware", "read_history", "list_sessions", "read_dialogue_page", "check_portable_update", "list_preview_releases"}
+        assert page.evaluate("window.fixtureCalls.filter(x=>x===\'list_preview_releases\').length") == 1
         page.keyboard.press("Control+k")
         expect(page.get_by_role("dialog")).to_be_visible()
         page.keyboard.press("Escape")

@@ -46,15 +46,28 @@ export function measuredVram(fields:Record<string,string>):{used:number;total:nu
   return Number.isFinite(total)&&total>0&&Number.isFinite(free)&&free>=0&&free<=total?{used:total-free,total}:null;
 }
 export type DialoguePage<T>={entries:T[];nextCursor:string|null};
-export function mergeDialoguePage<T extends {generationId:string}>(previous:DialoguePage<T>|null,incoming:DialoguePage<T>,append:boolean):DialoguePage<T> {
-  const unique=(items:T[])=>Array.from(new Map(items.map(item=>[item.generationId,item])).values());
-  if(!previous)return {...incoming,entries:unique(incoming.entries)};
-  if(append)return {entries:unique([...previous.entries,...incoming.entries]),nextCursor:incoming.nextCursor};
+const terminalStates=new Set(["completed","cancelled","failed","interrupted"]);
+export function mergeDialoguePage<T extends {generationId:string;state:string}>(previous:DialoguePage<T>|null,incoming:DialoguePage<T>,append:boolean):DialoguePage<T> {
+  // A stale page may arrive after Stop. Never replace a durable terminal
+  // record with an earlier phase of the same generation.
+  const prior=new Map(previous?.entries.map(item=>[item.generationId,item]));
+  const page=new Map<string,T>();
+  for(const item of incoming.entries){
+    const id=item.generationId;
+    const known=page.get(id)??prior.get(id);
+    page.set(id,known&&terminalStates.has(known.state)&&!terminalStates.has(item.state)?known:item);
+  }
+  const entries=Array.from(page.values());
+  if(!previous)return {...incoming,entries};
+  if(append){
+    for(const [id,item] of page)prior.set(id,item);
+    return {entries:Array.from(prior.values()),nextCursor:incoming.nextCursor};
+  }
   // SQLite read_history is ascending rowid (after is an exclusive cursor).
   // Preserve a previously loaded contiguous tail when refreshing its prefix.
-  const samePrefix=incoming.entries.every((item,i)=>previous.entries[i]?.generationId===item.generationId);
-  if(!incoming.nextCursor||!samePrefix||previous.entries.length<=incoming.entries.length)return {...incoming,entries:unique(incoming.entries)};
-  return {entries:unique([...incoming.entries,...previous.entries.slice(incoming.entries.length)]),
+  const samePrefix=entries.every((item,i)=>previous.entries[i]?.generationId===item.generationId);
+  if(!incoming.nextCursor||!samePrefix||previous.entries.length<=entries.length)return {...incoming,entries};
+  return {entries:[...entries,...previous.entries.slice(entries.length)],
     nextCursor:previous.nextCursor??previous.entries.at(-1)!.generationId};
 }
 

@@ -17,12 +17,65 @@ function Assert-Throws([scriptblock]$Action, [string]$Reason) {
     if (-not $rejected) { throw "Expected rejection: $Reason" }
 }
 try {
+    # Mixed real release tag shapes: stable tags are not Int64, numeric run
+    # numbers sort numerically, and drafts/non-version tags never participate.
+    $releases = @(
+        @{tag_name='v0.1.8'; draft=$false; prerelease=$false; published_at='2026-01-02T00:00:00Z'},
+        @{tag_name='preview-v0.1.9-9'; draft=$false; prerelease=$true; published_at='2026-01-04T00:00:00Z'},
+        @{tag_name='preview-v0.1.9-10'; draft=$false; prerelease=$true; published_at='2026-01-03T00:00:00Z'},
+        @{tag_name='v0.1.9'; draft=$false; prerelease=$false; published_at='2026-01-05T00:00:00Z'},
+        @{tag_name='v0.2.0'; draft=$true; prerelease=$false; published_at='2026-01-06T00:00:00Z'},
+        @{tag_name='nightly'; draft=$false; prerelease=$true; published_at='2026-01-07T00:00:00Z'}
+    )
+    $sorted = @(Get-SortedPortableReleases $releases | ForEach-Object { $_.tag_name })
+    if (($sorted -join ',') -cne 'v0.1.9,preview-v0.1.9-10,preview-v0.1.9-9,v0.1.8') {
+        throw ('Incorrect mixed release ordering: ' + ($sorted -join ','))
+    }
+    $stableOnly = @(Get-SortedPortableReleases @($releases[0],$releases[3]))
+    if ($stableOnly.Count -ne 2 -or $stableOnly[0].tag_name -cne 'v0.1.9') { throw 'Stable-only release ordering failed' }
+    Write-Host 'PASS mixed stable and Preview release ordering, numeric suffixes and draft filtering'
+
     $installed = Join-Path $root 'old installation'
     $source = Join-Path $root 'release payload'
     $next = Join-Path $root 'next'
     $backup = Join-Path $root 'backup'
     New-Fixture $installed 'old'
     New-Fixture $source 'new'
+    # Exercise exact selected tag and actual files, not only semantic version.
+    $mockAssets = @($script:PortableNames | ForEach-Object {
+        $path = Join-Path $source $_
+        @{name=$_; state='uploaded'; size=(Get-Item $path).Length; digest=('sha256:'+(Get-FileHash $path).Hash.ToLowerInvariant())}
+    })
+    $mockReleases = @(@{tag_name='preview-v0.1.9-10';draft=$false;prerelease=$true;published_at='2026-01-03T00:00:00Z';assets=$mockAssets})
+    function Invoke-RestMethod { param($Uri,$Headers,$TimeoutSec); $mockReleases }
+    $savedTag = $env:DRM_UPDATE_TAG; $savedInstalled = $env:DRM_INSTALLED_TAG
+    try {
+        $env:DRM_UPDATE_TAG = ''; $env:DRM_INSTALLED_TAG = 'preview-v0.1.9-11'
+        $automatic = Prepare-Portable $installed $root '0.1.9' -CheckOnly
+        if ($automatic.status -ne 'older') { throw 'Automatic Preview downgrade was not blocked' }
+        $manual = Prepare-Portable $installed $root '0.1.9' -CheckOnly -Tag 'preview-v0.1.9-10'
+        if ($manual.status -ne 'available' -or $manual.version -ne 'preview-v0.1.9-10' -or $manual.downloadBytes -le 0) { throw 'Manual same-version different build not offered' }
+        $identical = Prepare-Portable $source $root '0.1.9' -CheckOnly -Tag 'preview-v0.1.9-10'
+        if ($identical.status -ne 'current' -or $identical.version -ne 'preview-v0.1.9-10' -or $identical.downloadBytes -ne 0) { throw 'Exact installed tag not recognized' }
+        $older = Prepare-Portable $source $root '0.2.0' -CheckOnly -Tag 'preview-v0.1.9-10'
+        if ($older.status -ne 'older') { throw 'Semantic downgrade not blocked' }
+        $env:DRM_INSTALLED_TAG = 'v0.1.9'
+        $noStable = Prepare-Portable $installed $root '0.1.9' -CheckOnly
+        if ($noStable.status -ne 'older') { throw 'Stable must not switch to a same-version Preview when the stable asset is absent' }
+        $mockReleases += @{tag_name='v0.1.9';draft=$false;prerelease=$false;published_at='2026-01-02T00:00:00Z';assets=$mockAssets}
+        $current = Prepare-Portable $source $root '0.1.9' -CheckOnly
+        if ($current.status -ne 'current' -or $current.version -ne 'v0.1.9' -or $current.downloadBytes -ne 0) { throw 'Stable must stay on stable' }
+        $selected = Prepare-Portable $installed $root '0.1.9' -CheckOnly -Tag 'preview-v0.1.9-10'
+        if ($selected.status -ne 'available' -or $selected.version -ne 'preview-v0.1.9-10') { throw 'Manual Preview selection lost' }
+        $env:DRM_INSTALLED_TAG = 'preview-v0.1.9-11'
+        $promote = Prepare-Portable $installed $root '0.1.9' -CheckOnly
+        if ($promote.status -ne 'available' -or $promote.version -ne 'v0.1.9' -or $promote.downloadBytes -le 0) { throw 'Preview to stable promotion blocked' }
+        Write-Host 'PASS stable preference, explicit Preview choice and same-version promotion'
+        Write-Host 'PASS exact manual Preview selection, hash equality and automatic downgrade guard'
+    } finally {
+        Remove-Item Function:\Invoke-RestMethod
+        $env:DRM_UPDATE_TAG = $savedTag; $env:DRM_INSTALLED_TAG = $savedInstalled
+    }
     New-Item -ItemType Directory -Path $next,$backup | Out-Null
     [IO.File]::WriteAllText((Join-Path $installed 'user-data.txt'), 'preserve me')
     $zip = Join-Path $root $script:ZipName
