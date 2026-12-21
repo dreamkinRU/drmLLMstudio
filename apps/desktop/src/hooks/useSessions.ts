@@ -92,7 +92,7 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
      }
    } catch(error) {
      if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){setHistoryError("Не удалось загрузить диалоги: "+String(error));notify("error","Core","Не удалось загрузить диалоги: "+String(error));}
-   } finally {if(mounted.current&&pageRequest.current===request)setPageBusy(false);}
+   } finally {if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId)setPageBusy(false);}
  }
  const historyRequest=useRef(0);
  const sessionRequest=useRef(0);
@@ -150,7 +150,7 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
      if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId)setDialoguePage(previous=>mergeDialoguePage(previous,result,false));
    }).catch(error=>{
      if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){setHistoryError("Диалоги недоступны: "+String(error));notify("error","Core","Диалоги недоступны: "+String(error));}
-   }).finally(()=>{if(mounted.current&&pageRequest.current===request)setPageBusy(false)});
+   }).finally(()=>{if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId)setPageBusy(false)});
    return ()=>{pageRequest.current++};
  },[page,sessionId,generating,notify]);
  // Read the exact completed record, not a reconstruction from fragment
