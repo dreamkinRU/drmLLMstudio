@@ -51,7 +51,16 @@ for (const root of SCAN_ROOTS) {
     const isPackage = rel.startsWith("packages/");
     const inBoundary = rel.startsWith(ADAPTER_BOUNDARY);
 
-    const tauriImport = /@tauri-apps\/|__TAURI_INTERNALS__|__TAURI__/.test(source);
+    // Detect actual imports/uses, not string mentions (test harnesses may
+    // reference the module name for aliasing or assert its absence).
+    const tauriImport = [
+      /from\s+["']@tauri-apps\//,
+      /import\s+["']@tauri-apps\//,
+      /import\s*\(\s*["']@tauri-apps\//,
+      /require\s*\(\s*["']@tauri-apps\//,
+      /__TAURI_INTERNALS__/,
+      /__TAURI__/,
+    ].some((pattern) => pattern.test(source));
     if (tauriImport && !inBoundary) {
       const entry = `${rel}: Tauri import outside adapter boundary`;
       if (isPackage || !ALLOWLIST.has(rel)) {
