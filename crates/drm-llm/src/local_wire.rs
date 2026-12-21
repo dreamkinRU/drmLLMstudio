@@ -203,9 +203,18 @@ mod tests {
     fn resident_model_file_name_accepts_gguf_and_ollama_blob() {
         assert!(is_resident_model_file_name("model.gguf"));
         assert!(is_resident_model_file_name("MODEL.GGUF"));
-        assert!(is_resident_model_file_name(&format!("sha256-{}", "a".repeat(64))));
-        assert!(!is_resident_model_file_name(&format!("sha256-{}", "a".repeat(63))));
-        assert!(!is_resident_model_file_name(&format!("sha256-{}", "g".repeat(64))));
+        assert!(is_resident_model_file_name(&format!(
+            "sha256-{}",
+            "a".repeat(64)
+        )));
+        assert!(!is_resident_model_file_name(&format!(
+            "sha256-{}",
+            "a".repeat(63)
+        )));
+        assert!(!is_resident_model_file_name(&format!(
+            "sha256-{}",
+            "g".repeat(64)
+        )));
         assert!(!is_resident_model_file_name("sha256-not-a-digest"));
         assert!(!is_resident_model_file_name("model.bin"));
         assert!(!is_resident_model_file_name(".gguf"));
