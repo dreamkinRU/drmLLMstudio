@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import "./SkinStudio.css";
 import type { ChangeEvent, CSSProperties } from "react";
 import { fresh } from "../runtime.mjs";
@@ -18,7 +18,21 @@ export function SkinStudio({ initial, onApply }: {
   const [session] = useState(() => createSkinSession(initial ?? fresh()));
   const [snapshot, setSnapshot] = useState(() => session.current());
   const [error, setError] = useState("");
+  const initialRef = useRef(initial);
   const refresh = () => setSnapshot(session.current());
+
+  useEffect(() => {
+    if (initial && initialRef.current !== initial) {
+      const prev = JSON.stringify(initialRef.current);
+      const next = JSON.stringify(initial);
+      if (prev !== next) {
+        initialRef.current = initial;
+        session.rebase(initial);
+        refresh();
+      }
+    }
+  }, [initial, session]);
+
   const edit = (transform: (draft: Config) => Config) => {
     try { session.edit(transform); refresh(); setError(""); }
     catch (e) { setError(e instanceof Error ? e.message : "Ошибка редактирования"); }
@@ -35,7 +49,7 @@ export function SkinStudio({ initial, onApply }: {
       : [...d.workspace.hidden, id] }
   }));
   const apply = () => {
-    const report = session.apply(initial);
+    const report = session.apply(initialRef.current);
     if (!report.applied) { setError(report.findings.map(x => x.message).join("; ")); return; }
     refresh(); setError("");
     onApply?.(session.current().active);
@@ -106,7 +120,7 @@ export function SkinStudio({ initial, onApply }: {
           <button type="button" onClick={apply}>Применить</button>
           <button type="button" onClick={()=>{session.cancel(); refresh(); setError("");}}>Отменить</button>
           <button type="button" disabled={!snapshot.canRestore}
-            onClick={()=>{if(session.restore(initial)){refresh();onApply?.(session.current().active);setError("");}else setError("Проверьте настройки перед откатом.");}}>Откатить</button>
+            onClick={()=>{if(session.restore(initialRef.current)){refresh();onApply?.(session.current().active);setError("");}else setError("Проверьте настройки перед откатом.");}}>Откатить</button>
           <button type="button" onClick={()=>{session.resetDraft();refresh();setError("");}}>Заводская тема</button>
           <button type="button" onClick={download}>Экспорт .drmskin</button>
           <label>Импорт .drmskin<input type="file" accept=".drmskin,.json,application/json" onChange={e=>void importTheme(e)}/></label>

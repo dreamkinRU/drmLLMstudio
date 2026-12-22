@@ -62,6 +62,13 @@ export function createSkinSession(initial = fresh()) {
       active = restored;
       draft = clone(active);
       return true;
+    },
+    rebase(host) {
+      const validated = validateConfig(host);
+      draft = validateConfig(mergeEdits(active, draft, validated));
+      active = validated;
+      previous = null;
+      return clone(draft);
     }
   };
 }

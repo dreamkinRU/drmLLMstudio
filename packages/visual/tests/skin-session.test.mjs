@@ -74,3 +74,57 @@ test("Studio applies only edited fields over current Desktop settings", () => {
   assert.equal(session.current().active.behavior.interval, 90);
   assert.equal(session.current().active.skin.name, parent.skin.name);
 });
+
+test("rebase preserves in-progress draft edits over new host baseline", () => {
+  const session = createSkinSession(fresh());
+  session.edit(d => { d.skin.fontSize = 18; return d; });
+  session.edit(d => { d.skin.palette.accent = "#ff6600"; return d; });
+
+  const hostUpdate = fresh();
+  hostUpdate.behavior.interval = 60;
+  hostUpdate.skin.fontSize = 16;
+  hostUpdate.workspace.profile = "diagnostics";
+
+  session.rebase(hostUpdate);
+  const after = session.current();
+  assert.equal(after.draft.behavior.interval, 60);
+  assert.equal(after.draft.workspace.profile, "diagnostics");
+  assert.equal(after.draft.skin.fontSize, 18);
+  assert.equal(after.draft.skin.palette.accent, "#ff6600");
+  assert.equal(after.active.behavior.interval, 60);
+  assert.equal(after.canRestore, false);
+});
+
+test("rebase then apply merges correctly with latest host", () => {
+  const session = createSkinSession(fresh());
+  session.edit(d => { d.skin.name = "MyTheme"; return d; });
+
+  const hostV2 = fresh();
+  hostV2.behavior.interval = 120;
+  session.rebase(hostV2);
+
+  session.edit(d => { d.skin.density = "spacious"; return d; });
+
+  const hostV3 = fresh();
+  hostV3.behavior.interval = 90;
+  hostV3.component.cardPadding = 20;
+
+  const report = session.apply(hostV3);
+  assert.equal(report.applied, true);
+  const result = session.current().active;
+  assert.equal(result.behavior.interval, 90);
+  assert.equal(result.component.cardPadding, 20);
+  assert.equal(result.skin.name, "MyTheme");
+  assert.equal(result.skin.density, "spacious");
+});
+
+test("rebase clears stale restore point", () => {
+  const session = createSkinSession(fresh());
+  session.edit(d => { d.skin.fontSize = 20; return d; });
+  session.apply();
+  assert.equal(session.current().canRestore, true);
+
+  session.rebase(fresh());
+  assert.equal(session.current().canRestore, false);
+  assert.equal(session.restore(), false);
+});
