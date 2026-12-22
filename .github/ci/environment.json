@@ -48,6 +48,6 @@
       "Cargo registry index and archives",
       "npm content-addressed archives"
     ],
-    "compiled": "ref and commit scoped, no cross-ref fallback"
+    "compiled": "ref and commit scoped; Fast Core PRs may exact-read refs/heads/main only with identical runner, Rust, source, workflow and environment hashes; PR saves remain ref-scoped and never write the main key; no other cross-ref fallback"
   }
 }
