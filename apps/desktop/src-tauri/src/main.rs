@@ -94,7 +94,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![save_text_file, list_preview_releases, read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, check_portable_update, update_portable])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
-        .run(|app, event| {
+        .run(move |app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 if let Some(m) = monitor.take() {
                     m.shutdown();

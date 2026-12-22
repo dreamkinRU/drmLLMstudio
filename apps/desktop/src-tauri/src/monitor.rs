@@ -143,7 +143,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, u16> {
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let header_end = loop {
-        let n = stream.read(&mut chunk).map_err(|_| 408)?;
+        let n = stream.read(&mut chunk).map_err(|_| 408u16)?;
         if n == 0 {
             return Err(400);
         }
@@ -155,12 +155,12 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, u16> {
             break pos + 4;
         }
     };
-    let head = std::str::from_utf8(&buf[..header_end]).map_err(|_| 400)?;
+    let head = std::str::from_utf8(&buf[..header_end]).map_err(|_| 400u16)?;
     let mut lines = head.split("\r\n");
-    let request_line = lines.next().ok_or(400)?;
+    let request_line = lines.next().ok_or(400u16)?;
     let mut parts = request_line.split_whitespace();
-    let method = parts.next().ok_or(400)?.to_ascii_uppercase();
-    let target = parts.next().ok_or(400)?;
+    let method = parts.next().ok_or(400u16)?.to_ascii_uppercase();
+    let target = parts.next().ok_or(400u16)?;
     let (path, query) = match target.split_once('?') {
         Some((p, q)) => (p.to_string(), q.to_string()),
         None => (target.to_string(), String::new()),
@@ -171,11 +171,11 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, u16> {
         if line.is_empty() {
             continue;
         }
-        let (name, value) = line.split_once(':').ok_or(400)?;
+        let (name, value) = line.split_once(':').ok_or(400u16)?;
         let name = name.trim().to_ascii_lowercase();
         let value = value.trim().to_string();
         if name == "content-length" {
-            content_length = value.parse::<usize>().map_err(|_| 400)?;
+            content_length = value.parse::<usize>().map_err(|_| 400u16)?;
             if content_length > MAX_BODY_BYTES {
                 return Err(413);
             }
@@ -184,7 +184,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, u16> {
     }
     let mut body = buf[header_end..].to_vec();
     while body.len() < content_length {
-        let n = stream.read(&mut chunk).map_err(|_| 408)?;
+        let n = stream.read(&mut chunk).map_err(|_| 408u16)?;
         if n == 0 {
             return Err(400);
         }
