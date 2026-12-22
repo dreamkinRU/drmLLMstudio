@@ -1,6 +1,6 @@
 {
   "productName": "drmLLMstudio",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "identifier": "local.drm.llmstudio",
   "build": {
     "frontendDist": "../dist"
