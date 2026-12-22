@@ -1,7 +1,7 @@
 //! Loopback monitor channel (M2) — docs/engineering/LOOPBACK_MONITOR_DESIGN.md (APPROVED 2026-12-22).
 //! Read state + stop/cancel only. Authenticated on every /api route, Host/Origin
 //! allowlist against DNS rebinding, no CORS headers. Std-only HTTP, no new dependencies.
-//! Full monitor UI lands in M3; this module provides the channel and a bootstrap page.
+//! Monitor UI lives in apps/web-lite/monitor.html (M3), loaded via include_str!.
 
 use crate::host::Host;
 use std::io::{Read, Write};
@@ -283,9 +283,9 @@ fn json_value<T: serde::Serialize>(status: u16, value: &T) -> Response {
 
 fn route(req: &Request, host: &Host, token: &str) -> Response {
     if req.method == "GET" && req.path == "/" {
-        // Bootstrap page distributes the token same-origin (design section 6);
+        // Monitor page distributes the token same-origin (design section 6);
         // every /api route below is token-gated (G-MON-02).
-        let page = PAGE.replace("__TOKEN__", token);
+        let page = MONITOR_PAGE.replace("__TOKEN__", token);
         return Response {
             status: 200,
             content_type: "text/html; charset=utf-8",
@@ -415,31 +415,4 @@ fn write_simple(
     )
 }
 
-const PAGE: &str = r#"<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><title>drmLLMstudio Monitor</title></head>
-<body>
-<h1>drmLLMstudio Monitor</h1>
-<p>Loopback monitor, M2 bootstrap (full UI lands in M3). API: <code>/api/status</code>,
-<code>/api/hardware</code>, <code>/api/sessions</code>, <code>/api/history?session=…</code>,
-POST <code>/api/cancel</code>. All API calls require the embedded token header.</p>
-<pre id="out">loading…</pre>
-<script>
-const TOKEN = "__TOKEN__";
-async function api(path, opts) {
-  const r = await fetch(location.origin + path, Object.assign({}, opts, {
-    headers: Object.assign({"X-Monitor-Token": TOKEN}, (opts && opts.headers) || {})
-  }));
-  return r.json();
-}
-async function refresh() {
-  const out = document.getElementById("out");
-  try {
-    const status = await api("/api/status");
-    const sessions = await api("/api/sessions");
-    out.textContent = JSON.stringify({status, sessions}, null, 2);
-  } catch (e) { out.textContent = String(e); }
-}
-refresh();
-setInterval(refresh, 2000);
-</script>
-</body></html>"#;
+const MONITOR_PAGE: &str = include_str!("../../../web-lite/monitor.html");
