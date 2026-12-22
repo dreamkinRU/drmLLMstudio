@@ -57,3 +57,20 @@ test("unknown versions and executable payloads do not change draft", () => {
   assert.throws(() => session.importDraft(JSON.stringify({format:"drmskin",version:1,skin:"<script>alert(1)</script>"})));
   assert.deepEqual(session.preview(), fresh());
 });
+
+test("Studio applies only edited fields over current Desktop settings", () => {
+  const parent = fresh();
+  const session = createSkinSession(parent);
+  parent.behavior.interval = 60;
+  parent.skin.fontSize = 17;
+  session.edit(d => { d.skin.name = "Custom"; return d; });
+  assert.equal(session.apply(parent).applied, true);
+  const applied = session.current().active;
+  assert.equal(applied.behavior.interval, 60);
+  assert.equal(applied.skin.fontSize, 17);
+  assert.equal(applied.skin.name, "Custom");
+  applied.behavior.interval = 90;
+  assert.equal(session.restore(applied), true);
+  assert.equal(session.current().active.behavior.interval, 90);
+  assert.equal(session.current().active.skin.name, parent.skin.name);
+});

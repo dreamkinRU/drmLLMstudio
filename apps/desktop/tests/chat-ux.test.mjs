@@ -16,6 +16,7 @@ const compiled = await build({
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString("base64")}`;
 const {
   presentReply,
+  sessionErrorMessage,
   replyCompletion,
   mergeMetricReport,
   metricFields,
@@ -227,4 +228,13 @@ test("refresh preserves previously loaded tail beyond the new prefix", () => {
   const merged = mergeDialoguePage(previous, incoming, false);
   assert.equal(merged.entries.length, 3);
   assert.equal(merged.entries[2].generationId, "g3");
+});
+
+test("history errors show the adapter message and code without raw object coercion", () => {
+  assert.equal(sessionErrorMessage({ code: "storage.unavailable", message: "Disk full" }),
+    "Disk full (storage.unavailable)");
+  assert.equal(sessionErrorMessage(new Error("Offline")), "Offline");
+  assert.equal(sessionErrorMessage("Unavailable"), "Unavailable");
+  assert.equal(sessionErrorMessage({ code: "storage.not_found" }), "storage.not_found");
+  assert.equal(sessionErrorMessage({}), "Неизвестная ошибка");
 });

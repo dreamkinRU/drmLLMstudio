@@ -19,8 +19,8 @@ export interface SkinSession {
   resetDraft(): Config;
   importDraft(raw: string): Config;
   exportDraft(kind?: "skin" | "workspace" | "all"): string;
-  apply(): SkinSessionApplyResult;
-  restore(): boolean;
+  apply(host?: Config): SkinSessionApplyResult;
+  restore(host?: Config): boolean;
 }
 
 export function createSkinSession(initial?: Config): SkinSession;

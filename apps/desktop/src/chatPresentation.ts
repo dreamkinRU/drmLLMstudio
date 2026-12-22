@@ -102,3 +102,15 @@ export function continuationProjection(prompt:string,raw:string,streaming=false)
   const clean=continuationDisplay(previous,answer);
   return clean===answer?raw:reasoning?"<think>"+reasoning+"</think>"+clean:clean;
 }
+
+export function sessionErrorMessage(error: unknown): string {
+  if (typeof error === "string" && error.trim()) return error;
+  if (error && typeof error === "object") {
+    const { message, code } = error as { message?: unknown; code?: unknown };
+    const detail = typeof message === "string" ? message.trim() : "";
+    const id = typeof code === "string" ? code.trim() : "";
+    if (detail && id) return detail + " (" + id + ")";
+    if (detail || id) return detail || id;
+  }
+  return "Неизвестная ошибка";
+}

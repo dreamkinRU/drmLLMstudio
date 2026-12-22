@@ -54,7 +54,6 @@ export function useChat(services: ChatServices){
  const [previewsOpen,setPreviewsOpen]=useState(false);
  const [previewsBusy,setPreviewsBusy]=useState(false);
  useEffect(()=>{
-   if(services.fixture)return;
    let alive=true, checking=false;
    const check=async()=>{
      if(checking||updateBusyRef.current)return;

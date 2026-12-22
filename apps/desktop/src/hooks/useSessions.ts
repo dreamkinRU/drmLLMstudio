@@ -4,7 +4,7 @@ import type { CoreAdapter } from "../../../../packages/visual/adapter";
 import type { CancelGenerationParams, HistoryEntry, HistoryPage, HistoryRecord } from "../../../../packages/contracts/enums.generated";
 import type { Level } from "../../../../packages/visual/runtime.mjs";
 import { readLocalPreference, saveLocalPreference } from "../platform/preferences";
-import { mergeDialoguePage } from "../chatPresentation";
+import { mergeDialoguePage, sessionErrorMessage } from "../chatPresentation";
 import type { ChatServices } from "../services";
 type HistoryItem = HistoryEntry;
 export type DisplayTurn = Pick<HistoryRecord, "generationId" | "sessionId" | "prompt" | "text"> & { state: string };
@@ -46,7 +46,7 @@ export function useSessions({adapter,services,notify,mounted,generationStartingR
        selectSession(id);
      }
    }catch(error){
-     if(mounted.current&&sessionRequest.current===request)notify("error","Core","Не удалось создать сессию: "+String(error));
+     if(mounted.current&&sessionRequest.current===request)notify("error","Core","Не удалось создать сессию: "+sessionErrorMessage(error));
    }finally{
      if(mounted.current&&sessionRequest.current===request)setSessionsBusy(false);
    }
@@ -59,7 +59,7 @@ export function useSessions({adapter,services,notify,mounted,generationStartingR
      const result=await listNativeSessions();
      if(mounted.current&&sessionRequest.current===request)setSessions(result);
    }catch(error){
-     if(mounted.current&&sessionRequest.current===request){setSessions(null);notify("error","Core","Список сессий недоступен: "+String(error));}
+     if(mounted.current&&sessionRequest.current===request){setSessions(null);notify("error","Core","Список сессий недоступен: "+sessionErrorMessage(error));}
    }finally{
      if(mounted.current&&sessionRequest.current===request)setSessionsBusy(false);
    }
@@ -80,7 +80,7 @@ export function useSessions({adapter,services,notify,mounted,generationStartingR
    setDialogue(null);
    try { const result=await coreAdapter.readGeneration(id);
      if(mounted.current&&request===dialogueRequest.current&&selectedSessionRef.current===sessionId&&result.sessionId===sessionId&&result.generationId===id)setDialogue(result);
-   } catch(error){if(mounted.current&&request===dialogueRequest.current&&selectedSessionRef.current===sessionId)notify("error","Core","Диалог недоступен: "+String(error));}
+   } catch(error){if(mounted.current&&request===dialogueRequest.current&&selectedSessionRef.current===sessionId)notify("error","Core","Диалог недоступен: "+sessionErrorMessage(error));}
  }
  async function loadDialoguePage(after:string|null=null){
    if(!sessionId||generationStartingRef.current||activeLocalRef.current)return;
@@ -94,7 +94,7 @@ export function useSessions({adapter,services,notify,mounted,generationStartingR
        setDialoguePage(previous=>mergeDialoguePage(previous,result,!!after));
      }
    } catch(error) {
-     if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){setHistoryError("Не удалось загрузить диалоги: "+String(error));notify("error","Core","Не удалось загрузить диалоги: "+String(error));}
+     if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){setHistoryError("Не удалось загрузить диалоги: "+sessionErrorMessage(error));notify("error","Core","Не удалось загрузить диалоги: "+sessionErrorMessage(error));}
    } finally {if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId)setPageBusy(false);}
  }
  const historyRequest=useRef(0);
@@ -135,7 +135,7 @@ export function useSessions({adapter,services,notify,mounted,generationStartingR
  }
  // Restore only an existing, owned session returned by native storage.
  useEffect(()=>{
-   if(!isNativeHost()&&!services.fixture)return;
+   if(!isNativeHost())return;
    let open=true;const request=++sessionRequest.current;
    void listNativeSessions().then(result=>{
      if(!open||!mounted.current||sessionRequest.current!==request)return;
@@ -153,7 +153,7 @@ export function useSessions({adapter,services,notify,mounted,generationStartingR
      if(result.entries.some(entry=>entry.sessionId!==sessionId))throw Error("Core вернул историю другой сессии");
      if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId)setDialoguePage(previous=>mergeDialoguePage(previous,result,false));
    }).catch(error=>{
-     if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){setHistoryError("Диалоги недоступны: "+String(error));notify("error","Core","Диалоги недоступны: "+String(error));}
+     if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){setHistoryError("Диалоги недоступны: "+sessionErrorMessage(error));notify("error","Core","Диалоги недоступны: "+sessionErrorMessage(error));}
    }).finally(()=>{if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId)setPageBusy(false)});
    return ()=>{pageRequest.current++};
  },[page,sessionId,generating,notify]);
