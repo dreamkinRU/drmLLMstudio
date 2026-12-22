@@ -1,35 +1,35 @@
-use crate::host::Host;
+use crate::host::{core_read_error, host_read_error, host_unavailable, Host};
 use crate::{local_inference, portable_update};
 use crate::models::{discover_model_files, ModelCandidate};
 use drm_composition::{history_record_dto, CoreReply, CoreResult};
 use drm_contracts::{
     dto::{
         CancelGenerationResult, Command, HardwarePassport, HistoryEntry, HistoryPage, HistoryRecord,
-        OperationRequest, StatusResult,
+        OperationRequest, StatusResult, StructuredError,
     },
-    CONTRACT_VERSION,
+    RetryDisposition, CONTRACT_VERSION,
 };
 use std::sync::Arc;
 use tauri::{Manager, State};
 
 #[tauri::command]
-pub(crate) async fn read_status(state: State<'_, Host>, app: tauri::AppHandle) -> Result<StatusResult, String> {
+pub(crate) async fn read_status(state: State<'_, Host>, app: tauri::AppHandle) -> Result<StatusResult, StructuredError> {
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut status = host.status()?;
+        let mut status = host.status().map_err(|_| host_unavailable("read_status"))?;
         status.app_version = Some(app.package_info().version.to_string());
         status.release_tag = portable_update::release_tag().map(str::to_owned);
         status.update_result = portable_update::last_result();
         Ok(status)
     })
-        .await.map_err(|_| "diagnostic task failed".to_owned())?
+        .await.map_err(|_| host_unavailable("read_status"))?
 }
 
 #[tauri::command]
-pub(crate) async fn read_hardware(state: State<'_, Host>) -> Result<HardwarePassport, String> {
+pub(crate) async fn read_hardware(state: State<'_, Host>) -> Result<HardwarePassport, StructuredError> {
     let host = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || host.hardware())
-        .await.map_err(|_| "diagnostic task failed".to_owned())?
+    tauri::async_runtime::spawn_blocking(move || host.hardware().map_err(|_| host_unavailable("read_hardware")))
+        .await.map_err(|_| host_unavailable("read_hardware"))?
 }
 
 #[tauri::command]
@@ -60,19 +60,20 @@ pub(crate) async fn read_dialogue_page(
     state: State<'_, Host>,
     session_id: String,
     after: Option<String>,
-) -> Result<HistoryPage, String> {
+) -> Result<HistoryPage, StructuredError> {
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The Core's SQLite ownership check happens before each history read.
         // Never reinterpret user-supplied generation IDs as a trust grant.
-        let history = host.history(session_id.clone(), 21, after)?;
+        let history = host.history(session_id.clone(), 21, after)
+            .map_err(|e| e.structured("read_dialogue_page"))?;
         let next_cursor = if history.len() > 20 {
             Some(history[19].generation_id.clone())
         } else {
             None
         };
         let mut entries = Vec::with_capacity(history.len().min(20));
-        let mut core = host.0.lock().map_err(|_| "core unavailable")?;
+        let mut core = host.0.lock().map_err(|_| host_unavailable("read_dialogue_page"))?;
         for entry in history.into_iter().take(20) {
             let request = OperationRequest {
                 contract_version: CONTRACT_VERSION.into(),
@@ -81,40 +82,44 @@ pub(crate) async fn read_dialogue_page(
                     generation_id: entry.generation_id,
                 }),
             };
-            let record = match core.submit_process_generation(request).map_err(|e| format!("{e:?}"))? {
+            let record = match core.submit_process_generation(request)
+                .map_err(|e| core_read_error("read_dialogue_page", e))? {
                 CoreReply::Completed(CoreResult::HistoricalGeneration(record)) => record,
-                _ => return Err("unavailable generation record".into()),
+                _ => return Err(host_unavailable("read_dialogue_page")),
             };
             if record.session_id != session_id {
-                return Err("generation session mismatch".into());
+                return Err(host_read_error("read_dialogue_page", "storage.not_found",
+                    "storage", RetryDisposition::Forbidden, "The requested local record was not found."));
             }
             entries.push(history_record_dto(&record));
         }
         Ok(HistoryPage { entries, next_cursor })
-    }).await.map_err(|_| "dialogue page read failed".to_owned())?
+    }).await.map_err(|_| host_unavailable("read_dialogue_page"))?
 }
 
 #[tauri::command]
-pub(crate) async fn read_generation(state: State<'_, Host>, generation_id: String) -> Result<HistoryRecord, String> {
+pub(crate) async fn read_generation(state: State<'_, Host>, generation_id: String) -> Result<HistoryRecord, StructuredError> {
     if generation_id.is_empty() || generation_id.len() > 128 || generation_id.chars().any(char::is_control) {
-        return Err("invalid generation identity".into());
+        return Err(host_read_error("read_generation", "contract.invalid_params", "contract",
+            RetryDisposition::Forbidden, "The generation identifier is invalid."));
     }
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut core = host.0.lock().map_err(|_| "core unavailable")?;
-        Host::ensure_storage(&mut core)?;
+        let mut core = host.0.lock().map_err(|_| host_unavailable("read_generation"))?;
+        Host::ensure_storage(&mut core).map_err(|_| host_unavailable("read_generation"))?;
         let request = OperationRequest {
             contract_version: CONTRACT_VERSION.into(),
             operation_id: "desktop-read-generation".into(),
             request: Command::ReadGeneration(drm_contracts::dto::ReadGenerationParams { generation_id }),
         };
-        match core.submit_process_generation(request).map_err(|e| format!("{e:?}"))? {
+        match core.submit_process_generation(request)
+            .map_err(|e| core_read_error("read_generation", e))? {
             CoreReply::Completed(CoreResult::HistoricalGeneration(record)) => {
                 Ok(history_record_dto(&record))
             }
-            _ => Err("unexpected generation response".into()),
+            _ => Err(host_unavailable("read_generation")),
         }
-    }).await.map_err(|_| "dialogue read failed".to_owned())?
+    }).await.map_err(|_| host_unavailable("read_generation"))?
 }
 
 #[tauri::command]
@@ -123,10 +128,11 @@ pub(crate) async fn read_history(
     session_id: String,
     limit: u32,
     after: Option<String>,
-) -> Result<Vec<HistoryEntry>, String> {
+) -> Result<Vec<HistoryEntry>, StructuredError> {
     let host = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || host.history(session_id, limit, after))
-        .await.map_err(|_| "diagnostic task failed".to_owned())?
+    tauri::async_runtime::spawn_blocking(move || host.history(session_id, limit, after)
+        .map_err(|e| e.structured("read_history")))
+        .await.map_err(|_| host_unavailable("read_history"))?
 }
 
 /// Only a typed request; never grant a cancellation to an unowned generation.

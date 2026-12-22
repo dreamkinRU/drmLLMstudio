@@ -320,7 +320,10 @@ fn route(req: &Request, host: &Host, token: &str) -> Response {
             let after = query_param(&req.query, "after").map(str::to_owned);
             match host.history(session, limit, after) {
                 Ok(value) => json_value(200, &value),
-                Err(e) => json_response(403, serde_json::json!({"error": e})),
+                Err(e) => {
+                    let message: String = e.into();
+                    json_response(403, serde_json::json!({"error": message}))
+                }
             }
         }
         ("POST", "/api/cancel") => {

@@ -624,6 +624,7 @@ dependencies = [
  "drm-contracts",
  "drm-policy",
  "drm-resources",
+ "drm-storage",
  "serde",
  "serde_json",
  "tauri",

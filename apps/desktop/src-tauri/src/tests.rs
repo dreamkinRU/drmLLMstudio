@@ -1,6 +1,10 @@
 use super::*;
+use crate::host::{core_read_error, HostReadFailure};
 use crate::models::discover_model_files;
+use drm_composition::CoreError;
 use drm_contracts::dto::Command;
+use drm_contracts::RetryDisposition;
+use drm_storage::StorageError;
 
 #[test]
 fn export_name_rejects_traversal_and_allows_plain_names() {
@@ -94,4 +98,24 @@ fn diagnostic_host_has_no_write_commands() {
     let host = Host::new().unwrap();
     assert!(host.query(Command::CreateSession(drm_contracts::dto::CreateSessionParams { session_id: "blocked".into() })).is_err());
     host.stop().unwrap();
+}
+#[test]
+fn read_domain_errors_have_distinct_codes_without_ownership_leaks() {
+    for failure in [StorageError::Missing, StorageError::AccessDenied] {
+        let error = core_read_error("read_generation", CoreError::StorageFailure(failure));
+        assert_eq!(error.code, "storage.not_found");
+        assert_eq!(error.category, "storage");
+        assert_eq!(error.retry, RetryDisposition::Forbidden);
+        assert_eq!(serde_json::to_value(&error).unwrap()["operationId"], "read_generation");
+    }
+    let database = core_read_error("read_history", CoreError::StorageFailure(StorageError::Database));
+    assert_eq!(database.code, "storage.unavailable");
+    assert_eq!(database.category, "storage");
+    assert_eq!(database.retry, RetryDisposition::Manual);
+    assert_eq!(database.operation_id, "read_history");
+    let invalid = HostReadFailure::InvalidInput.structured("read_history");
+    assert_eq!(invalid.code, "contract.invalid_params");
+    assert_eq!(invalid.operation_id, "read_history");
+    let storage_invalid = core_read_error("read_history", CoreError::StorageFailure(StorageError::InvalidInput));
+    assert_eq!(storage_invalid.code, "contract.invalid_params");
 }
