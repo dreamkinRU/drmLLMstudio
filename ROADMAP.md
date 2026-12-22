@@ -1,33 +1,37 @@
 # ROADMAP — drmLLMstudio
 
-## Статус готовности релиза (обновлено 2026-12-22 20:30 UTC)
+## Статус готовности релиза (обновлено 2026-12-22 20:50 UTC)
 
 **Текущий стабильный релиз:** `v0.1.12` (Latest).
 **Целевой релиз:** `v0.1.13` — см. [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md)
 
-### Гейт-матрица (пересмотрена для partial 0.x scope)
+### Гейт-матрица (partial 0.x scope, owner-accepted)
 
 | Гейт | Статус | Комментарий | Issue |
 |------|--------|-------------|-------|
-| **G0** | 🟡 PARTIAL → ✅ | Branch protection активна (ruleset 30260524). Роли: owner совмещает. Решения: accepted by owner. | [#282](https://github.com/dreamkinRU/drmLLMstudio/issues/282) |
-| **G1** | ✅ PASS (code-level) | CI зелёный, тесты проходят. Формальное закрытие — owner decision. | — |
+| **G0** | ✅ **ACCEPTED** (2026-12-22) | Closure record заполнен (commit 29ba691). Ruleset 30260524 active. Роли: dreamkinRU (single-owner). Решения 109/110 accepted. | [#282](https://github.com/dreamkinRU/drmLLMstudio/issues/282) closed |
+| **G1** | ✅ PASS (code-level) | CI зелёный, тесты проходят. | — |
 | **G2** | ⚪ NOT APPLICABLE | Protected inference исключен из scope v0.1.13 (local-only). | [#283](https://github.com/dreamkinRU/drmLLMstudio/issues/283) |
-| **G3** | 🟡 PARTIAL → ✅ | Локальный чат принят владельцем (v0.1.12). Protected CHAT-06 — NOT APPLICABLE для local-only scope. | [#285](https://github.com/dreamkinRU/drmLLMstudio/issues/285) |
+| **G3** | ✅ ACCEPTED (owner) | Локальный чат принят владельцем (v0.1.9–v0.1.12). Protected CHAT-06 — NOT APPLICABLE. | [#285](https://github.com/dreamkinRU/drmLLMstudio/issues/285) |
 | **G4–G6** | ⚪ NOT APPLICABLE | Full platform scope, deferred. | — |
 | **R1** | ⚪ NOT APPLICABLE | Protected path исключен из scope v0.1.13. Возвращается при расширении scope. | [#283](https://github.com/dreamkinRU/drmLLMstudio/issues/283) |
 
 ### Прогресс по блокерам
 
-1. **G0 closure** — [#282](https://github.com/dreamkinRU/drmLLMstudio/issues/282): ✅ Branch protection настроена. ⏳ Осталось: зафиксировать роли и принятие 109 решений в G0_REVIEW.md
-2. **R1 focus** — [#283](https://github.com/dreamkinRU/drmLLMstudio/issues/283): ✅ Пересмотрен — NOT APPLICABLE для local-only scope v0.1.13. Windows runner с GPU будет подключён для будущих protected-path тестов.
-3. **P0 issues** — [#284](https://github.com/dreamkinRU/drmLLMstudio/issues/284): ✅ #259 wire-фикс vlit (PR #280). 🔴 #225 (чат GGUF) — **остался единственный блокер**
-4. **Release hold** — [#285](https://github.com/dreamkinRU/drmLLMstudio/issues/285): ✅ Пересмотрен — снят при явном одобрении владельцем Release Scope Manifest
+1. **G0 closure** — [#282](https://github.com/dreamkinRU/drmLLMstudio/issues/282): ✅ **ЗАКРЫТ** (2026-12-22). Closure record ACCEPTED, commit 29ba691.
+2. **R1 focus** — [#283](https://github.com/dreamkinRU/drmLLMstudio/issues/283): ✅ NOT APPLICABLE для v0.1.13. Открыт как tracking для возврата в scope.
+3. **P0 issues** — [#284](https://github.com/dreamkinRU/drmLLMstudio/issues/284): ✅ **ЗАКРЫТ**. #259 (PR #280) + #225 (PR #228) оба resolved.
+4. **Release hold** — [#285](https://github.com/dreamkinRU/drmLLMstudio/issues/285): ✅ Условия выполнены. Ожидает финального owner decision на публикацию.
 
 ### Условия публикации v0.1.13
 
-- [x] Branch protection активна
+- [x] Branch protection активна (ruleset 30260524)
+- [x] G0 closure record ACCEPTED (commit 29ba691)
 - [x] CI зелёный на main
-- [x] #259 wire-фикс vlit
+- [x] #259 wire-фикс vlit (PR #280)
+- [x] #225 чат GGUF исправлен (PR #228)
+- [x] Release Scope Manifest в main (commit 36d8b5f)
+- [ ] **Owner final decision: публиковать v0.1.13**
 - [ ] **#225 (чат GGUF регрессии) — закрыть**
 - [ ] Владелец подписывает [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md)
 
