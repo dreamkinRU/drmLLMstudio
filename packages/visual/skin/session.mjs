@@ -2,6 +2,19 @@
 // A valid draft does not become active until it passes the full audit.
 import { fresh, validateConfig, auditConfig, importConfig, exportConfig } from "../runtime.mjs";
 
+// Only replay Studio edits over the latest host draft. Lists are atomic.
+function mergeEdits(base, edited, host) {
+  if (Array.isArray(base) && Array.isArray(edited)) {
+    return JSON.stringify(base) === JSON.stringify(edited) ? host : edited;
+  }
+  if (base && edited && host && typeof base === "object" &&
+      typeof edited === "object" && typeof host === "object") {
+    return Object.fromEntries(Object.keys(edited).map(key =>
+      [key, mergeEdits(base[key], edited[key], host[key])]));
+  }
+  return Object.is(base, edited) ? host : edited;
+}
+
 export function createSkinSession(initial = fresh()) {
   let active = validateConfig(initial);
   let draft = validateConfig(active);
@@ -22,10 +35,10 @@ export function createSkinSession(initial = fresh()) {
     resetDraft() { draft = fresh(); return clone(draft); },
     importDraft(raw) { draft = importConfig(raw, draft); return clone(draft); },
     exportDraft(kind = "skin") { return exportConfig(draft, kind); },
-    apply() {
+    apply(host = active) {
       let candidate, findings;
       try {
-        candidate = validateConfig(draft);
+        candidate = validateConfig(mergeEdits(active, validateConfig(draft), host));
         findings = auditConfig(candidate);
       } catch (error) {
         return { applied: false, findings: [{ id: "SKIN-SCHEMA", severity: "CRITICAL", message: error instanceof Error ? error.message : "Invalid skin" }] };
@@ -33,16 +46,20 @@ export function createSkinSession(initial = fresh()) {
       if (findings.some(x => x.severity === "CRITICAL" || x.severity === "ERROR")) {
         return { applied: false, findings };
       }
-      previous = clone(active);
+      previous = clone(host);
       active = candidate;
       draft = clone(active);
       return { applied: true, findings };
     },
-    restore() {
+    restore(host = active) {
       if (previous === null) return false;
-      const old = active;
-      active = validateConfig(previous);
-      previous = old;
+      let restored;
+      try {
+        restored = validateConfig(mergeEdits(active, previous, host));
+        if (auditConfig(restored).some(x => x.severity === "CRITICAL" || x.severity === "ERROR")) return false;
+      } catch { return false; }
+      previous = clone(host);
+      active = restored;
       draft = clone(active);
       return true;
     }

@@ -35,7 +35,7 @@ export function SkinStudio({ initial, onApply }: {
       : [...d.workspace.hidden, id] }
   }));
   const apply = () => {
-    const report = session.apply();
+    const report = session.apply(initial);
     if (!report.applied) { setError(report.findings.map(x => x.message).join("; ")); return; }
     refresh(); setError("");
     onApply?.(session.current().active);
@@ -106,7 +106,7 @@ export function SkinStudio({ initial, onApply }: {
           <button type="button" onClick={apply}>Применить</button>
           <button type="button" onClick={()=>{session.cancel(); refresh(); setError("");}}>Отменить</button>
           <button type="button" disabled={!snapshot.canRestore}
-            onClick={()=>{if(session.restore()){refresh();onApply?.(session.current().active);setError("");}}}>Откатить</button>
+            onClick={()=>{if(session.restore(initial)){refresh();onApply?.(session.current().active);setError("");}else setError("Проверьте настройки перед откатом.");}}>Откатить</button>
           <button type="button" onClick={()=>{session.resetDraft();refresh();setError("");}}>Заводская тема</button>
           <button type="button" onClick={download}>Экспорт .drmskin</button>
           <label>Импорт .drmskin<input type="file" accept=".drmskin,.json,application/json" onChange={e=>void importTheme(e)}/></label>
