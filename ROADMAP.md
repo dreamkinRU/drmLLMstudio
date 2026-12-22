@@ -38,8 +38,9 @@
 - **Тег:** `v0.1.13` · **Коммит:** `cb7ce5e` · **Дата:** 2026-12-22T20:52:13Z
 - **Артефакты:** `drmLLMstudio.exe`, `drm-stdio-local-worker.exe`, `README.md`, `SHA256SUMS.txt`
 - **Ссылка:** https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.13
-- [ ] **#225 (чат GGUF регрессии) — закрыть**
-- [ ] Владелец подписывает [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md)
+- [x] **#225 (чат GGUF регрессии) — закрыт** 2026-12-22 (PR #228)
+- [ ] Владелец подписывает [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md) — ожидает живой подписи владельца; решение «ДА» зафиксировано (commit `1f2ec76`)
+- **Post-release note (ревью 2026-12-22):** fix'ы PR #250 (`624e744`) и PR #290 (`24bfc7e`) влиты после тега `cb7ce5e` и в v0.1.13 не вошли — войдут в следующий релиз. Fast/browser FAIL на `624e744` (Playwright click timeout, run 51170353809) сменился зелёными Fast+Production на `24bfc7e` после PR #290. Digest'и assets релиза сверены с `SHA256SUMS.txt` — совпадают.
 
 ---
 
