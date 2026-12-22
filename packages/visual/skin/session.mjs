@@ -66,8 +66,15 @@ export function createSkinSession(initial = fresh()) {
     rebase(host) {
       const validated = validateConfig(host);
       draft = validateConfig(mergeEdits(active, draft, validated));
+      // Carry unrelated host changes into the rollback baseline, while
+      // retaining the pre-Apply values of fields changed by Studio.
+      // An external skin replacement invalidates the old rollback.
+      if (previous !== null) {
+        previous = JSON.stringify(active.skin) === JSON.stringify(validated.skin)
+          ? validateConfig(mergeEdits(active, previous, validated))
+          : null;
+      }
       active = validated;
-      previous = null;
       return clone(draft);
     }
   };
