@@ -1,36 +1,21 @@
+use crate::CALLER;
 use crate::local_inference;
 use drm_composition::{Core, CoreReply, CoreResult};
 use drm_contracts::{
     dto::{
         CancelGenerationParams, CancelGenerationResult, Command, GpuInfo, HardwarePassport,
-        HistoryEntry, OperationRequest, ReadHistoryParams, StatusResult,
+        HistoryEntry, OperationRequest, ReadHistoryParams,
     },
     CONTRACT_VERSION,
 };
 use drm_policy::{Action, Grant, Scope};
-use drm_resources::Budget;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-
-const CALLER: &str = "desktop-diagnostics";
 
 #[derive(Clone)]
 pub(crate) struct Host(pub(crate) Arc<Mutex<Core>>, pub(crate) Arc<local_inference::LocalInference>);
 
 impl Host {
-    pub(crate) fn new() -> Result<Self, String> {
-        // Deny resource admission until the later measured planner is available.
-        let mut core = Core::new(Budget { ram_bytes: 0, vram_bytes: BTreeMap::new() })
-            .map_err(|e| format!("{e:?}"))?;
-        core.start().map_err(|e| format!("{e:?}"))?;
-        for action in [Action::ReadStatus, Action::ReadHardware] {
-            core.configure_grant(CALLER, action, Scope::Global, Some(Grant::Allow))
-                .map_err(|e| format!("{e:?}"))?;
-        }
-        Ok(Self(Arc::new(Mutex::new(core)), Arc::new(local_inference::LocalInference::default())))
-    }
-
     pub(crate) fn query(&self, command: Command) -> Result<CoreResult, String> {
         let operation_id = match command {
             Command::GetStatus => "desktop-status",
@@ -47,33 +32,6 @@ impl Host {
         match core.submit(CALLER, request).map_err(|e| format!("{e:?}"))? {
             CoreReply::Completed(result) => Ok(result),
             _ => Err("unexpected core response".into()),
-        }
-    }
-
-    /// Trusted-host only; no Tauri command issues or accepts a launch permit.
-    /// A diagnostic build without a compiled policy anchor always fails closed.
-    #[cfg(windows)]
-    #[allow(dead_code)]
-    fn prepare_protected_release(
-        policy: &[u8], manifest: &[u8], sbom: &[u8],
-        sources: &BTreeMap<String, PathBuf>, fresh_root: &std::path::Path,
-    ) -> Result<drm_launch_trust::ProtectedSession, String> {
-        drm_launch_trust::issue(policy, manifest, sbom, sources, fresh_root)
-            .map(|permit| permit.consume())
-            .map_err(|e| e.0.to_string())
-    }
-
-    pub(crate) fn status(&self) -> Result<StatusResult, String> {
-        match self.query(Command::GetStatus)? {
-            CoreResult::Status(value) => Ok(StatusResult {
-                state: value.state.as_str().to_owned(),
-                model_required: value.model_required,
-                inference_available: self.1.available(),
-                app_version: None,
-                release_tag: None,
-                update_result: None,
-            }),
-            _ => Err("unexpected status response".into()),
         }
     }
 
