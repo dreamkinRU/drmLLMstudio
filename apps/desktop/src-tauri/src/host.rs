@@ -1,16 +1,94 @@
 use crate::CALLER;
 use crate::local_inference;
-use drm_composition::{Core, CoreReply, CoreResult};
+use drm_composition::{Core, CoreError, CoreReply, CoreResult};
 use drm_contracts::{
     dto::{
         CancelGenerationParams, CancelGenerationResult, Command, GpuInfo, HardwarePassport,
-        HistoryEntry, OperationRequest, ReadHistoryParams,
+        HistoryEntry, OperationRequest, ReadHistoryParams, StructuredError,
     },
-    CONTRACT_VERSION,
+    RetryDisposition, CONTRACT_VERSION,
 };
+use drm_storage::StorageError;
 use drm_policy::{Action, Grant, Scope};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+/** Host-originated errors preserve domain identity. A failed IPC connection
+ * is classified by the TypeScript adapter, never by the native host. */
+pub(crate) fn host_read_error(
+    operation: &str, code: &str, category: &str, retry: RetryDisposition, message: &str,
+) -> StructuredError {
+    StructuredError {
+        code: code.into(),
+        category: category.into(),
+        operation_id: operation.into(),
+        message: message.into(),
+        retry,
+        state_impact: "none".into(),
+        suggested_action: None,
+        diagnostic_id: None,
+    }
+}
+
+pub(crate) fn host_unavailable(operation: &str) -> StructuredError {
+    host_read_error(
+        operation, "core.unavailable", "core", RetryDisposition::Manual,
+        "The requested local operation is unavailable.",
+    )
+}
+
+pub(crate) fn core_read_error(operation: &str, failure: CoreError) -> StructuredError {
+    match failure {
+        // SQLite does not distinguish absent from foreign-owned rows. Neither
+        // should the public IPC error: do not disclose another user's history.
+        CoreError::StorageFailure(StorageError::Missing | StorageError::AccessDenied) => {
+            host_read_error(operation, "storage.not_found", "storage", RetryDisposition::Forbidden,
+                "The requested local record was not found.")
+        }
+        CoreError::StorageFailure(StorageError::Database) => host_read_error(
+            operation, "storage.unavailable", "storage", RetryDisposition::Manual,
+            "Local storage is unavailable.",
+        ),
+        CoreError::StorageFailure(StorageError::InvalidInput) => {
+            host_read_error(operation, "contract.invalid_params", "contract", RetryDisposition::Forbidden,
+                "The local read parameters are invalid.")
+        }
+        CoreError::Policy(_) => host_read_error(
+            operation, "policy.denied", "policy", RetryDisposition::Forbidden,
+            "The local read was denied.",
+        ),
+        _ => host_unavailable(operation),
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum HostReadFailure {
+    InvalidInput,
+    Core(CoreError),
+    Internal,
+}
+
+impl HostReadFailure {
+    pub(crate) fn structured(self, operation: &str) -> StructuredError {
+        match self {
+            Self::InvalidInput => host_read_error(
+                operation, "contract.invalid_params", "contract", RetryDisposition::Forbidden,
+                "The local read parameters are invalid.",
+            ),
+            Self::Core(error) => core_read_error(operation, error),
+            Self::Internal => host_unavailable(operation),
+        }
+    }
+}
+
+// Existing local self-checks return String and use '?'. The Tauri read
+// command boundary instead converts failures to generated StructuredError.
+impl From<HostReadFailure> for String {
+    fn from(error: HostReadFailure) -> Self {
+        format!("{error:?}")
+    }
+}
+
 
 #[derive(Clone)]
 pub(crate) struct Host(pub(crate) Arc<Mutex<Core>>, pub(crate) Arc<local_inference::LocalInference>);
@@ -82,6 +160,10 @@ impl Host {
     /// Local durable history read. Storage activates lazily on first use under
     /// the OS app-data directory; local CPU mode reuses the same owned sessions.
     pub(crate) fn history(&self, session_id: String, limit: u32, after: Option<String>) -> Result<Vec<HistoryEntry>, String> {
+        self.history_typed(session_id, limit, after).map_err(Into::into)
+    }
+
+    pub(crate) fn history_typed(&self, session_id: String, limit: u32, after: Option<String>) -> Result<Vec<HistoryEntry>, HostReadFailure> {
         if session_id.is_empty()
             || session_id.len() > 128
             || session_id.chars().any(char::is_control)
@@ -92,10 +174,10 @@ impl Host {
                     || cursor.chars().any(char::is_control)
             })
         {
-            return Err("invalid history request".into());
+            return Err(HostReadFailure::InvalidInput);
         }
-        let mut core = self.0.lock().map_err(|_| "core unavailable")?;
-        Self::ensure_storage(&mut core)?;
+        let mut core = self.0.lock().map_err(|_| HostReadFailure::Internal)?;
+        Self::ensure_storage(&mut core).map_err(|_| HostReadFailure::Internal)?;
         // IPC session identifiers are not proof of ownership.
         // Only trusted host configuration may grant history access.
         let request = OperationRequest {
@@ -103,7 +185,7 @@ impl Host {
             operation_id: "desktop-history".into(),
             request: Command::ReadHistory(ReadHistoryParams { session_id, limit, after }),
         };
-        match core.submit_process_history(request).map_err(|e| format!("{e:?}"))? {
+        match core.submit_process_history(request).map_err(HostReadFailure::Core)? {
             CoreReply::Completed(CoreResult::History(entries)) => Ok(entries
                 .iter()
                 .map(|entry| HistoryEntry {
@@ -112,7 +194,7 @@ impl Host {
                     persisted_seq: entry.persisted_seq,
                 })
                 .collect()),
-            _ => Err("unexpected core response".into()),
+            _ => Err(HostReadFailure::Internal),
         }
     }
 

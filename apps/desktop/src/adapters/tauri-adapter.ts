@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   ADAPTER_CONTRACT_VERSION,
+  isAdapterError,
   type CoreAdapter,
   type StructuredError,
   type StatusResult,
@@ -12,7 +13,9 @@ import {
 async function read<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
     return await invoke<T>(command, args);
-  } catch {
+  } catch (reason) {
+    // Preserve trusted host domain failures; only an untyped rejection is IPC.
+    if (isAdapterError(reason)) throw reason;
     const error: StructuredError = {
       code: "transport.ipc_failed",
       category: "transport",
