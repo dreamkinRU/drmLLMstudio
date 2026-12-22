@@ -128,3 +128,31 @@ test("rebase clears stale restore point", () => {
   assert.equal(session.current().canRestore, false);
   assert.equal(session.restore(), false);
 });
+
+test("rebase preserves Studio rollback after an unrelated Desktop setting update", () => {
+  const initial = fresh();
+  const session = createSkinSession(initial);
+  session.edit(d => { d.skin.name = "Custom"; return d; });
+  assert.equal(session.apply().applied, true);
+  assert.equal(session.current().canRestore, true);
+
+  const hostUpdate = session.current().active;
+  hostUpdate.behavior.interval = 90;
+  session.rebase(hostUpdate);
+  assert.equal(session.current().canRestore, true);
+  assert.equal(session.restore(hostUpdate), true);
+  assert.equal(session.current().active.skin.name, initial.skin.name);
+  assert.equal(session.current().active.behavior.interval, 90);
+});
+
+test("rebase clears rollback if the host replaces the applied skin", () => {
+  const session = createSkinSession(fresh());
+  session.edit(d => { d.skin.name = "Custom"; return d; });
+  assert.equal(session.apply().applied, true);
+
+  const replacement = session.current().active;
+  replacement.skin.name = "Externally Replaced";
+  session.rebase(replacement);
+  assert.equal(session.current().canRestore, false);
+  assert.equal(session.restore(replacement), false);
+});
