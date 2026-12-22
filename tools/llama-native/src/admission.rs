@@ -17,7 +17,9 @@ pub struct NativeAdmission {
 }
 
 impl NativeAdmission {
-    #[cfg(test)]
+    // The pinned reference fixture needs the same one-shot admission gate.
+    // Never expose arbitrary admission construction in a production build.
+    #[cfg(any(test, feature = "reference-fixture"))]
     pub fn new(generation_id: u64) -> Result<Self, AdmissionError> {
         if generation_id == 0 { return Err(AdmissionError::Invalid); }
         Ok(Self {
@@ -27,11 +29,18 @@ impl NativeAdmission {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "reference-fixture"))]
     pub fn cancel(&self, generation_id: u64) -> Result<(), AdmissionError> {
         if generation_id != self.generation_id { return Err(AdmissionError::Invalid); }
         self.cancelled.store(true, Ordering::Release);
         Ok(())
+    }
+
+    /// Read the cancellation state only in the pinned reference fixture.
+    /// A production worker must obtain it from the one-shot admit() result.
+    #[cfg(feature = "reference-fixture")]
+    pub fn cancellation_flag(&self) -> &AtomicBool {
+        &self.cancelled
     }
 
     /// Consume the one-shot permit before handing execution to llama.cpp.
