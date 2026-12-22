@@ -48,6 +48,6 @@
       "Cargo registry index and archives",
       "npm content-addressed archives"
     ],
-    "compiled": "ref-scoped writes; pull requests may restore only the exact content, runner and Rust matched Core cache from refs/heads/main; no broad cross-ref fallback"
+    "compiled": "ref and commit scoped, no cross-ref fallback"
   }
 }
