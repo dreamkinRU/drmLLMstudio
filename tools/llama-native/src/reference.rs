@@ -65,7 +65,6 @@ pub fn run() -> Result<(), String> {
         return Err("duplicate native dispatch permitted".into());
     }
     let ttft = result.first_token.ok_or("no generated token")?;
-    let prefill = result.prefill.ok_or("no measured prefill")?;
     if result.generated_tokens == 0 || result.generated_tokens > 24 ||
         result.text.trim().is_empty() || result.text.len() > 4096 ||
         result.reason == Finish::Cancelled {
@@ -78,7 +77,7 @@ pub fn run() -> Result<(), String> {
         .open(cwd.join("reference-result.txt")).map_err(|e| e.to_string())?;
     write!(out, "DRMREF1\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         result.prompt_tokens, result.generated_tokens, load.as_micros(),
-        prefill.as_micros(), ttft.as_micros(), result.elapsed.as_micros(), result.text)
+        result.prefill.as_micros(), ttft.as_micros(), result.elapsed.as_micros(), result.text)
         .map_err(|e| e.to_string())?;
     out.sync_all().map_err(|e| e.to_string())?;
     Ok(())

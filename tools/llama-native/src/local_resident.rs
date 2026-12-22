@@ -116,6 +116,14 @@ pub fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), String>
 // Preserve measured decode outcome even when the worker emitted no text.
 // A zero-delta terminal remains a failure for the host's TurnGate, but must
 // not discard the genuine native finish reason and token accounting.
+fn measured_prefill(generation: &Generation) -> Option<Duration> {
+    if matches!(&generation.reason, Finish::Cancelled) && generation.prompt_tokens == 0 {
+        None
+    } else {
+        Some(generation.prefill)
+    }
+}
+
 fn terminal_outcome(
     result: Result<Generation, EngineError>,
     latest: &str,
@@ -124,10 +132,11 @@ fn terminal_outcome(
 ) -> (Option<String>, Option<String>) {
     match result {
         Ok(generation) => {
-            let decode = generation.prefill
+            let prefill = measured_prefill(&generation);
+            let decode = prefill
                 .map(|prefill| generation.elapsed.saturating_sub(prefill));
             let seconds = decode.map_or(0.0, |value| value.as_secs_f64());
-            let prefill_ms = generation.prefill
+            let prefill_ms = prefill
                 .map(|value| value.as_millis().to_string())
                 .unwrap_or_default();
             let first_token_ms = generation
@@ -174,7 +183,7 @@ mod terminal_outcome_tests {
 
     fn generation(text: &str, tokens: u32, reason: Finish) -> Generation {
         Generation { text: text.into(), prompt_tokens: 17, generated_tokens: tokens,
-            prefill: Some(Duration::from_millis(12)), first_token: None,
+            prefill: Duration::from_millis(12), first_token: None,
             elapsed: Duration::from_millis(32), reason }
     }
 
@@ -230,8 +239,8 @@ mod terminal_outcome_tests {
 
     #[test]
     fn measured_zero_prefill_is_not_treated_as_missing() {
-        let mut generation = generation("", 0, Finish::EndOfGeneration);
-        generation.prefill = Some(Duration::ZERO);
+        let mut generation = generation("", 0, Finish::Cancelled);
+        generation.prefill = Duration::ZERO;
         generation.elapsed = Duration::from_millis(25);
         let (report, _) = terminal_outcome(Ok(generation), "", profile(), 0);
         let report = report.unwrap();
@@ -239,23 +248,17 @@ mod terminal_outcome_tests {
         assert!(report.contains("decode_ms=25"));
     }
 
-    #[test]
-    fn early_cancellation_leaves_unmeasured_timing_unknown() {
+    fn assert_early_cancellation_has_unmeasured_timing(latest: &str) {
         let generation = Generation {
             text: String::new(),
             prompt_tokens: 0,
             generated_tokens: 0,
-            prefill: None,
+            prefill: Duration::ZERO,
             first_token: None,
             elapsed: Duration::from_millis(25),
             reason: Finish::Cancelled,
         };
-        let (report, error) = terminal_outcome(
-            Ok(generation),
-            "stage=prefill\nprompt_tokens=17",
-            profile(),
-            0,
-        );
+        let (report, error) = terminal_outcome(Ok(generation), latest, profile(), 0);
         assert_eq!(error.as_deref(), Some("Model returned no text"));
         let report = report.expect("cancelled finish reason remains available");
         assert!(report.contains("elapsed_ms=25"));
@@ -269,7 +272,17 @@ mod terminal_outcome_tests {
     }
 
     #[test]
-    fn measured_cancellation_preserves_actual_timing() {
+    fn cancellation_before_prefill_leaves_unmeasured_timing_unknown() {
+        assert_early_cancellation_has_unmeasured_timing("");
+    }
+
+    #[test]
+    fn cancellation_during_prefill_leaves_unmeasured_timing_unknown() {
+        assert_early_cancellation_has_unmeasured_timing("stage=prefill\nprompt_tokens=17");
+    }
+
+    #[test]
+    fn cancellation_during_decode_preserves_actual_timing() {
         let (report, error) = terminal_outcome(
             Ok(generation("", 0, Finish::Cancelled)),
             "stage=decoding\nprompt_tokens=17",
