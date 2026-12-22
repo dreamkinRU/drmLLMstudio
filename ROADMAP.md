@@ -1,5 +1,40 @@
 # ROADMAP — drmLLMstudio
 
+## Статус готовности релиза (2026-12-22)
+
+**Текущий стабильный релиз:** `v0.1.12` (Latest) — **candidate-not-accepted** по критериям ACCEPTANCE.md.
+
+### Гейт-матрица
+
+| Гейт | Статус | Блокирующая причина | Issue |
+|------|--------|---------------------|-------|
+| **G0** (спецификация/контракты) | 🔴 OPEN | Нет назначенных ролей, branch protection off, 109 решений не приняты | [#282](https://github.com/dreamkinRU/drmLLMstudio/issues/282) |
+| **G1** (Core) | 🟡 PARTIAL | Код есть, CI зелёный, формальное закрытие требует независимой приёмки | — |
+| **G2** (native smoke) | 🟡 PARTIAL | SEC-01/TRUST-01 не закрыты, реальный GGUF inference NOT RUN | [#283](https://github.com/dreamkinRU/drmLLMstudio/issues/283) |
+| **G3** (First Console / CHAT-06) | 🔴 BLOCKED | Нет фактического user generation readiness gate; UI/history E2E не подтверждены | [#285](https://github.com/dreamkinRU/drmLLMstudio/issues/285) |
+| **G4–G6** | ⚪ NOT RUN | Зависят от G3 | — |
+| **R1 release readiness** | 🔴 BLOCKED | SEC-01, TRUST-01, CHAT-06 — все PARTIAL/BLOCKED | [#283](https://github.com/dreamkinRU/drmLLMstudio/issues/283) |
+
+### Блокеры релиза (P0)
+
+1. **G0 closure** — [#282](https://github.com/dreamkinRU/drmLLMstudio/issues/282): назначение PM/revizorov, branch protection, принятие 109 решений
+2. **R1 focus** — [#283](https://github.com/dreamkinRU/drmLLMstudio/issues/283): SEC-01/TRUST-01, нужен Windows runner с физическим GPU
+3. **P0 issues** — [#284](https://github.com/dreamkinRU/drmLLMstudio/issues/284): закрыть #259 (Qwen3.8) и #225 (чат GGUF) перед следующим релизом
+4. **Release hold** — [#285](https://github.com/dreamkinRU/drmLLMstudio/issues/285): не публиковать v0.1.13+ до закрытия CHAT-06/G3
+
+### Правило публикации
+
+**Не публиковать v0.1.13+ до выполнения всех условий:**
+- [ ] CHAT-06 закрыт (user generation readiness gate)
+- [ ] G3 закрыт (First Console acceptance)  
+- [ ] SEC-01 и TRUST-01 закрыты (R1)
+- [ ] P0 issues #259 и #225 закрыты
+- [ ] Владелец явно утвердил релиз
+
+Patch-релизы (v0.1.12.x) для критических багфиксов допускаются с явного разрешения владельца, но маркируются как **candidate-not-accepted**.
+
+---
+
 ## Текущая очередь разработки
 
 **[Генеральный план и история восстановления](docs/product/recovery/README.md)** · [Сверка 54 задач и 109 решений](apps/desktop/src/visual/roadmap.json) · [Исходный граф G0–G6](docs/product/TASKS.md)
