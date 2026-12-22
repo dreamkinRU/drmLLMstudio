@@ -1,6 +1,6 @@
 use drm_llm::local_wire::{
-    assistant_context, receive, send, Event, Request, ResponseMode, Turn, TurnGate, MAX_FRAME,
-    MAX_HISTORY, MAX_PROMPT_BYTES, VERSION,
+    assistant_context, receive, send, thinking_budget, Event, Request, ResponseMode, Turn,
+    TurnGate, MAX_FRAME, MAX_HISTORY, MAX_PROMPT_BYTES, THINKING_BUDGET_DIVISOR, VERSION,
 };
 
 fn generate(id: u64, response_mode: ResponseMode) -> Request {
@@ -257,4 +257,105 @@ fn full_turn_stream_round_trip_matches_gate_watermark() {
     }
     assert_eq!(text, "<think>ok</think> final answer");
     assert_eq!(assistant_context(&text), Some("final answer"));
+}
+
+#[test]
+fn thinking_budget_contract_reserves_half_the_output_for_the_answer() {
+    assert_eq!(THINKING_BUDGET_DIVISOR, 2);
+    assert_eq!(thinking_budget(0), 0);
+    assert_eq!(thinking_budget(1), 0);
+    assert_eq!(thinking_budget(512), 256);
+    assert_eq!(thinking_budget(u32::MAX), u32::MAX / 2);
+    for n in [2u32, 3, 255, 256, 511, 512, 1024, 4096] {
+        let budget = thinking_budget(n);
+        assert!(budget <= n);
+        assert_eq!(budget, n / 2);
+        assert!(thinking_budget(n + 1) >= budget);
+    }
+    // The wire itself carries no budget knob: enforcement stays native-side.
+    let with_knob = r#"{"type":"generate","id":2,"prompt":"hi","history":[],"response_mode":"fast","thinking_budget":256}"#;
+    assert!(serde_json::from_str::<Request>(with_knob).is_err());
+}
+
+#[test]
+fn answer_recovery_handles_force_closed_and_leading_close_tag() {
+    // Native half-budget recovery force-closes reasoning; the final answer
+    // after the injected closing tag is recovered into continuation history.
+    let recovered = format!(
+        "{}long reasoning\n{}\n\nrecovered answer",
+        "<think>", "</think>"
+    );
+    assert_eq!(assistant_context(&recovered), Some("recovered answer"));
+    // The model closed an empty reasoning block without an opening tag.
+    assert_eq!(
+        assistant_context(&format!("{}final answer", "</think>")),
+        Some("final answer")
+    );
+    assert_eq!(assistant_context(&format!("{}  \n", "</think>")), None);
+    // Never fabricated: unclosed reasoning at the output limit has no answer.
+    assert_eq!(
+        assistant_context(&format!("{}unclosed reasoning", "<think>")),
+        None
+    );
+    assert_eq!(
+        assistant_context(&format!("{}reasoning{}", "<think>", "</think>")),
+        None
+    );
+}
+
+#[test]
+fn reasoning_only_token_limit_turn_preserves_raw_bytes_and_skips_history() {
+    let raw = format!("{}{}", "<think>", "reasoning ".repeat(512));
+    assert_eq!(assistant_context(&raw), None);
+    let mut bytes = Vec::new();
+    send(&mut bytes, &generate(31, ResponseMode::ModelDefault)).unwrap();
+    let mut seq = 0u64;
+    for chunk in raw.as_bytes().chunks(4096) {
+        seq += 1;
+        send(
+            &mut bytes,
+            &Event::Delta {
+                id: 31,
+                seq,
+                text: String::from_utf8(chunk.to_vec()).unwrap(),
+            },
+        )
+        .unwrap();
+    }
+    send(
+        &mut bytes,
+        &Event::Terminal {
+            id: 31,
+            through: seq,
+            error: None,
+        },
+    )
+    .unwrap();
+    let mut reader = bytes.as_slice();
+    assert!(receive::<Request>(&mut reader).unwrap().is_some());
+    let mut gate = TurnGate::new(31).unwrap();
+    let mut replayed = String::new();
+    loop {
+        match receive::<Event>(&mut reader).unwrap() {
+            Some(Event::Delta { id, seq, text }) => {
+                gate.delta(id, seq, &text).unwrap();
+                replayed.push_str(&text);
+            }
+            Some(Event::Terminal { id, through, error }) => {
+                gate.terminal(id, through).unwrap();
+                assert_eq!(error, None);
+                break;
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    assert_eq!(replayed, raw);
+    assert_eq!(assistant_context(&replayed), None);
+    let mut request = generate(32, ResponseMode::Fast);
+    let Request::Generate { history, .. } = &mut request;
+    history.push(Turn {
+        user: "q".into(),
+        assistant: String::new(),
+    });
+    assert!(!request.valid());
 }

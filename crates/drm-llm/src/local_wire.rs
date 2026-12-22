@@ -9,6 +9,19 @@ pub const MAX_FRAME: usize = 1024 * 1024;
 pub const MAX_HISTORY: usize = 24;
 pub const MAX_PROMPT_BYTES: usize = 128 * 1024;
 
+/// Reasoning reservation enforced by the native resident decoder on recognized
+/// compatible Qwen templates: once half of the per-turn output budget is spent
+/// inside an unclosed reasoning block, the decoder force-closes the block so the
+/// remaining budget can still produce a final answer. The wire carries no budget
+/// knob (`deny_unknown_fields`), so this is a shared contract value, not
+/// wire-level enforcement; only the native side enforces it.
+pub const THINKING_BUDGET_DIVISOR: u32 = 2;
+
+/// Half of the per-turn output budget reserved for the final answer.
+pub fn thinking_budget(output_tokens: u32) -> u32 {
+    output_tokens / THINKING_BUDGET_DIVISOR
+}
+
 /// Resident-path model file identity: an Ollama content-addressed blob name
 /// (`sha256-<64 hex>`) or a `.gguf` extension. The host remains the single
 /// authority for content validation; this is only the shared file-name rule
@@ -41,10 +54,16 @@ pub enum ResponseMode {
 
 /// Keep final content, not internal reasoning, in future inference context.
 /// The original SQLite record remains unchanged and accessible in history.
+/// Answer recovery never fabricates: an unclosed reasoning block (token-limit
+/// reasoning-only turn) or an empty answer yields `None`.
 pub fn assistant_context(raw: &str) -> Option<&str> {
     let leading = raw.trim_start();
     let answer = if leading.starts_with("<think>") {
         leading.split_once("</think>")?.1.trim()
+    } else if let Some(rest) = leading.strip_prefix("</think>") {
+        // The model closed an empty reasoning block without an opening tag;
+        // recover only the final content that follows the closing tag.
+        rest.trim()
     } else {
         leading.trim_end()
     };
@@ -250,6 +269,10 @@ mod tests {
         );
         assert_eq!(assistant_context("<think>unfinished"), None);
         assert_eq!(assistant_context("<think></think>  "), None);
+        assert_eq!(assistant_context("</think>final"), Some("final"));
+        assert_eq!(assistant_context("  </think>\n\nfinal"), Some("final"));
+        assert_eq!(assistant_context("</think>"), None);
+        assert_eq!(assistant_context("</think>  \n"), None);
         assert_eq!(
             assistant_context("ordinary answer"),
             Some("ordinary answer")
