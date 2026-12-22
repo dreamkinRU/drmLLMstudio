@@ -6,6 +6,7 @@ Publication here records an intent, not permission to write another Git ref.
 """
 import json
 from dataclasses import asdict
+from agent_clock import wall_seconds
 from agent_lease import Lease, acquire, renew, release, validate
 
 
@@ -14,8 +15,9 @@ class Conflict(RuntimeError):
 
 
 class CasLedger:
-    def __init__(self, backend):
+    def __init__(self, backend, clock=wall_seconds):
         self.backend = backend
+        self._clock = clock
 
     def _change(self, key, transition):
         if type(key) is not str or not key.strip():
@@ -40,21 +42,30 @@ class CasLedger:
             return result
         return self._change(key, transition)
 
-    def acquire(self, key, owner, now, ttl):
-        return self._lease(key, acquire, owner, now, ttl)
+    def acquire(self, key, owner, ttl):
+        return self._lease(key, lambda current: acquire(current, owner, self._clock(), ttl))
 
-    def renew(self, key, owner, fence, now, ttl):
-        return self._lease(key, renew, owner, fence, now, ttl)
+    def renew(self, key, owner, fence, ttl):
+        return self._lease(key, lambda current: renew(current, owner, fence, self._clock(), ttl))
 
-    def release(self, key, owner, fence, now):
-        return self._lease(key, release, owner, fence, now)
+    def release(self, key, owner, fence):
+        return self._lease(key, lambda current: release(current, owner, fence, self._clock()))
 
-    def record_publication(self, key, owner, fence, now, commit):
+    def record_publication(self, key, owner, fence, commit):
         import re
         if type(commit) is not str or not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise ValueError("invalid commit")
         def transition(state, current):
-            validate(current, owner, fence, now)
+            validate(current, owner, fence, self._clock())
+            previous = state["publications"].get(key)
+            if previous is not None:
+                if previous["fence"] > fence:
+                    raise ValueError("stale publication fence")
+                if previous["fence"] == fence:
+                    expected = {"owner": owner, "fence": fence, "commit": commit}
+                    if previous != expected:
+                        raise ValueError("publication fence already used")
+                    return commit
             state["publications"][key] = {"owner": owner, "fence": fence, "commit": commit}
             return commit
         return self._change(key, transition)
