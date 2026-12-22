@@ -1,9 +1,9 @@
 # ROADMAP — drmLLMstudio
 
-## Статус готовности релиза (обновлено 2026-12-22 20:50 UTC)
+## Статус готовности релиза (обновлено 2026-12-22 21:00 UTC)
 
-**Текущий стабильный релиз:** `v0.1.12` (Latest).
-**Целевой релиз:** `v0.1.13` — см. [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md)
+**Текущий стабильный релиз:** `v0.1.13` (Latest, опубликован 2026-12-22T20:52:13Z, commit `cb7ce5e`).
+**Scope:** partial 0.x local-only portable — см. [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md)
 
 ### Гейт-матрица (partial 0.x scope, owner-accepted)
 
@@ -23,7 +23,7 @@
 3. **P0 issues** — [#284](https://github.com/dreamkinRU/drmLLMstudio/issues/284): ✅ **ЗАКРЫТ**. #259 (PR #280) + #225 (PR #228) оба resolved.
 4. **Release hold** — [#285](https://github.com/dreamkinRU/drmLLMstudio/issues/285): ✅ Условия выполнены. Ожидает финального owner decision на публикацию.
 
-### Условия публикации v0.1.13
+### Условия публикации v0.1.13 — ВСЕ ВЫПОЛНЕНЫ ✅
 
 - [x] Branch protection активна (ruleset 30260524)
 - [x] G0 closure record ACCEPTED (commit 29ba691)
@@ -31,7 +31,13 @@
 - [x] #259 wire-фикс vlit (PR #280)
 - [x] #225 чат GGUF исправлен (PR #228)
 - [x] Release Scope Manifest в main (commit 36d8b5f)
-- [ ] **Owner final decision: публиковать v0.1.13**
+- [x] **Owner final decision: ДА → v0.1.13 опубликован (commit cb7ce5e)**
+
+### Релиз v0.1.13
+
+- **Тег:** `v0.1.13` · **Коммит:** `cb7ce5e` · **Дата:** 2026-12-22T20:52:13Z
+- **Артефакты:** `drmLLMstudio.exe`, `drm-stdio-local-worker.exe`, `README.md`, `SHA256SUMS.txt`
+- **Ссылка:** https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.13
 - [ ] **#225 (чат GGUF регрессии) — закрыть**
 - [ ] Владелец подписывает [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md)
 
