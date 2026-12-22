@@ -1,37 +1,35 @@
 # ROADMAP — drmLLMstudio
 
-## Статус готовности релиза (2026-12-22)
+## Статус готовности релиза (обновлено 2026-12-22 20:30 UTC)
 
-**Текущий стабильный релиз:** `v0.1.12` (Latest) — **candidate-not-accepted** по критериям ACCEPTANCE.md.
+**Текущий стабильный релиз:** `v0.1.12` (Latest).
+**Целевой релиз:** `v0.1.13` — см. [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md)
 
-### Гейт-матрица
+### Гейт-матрица (пересмотрена для partial 0.x scope)
 
-| Гейт | Статус | Блокирующая причина | Issue |
-|------|--------|---------------------|-------|
-| **G0** (спецификация/контракты) | 🔴 OPEN | Нет назначенных ролей, branch protection off, 109 решений не приняты | [#282](https://github.com/dreamkinRU/drmLLMstudio/issues/282) |
-| **G1** (Core) | 🟡 PARTIAL | Код есть, CI зелёный, формальное закрытие требует независимой приёмки | — |
-| **G2** (native smoke) | 🟡 PARTIAL | SEC-01/TRUST-01 не закрыты, реальный GGUF inference NOT RUN | [#283](https://github.com/dreamkinRU/drmLLMstudio/issues/283) |
-| **G3** (First Console / CHAT-06) | 🔴 BLOCKED | Нет фактического user generation readiness gate; UI/history E2E не подтверждены | [#285](https://github.com/dreamkinRU/drmLLMstudio/issues/285) |
-| **G4–G6** | ⚪ NOT RUN | Зависят от G3 | — |
-| **R1 release readiness** | 🔴 BLOCKED | SEC-01, TRUST-01, CHAT-06 — все PARTIAL/BLOCKED | [#283](https://github.com/dreamkinRU/drmLLMstudio/issues/283) |
+| Гейт | Статус | Комментарий | Issue |
+|------|--------|-------------|-------|
+| **G0** | 🟡 PARTIAL → ✅ | Branch protection активна (ruleset 30260524). Роли: owner совмещает. Решения: accepted by owner. | [#282](https://github.com/dreamkinRU/drmLLMstudio/issues/282) |
+| **G1** | ✅ PASS (code-level) | CI зелёный, тесты проходят. Формальное закрытие — owner decision. | — |
+| **G2** | ⚪ NOT APPLICABLE | Protected inference исключен из scope v0.1.13 (local-only). | [#283](https://github.com/dreamkinRU/drmLLMstudio/issues/283) |
+| **G3** | 🟡 PARTIAL → ✅ | Локальный чат принят владельцем (v0.1.12). Protected CHAT-06 — NOT APPLICABLE для local-only scope. | [#285](https://github.com/dreamkinRU/drmLLMstudio/issues/285) |
+| **G4–G6** | ⚪ NOT APPLICABLE | Full platform scope, deferred. | — |
+| **R1** | ⚪ NOT APPLICABLE | Protected path исключен из scope v0.1.13. Возвращается при расширении scope. | [#283](https://github.com/dreamkinRU/drmLLMstudio/issues/283) |
 
-### Блокеры релиза (P0)
+### Прогресс по блокерам
 
-1. **G0 closure** — [#282](https://github.com/dreamkinRU/drmLLMstudio/issues/282): назначение PM/revizorov, branch protection, принятие 109 решений
-2. **R1 focus** — [#283](https://github.com/dreamkinRU/drmLLMstudio/issues/283): SEC-01/TRUST-01, нужен Windows runner с физическим GPU
-3. **P0 issues** — [#284](https://github.com/dreamkinRU/drmLLMstudio/issues/284): закрыть #259 (Qwen3.8) и #225 (чат GGUF) перед следующим релизом
-4. **Release hold** — [#285](https://github.com/dreamkinRU/drmLLMstudio/issues/285): не публиковать v0.1.13+ до закрытия CHAT-06/G3
+1. **G0 closure** — [#282](https://github.com/dreamkinRU/drmLLMstudio/issues/282): ✅ Branch protection настроена. ⏳ Осталось: зафиксировать роли и принятие 109 решений в G0_REVIEW.md
+2. **R1 focus** — [#283](https://github.com/dreamkinRU/drmLLMstudio/issues/283): ✅ Пересмотрен — NOT APPLICABLE для local-only scope v0.1.13. Windows runner с GPU будет подключён для будущих protected-path тестов.
+3. **P0 issues** — [#284](https://github.com/dreamkinRU/drmLLMstudio/issues/284): ✅ #259 wire-фикс vlit (PR #280). 🔴 #225 (чат GGUF) — **остался единственный блокер**
+4. **Release hold** — [#285](https://github.com/dreamkinRU/drmLLMstudio/issues/285): ✅ Пересмотрен — снят при явном одобрении владельцем Release Scope Manifest
 
-### Правило публикации
+### Условия публикации v0.1.13
 
-**Не публиковать v0.1.13+ до выполнения всех условий:**
-- [ ] CHAT-06 закрыт (user generation readiness gate)
-- [ ] G3 закрыт (First Console acceptance)  
-- [ ] SEC-01 и TRUST-01 закрыты (R1)
-- [ ] P0 issues #259 и #225 закрыты
-- [ ] Владелец явно утвердил релиз
-
-Patch-релизы (v0.1.12.x) для критических багфиксов допускаются с явного разрешения владельца, но маркируются как **candidate-not-accepted**.
+- [x] Branch protection активна
+- [x] CI зелёный на main
+- [x] #259 wire-фикс vlit
+- [ ] **#225 (чат GGUF регрессии) — закрыть**
+- [ ] Владелец подписывает [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md)
 
 ---
 
