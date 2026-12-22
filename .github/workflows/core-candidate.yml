@@ -125,6 +125,8 @@ jobs:
         run: python .github/ci/core-source-times.py restore
       - name: Core architecture fitness
         run: python scripts/check_core_architecture.py
+      - name: Frontend architecture fitness
+        run: python scripts/check_frontend_architecture.py
       - name: Workspace build
         run: cargo check --workspace --all-targets --locked
       - name: Workspace tests
