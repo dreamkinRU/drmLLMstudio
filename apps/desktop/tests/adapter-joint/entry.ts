@@ -80,13 +80,20 @@ async function main() {
     await capture(() => fixture.readHistory("fixture-session", 7, f7.nextCursor ?? undefined)),
   );
 
-  // Known gap (documented, follow-up issue): host wire is Result<T, String>, so
-  // domain errors on the Tauri path wrap as transport.ipc_failed while the
-  // fixture produces storage.not_found. Structured host errors are v0.1.1 scope.
-  const tErr = await capture(() => tauri.readHistory("unknown-session", 5));
-  const fErr = await capture(() => fixture.readHistory("unknown-session", 5));
-  out.push(`INFO domain-error parity: tauri=${JSON.stringify(tErr)} fixture=${JSON.stringify(fErr)}`);
-  out.push("INFO known gap: host Result<T,String> wire cannot carry storage.not_found; structured host errors = v0.1.1 follow-up");
+  // Host-structured errors must have exact fixture code/category/retry parity.
+  compare("missing session preserves domain error",
+    await capture(() => tauri.readHistory("unknown-session", 5)),
+    await capture(() => fixture.readHistory("unknown-session", 5)));
+  compare("unknown cursor preserves domain error",
+    await capture(() => tauri.readHistory("fixture-session", 5, "invalid-cursor")),
+    await capture(() => fixture.readHistory("fixture-session", 5, "invalid-cursor")));
+  compare("unknown generation preserves domain error",
+    await capture(() => tauri.readGeneration("nonexistent")),
+    await capture(() => fixture.readGeneration("nonexistent")));
+  const transport = await capture(() => tauri.readGeneration("__transport_failure__"));
+  expect("unstructured reject remains transport.ipc_failed",
+    transport.err?.code === "transport.ipc_failed" &&
+    transport.err?.category === "transport" && transport.err?.retry === "manual");
 
   console.log(out.join("\n"));
   console.log(failures === 0 ? "JOINT_ACCEPTANCE_PASS" : `JOINT_ACCEPTANCE_FAIL(${failures})`);

@@ -43,7 +43,7 @@ def hashes():
 
 
 def upload(page, profile, name):
-    page.locator('input[type="file"]').set_input_files({
+    page.get_by_label("Импорт в черновик").set_input_files({
         "name": name, "mimeType": "application/json",
         "buffer": json.dumps(profile, ensure_ascii=False).encode("utf-8"),
     })

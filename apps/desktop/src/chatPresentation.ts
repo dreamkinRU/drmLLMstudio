@@ -39,7 +39,8 @@ export function metricFields(report:string|null):Record<string,string> {
 export function mergeMetricReport(previous:string|null,latest:string):string {
   const prior=metricFields(previous),incoming=metricFields(latest);
   const backendChanged=!!incoming.backend?.trim()&&!!prior.backend?.trim()&&incoming.backend!==prior.backend;
-  const merged:Record<string,string>=Object.assign(Object.create(null),prior);
+  // A backend transition invalidates the prior device and performance sample.
+  const merged:Record<string,string>=Object.assign(Object.create(null),backendChanged?{}:prior);
   for(const [key,value] of Object.entries(incoming)){
     if(!backendChanged&&value.trim()===""&&merged[key]?.trim())continue;
     merged[key]=value;
@@ -100,4 +101,16 @@ export function continuationProjection(prompt:string,raw:string,streaming=false)
   const {answer,reasoning}=presentReply(raw);
   const clean=continuationDisplay(previous,answer);
   return clean===answer?raw:reasoning?"<think>"+reasoning+"</think>"+clean:clean;
+}
+
+export function sessionErrorMessage(error: unknown): string {
+  if (typeof error === "string" && error.trim()) return error;
+  if (error && typeof error === "object") {
+    const { message, code } = error as { message?: unknown; code?: unknown };
+    const detail = typeof message === "string" ? message.trim() : "";
+    const id = typeof code === "string" ? code.trim() : "";
+    if (detail && id) return detail + " (" + id + ")";
+    if (detail || id) return detail || id;
+  }
+  return "Неизвестная ошибка";
 }

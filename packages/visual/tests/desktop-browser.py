@@ -168,6 +168,23 @@ try:
         page.get_by_role("button",name="Настройки",exact=True).click()
         expect(page.get_by_role("heading",name="Настройки интерфейса")).to_be_visible()
         shell = page.locator(".visual-shell")
+        page.get_by_role("button", name="Поведение", exact=True).click()
+        interval = page.get_by_role("spinbutton", name=re.compile("Интервал"))
+        expect(interval).to_have_value("30")
+        interval.fill("60")
+        studio = page.locator(".skin-studio")
+        summary = page.locator("summary").filter(has_text="drmSkin Studio")
+        summary.click()
+        studio.get_by_label("Имя темы").fill("Custom")
+        studio.get_by_role("button", name="Применить", exact=True).click()
+        expect(studio.locator(".skin-studio-status")).to_contain_text("Custom")
+        expect(interval).to_have_value("60")
+        interval.fill("90")
+        studio.get_by_role("button", name="Откатить").click()
+        expect(studio.locator(".skin-studio-status")).not_to_contain_text("Custom")
+        expect(interval).to_have_value("90")
+        summary.click()
+        page.get_by_role("button", name="Внешний вид", exact=True).click()
         for profile, accent in (("Cyber Grid", "#bf9fff"), ("Terminal Classic", "#79ef8e")):
             before = shell.evaluate("el => el.style.getPropertyValue('--accent')")
             page.get_by_role("button", name=re.compile(profile)).click()
@@ -311,7 +328,7 @@ try:
               }
               if (cmd === 'plugin:event|unlisten') return null;
               if (cmd === 'read_status') return {state:'ready', modelRequired:false, inferenceAvailable:true};
-              if (cmd === 'list_sessions') return ['stream-session'];
+              if (cmd === 'list_sessions') return ['stream-session','other-session'];
               if (cmd === 'read_dialogue_page') {
                 if (args.after === 'old-cursor') return {entries:[{generationId:'stream-generation',sessionId:args.sessionId,prompt:'Quick terminal',text:'<think></think>Fixture streamed reply',state:'completed'}],nextCursor:null};
                 return {entries:window.fixtureEntries || JSON.parse(sessionStorage.getItem('fixture-saved-dialogue') || '[]'),nextCursor:window.fixtureCursor || null};
@@ -399,6 +416,17 @@ try:
         expect(footer).to_contain_text("12.34 т/с")
         expect(footer).to_contain_text("VRAM: 11.00 GiB / 16.00 GiB")
         expect(footer).to_contain_text("Контекст: 8192")
+        # A partial report from another backend is not permission to reuse
+        # the previous device's measured speed, device name or GPU memory.
+        stream_page.evaluate("""window.emitStream('local-generation-metrics',{
+          ...window.streamIdentity,report:'stage=decoding\\nbackend=cpu'})""")
+        expect(footer).to_contain_text("Backend: CPU")
+        expect(footer).not_to_contain_text("12.34")
+        expect(footer).not_to_contain_text("Fixture GPU")
+        expect(footer).to_contain_text("VRAM: —")
+        stream_page.evaluate("""window.emitStream('local-generation-metrics',{
+          ...window.streamIdentity,report:'stage=decoding\\nbackend=vulkan\\ndevice=Fixture GPU\\ngpu_total_bytes=17179869184\\ngpu_free_bytes=5368709120\\ntokens_per_second=12.34'})""")
+        expect(footer).to_contain_text("Backend: VULKAN")
         stream_page.evaluate("""() => {
           window.emitStream('local-generation-delta',{...window.streamIdentity,text:'nk>real reasoning</think>Partial answer',persistedSeq:'2'});
           window.emitStream('local-generation-delta',{...window.streamIdentity,text:' DUPLICATE',persistedSeq:'2'});
@@ -419,6 +447,22 @@ try:
         expect(stream_page.get_by_label("Ввод сообщения",exact=True)).to_be_enabled()
         expect(stream_page.get_by_role("alert")).to_have_count(0)
         assert stream_page.evaluate("window.streamCalls.filter(x=>x.cmd==='cancel_generation').length") == 1
+        # Session-scoped metrics must not leak into another conversation.
+        session_control = stream_page.get_by_label("Локальная сессия")
+        expect(footer).to_contain_text("Backend: VULKAN")
+        session_control.select_option("other-session")
+        expect(footer).to_contain_text("Backend: —")
+        expect(footer).not_to_contain_text("12.34")
+        expect(footer).not_to_contain_text("Fixture GPU")
+        expect(stream_page.get_by_text("Partial answer", exact=True)).to_have_count(0)
+        # A host response bearing a foreign session ID must not enter the UI.
+        stream_page.evaluate("""window.fixtureEntries = [{generationId:'foreign-record',
+          sessionId:'stream-session',prompt:'FOREIGN HISTORY',text:'foreign data',state:'completed'}]""")
+        stream_page.get_by_role("button", name="Обновить диалог").click()
+        expect(stream_page.get_by_role("status").filter(has_text="другой сессии")).to_be_visible()
+        expect(stream_page.get_by_text("FOREIGN HISTORY", exact=True)).to_have_count(0)
+        stream_page.evaluate("window.fixtureEntries = null")
+        session_control.select_option("stream-session")
         # Reasoning-only completion at the native token cap must not be called
         # a successful answer, including after canonical history reconciliation.
         stream_page.get_by_role("button",name="Настроить модель").click()
