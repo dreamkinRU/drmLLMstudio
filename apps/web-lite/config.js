@@ -1,18 +1,18 @@
+import {contrast,exactKeys,isHexColor} from '../../packages/visual/skin/shared.mjs?v=studio-20261209-04';
+export {contrast};
 const KEY='drm-mobile-studio-v1';
 const panels=['hero','metrics','quick','log'],colorKeys=['bg','panel','border','text','muted','accent'];
 const initial={schema:1,skin:{name:'Industrial',colors:{bg:'#0c101b',panel:'#161d2e',border:'#36405a',text:'#eef1fa',muted:'#aab5cb',accent:'#9479ff'},radius:14,font:16,density:1,reducedMotion:false},workspace:{order:panels,hidden:[],merge:false},components:{hero:1,metrics:1,quick:1,log:1},behavior:{pairs:2,temperature:0,topP:.9,system:'',maxChars:2000},notifications:'all',plugins:{storage:true,audit:true,compare:true}};
 const copy=x=>JSON.parse(JSON.stringify(x));
 const range=(v,a,b)=>typeof v==='number'&&Number.isFinite(v)&&v>=a&&v<=b;
-const exact=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
+const exact=exactKeys;
 const unique=(v,a)=>Array.isArray(v)&&v.every(x=>a.includes(x))&&new Set(v).size===v.length;
 const bool=v=>typeof v==='boolean';
 export function defaults(){return copy(initial);}
-function lum(s){const c=s.match(/[0-9a-f]{2}/gi).map(x=>parseInt(x,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return c[0]*.2126+c[1]*.7152+c[2]*.0722;}
-export function contrast(a,b){const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
 export function validate(c){
  if(!exact(c,['schema','skin','workspace','components','behavior','notifications','plugins'])||c.schema!==1)throw Error('Неизвестная схема');
  const s=c.skin,w=c.workspace,b=c.behavior;
- if(!exact(s,['name','colors','radius','font','density','reducedMotion'])||typeof s.name!=='string'||s.name.length>64||!exact(s.colors,colorKeys)||!colorKeys.every(k=>typeof s.colors[k]==='string'&&/^#[0-9a-f]{6}$/i.test(s.colors[k]))||!range(s.radius,0,24)||!range(s.font,14,22)||!range(s.density,.8,1.3)||!bool(s.reducedMotion))throw Error('Некорректный скин');
+ if(!exact(s,['name','colors','radius','font','density','reducedMotion'])||typeof s.name!=='string'||s.name.length>64||!exact(s.colors,colorKeys)||!colorKeys.every(k=>isHexColor(s.colors[k]))||!range(s.radius,0,24)||!range(s.font,14,22)||!range(s.density,.8,1.3)||!bool(s.reducedMotion))throw Error('Некорректный скин');
  for(const f of ['text','muted'])for(const bg of ['bg','panel'])if(contrast(s.colors[f],s.colors[bg])<4.5)throw Error('Контраст '+f+'/'+bg+' ниже 4.5:1');
  for(const bg of ['bg','panel'])if(contrast(s.colors.accent,s.colors[bg])<3)throw Error('Контраст акцента/'+bg+' ниже 3:1');
  if(!exact(w,['order','hidden','merge'])||!unique(w.order,panels)||w.order.length!==4||!unique(w.hidden,panels)||w.hidden.includes('hero')||!bool(w.merge))throw Error('Некорректная компоновка');
