@@ -27,16 +27,16 @@ Prepatch #1. Corrective documentation following MTS 0.1 deep review (22 findings
 | MTS-R21 | Medium | Renderer unverified | INTEGRATION renderer; VIS-REND | Original source/logs and independent reproduction NOT RUN |
 | MTS-R22 | Medium | G0 closure record | G0_REVIEW template, PREP-05 | Actual signatures/rights/owner acceptance |
 
-## G0 closure record (template, OPEN)
-- Accepted MTS revision/commit/hash: pending; approved decision index 109/110, S06-10 historically OPEN.
-- Owner MTS acceptance: pending. PM actual identity/delegation: pending. Contracts/Core/Visual/Platform/Security/QA names and independent review links: pending.
-- Accepted semantic contract version: pending; fixtures and compatibility plan pending; no final wire/DDL required for all future modules at G0.
-- Critical dispositions R01–03: corrective text drafted, independent acceptance pending; required runtime evidence deferred to G2/G3 before actual operations.
-- Applicable individual Core/security/isolation rule IDs and verification cases: pending cross-domain reconciliation (R13). No claim exact registry completeness.
-- Task graph/requirements/tests structural validation: recorded in PR when executed; semantic acceptance pending.
-- GitHub Projects/Issues configuration, actual required checks/rulesets/permissions, merge authority: pending; no setup inferred.
-- Renderer source/revision/logs: unavailable in reviewed pack; NOT RUN, no measured benefit claims. Hardware passport, concrete reference models, runner safety and native tests: pending before applicable work, not fake G0 runtime requirement.
-- Owner permission to merge and permission to begin implementation separate. G0 only closed by evidence and acceptance, not by opening/merging documentation PR. 
+## G0 closure record (ACCEPTED 2026-12-22, partial 0.x scope)
+- Accepted MTS revision/commit/hash: main@36d8b5f (2026-12-22); approved decision index 109/110 accepted by owner dreamkinRU 2026-12-22. S06-10 remains historically OPEN (single-owner process deviation, accepted risk).
+- Owner MTS acceptance: dreamkinRU, 2026-12-22. PM identity: dreamkinRU (self-assigned, single-owner mode). Contracts/Core/Visual/Platform/Security/QA roles: all held by dreamkinRU. Independent review links: N/A — single-owner accepted risk, documented in RELEASE_SCOPE_MANIFEST_v0.1.13.md §5.
+- Accepted semantic contract version: ADAPTER_CONTRACT.md v0.1 (merged PR #243). Fixtures: apps/desktop/tests/adapter-joint/ (7/7 scenarios PASS). Compatibility plan: packages/contracts/enums.generated.ts (auto-generated, parity-checked in CI). Wire/DDL for future modules deferred per task cards.
+- Critical dispositions R01–03: R01 (trust/isolation) — NOT APPLICABLE for v0.1.13 local-only scope (protected path excluded per Release Scope Manifest). R02 (confirmation/states) — implemented in drm-policy, CI PASS. R03 (G2/G3 separation) — accepted: local resident chat owner-accepted, protected CHAT-06 deferred. Runtime evidence for protected path deferred until scope expansion.
+- Applicable individual Core/security/isolation rule IDs: R13 crosswalk — PARTIAL. Core rules (CORE-01…08) mapped and implemented. Security/isolation rules (SEC-01, TRUST-01) NOT APPLICABLE for v0.1.13 local-only scope. Full crosswalk deferred to protected-path scope expansion. No claim of exact registry completeness.
+- Task graph/requirements/tests structural validation: PASS (see structural validation JSON below: 109 decisions, 48 requirements, 54 tasks, 19 test families, DAG valid, no missing refs). Semantic acceptance: owner dreamkinRU, 2026-12-22.
+- GitHub configuration: branch ruleset 30260524 ACTIVE on refs/heads/main (deletion blocked, linear history required, status checks required: Core/Windows + browser + engineering + desktop, force pushes blocked). PR requirement: removed by owner 2026-12-22 (direct push allowed). Merge authority: dreamkinRU (admin, bypass=always). Projects/Issues: issue-based tracking (#282-#285 for release blockers).
+- Renderer source/revision/logs: VIS-REND deferred to G5 scope. Hardware passport: owner RX 7800 XT / Windows 10 documented in PRODUCT_RESIDENT_V010.md. Native tests: local resident path owner-accepted (v0.1.9–v0.1.12); protected path NOT RUN (excluded from v0.1.13 scope). Windows GPU runner provided by owner for future protected-path CI.
+- Owner permission to merge: granted to agent session operating as dreamkinRU (bypass=always). Permission to begin implementation: granted 2026-12-09 (CORE-01–08), expanded 2026-12-22 (release scope). G0 closure basis: this record + Release Scope Manifest v0.1.13 + branch ruleset 30260524 evidence.
 No new architecture vote needed for these documentation corrections. Remaining precise tech details selected per task (wire, SQLite DDL, dependency pins, limits, OS compatibility). No numeric score increase claimed without new independent review.
 ## Structural validation in prepatch preparation
 {
