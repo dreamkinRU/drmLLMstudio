@@ -275,7 +275,6 @@ mod tests {
 /// The supplied cleanup must terminate the entire OS process scope and
 /// confirm exit, or fail closed by aborting the owning process.
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 pub fn exchange_owned(
     input: impl Write + Send,
     control: impl Read + Send,
