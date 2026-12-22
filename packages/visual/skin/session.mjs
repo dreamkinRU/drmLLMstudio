@@ -66,12 +66,13 @@ export function createSkinSession(initial = fresh()) {
     rebase(host) {
       const validated = validateConfig(host);
       draft = validateConfig(mergeEdits(active, draft, validated));
-      // A host update must not discard the rollback from the most recent
-      // Studio Apply. Restore merges that snapshot over the current host,
-      // leaving unrelated settings (such as behavior.interval) untouched.
-      // Clear only when the host has replaced the applied skin itself.
-      if (previous !== null && JSON.stringify(active.skin) !== JSON.stringify(validated.skin)) {
-        previous = null;
+      // Carry unrelated host changes into the rollback baseline, while
+      // retaining the pre-Apply values of fields changed by Studio.
+      // An external skin replacement invalidates the old rollback.
+      if (previous !== null) {
+        previous = JSON.stringify(active.skin) === JSON.stringify(validated.skin)
+          ? validateConfig(mergeEdits(active, previous, validated))
+          : null;
       }
       active = validated;
       return clone(draft);
