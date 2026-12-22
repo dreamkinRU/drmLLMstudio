@@ -41,3 +41,6 @@ APPROVED — согласовано владельцем; PROPOSED — треб�
 
 ## Visual owner decisions — design
 APPROVED: initial product version unassigned; .drmskin extension; experimental prototypes docs/visual/prototypes/ (not production); adapt original references with mandatory visual comparison. Control Center and Settings approved decisions: [Issue #2](https://github.com/dreamkinRU/drmLLMstudio/issues/2). One modular drmRender plugin (E), one drmEvolutionEngine (1D/2D/3D/4B/5D); auto-apply only registered verified configurations through authorized host. Implementation register: [VIS-01–17](visual/VIS-01-17.md). CC-09/SI-10 unresolved; no invented approvals. No claim that old PR #414 was closed.
+
+## Loopback Monitor (2026-12-22)
+PROPOSED: браузер-монитор локальной версии как осознанное исключение из контракта «no external IPC gateway» — loopback-only (`127.0.0.1`), authenticated (токен на все запросы включая чтение), команды только read + stop/cancel через существующий policy-путь Core; inference/load/model-path вне scope. Threat model и план gates: [docs/engineering/LOOPBACK_MONITOR_DESIGN.md](engineering/LOOPBACK_MONITOR_DESIGN.md). Реализация — только после утверждения владельцем этого решения.
