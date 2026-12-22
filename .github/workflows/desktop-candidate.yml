@@ -2,7 +2,6 @@ name: Production
 on:
   pull_request:
     branches: [main]
-    paths: ['apps/desktop/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml']
   push:
     branches: [main]
     paths: ['apps/desktop/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml']

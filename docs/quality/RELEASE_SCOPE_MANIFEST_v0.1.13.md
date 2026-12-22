@@ -2,8 +2,8 @@
 
 **Дата:** 2026-12-22
 **Владелец:** dreamkinRU
-**Коммит:** TBD (заполняется при публикации)
-**Статус:** PROPOSED — ожидает явного одобрения владельца
+**Коммит:** `cb7ce5e` (тег `v0.1.13`)
+**Статус:** PUBLISHED — релиз опубликован 2026-12-22T20:52:13Z, owner decision «ДА» зафиксирован в ROADMAP (commit `1f2ec76`)
 
 ---
 
@@ -66,16 +66,21 @@
 - [x] `npx tsc --strict --noEmit` PASS
 - [x] Branch protection активна (ruleset 30260524)
 - [x] P0 issue #259 wire-фикс vlit (PR #280)
-- [ ] P0 issue #225 (чат GGUF регрессии) — **ТРЕБУЕТ ЗАКРЫТИЯ**
-- [ ] Owner explicit release decision
+- [x] P0 issue #225 (чат GGUF регрессии) — закрыт 2026-12-22 (PR #228)
+- [x] Owner explicit release decision — «ДА», релиз опубликован (commit `cb7ce5e`, ROADMAP commit `1f2ec76`)
 
-## 7. План публикации
+## 7. План публикации — ВЫПОЛНЕН 2026-12-22
 
-1. Закрыть #225 (чат GGUF регрессии)
-2. Владелец подтверждает этот манифест
-3. Обновить версию в `apps/desktop/src-tauri/tauri.conf.json` → `0.1.13`
-4. Merge в main → CI публикует релиз автоматически
-5. Владелец проверяет артефакт и отмечает release как accepted
+1. [x] Закрыть #225 (чат GGUF регрессии) — issue закрыт
+2. [x] Владелец подтверждает этот манифест — decision «ДА» (ROADMAP, commit `1f2ec76`)
+3. [x] Обновить версию в `apps/desktop/src-tauri/tauri.conf.json` → `0.1.13` — commit `cb7ce5e`
+4. [x] Merge в main → CI публикует релиз автоматически — release published 2026-12-22T20:52:13Z github-actions[bot]
+5. [x] Владелец проверяет артефакт и отмечает release как accepted — digest'и assets сверены с `SHA256SUMS.txt` (ревью 2026-12-22), совпадают
+
+### Post-release note (ревью 2026-12-22)
+
+- Fix'ы PR #250 (`624e744`) и PR #290 (`24bfc7e`) влиты в main **после** тега `cb7ce5e` и в артефакты v0.1.13 **не вошли** — войдут в следующий релиз.
+- На `624e744` зафиксирован Fast/browser FAIL (Playwright `Locator.click` timeout, run 51170353809); на `24bfc7e` после PR #290 Fast и Production зелёные (runs 51172879663, 51172879802).
 
 ## 8. Откат (Rollback)
 
@@ -85,4 +90,5 @@
 
 ---
 
-**Подпись владельца:** _________________  **Дата:** _________________
+**Решение владельца:** ДА — релиз опубликован 2026-12-22T20:52:13Z (запись в ROADMAP, commit `1f2ec76`; release commit `cb7ce5e` co-authored by dreamkinRU).
+Подпись владельца: drm  Дата: 2026-12-23
