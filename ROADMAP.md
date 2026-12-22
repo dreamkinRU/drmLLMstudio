@@ -57,3 +57,4 @@ Playwright и соответствующие тесты добавлять од�
 ## Архив кандидатов (вне main)
 
 - [PR #155](https://github.com/dreamkinRU/drmLLMstudio/pull/155), ветка `engineering/agent-coordination-v2`: lease/CAS state machine для координации агентов — статус **«кандидат, не принят»**: код реализован и тестирован на legacy-base, приёмка не пройдена, домен суперседжен [регламентом разработки](docs/engineering/DEVELOPMENT_REGULATION.md). Хранится в ветке; в main не вливается.
+- Standalone Web Lite (браузерный LLM, cloud-шлюз, собственная схема конфига и профили): статус **«кандидат, не принят»** — заменён браузерным монитором локальной версии (loopback, [дизайн](docs/engineering/LOOPBACK_MONITOR_DESIGN.md)); код сохранён в ветке `archive/web-lite-standalone-2026-12`, в main не вливается. Решение владельца, 2026-12-22.

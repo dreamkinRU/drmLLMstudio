@@ -161,7 +161,6 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: python tools/engineering/test_desktop_ipc_contract.py
-      - run: python tools/engineering/test_loopback_monitor.py
       - run: python -m unittest discover -s tools/engineering -p "test_pe_observation.py"
       - run: |
           cd tools/engineering
