@@ -1,6 +1,6 @@
 # Проверка exact-main cache для Fast Core
 
-Статус: **PROPOSED / NOT RUN**.
+Статус: **exact main read VERIFIED на `f388dc3`; остальная приёмка issue #6 OPEN**.
 
 ## Назначение
 
@@ -23,4 +23,12 @@
 3. Save успешного результата только под primary key этого PR; запись main key запрещена.
 4. Все build/test/smoke/Clippy/format gates выполняются; в raw log фиксируются ключи, compiler lines и длительности.
 
-До прикрепления сырого лога этого PR приёмка остаётся **NOT RUN**. Статус workflow сам по себе не считается доказательством exact main HIT.
+## Фактический результат exact-main чтения
+
+- Head `f388dc3c30eec34e8cca5f0a20dcc17fe05d9651`, [Fast 51140922800](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51140922800): **SUCCESS**.
+- Primary `refs/pull/281/merge-dfe90af…`: **MISS**.
+- Exact `refs/heads/main-dfe90af3843905365101ba6c602be831384e25c06cfc7403e8c3b81dbf28cdbf`: **HIT**, восстановлен именно этот key.
+- Save выполнен только под `refs/pull/281/merge-dfe90af…`; main key из PR не записан.
+- Source timestamps restore, build, tests, smoke, Clippy и Formatting: **PASS**; engineering **32/32**; **0 Compiling lines**, Core job 1m38s.
+
+Вывод: узкое exact-main чтение фактически подтверждено. Это не закрывает остальные acceptance-кейсы issue #6: независимую изоляцию двух PR, changed lock/cold cache, CPU/Vulkan separation и сравнение cold/warm evidence. Финальный documentation-only head и его CI связаны в PR body.
