@@ -127,6 +127,8 @@ jobs:
         run: python scripts/check_core_architecture.py
       - name: Frontend architecture fitness
         run: python scripts/check_frontend_architecture.py
+      - name: Loopback monitor gate
+        run: python tools/engineering/test_loopback_monitor.py
       - name: Workspace build
         run: cargo check --workspace --all-targets --locked
       - name: Workspace tests
@@ -162,7 +164,7 @@ jobs:
       - run: python -m unittest discover -s tools/engineering -p "test_pe_observation.py"
       - run: |
           cd tools/engineering
-          python -m unittest test_ci_evidence test_finalize_ci_evidence test_final_trigger_contract test_g3_integration
+          python -m unittest test_ci_evidence test_finalize_ci_evidence test_final_trigger_contract test_g3_integration test_loopback_monitor
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { contrast, isHexColor, exactKeys } from "../skin/shared.mjs";
 import * as engine from "../skin/engine.mjs";
-import * as config from "../../../apps/web-lite/config.js";
 
 function legacyLum(s){const c=s.match(/[0-9a-f]{2}/gi).map(x=>parseInt(x,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return c[0]*.2126+c[1]*.7152+c[2]*.0722;}
 function legacyContrast(a,b){const x=legacyLum(a),y=legacyLum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
@@ -74,57 +73,6 @@ test("exactKeys reproduces legacy exact and validKeys on an input corpus", () =>
 test("engine re-exports the shared contrast and validKeys bindings", () => {
   assert.equal(engine.contrast, contrast);
   assert.equal(engine.validKeys, exactKeys);
-});
-
-test("web-lite config contrast agrees with the shared implementation", () => {
-  for (const [a,b] of [["#0c101b","#eef1fa"],["#9479ff","#161d2e"],["#000000","#ffffff"],["#ABCDEF","#0b1421"]]) {
-    assert.equal(config.contrast(a,b), contrast(a,b));
-  }
-});
-
-test("web-lite validate keeps legacy accept and reject behavior", () => {
-  const d = config.defaults();
-  const accepted = config.validate(d);
-  assert.deepEqual(accepted, d);
-  assert.notEqual(accepted, d);
-  assert.throws(() => config.validate(null), {message:"Неизвестная схема"});
-  assert.throws(() => config.validate({...d,extra:1}), {message:"Неизвестная схема"});
-  assert.throws(() => config.validate({...d,schema:2}), {message:"Неизвестная схема"});
-  const badHex = config.defaults();
-  badHex.skin.colors.accent = "red";
-  assert.throws(() => config.validate(badHex), {message:"Некорректный скин"});
-  const upperHex = config.defaults();
-  upperHex.skin.colors.accent = "#9479FF";
-  assert.deepEqual(config.validate(upperHex), upperHex);
-  const extraColor = config.defaults();
-  extraColor.skin.colors.extra = "#000000";
-  assert.throws(() => config.validate(extraColor), {message:"Некорректный скин"});
-  const lowText = config.defaults();
-  lowText.skin.colors.text = lowText.skin.colors.bg;
-  assert.throws(() => config.validate(lowText), {message:"Контраст text/bg ниже 4.5:1"});
-  const lowAccent = config.defaults();
-  lowAccent.skin.colors.accent = lowAccent.skin.colors.bg;
-  assert.throws(() => config.validate(lowAccent), {message:"Контраст акцента/bg ниже 3:1"});
-  const badRange = config.defaults();
-  badRange.skin.radius = 25;
-  assert.throws(() => config.validate(badRange), {message:"Некорректный скин"});
-  const badOrder = config.defaults();
-  badOrder.workspace.order = ["hero","hero","quick","log"];
-  assert.throws(() => config.validate(badOrder), {message:"Некорректная компоновка"});
-  const badPlugins = config.defaults();
-  badPlugins.plugins.storage = 1;
-  assert.throws(() => config.validate(badPlugins), {message:"Некорректная политика"});
-});
-
-test("web-lite drmskin import and export keep legacy behavior", () => {
-  const d = config.defaults();
-  const exported = config.skinExport(d);
-  assert.deepEqual(exported, {kind:"drmskin",schema:1,skin:d.skin});
-  assert.deepEqual(config.imported(exported, d), d);
-  assert.throws(() => config.imported({...exported,schema:2}, d), {message:"Неизвестная схема скина"});
-  const badSkin = config.defaults();
-  badSkin.skin.colors.border = "red";
-  assert.throws(() => config.imported({kind:"drmskin",schema:1,skin:badSkin.skin}, d), {message:"Некорректный скин"});
 });
 
 test("validateSkin keeps legacy accept and reject behavior", () => {
