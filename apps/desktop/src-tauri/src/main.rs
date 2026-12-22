@@ -57,6 +57,10 @@ fn core_read_error(operation: &str, failure: CoreError) -> StructuredError {
             host_read_error(operation, "storage.not_found", "storage", RetryDisposition::Forbidden,
                 "The requested local record was not found.")
         }
+        CoreError::StorageFailure(StorageError::Database) => host_read_error(
+            operation, "storage.unavailable", "storage", RetryDisposition::Manual,
+            "Local storage is unavailable.",
+        ),
         CoreError::StorageFailure(StorageError::InvalidInput) => {
             host_read_error(operation, "contract.invalid_params", "contract", RetryDisposition::Forbidden,
                 "The local read parameters are invalid.")
@@ -889,6 +893,11 @@ mod tests {
             assert_eq!(error.retry, RetryDisposition::Forbidden);
             assert_eq!(serde_json::to_value(&error).unwrap()["operationId"], "read_generation");
         }
+        let database = core_read_error("read_history", CoreError::StorageFailure(StorageError::Database));
+        assert_eq!(database.code, "storage.unavailable");
+        assert_eq!(database.category, "storage");
+        assert_eq!(database.retry, RetryDisposition::Manual);
+        assert_eq!(database.operation_id, "read_history");
         let invalid = HostReadFailure::InvalidInput.structured("read_history");
         assert_eq!(invalid.code, "contract.invalid_params");
         assert_eq!(invalid.operation_id, "read_history");
