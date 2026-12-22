@@ -18,6 +18,7 @@ mod diagnostics;
 mod host;
 mod local_inference;
 mod models;
+mod monitor;
 mod resident_worker;
 mod portable_update;
 
@@ -81,6 +82,13 @@ fn main() {
         std::process::exit(if self_check().is_ok() { 0 } else { 1 });
     }
     let host = Host::new().expect("core initialization");
+    let mut monitor = Some(monitor::start(host.clone()).expect("monitor channel"));
+    if let Some(m) = monitor.as_ref() {
+        eprintln!(
+            "loopback monitor: http://{} (the served page carries the session token)",
+            m.addr()
+        );
+    }
     tauri::Builder::default()
         .manage(host)
         .invoke_handler(tauri::generate_handler![save_text_file, list_preview_releases, read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, check_portable_update, update_portable])
@@ -88,6 +96,9 @@ fn main() {
         .expect("desktop initialization")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(m) = monitor.take() {
+                    m.shutdown();
+                }
                 let _ = app.state::<Host>().stop();
             }
         });

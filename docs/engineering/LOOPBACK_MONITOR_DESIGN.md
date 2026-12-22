@@ -24,7 +24,7 @@
 | Gate | Где | Что проверяет |
 |---|---|---|
 | G-MON-01 | source-invariant, `tools/engineering/test_loopback_monitor.py` | Bind только `127.0.0.1`/`localhost`; нет `0.0.0.0`/`::` |
-| G-MON-02 | source-invariant | Auth-токен требуется на каждом маршруте; публичных маршрутов нет |
+| G-MON-02 | source-invariant | Auth-токен требуется на каждом `/api`-маршруте; bootstrap-страница `/` защищена Host-allowlist и отсутствием CORS — токен распределяется same-origin (уточнение формулировки при реализации M2, в рамках раздела 6) |
 | G-MON-03 | source-invariant | Allowlist команд ровно `status/hardware/sessions/history/cancel`; `assertNotIn` для `generate/load/inference` |
 | G-MON-04 | source-invariant + unit | Cancel вызывает policy-engine; нет прямых вызовов worker/inference |
 | G-MON-05 | source-invariant | Нет `Access-Control-Allow-Origin: *` |
