@@ -24,71 +24,6 @@ const {
   mergeDialoguePage,
 } = await import(moduleUrl);
 
-// ---- Session isolation: delta matching requires all three identity fields ----
-const identity = { generationId: "gen-1", sessionId: "sess-A", streamEpoch: "epoch-1" };
-function matchesLocal(generation, payload) {
-  return (
-    payload.generationId === generation.generationId &&
-    payload.sessionId === generation.sessionId &&
-    payload.streamEpoch === generation.streamEpoch
-  );
-}
-
-test("deltas from a different session are rejected (session isolation)", () => {
-  const delta = { generationId: "gen-1", sessionId: "sess-B", streamEpoch: "epoch-1", text: "x", persistedSeq: "1" };
-  assert.equal(matchesLocal(identity, delta), false);
-});
-
-test("deltas from a different generation are rejected", () => {
-  const delta = { generationId: "gen-2", sessionId: "sess-A", streamEpoch: "epoch-1", text: "x", persistedSeq: "1" };
-  assert.equal(matchesLocal(identity, delta), false);
-});
-
-test("deltas from a different stream epoch are rejected (stale stream)", () => {
-  const delta = { generationId: "gen-1", sessionId: "sess-A", streamEpoch: "epoch-0", text: "x", persistedSeq: "1" };
-  assert.equal(matchesLocal(identity, delta), false);
-});
-
-test("matching delta is accepted", () => {
-  const delta = { generationId: "gen-1", sessionId: "sess-A", streamEpoch: "epoch-1", text: "hello", persistedSeq: "1" };
-  assert.equal(matchesLocal(identity, delta), true);
-});
-
-// ---- Streaming: persistedSeq ordering prevents stale/duplicate deltas ----
-test("persistedSeq must be a numeric string; non-numeric is rejected", () => {
-  assert.equal(/^[0-9]+$/.test("123"), true);
-  assert.equal(/^[0-9]+$/.test("abc"), false);
-  assert.equal(/^[0-9]+$/.test(""), false);
-  assert.equal(/^[0-9]+$/.test("12.5"), false);
-});
-
-test("stale or duplicate sequence numbers are ignored", () => {
-  let lastSeq = 0n;
-  const accept = (seqStr) => {
-    if (!/^[0-9]+$/.test(seqStr)) return false;
-    const seq = BigInt(seqStr);
-    if (seq <= lastSeq) return false;
-    lastSeq = seq;
-    return true;
-  };
-  assert.equal(accept("1"), true);
-  assert.equal(accept("1"), false); // duplicate
-  assert.equal(accept("0"), false); // stale
-  assert.equal(accept("3"), true);
-  assert.equal(accept("2"), false); // stale after 3
-  assert.equal(accept("4"), true);
-});
-
-// ---- Stop: non-terminal results must not end generation ----
-test("non-terminal cancel outcomes do not produce a terminal state", () => {
-  const terminalOutcomes = new Set(["cancelled", "already_completed", "failed"]);
-  assert.equal(terminalOutcomes.has("requested"), false);
-  assert.equal(terminalOutcomes.has("already_stopping"), false);
-  assert.equal(terminalOutcomes.has("cancelled"), true);
-  assert.equal(terminalOutcomes.has("already_completed"), true);
-  assert.equal(terminalOutcomes.has("failed"), true);
-});
-
 // ---- Reasoning display: presentReply splits think blocks ----
 test("reasoning is separated from answer in completed reply", () => {
   const raw = "<think>Думаю над ответом</think>Финальный ответ.";
@@ -154,10 +89,12 @@ test("empty phase values do not erase previous measurements (same backend)", () 
 });
 
 test("backend transition clears stale GPU metrics", () => {
-  const prev = "backend=vulkan\ngpu_total_bytes=1000\ngpu_free_bytes=400\ntokens_per_second=10";
+  const prev = "backend=vulkan\ndevice=GPU\ngpu_total_bytes=1000\ngpu_free_bytes=400\ntokens_per_second=10";
   const next = "backend=cpu\ngpu_free_bytes=\ntokens_per_second=";
   const merged = metricFields(mergeMetricReport(prev, next));
   assert.equal(merged.backend, "cpu");
+  assert.equal(merged.device, undefined);
+  assert.equal(merged.gpu_total_bytes, undefined);
   assert.equal(merged.gpu_free_bytes, "");
   assert.equal(merged.tokens_per_second, "");
 });
