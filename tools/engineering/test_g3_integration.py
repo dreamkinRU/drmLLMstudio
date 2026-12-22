@@ -1,5 +1,6 @@
 """Protect the main cache boundaries and extra PR checks on the combined tree."""
 from pathlib import Path
+import json
 import re
 import unittest
 
@@ -63,6 +64,23 @@ class IntegrationTests(unittest.TestCase):
         self.assertNotIn("refs/heads/main", save)
         self.assertNotIn("steps.core_main_target.outputs.cache-hit", save)
         self.assertIn("steps.core_target.outputs.cache-hit == 'true' || steps.core_main_target.outputs.cache-hit == 'true'", timestamps)
+
+    def test_core_main_read_policy_is_synchronized(self):
+        root = WORKFLOWS.parents[1]
+        manifest = json.loads((root / ".github/ci/environment.json").read_text(encoding="utf-8"))
+        policy = manifest["cache"]["compiled"]
+        readme = (root / ".github/ci/README.md").read_text(encoding="utf-8")
+        for text in (policy, readme):
+            self.assertIn("refs/heads/main", text)
+            self.assertIn("PR saves remain ref-scoped", text)
+            self.assertIn("runner", text)
+            self.assertIn("Rust", text)
+            self.assertIn("workflow", text)
+            self.assertIn("environment", text)
+        self.assertNotIn("no cross-ref fallback", policy)
+        script = (root / ".github/ci/check_environment.py").read_text(encoding="utf-8")
+        self.assertIn("drm-worker-v3-", script)
+        self.assertNotIn("drm-worker-v1-", script)
 
     def test_desktop_content_addressed_cache(self):
         steps = re.split(r"^      - ", workflow("desktop-candidate"), flags=re.M)
