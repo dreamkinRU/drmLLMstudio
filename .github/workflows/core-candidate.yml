@@ -110,17 +110,24 @@ jobs:
           } else {
             Write-Warning "Hosted image identity unavailable; skip compiled cache"
           }
-      - name: Cache compatible compiled core outputs
+      - name: Restore compatible compiled core outputs for this ref
         id: core_target
         if: steps.runner_image.outputs.image != ''
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: target
           key: drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/**', '.cargo/**', 'rust-toolchain*', '.github/ci/core-source-times.py', '.github/workflows/core-candidate.yml', '.github/ci/environment.json') }}
           restore-keys: |
             drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-
+      - name: Restore exact verified main compiled core outputs
+        id: core_main_target
+        if: github.event_name == 'pull_request' && steps.runner_image.outputs.image != '' && steps.core_target.outputs.cache-hit != 'true' && steps.core_target.outputs.cache-matched-key == ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: target
+          key: drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-refs/heads/main-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/**', '.cargo/**', 'rust-toolchain*', '.github/ci/core-source-times.py', '.github/workflows/core-candidate.yml', '.github/ci/environment.json') }}
       - name: Restore verified source timestamps
-        if: steps.core_target.outputs.cache-hit == 'true'
+        if: steps.core_target.outputs.cache-hit == 'true' || steps.core_main_target.outputs.cache-hit == 'true'
         shell: pwsh
         run: python .github/ci/core-source-times.py restore
       - name: Core architecture fitness
@@ -154,7 +161,14 @@ jobs:
         if: always()
         run: cargo fmt --all -- --check
       - name: Record verified source timestamps
+        if: success()
         run: python .github/ci/core-source-times.py save
+      - name: Save compiled core outputs for this ref
+        if: success() && steps.runner_image.outputs.image != '' && steps.core_target.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: target
+          key: ${{ steps.core_target.outputs.cache-primary-key }}
 
   engineering:
     runs-on: ubuntu-latest

@@ -19,7 +19,14 @@ for workflow in ("core-candidate.yml", "desktop-candidate.yml", "llama-native.ym
     text = (root / ".github/workflows" / workflow).read_text(encoding="utf-8")
     assert "runs-on: " + manifest["runner_family"] in text, workflow
     assert "Restore shared Cargo download archives" in text, workflow
-    if workflow == "desktop-candidate.yml":
+    if workflow == "core-candidate.yml":
+        assert "drm-private-v1-core-1.85.0-" in text and "hashFiles(" in text, workflow
+        assert "${{ github.ref }}" in text and "id: core_main_target" in text, workflow
+        assert "github.event_name == 'pull_request'" in text and "refs/heads/main" in text, workflow
+        main_restore = text.split("id: core_main_target", 1)[1].split("      - name:", 1)[0]
+        assert "restore-keys:" not in main_restore, workflow
+        assert "key: ${{ steps.core_target.outputs.cache-primary-key }}" in text, workflow
+    elif workflow == "desktop-candidate.yml":
         assert "drm-desktop-v2-" in text and "drm-worker-v1-" in text and "hashFiles(" in text, workflow
         assert "restore-keys:" in text and "steps.worker_cache.outputs.cache-hit" in text, workflow
     else:

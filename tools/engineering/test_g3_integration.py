@@ -12,24 +12,57 @@ def workflow(name):
 
 class IntegrationTests(unittest.TestCase):
     def test_compiled_cache_requires_exact_revision_and_image(self):
-        for name in ("core-candidate", "llama-native",
-                     "vulkan-candidate", "sandbox-compat"):
+        for name in ("llama-native", "vulkan-candidate", "sandbox-compat"):
             with self.subTest(workflow=name):
                 steps = re.split(r"^      - ", workflow(name), flags=re.M)
                 compiled = [step for step in steps if "key: drm-private-" in step]
                 self.assertTrue(compiled)
                 for step in compiled:
-                    if name == "core-candidate":
-                        self.assertIn("hashFiles(", step)
-                        self.assertIn("steps.runner_image.outputs.image", step)
-                        self.assertNotIn("github.sha", step)
-                        self.assertIn("restore-keys:", step)
-                        self.assertIn("drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-", step)
-                    else:
-                        self.assertRegex(step, r"key: drm-private-.*steps\..*\.outputs\..*"
-                                               r"-\$\{\{ github.ref \}\}-\$\{\{ github.sha \}\}\s*$")
-                        self.assertNotIn("restore-keys:", step)
+                    self.assertRegex(step, r"key: drm-private-.*steps\..*\.outputs\..*"
+                                           r"-\$\{\{ github.ref \}\}-\$\{\{ github.sha \}\}\s*$")
+                    self.assertNotIn("restore-keys:", step)
                     self.assertIn("/dv" if name == "vulkan-candidate" else "target", step)
+
+    def test_core_cache_reads_main_only_by_exact_key_and_saves_to_ref(self):
+        steps = re.split(r"^      - ", workflow("core-candidate"), flags=re.M)
+        primary = [step for step in steps if "id: core_target" in step]
+        main = [step for step in steps if "id: core_main_target" in step]
+        save = [step for step in steps if "name: Save compiled core outputs for this ref" in step]
+        timestamps = [step for step in steps if "name: Restore verified source timestamps" in step]
+        self.assertEqual(len(primary), 1)
+        self.assertEqual(len(main), 1)
+        self.assertEqual(len(save), 1)
+        self.assertEqual(len(timestamps), 1)
+        primary = primary[0]
+        main = main[0]
+        save = save[0]
+        timestamps = timestamps[0]
+        self.assertIn("actions/cache/restore@", primary)
+        self.assertIn("hashFiles(", primary)
+        self.assertIn("steps.runner_image.outputs.image", primary)
+        self.assertIn("${{ github.ref }}", primary)
+        self.assertNotIn("github.sha", primary)
+        self.assertNotIn("refs/heads/main", primary)
+        self.assertIn("restore-keys:", primary)
+        self.assertIn("github.event_name == 'pull_request'", main)
+        self.assertIn("steps.core_target.outputs.cache-hit != 'true'", main)
+        self.assertIn("steps.core_target.outputs.cache-matched-key == ''", main)
+        self.assertIn("actions/cache/restore@", main)
+        self.assertIn("refs/heads/main", main)
+        self.assertNotIn("restore-keys:", main)
+        self.assertNotIn("github.sha", main)
+        primary_key = re.search(r"(?m)^\s*key: (drm-private-v1-core-.*)$", primary).group(1)
+        main_key = re.search(r"(?m)^\s*key: (drm-private-v1-core-.*)$", main).group(1)
+        primary_prefix, primary_hash = primary_key.split("-${{ github.ref }}-", 1)
+        main_prefix, main_hash = main_key.split("-refs/heads/main-", 1)
+        self.assertEqual(primary_prefix, main_prefix)
+        self.assertEqual(primary_hash, main_hash)
+        self.assertIn("success()", save)
+        self.assertIn("steps.core_target.outputs.cache-hit != 'true'", save)
+        self.assertIn("key: ${{ steps.core_target.outputs.cache-primary-key }}", save)
+        self.assertNotIn("refs/heads/main", save)
+        self.assertNotIn("steps.core_main_target.outputs.cache-hit", save)
+        self.assertIn("steps.core_target.outputs.cache-hit == 'true' || steps.core_main_target.outputs.cache-hit == 'true'", timestamps)
 
     def test_desktop_content_addressed_cache(self):
         steps = re.split(r"^      - ", workflow("desktop-candidate"), flags=re.M)
