@@ -1,8 +1,8 @@
 # ROADMAP — drmLLMstudio
 
-## Статус готовности релиза (обновлено 2026-12-22 21:00 UTC)
+## Статус готовности релиза (обновлено 2026-12-22 23:05 UTC)
 
-**Текущий стабильный релиз:** `v0.1.13` (Latest, опубликован 2026-12-22T20:52:13Z, commit `cb7ce5e`).
+**Текущий стабильный релиз:** `v0.1.14` (Latest, опубликован 2026-12-22T22:56:47Z, commit `421b7acc`).
 **Scope:** partial 0.x local-only portable — см. [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md)
 
 ### Гейт-матрица (partial 0.x scope, owner-accepted)
@@ -39,8 +39,17 @@
 - **Артефакты:** `drmLLMstudio.exe`, `drm-stdio-local-worker.exe`, `README.md`, `SHA256SUMS.txt`
 - **Ссылка:** https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.13
 - [x] **#225 (чат GGUF регрессии) — закрыт** 2026-12-22 (PR #228)
-- [x] Владелец подписывает [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md) — ожидает живой подписи владельца; решение «ДА» зафиксировано (commit `1f2ec76`)
-- **Post-release note (ревью 2026-12-22):** fix'ы PR #250 (`624e744`) и PR #290 (`24bfc7e`) влиты после тега `cb7ce5e` и в v0.1.13 не вошли — войдут в следующий релиз. Fast/browser FAIL на `624e744` (Playwright click timeout, run 51170353809) сменился зелёными Fast+Production на `24bfc7e` после PR #290. Digest'и assets релиза сверены с `SHA256SUMS.txt` — совпадают.
+- [x] Владелец подписывает [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md) — подписан владельцем 2026-12-23 (PR #294, commit `b2ff3d9`)
+- **Post-release note (ревью 2026-12-22):** fix'ы PR #250 (`624e744`) и PR #290 (`24bfc7e`) влиты после тега `cb7ce5e` и в v0.1.13 не вошли — вошли в v0.1.14. Fast/browser FAIL на `624e744` (Playwright click timeout, run 51170353809) сменился зелёными Fast+Production на `24bfc7e` после PR #290. Digest'и assets релиза сверены с `SHA256SUMS.txt` — совпадают.
+
+### Релиз v0.1.14
+
+- **Тег:** `v0.1.14` · **Коммит:** `421b7acc` · **Дата:** 2026-12-22T22:56:47Z
+- **Артефакты:** `drmLLMstudio.exe`, `drm-stdio-local-worker.exe`, `README.md`, `SHA256SUMS.txt`
+- **Ссылка:** https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.14
+- **Вошло после v0.1.13:** fix #290 (skin rollback, `24bfc7e`), fix #250 (SkinStudio state composition, `624e744`), docs-sync #293 (`e9b996a`), подпись владельца в манифесте #294 (`b2ff3d9`)
+- **One-click update:** `drm-stdio-local-worker.exe` SHA-256 совпадает с v0.1.13 — updater пропустит его загрузку; обновится только `drmLLMstudio.exe` (бамп версии). Digest'и assets сверены с `SHA256SUMS.txt` — совпадают.
+- **CI:** Fast run 51191358369 ✅ · Production run 51191358358 ✅ — publish job создал релиз автоматически как Latest.
 
 ---
 
