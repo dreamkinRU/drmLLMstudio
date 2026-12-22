@@ -3,11 +3,9 @@ import type { Dispatch, SetStateAction } from "react";
 import type { CoreAdapter } from "../../../../packages/visual/adapter";
 import type { CancelGenerationParams, HistoryEntry, HistoryPage, HistoryRecord } from "../../../../packages/contracts/enums.generated";
 import type { Level } from "../../../../packages/visual/runtime.mjs";
-import { createSession as createNativeSession, listSessions as listNativeSessions } from "../adapters/sessions";
-import { readLegacyHistory } from "../adapters/legacy-history";
-import { isNativeHost } from "../adapters/environment";
 import { readLocalPreference, saveLocalPreference } from "../platform/preferences";
-import { mergeDialoguePage } from "../chatPresentation";
+import { mergeDialoguePage, sessionErrorMessage } from "../chatPresentation";
+import type { ChatServices } from "../services";
 type HistoryItem = HistoryEntry;
 export type DisplayTurn = Pick<HistoryRecord, "generationId" | "sessionId" | "prompt" | "text"> & { state: string };
 type SavedDialogue = HistoryRecord;
@@ -15,6 +13,7 @@ type DialoguePage = HistoryPage;
 type ActiveGeneration = CancelGenerationParams;
 type Params = {
  adapter: CoreAdapter;
+ services: ChatServices;
  notify: (level: Level, source: string, message: string) => void;
  mounted: {current: boolean};
  generationStartingRef: {current: boolean};
@@ -26,11 +25,14 @@ type Params = {
  setLiveText: Dispatch<SetStateAction<string>>;
  setLiveGenerationId: Dispatch<SetStateAction<string>>;
  setLiveTerminal: Dispatch<SetStateAction<string | null>>;
+ setNativeMetrics: Dispatch<SetStateAction<string | null>>;
  liveText: string; livePrompt: string; liveGenerationId: string; liveTerminal: string | null;
  page: "chat" | "overview" | "settings"; generating: boolean;
 };
-export function useSessions({adapter,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating}: Params) {
+export function useSessions({adapter,services,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,setNativeMetrics,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating}: Params) {
  const coreAdapter=adapter;
+ const { createSession: createNativeSession, listSessions: listNativeSessions,
+   readLegacyHistory, isNativeHost } = services;
  const [sessionId,setSessionId]=useState(""),[sessions,setSessions]=useState<string[]|null>(null),[sessionsBusy,setSessionsBusy]=useState(false),[history,setHistory]=useState<HistoryItem[]|null>(null),[historyBusy,setHistoryBusy]=useState(false);
  const selectedSessionRef=useRef("");
  async function createSession(){
@@ -44,7 +46,7 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
        selectSession(id);
      }
    }catch(error){
-     if(mounted.current&&sessionRequest.current===request)notify("error","Core","Не удалось создать сессию: "+String(error));
+     if(mounted.current&&sessionRequest.current===request)notify("error","Core","Не удалось создать сессию: "+sessionErrorMessage(error));
    }finally{
      if(mounted.current&&sessionRequest.current===request)setSessionsBusy(false);
    }
@@ -57,7 +59,7 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
      const result=await listNativeSessions();
      if(mounted.current&&sessionRequest.current===request)setSessions(result);
    }catch(error){
-     if(mounted.current&&sessionRequest.current===request){setSessions(null);notify("error","Core","Список сессий недоступен: "+String(error));}
+     if(mounted.current&&sessionRequest.current===request){setSessions(null);notify("error","Core","Список сессий недоступен: "+sessionErrorMessage(error));}
    }finally{
      if(mounted.current&&sessionRequest.current===request)setSessionsBusy(false);
    }
@@ -77,8 +79,8 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
    const request=++dialogueRequest.current;
    setDialogue(null);
    try { const result=await coreAdapter.readGeneration(id);
-     if(mounted.current&&request===dialogueRequest.current&&result.sessionId===sessionId)setDialogue(result);
-   } catch(error){if(mounted.current&&request===dialogueRequest.current&&selectedSessionRef.current===sessionId)notify("error","Core","Диалог недоступен: "+String(error));}
+     if(mounted.current&&request===dialogueRequest.current&&selectedSessionRef.current===sessionId&&result.sessionId===sessionId&&result.generationId===id)setDialogue(result);
+   } catch(error){if(mounted.current&&request===dialogueRequest.current&&selectedSessionRef.current===sessionId)notify("error","Core","Диалог недоступен: "+sessionErrorMessage(error));}
  }
  async function loadDialoguePage(after:string|null=null){
    if(!sessionId||generationStartingRef.current||activeLocalRef.current)return;
@@ -87,11 +89,12 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
    setPageBusy(true);
    try {
      const result=await coreAdapter.readHistory(sessionId,20,after??undefined);
+     if(result.entries.some(entry=>entry.sessionId!==sessionId))throw Error("Core вернул историю другой сессии");
      if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){
        setDialoguePage(previous=>mergeDialoguePage(previous,result,!!after));
      }
    } catch(error) {
-     if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){setHistoryError("Не удалось загрузить диалоги: "+String(error));notify("error","Core","Не удалось загрузить диалоги: "+String(error));}
+     if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){setHistoryError("Не удалось загрузить диалоги: "+sessionErrorMessage(error));notify("error","Core","Не удалось загрузить диалоги: "+sessionErrorMessage(error));}
    } finally {if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId)setPageBusy(false);}
  }
  const historyRequest=useRef(0);
@@ -110,7 +113,7 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
    setPageBusy(false);
    setDialogue(null);
    setSessionId(id);
-   setLivePrompt("");setLiveText("");setLiveGenerationId("");setLiveTerminal(null);
+   setLivePrompt("");setLiveText("");setLiveGenerationId("");setLiveTerminal(null);setNativeMetrics(null);
    setHistory(null);
    setNextHistory(null);
    setHistoryBusy(false);
@@ -147,9 +150,10 @@ export function useSessions({adapter,notify,mounted,generationStartingRef,active
    const request=++pageRequest.current;
    setPageBusy(true);setHistoryError(null);
    void coreAdapter.readHistory(sessionId,20).then(result=>{
+     if(result.entries.some(entry=>entry.sessionId!==sessionId))throw Error("Core вернул историю другой сессии");
      if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId)setDialoguePage(previous=>mergeDialoguePage(previous,result,false));
    }).catch(error=>{
-     if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){setHistoryError("Диалоги недоступны: "+String(error));notify("error","Core","Диалоги недоступны: "+String(error));}
+     if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId){setHistoryError("Диалоги недоступны: "+sessionErrorMessage(error));notify("error","Core","Диалоги недоступны: "+sessionErrorMessage(error));}
    }).finally(()=>{if(mounted.current&&pageRequest.current===request&&selectedSessionRef.current===sessionId)setPageBusy(false)});
    return ()=>{pageRequest.current++};
  },[page,sessionId,generating,notify]);
