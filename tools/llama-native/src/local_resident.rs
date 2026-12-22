@@ -124,8 +124,19 @@ fn terminal_outcome(
 ) -> (Option<String>, Option<String>) {
     match result {
         Ok(generation) => {
-            let decode = generation.elapsed.saturating_sub(generation.prefill);
-            let seconds = decode.as_secs_f64();
+            let decode = generation.prefill
+                .map(|prefill| generation.elapsed.saturating_sub(prefill));
+            let seconds = decode.map_or(0.0, |value| value.as_secs_f64());
+            let prefill_ms = generation.prefill
+                .map(|value| value.as_millis().to_string())
+                .unwrap_or_default();
+            let first_token_ms = generation
+                .first_token
+                .map(|value| value.as_millis().to_string())
+                .unwrap_or_default();
+            let decode_ms = decode
+                .map(|value| value.as_millis().to_string())
+                .unwrap_or_default();
             // Undefined throughput stays unknown; never invent a positive rate.
             let rate = if seconds > 0.0 && generation.generated_tokens > 0 {
                 format!("{:.2}", generation.generated_tokens as f64 / seconds)
@@ -138,9 +149,8 @@ fn terminal_outcome(
                 Finish::Cancelled => "cancelled",
             };
             let report = format!(
-                "{latest}\nelapsed_ms={}\ndecode_ms={}\ngenerated_tokens={}\noutput_token_limit={}\nfinish_reason={finish_reason}\ntokens_per_second={rate}\n",
-                generation.elapsed.as_millis(), decode.as_millis(),
-                generation.generated_tokens, profile.output_tokens,
+                "{latest}\nelapsed_ms={}\nprefill_ms={prefill_ms}\nfirst_token_ms={first_token_ms}\ndecode_ms={decode_ms}\ngenerated_tokens={}\noutput_token_limit={}\nfinish_reason={finish_reason}\ntokens_per_second={rate}\n",
+                generation.elapsed.as_millis(), generation.generated_tokens, profile.output_tokens,
             );
             let error = if sequence > 0 && !generation.text.is_empty() {
                 None
@@ -164,7 +174,7 @@ mod terminal_outcome_tests {
 
     fn generation(text: &str, tokens: u32, reason: Finish) -> Generation {
         Generation { text: text.into(), prompt_tokens: 17, generated_tokens: tokens,
-            prefill: Duration::from_millis(12), first_token: None,
+            prefill: Some(Duration::from_millis(12)), first_token: None,
             elapsed: Duration::from_millis(32), reason }
     }
 
@@ -179,6 +189,8 @@ mod terminal_outcome_tests {
         assert!(report.contains("prompt_tokens=17"));
         assert!(report.contains("generated_tokens=0"));
         assert!(report.contains("finish_reason=end_of_generation"));
+        assert!(report.contains("prefill_ms=12"));
+        assert!(report.contains("first_token_ms=\n"));
         assert!(report.contains("decode_ms=20"));
         assert!(report.contains("output_token_limit=128"));
         assert!(report.contains("tokens_per_second=\n"));
@@ -186,24 +198,90 @@ mod terminal_outcome_tests {
 
     #[test]
     fn nonempty_answer_retains_success_and_measured_final_rate() {
+        let mut generation = generation("hello", 3, Finish::TokenLimit);
+        generation.first_token = Some(Duration::from_millis(20));
         let (report, error) = terminal_outcome(
-            Ok(generation("hello", 3, Finish::TokenLimit)),
-            "stage=decoding\nresponse_policy=model_default", profile(), 1,
+            Ok(generation),
+            "stage=decoding\nresponse_policy=model_default",
+            profile(),
+            1,
         );
         assert!(error.is_none());
         let report = report.unwrap();
         assert!(report.contains("finish_reason=token_limit"));
         assert!(report.contains("generated_tokens=3"));
+        assert!(report.contains("prefill_ms=12"));
+        assert!(report.contains("first_token_ms=20"));
         assert!(report.contains("tokens_per_second=150.00"));
     }
 
     #[test]
     fn no_text_with_nonzero_native_tokens_does_not_forge_answer() {
+        let mut generation = generation("", 4, Finish::EndOfGeneration);
+        generation.first_token = Some(Duration::from_millis(20));
+        let (report, error) = terminal_outcome(Ok(generation), "", profile(), 0);
+        assert_eq!(error.as_deref(), Some("Model returned no text"));
+        let report = report.unwrap();
+        assert!(report.contains("generated_tokens=4"));
+        assert!(report.contains("prefill_ms=12"));
+        assert!(report.contains("first_token_ms=20"));
+        assert!(report.contains("decode_ms=20"));
+    }
+
+    #[test]
+    fn measured_zero_prefill_is_not_treated_as_missing() {
+        let mut generation = generation("", 0, Finish::EndOfGeneration);
+        generation.prefill = Some(Duration::ZERO);
+        generation.elapsed = Duration::from_millis(25);
+        let (report, _) = terminal_outcome(Ok(generation), "", profile(), 0);
+        let report = report.unwrap();
+        assert!(report.contains("prefill_ms=0"));
+        assert!(report.contains("decode_ms=25"));
+    }
+
+    #[test]
+    fn early_cancellation_leaves_unmeasured_timing_unknown() {
+        let generation = Generation {
+            text: String::new(),
+            prompt_tokens: 0,
+            generated_tokens: 0,
+            prefill: None,
+            first_token: None,
+            elapsed: Duration::from_millis(25),
+            reason: Finish::Cancelled,
+        };
         let (report, error) = terminal_outcome(
-            Ok(generation("", 4, Finish::EndOfGeneration)), "", profile(), 0,
+            Ok(generation),
+            "stage=prefill\nprompt_tokens=17",
+            profile(),
+            0,
         );
         assert_eq!(error.as_deref(), Some("Model returned no text"));
-        assert!(report.unwrap().contains("generated_tokens=4"));
+        let report = report.expect("cancelled finish reason remains available");
+        assert!(report.contains("elapsed_ms=25"));
+        assert!(report.contains("prefill_ms=\n"));
+        assert!(report.contains("first_token_ms=\n"));
+        assert!(report.contains("decode_ms=\n"));
+        assert!(!report.contains("prefill_ms=0"));
+        assert!(!report.contains("decode_ms=25"));
+        assert!(report.contains("finish_reason=cancelled"));
+        assert!(report.contains("tokens_per_second=\n"));
+    }
+
+    #[test]
+    fn measured_cancellation_preserves_actual_timing() {
+        let (report, error) = terminal_outcome(
+            Ok(generation("", 0, Finish::Cancelled)),
+            "stage=decoding\nprompt_tokens=17",
+            profile(),
+            0,
+        );
+        assert_eq!(error.as_deref(), Some("Model returned no text"));
+        let report = report.unwrap();
+        assert!(report.contains("prefill_ms=12"));
+        assert!(report.contains("decode_ms=20"));
+        assert!(report.contains("finish_reason=cancelled"));
+        assert!(report.contains("tokens_per_second=\n"));
     }
 
     #[test]

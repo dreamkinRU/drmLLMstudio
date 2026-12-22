@@ -314,7 +314,7 @@ impl NativeBackend {
         }
         let text = String::from_utf8(bytes).map_err(|_| EngineError::InvalidUtf8)?;
         Ok(Generation { text, prompt_tokens: tokens.len(), generated_tokens: generated,
-            prefill, first_token, elapsed: start.elapsed(), reason })
+            prefill: Some(prefill), first_token, elapsed: start.elapsed(), reason })
     }
 }
 
@@ -429,7 +429,7 @@ pub struct Generation {
     pub text: String,
     pub prompt_tokens: usize,
     pub generated_tokens: u32,
-    pub prefill: Duration,
+    pub prefill: Option<Duration>,
     pub first_token: Option<Duration>,
     pub elapsed: Duration,
     pub reason: Finish,
@@ -438,7 +438,7 @@ pub struct Generation {
 impl Generation {
     fn cancelled(elapsed: Duration) -> Self {
         Self { text: String::new(), prompt_tokens: 0, generated_tokens: 0,
-            prefill: Duration::ZERO, first_token: None, elapsed, reason: Finish::Cancelled }
+            prefill: None, first_token: None, elapsed, reason: Finish::Cancelled }
     }
 }
 
