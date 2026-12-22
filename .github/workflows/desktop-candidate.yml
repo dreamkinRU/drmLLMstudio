@@ -202,6 +202,18 @@ jobs:
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
           cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
+      - name: Test local resident terminal telemetry
+        if: steps.worker_cache.outputs.cache-hit != 'true'
+        working-directory: tools/llama-native
+        shell: bash
+        env:
+          LLAMA_BUILD_SHARED_LIBS: "0"
+          GGML_CCACHE: "OFF"
+          GGML_NATIVE: "OFF"
+          CMAKE_GENERATOR: "Ninja"
+          CMAKE_BUILD_PARALLEL_LEVEL: "1"
+          CARGO_TARGET_DIR: 'C:\drm-vk-target'
+        run: cargo +1.100.1 test --release --locked --offline --features local-worker,vulkan --lib terminal_outcome_tests -- --test-threads=1
       - name: Stage native worker
         shell: pwsh
         run: |

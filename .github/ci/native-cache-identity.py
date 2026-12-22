@@ -1,7 +1,7 @@
 import hashlib
 from pathlib import Path
 
-# Hash only effective native build steps, including environment and flags.
+# Hash effective native build and focused test steps, including environment and flags.
 source = Path(".github/workflows/desktop-candidate.yml").read_text(encoding="utf-8")
 lines = source.splitlines()
 def step(name):
@@ -12,4 +12,7 @@ def digest(names):
     return hashlib.sha256("\n".join(step(name) for name in names).encode()).hexdigest()
 compact = ["Install pinned Vulkan SDK for Windows native worker", "Prepare compact compiler tools"]
 print("compact=" + digest(compact))
-print("worker=" + digest(compact + ["Build native CPU/Vulkan GGUF worker for Portable"]))
+print("worker=" + digest(compact + [
+    "Build native CPU/Vulkan GGUF worker for Portable",
+    "Test local resident terminal telemetry",
+]))
