@@ -624,6 +624,41 @@ jobs:
           gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" "${notes_args[@]}"
           gh release edit "$tag" --draft=false --latest
 
+
+  modular_package:
+    if: github.event_name == 'pull_request' && github.head_ref == 'engineering/modular-delivery-20261224'
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: drmLLMstudio-Portable
+          path: desktop-input
+      - name: Fetch previously verified shader runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 51434014931 --name shader-runtime-experiment --dir runtime-input
+          test "$(sha256sum runtime-input/drm-shaders.pack | cut -d' ' -f1)" = ad546c907b040d29a87d4d3c6b0f59bee32dd4bac4d17f3fd1936f645a20d003
+      - name: Assemble modular Preview
+        run: |
+          python tools/engineering/package_modular_preview.py desktop-input runtime-input modular-output
+          cd modular-output
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: drmLLMstudio-Modular-Preview
+          path: modular-output/
+          if-no-files-found: error
+          retention-days: 14
+
   publish_preview:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
     needs: desktop
