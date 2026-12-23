@@ -52,16 +52,23 @@ try {
     try {
         $env:DRM_UPDATE_TAG = ''; $env:DRM_INSTALLED_TAG = 'preview-v0.1.9-11'
         $automatic = Prepare-Portable $installed $root '0.1.9' -CheckOnly
-        if ($automatic.status -ne 'older') { throw 'Automatic Preview downgrade was not blocked' }
+        if ($automatic.status -ne 'noRelease') { throw 'Automatic Preview downgrade was not blocked' }
         $manual = Prepare-Portable $installed $root '0.1.9' -CheckOnly -Tag 'preview-v0.1.9-10'
         if ($manual.status -ne 'available' -or $manual.version -ne 'preview-v0.1.9-10' -or $manual.downloadBytes -le 0) { throw 'Manual same-version different build not offered' }
         $identical = Prepare-Portable $source $root '0.1.9' -CheckOnly -Tag 'preview-v0.1.9-10'
         if ($identical.status -ne 'current' -or $identical.version -ne 'preview-v0.1.9-10' -or $identical.downloadBytes -ne 0) { throw 'Exact installed tag not recognized' }
+        $extra = Join-Path $source $script:RuntimeNames[0]
+        [IO.File]::WriteAllText($extra, 'obsolete runtime')
+        $cleanup = Prepare-Portable $source $root '0.1.9' -CheckOnly -Tag 'preview-v0.1.9-10'
+        if ($cleanup.status -ne 'available' -or $cleanup.downloadBytes -ne 0 -or $cleanup.removedFiles -ne 1) { throw 'Removal-only must not invent download bytes' }
+        Remove-Item -LiteralPath $extra
+        $again = Prepare-Portable $source $root '0.1.9' -CheckOnly -Tag 'preview-v0.1.9-10'
+        if ($again.status -ne 'current') { throw 'Repeated check must be current' }
         $older = Prepare-Portable $source $root '0.2.0' -CheckOnly -Tag 'preview-v0.1.9-10'
         if ($older.status -ne 'older') { throw 'Semantic downgrade not blocked' }
         $env:DRM_INSTALLED_TAG = 'v0.1.9'
         $noStable = Prepare-Portable $installed $root '0.1.9' -CheckOnly
-        if ($noStable.status -ne 'older') { throw 'Stable must not switch to a same-version Preview when the stable asset is absent' }
+        if ($noStable.status -ne 'noRelease') { throw 'Stable must not switch to a same-version Preview when the stable asset is absent' }
         $mockReleases += @{tag_name='v0.1.9';draft=$false;prerelease=$false;published_at='2026-01-02T00:00:00Z';assets=$mockAssets}
         $current = Prepare-Portable $source $root '0.1.9' -CheckOnly
         if ($current.status -ne 'current' -or $current.version -ne 'v0.1.9' -or $current.downloadBytes -ne 0) { throw 'Stable must stay on stable' }

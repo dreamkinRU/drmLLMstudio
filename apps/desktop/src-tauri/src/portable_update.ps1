@@ -139,7 +139,7 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
     $releases = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $headers -TimeoutSec 20
     $candidates = @(Get-SortedPortableReleases $releases)
     if ($Tag) {
-        $release = $candidates | Where-Object { [string]$_.tag_name -ceq $Tag } | Select-Object -First 1
+        $release = $candidates | Where-Object { [string]$_.tag_name -ceq $Tag -and $_.prerelease -and $_.tag_name -cmatch '^preview-v' } | Select-Object -First 1
         if (!$release) { return @{status='noRelease';version=$null;message="Preview $Tag не опубликован."} }
     } else {
         $release = $candidates | Where-Object { !$_.prerelease -and $_.tag_name -cmatch '^v[0-9]+\.[0-9]+\.[0-9]+
