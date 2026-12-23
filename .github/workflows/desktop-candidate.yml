@@ -399,35 +399,47 @@ jobs:
         shell: pwsh
         run: |
           "Desktop exact cache hit=${{ steps.desktop_exe.outputs.cache-hit }} SHA256=$((Get-FileHash apps/desktop/src-tauri/target/release/drmLLMstudio.exe).Hash)" >> $env:GITHUB_STEP_SUMMARY
-      - name: Build isolated CPU-only runtime candidate
+      - name: Build shared native runtime candidate
         if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
         shell: pwsh
         env:
-          LLAMA_BUILD_SHARED_LIBS: "0"
+          LLAMA_BUILD_SHARED_LIBS: "1"
           GGML_CCACHE: "OFF"
           GGML_NATIVE: "OFF"
           CMAKE_GENERATOR: "Ninja"
           CMAKE_BUILD_PARALLEL_LEVEL: "1"
-          CARGO_TARGET_DIR: 'C:\drm-cpu-target'
+          CARGO_TARGET_DIR: 'C:\drm-shared-target'
         run: |
           $ErrorActionPreference = 'Stop'
+          rustup component add rustfmt --toolchain 1.100.1
+          if ($LASTEXITCODE -ne 0) { throw 'rustfmt setup failed' }
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw 'CPU dependencies unavailable' }
-          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker --bin drm-stdio-local-worker
-          if ($LASTEXITCODE -ne 0) { throw 'CPU runtime build failed' }
-          cargo +1.100.1 test --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker --lib terminal_outcome_tests -- --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw 'CPU runtime tests failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Shared dependencies unavailable' }
+          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
+          if ($LASTEXITCODE -ne 0) { throw 'Shared runtime build failed' }
           New-Item -ItemType Directory -Force runtime-candidate | Out-Null
-          Copy-Item C:/drm-cpu-target/release/drm-stdio-local-worker.exe runtime-candidate/drm-worker-cpu.exe
-          Copy-Item desktop-artifact/drm-stdio-local-worker.exe runtime-candidate/drm-worker-vulkan.exe
-          Get-ChildItem runtime-candidate/*.exe | ForEach-Object {
+          Copy-Item C:/drm-shared-target/release/drm-stdio-local-worker.exe runtime-candidate/
+          $dlls = @(Get-ChildItem C:/drm-shared-target/release/build -Recurse -File -Filter '*.dll' | Where-Object { $_.Name -match '^(llama|ggml)([-_].*)?\.dll$' })
+          if ($dlls.Count -eq 0) { throw 'Shared build produced no native runtime DLLs' }
+          foreach ($group in ($dlls | Group-Object Name)) {
+            $hashes = @($group.Group | ForEach-Object { (Get-FileHash $_.FullName).Hash } | Select-Object -Unique)
+            if ($hashes.Count -ne 1) { throw "Ambiguous DLL: $($group.Name)" }
+            Copy-Item $group.Group[0].FullName runtime-candidate/
+          }
+          $env:PATH = "$(Resolve-Path runtime-candidate);$env:PATH"
+          cargo +1.100.1 test --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --lib terminal_outcome_tests -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Shared runtime tests failed' }
+          $baseline = (Get-Item desktop-artifact/drm-stdio-local-worker.exe).Length
+          $total = (Get-ChildItem runtime-candidate -File | Measure-Object Length -Sum).Sum
+          Write-Host "Shared runtime total: baseline=$baseline candidate=$total delta=$($total-$baseline)"
+          Get-ChildItem runtime-candidate -File | ForEach-Object {
             Write-Host "Runtime candidate: $($_.Name) bytes=$($_.Length) SHA256=$((Get-FileHash $_.FullName).Hash)"
           }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
         with:
-          name: isolated-runtime-candidates
-          path: runtime-candidate/*.exe
+          name: shared-runtime-candidate
+          path: runtime-candidate/
           if-no-files-found: error
           retention-days: 14
       - name: Observe executable PE metadata
