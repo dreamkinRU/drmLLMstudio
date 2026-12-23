@@ -1,7 +1,10 @@
 //! On-demand update for the local (not protected-release) Portable package.
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+#[cfg(windows)]
+use std::io::Write;
+#[cfg(windows)]
+use std::process::{Child, Command, Output, Stdio};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -89,17 +92,46 @@ fn encode_command(source: &str) -> String {
 }
 
 #[cfg(windows)]
-fn powershell(root: &Path, stage: &Path, version: &str, action: &str, tag: &str) -> Result<Command, String> {
+struct EmbeddedPowerShell {
+    command: Command,
+    source: String,
+}
+
+#[cfg(windows)]
+impl EmbeddedPowerShell {
+    fn env(&mut self, key: &str, value: String) {
+        self.command.env(key, value);
+    }
+
+    fn spawn(&mut self) -> std::io::Result<Child> {
+        let mut child = self.command.stdin(Stdio::piped()).spawn()?;
+        let result = child.stdin.take().expect("piped stdin").write_all(self.source.as_bytes());
+        if let Err(error) = result {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+        Ok(child)
+    }
+
+    fn output(mut self) -> std::io::Result<Output> {
+        self.command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        self.spawn()?.wait_with_output()
+    }
+}
+
+#[cfg(windows)]
+fn powershell(root: &Path, stage: &Path, version: &str, action: &str, tag: &str) -> Result<EmbeddedPowerShell, String> {
     let windows = std::env::var_os("SystemRoot").ok_or("SystemRoot unavailable")?;
     let executable = PathBuf::from(windows).join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let mut command = Command::new(executable);
-    // Only the required embedded section is transmitted, keeping the Windows
-    // command under the CreateProcess limit without external script files.
+    // Send the fixed embedded source over stdin, not the Windows command line.
+    // The short bootstrap reads UTF-8 bytes before executing the script.
     let (common, rest) = SCRIPT.split_once("# DRM_PREPARE_SECTION").ok_or("Updater section missing")?;
     let (prepare, apply) = rest.split_once("# DRM_APPLY_SECTION").ok_or("Updater apply section missing")?;
     let section = if action.contains("Apply-Portable ") { apply } else { prepare };
-    let encoded = encode_command(&format!("{common}\n{section}\n{action}"));
-    if encoded.len() > 30_000 { return Err("Embedded updater exceeds Windows command length".into()); }
+    let source = format!("{common}\n{section}\n{action}");
+    let encoded = encode_command("$reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8); $source = $reader.ReadToEnd(); $reader.Dispose(); & ([scriptblock]::Create($source))");
     command
         .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
         .arg(encoded)
@@ -111,7 +143,7 @@ fn powershell(root: &Path, stage: &Path, version: &str, action: &str, tag: &str)
         .env("DRM_INSTALLED_TAG", release_tag().unwrap_or(""))
         .current_dir(root)
         .creation_flags(0x0800_0000);
-    Ok(command)
+    Ok(EmbeddedPowerShell { command, source })
 }
 
 #[cfg(windows)]
@@ -213,6 +245,11 @@ mod tests {
         assert_eq!(encode_command("a"), "YQA=");
         let root = std::env::temp_dir();
         let output = powershell(&root, &root, "0.1.0", "Write-Output 'drm-update-ready'", "")
+            .unwrap().output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "drm-update-ready");
+        let action = format!("# {}\nWrite-Output 'drm-update-ready'", "x".repeat(40_000));
+        let output = powershell(&root, &root, "0.1.0", &action, "")
             .unwrap().output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "drm-update-ready");
