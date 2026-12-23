@@ -141,6 +141,81 @@ try {
     Write-Host 'PASS differential file staging, no worker download/replacement, rollback'
 
 
+    $routing = @(
+        @{tag_name='preview-v0.1.17-707';draft=$false;prerelease=$true;published_at='2026-12-23T00:00:00Z'},
+        @{tag_name='preview-modular-v0.1.18-1';draft=$false;prerelease=$true;published_at='2026-12-24T00:00:00Z'}
+    )
+    if (@(Get-SortedPortableReleases $routing)[0].tag_name -cne 'preview-modular-v0.1.18-1') { throw 'Modular tag routing failed' }
+    $legacy = @($routing | Where-Object { $_.tag_name -cmatch '^(preview-)?v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)? with actual filesystem operations and rollback.
+    $mod = Join-Path $root 'modular'
+    New-Fixture $mod 'modular'
+    foreach ($name in $script:RuntimeNames) {
+        [IO.File]::WriteAllText((Join-Path $mod $name), "module $name")
+    }
+    ($script:PortableNames[0..2] + $script:RuntimeNames) | ForEach-Object {
+        "$((Get-FileHash (Join-Path $mod $_)).Hash)  $_"
+    } | Set-Content -Encoding ascii (Join-Path $mod 'SHA256SUMS.txt')
+    Assert-PortableFiles $mod
+    $legacy = Join-Path $root 'legacy'
+    New-Fixture $legacy 'legacy'
+    $original = (Get-FileHash (Join-Path $legacy 'drmLLMstudio.exe')).Hash
+    [IO.File]::WriteAllText((Join-Path $legacy 'user-data.txt'), 'preserve')
+    $mn = Join-Path $root 'mod-next'
+    $mb = Join-Path $root 'mod-backup'
+    New-Item -ItemType Directory -Path $mn,$mb | Out-Null
+    Copy-Item (Join-Path $mod '*') $mn
+    Replace-PortableFiles $legacy $mn $mb
+    Assert-PortableFiles $legacy
+    Restore-PortableFiles $legacy $mb
+    Assert-PortableFiles $legacy
+    if ((Get-FileHash (Join-Path $legacy 'drmLLMstudio.exe')).Hash -ne $original) { throw 'Legacy rollback hash mismatch' }
+    foreach ($name in $script:RuntimeNames) {
+        if (Test-Path (Join-Path $legacy $name)) { throw 'Rollback left module' }
+    }
+    Remove-Item $mn,$mb -Recurse -Force
+    New-Item -ItemType Directory -Path $mn,$mb | Out-Null
+    Copy-Item (Join-Path $mod '*') $mn
+    Replace-PortableFiles $legacy $mn $mb
+    $ln = Join-Path $root 'legacy-next'
+    $lb = Join-Path $root 'legacy-backup'
+    New-Fixture $ln 'legacy'
+    New-Item -ItemType Directory -Path $lb | Out-Null
+    Replace-PortableFiles $legacy $ln $lb
+    Assert-PortableFiles $legacy
+    foreach ($name in $script:RuntimeNames) {
+        if (Test-Path (Join-Path $legacy $name)) { throw 'Legacy migration left module' }
+    }
+    Restore-PortableFiles $legacy $lb
+    Assert-PortableFiles $legacy
+    foreach ($name in $script:RuntimeNames) {
+        Assert-Hash (Join-Path $legacy $name) (Get-FileHash (Join-Path $mod $name)).Hash
+    }
+    if ([IO.File]::ReadAllText((Join-Path $legacy 'user-data.txt')) -ne 'preserve') { throw 'Migration changed user data' }
+    Remove-Item (Join-Path $mod 'drm-shaders.pack')
+    Assert-Throws { Assert-PortableFiles $mod } 'missing shader pack'
+    Write-Host 'PASS modular migration, reverse migration, rollback and user data'
+
+    # A correctly hashed archive with an extra entry still must not be extracted.
+    [IO.File]::WriteAllText((Join-Path $source 'unexpected.txt'), 'extra')
+    Remove-Item -LiteralPath $zip -Force
+    [IO.Compression.ZipFile]::CreateFromDirectory($source, $zip)
+    "$((Get-FileHash -LiteralPath $zip).Hash)  $script:ZipName" | Set-Content -Encoding ascii $sha
+    Assert-Throws { Expand-VerifiedPortable $zip $sha $next } 'unexpected archive entry'
+    Remove-Item -LiteralPath (Join-Path $source 'unexpected.txt'),$zip -Force
+    [IO.File]::WriteAllText((Join-Path $source 'drmLLMstudio.exe'), 'tampered EXE')
+    [IO.Compression.ZipFile]::CreateFromDirectory($source, $zip)
+    "$((Get-FileHash -LiteralPath $zip).Hash)  $script:ZipName" | Set-Content -Encoding ascii $sha
+    Remove-Item -LiteralPath $next -Recurse -Force
+    New-Item -ItemType Directory -Path $next | Out-Null
+    Assert-Throws { Expand-VerifiedPortable $zip $sha $next } 'incorrect inner EXE hash'
+    Write-Host 'PASS Portable ZIP validation, partial replacement rollback, successful replacement and user data preservation'
+} finally {
+    Remove-Item -LiteralPath $root -Recurse -Force
+}
+ })
+    if ($legacy.Count -ne 1 -or $legacy[0].tag_name -cne 'preview-v0.1.17-707') { throw 'Legacy exclusion failed' }
+    Write-Host 'PASS modular tag routing and legacy exclusion'
+
     # Exercise both directions with actual filesystem operations and rollback.
     $mod = Join-Path $root 'modular'
     New-Fixture $mod 'modular'
