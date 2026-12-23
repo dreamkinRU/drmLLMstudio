@@ -445,7 +445,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Write-Host "Shared binary cache hit=${{ steps.shared_binary.outputs.cache-hit }}"
-          $dumpbin = (Get-Command dumpbin.exe -ErrorAction Stop).Source
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          if (!(Test-Path $vswhere)) { throw 'Visual Studio locator missing' }
+          $dumpbin = & $vswhere -latest -prerelease -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' | Select-Object -First 1
+          if (!$dumpbin -or !(Test-Path $dumpbin)) { throw 'MSVC dumpbin not found' }
+          Write-Host "Dependency inspector: $dumpbin"
+          cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned source fetch failed' }
           New-Item -ItemType Directory -Force runtime-evidence | Out-Null
           foreach ($binary in (Get-ChildItem runtime-candidate -File)) {
             & $dumpbin /DEPENDENTS $binary.FullName | Out-File "runtime-evidence/$($binary.Name).imports.txt"
