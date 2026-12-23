@@ -630,6 +630,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -637,6 +639,25 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: drmLLMstudio-Portable
+      - name: Require Fast success for exact Preview commit
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 110); do
+            current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)
+            [[ "$current" == "$PREVIEW_SHA" ]] || exit 1
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/core-candidate.yml/runs?event=pull_request&head_sha=$PREVIEW_SHA&per_page=100" --jq ".workflow_runs | map(select(any(.pull_requests[]?; .number == $PR_NUMBER))) | sort_by(.id) | last | if .status == \"completed\" then .conclusion else \"pending\" end")
+            case "$state" in
+              success) exit 0 ;;
+              pending|null|"") sleep 10 ;;
+              *) echo "Fast rejected: $state"; exit 1 ;;
+            esac
+          done
+          echo "Fast did not complete"; exit 1
       - name: Publish Preview individual files
         env:
           GH_TOKEN: ${{ github.token }}
