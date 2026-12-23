@@ -91,7 +91,7 @@ struct Job {
 
 /// Settings belong to the desktop owner; only validated fields are forwarded
 /// to the native worker. No user-controlled command-line flags are launched.
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InferenceSettings {
     pub backend: BackendMode,
@@ -101,6 +101,10 @@ pub struct InferenceSettings {
     pub gpu_layers: u32,
     #[serde(default)]
     pub response_mode: ResponseMode,
+    #[serde(default)]
+    pub system_prompt: String,
+    #[serde(default)]
+    pub sampling: drm_llm::local_wire::SamplingParams,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +134,8 @@ impl Default for InferenceSettings {
             threads: 4,
             gpu_layers: 1024,
             response_mode: ResponseMode::ModelDefault,
+            system_prompt: String::new(),
+            sampling: drm_llm::local_wire::SamplingParams::default(),
         }
     }
 }
@@ -141,6 +147,10 @@ impl InferenceSettings {
             || self.max_new_tokens >= self.context
             || !(1..=256).contains(&self.threads)
             || !(1..=1024).contains(&self.gpu_layers)
+            || (!self.system_prompt.is_empty()
+                && (self.system_prompt.len() > drm_llm::local_wire::MAX_SYSTEM_PROMPT_BYTES
+                    || self.system_prompt.chars().any(char::is_control)))
+            || !self.sampling.valid()
         {
             return Err("Invalid inference settings".into());
         }
@@ -264,11 +274,18 @@ impl LocalInference {
             return Err("Stop the active generation before changing settings".into());
         }
         if state.stopping || state.updating { return Err("runtime is shutting down or updating".into()); }
-        // A per-turn response policy does not alter model placement or context.
-        if (InferenceSettings { response_mode: settings.response_mode, ..state.settings }) != settings {
+        // Worker restart is needed only when startup params (placement,
+        // context, threads, output budget) change. Per-generation wire params
+        // (response_mode, system_prompt, sampling) do not require a restart.
+        let startup_changed = state.settings.backend != settings.backend
+            || state.settings.context != settings.context
+            || state.settings.max_new_tokens != settings.max_new_tokens
+            || state.settings.threads != settings.threads
+            || state.settings.gpu_layers != settings.gpu_layers;
+        if startup_changed {
             self.resident.lock().map_err(|_| "resident runtime unavailable")?.take();
         }
-        state.settings = settings;
+        state.settings = settings.clone();
         Ok(settings)
     }
 
@@ -360,7 +377,7 @@ impl LocalInference {
             valid_model(&model)?;
             validate_model_kind(&model)?;
             state.job = Some(Job { id: id.clone(), cancelled: Arc::clone(&cancelled), join: None });
-            (model, state.settings)
+            (model, state.settings.clone())
         };
         let (chat, history) = match (|| -> Result<(LocalChat, Vec<Turn>), String> {
             let mut core = core.lock().map_err(|_| "core unavailable".to_owned())?;
@@ -478,6 +495,10 @@ impl LocalInference {
         mut metrics: impl FnMut(&str),
     ) -> Result<(), String> {
         if cancelled.load(Ordering::Acquire) { return Err("stage=cancelled: exchange cancelled".into()); }
+        // Extract per-generation wire params before settings moves into spawn.
+        let response_mode = settings.response_mode;
+        let system_prompt = settings.system_prompt.clone();
+        let sampling = settings.sampling;
         let mut cached = self.resident.lock().map_err(|_| "resident runtime unavailable")?.take();
         let mut resident = if cached.as_mut().is_some_and(|current| current.alive()) {
             cached.take().expect("checked resident")
@@ -486,7 +507,11 @@ impl LocalInference {
             ResidentWorker::spawn(model, worker, settings)?
         };
         resident.prepare(cancelled, &mut metrics)?;
-        resident.generate(prompt, history, settings.response_mode, cancelled, chat, delta, &mut metrics)?;
+        resident.generate(
+            prompt, history, response_mode,
+            (!system_prompt.is_empty()).then_some(system_prompt.as_str()), Some(sampling),
+            cancelled, chat, delta, &mut metrics,
+        )?;
         // The success-only terminal is behind every delta; the worker is idle
         // with no per-turn context. Errors return before caching, invoking Drop.
         *self.resident.lock().map_err(|_| "resident runtime unavailable")? = Some(resident);
@@ -497,7 +522,7 @@ impl LocalInference {
 /// Read only completed, owned turns through existing Core policy gates. History
 /// is chronological in storage. Keep the latest bounded pairs, not oldest ones.
 fn conversation_history(core: &mut Core, session_id: &str, prompt: &str) -> Result<Vec<Turn>, String> {
-    use drm_contracts::dto::{ReadGenerationParams, ReadHistoryParams};
+    use drm_contracts::dto::ReadHistoryParams;
     let mut ids = std::collections::VecDeque::new();
     let mut after = None;
     for page in 0..128 {
@@ -522,18 +547,20 @@ fn conversation_history(core: &mut Core, session_id: &str, prompt: &str) -> Resu
         if page == 127 { return Err("Session history exceeds context scan limit; start a new session".into()); }
         after = entries.last().map(|entry| entry.generation_id.clone());
     }
+    // Batch read all collected IDs in a single storage round-trip instead of
+    // N individual submit_process_generation calls (each of which performs two
+    // storage round-trips plus policy grant/revoke). Records return in request
+    // order (newest first); ownership is enforced inside the storage transaction.
+    let id_vec: Vec<String> = ids.into_iter().rev().collect();
+    if id_vec.is_empty() {
+        return Ok(Vec::new());
+    }
+    let records = core
+        .submit_process_generations_batch(id_vec)
+        .map_err(|e| format!("history batch: {e:?}"))?;
     let mut bytes = prompt.len();
     let mut history = Vec::new();
-    for generation_id in ids.into_iter().rev() {
-        let request = OperationRequest {
-            contract_version: drm_contracts::CONTRACT_VERSION.into(),
-            operation_id: fresh_id("context-turn"),
-            request: Command::ReadGeneration(ReadGenerationParams { generation_id }),
-        };
-        let record = match core.submit_process_generation(request).map_err(|e| format!("history turn: {e:?}"))? {
-            CoreReply::Completed(CoreResult::HistoricalGeneration(record)) => record,
-            _ => return Err("unexpected context response".into()),
-        };
+    for record in records {
         if record.session_id != session_id { return Err("context session identity mismatch".into()); }
         if record.state != GenerationState::Completed || record.prompt.is_empty() || record.text.is_empty() { continue; }
         let Some(answer) = assistant_context(&record.text) else { continue; };

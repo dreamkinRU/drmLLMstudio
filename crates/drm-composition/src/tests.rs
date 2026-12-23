@@ -1401,3 +1401,77 @@ fn local_chat_does_not_register_processes_in_core() {
     drop(chat);
     c.shutdown().unwrap();
 }
+
+#[test]
+fn batch_generation_read_validates_input_before_platform_principal() {
+    let mut c = core();
+    c.start().unwrap();
+    c.activate_storage(PathBuf::from(":memory:")).unwrap();
+    // Empty batch is rejected as invalid input on every platform, before the
+    // OS principal is resolved.
+    assert_eq!(
+        c.submit_process_generations_batch(vec![]),
+        Err(CoreError::Configuration)
+    );
+    // Control-character id is rejected identically.
+    assert_eq!(
+        c.submit_process_generations_batch(vec!["bad\nid".into()]),
+        Err(CoreError::Configuration)
+    );
+    // Over-long id is rejected identically.
+    assert_eq!(
+        c.submit_process_generations_batch(vec!["x".repeat(129)]),
+        Err(CoreError::Configuration)
+    );
+    c.shutdown().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn batch_generation_read_returns_owned_records_in_order() {
+    let mut c = core();
+    c.start().unwrap();
+    c.activate_storage(PathBuf::from(":memory:")).unwrap();
+    let caller = Core::process_principal().unwrap();
+    c.configure_grant(
+        &caller,
+        Action::CreateSession,
+        Scope::Resource("batch-session".into()),
+        Some(Grant::Allow),
+    )
+    .unwrap();
+    let create = request(Command::CreateSession(CreateSessionParams {
+        session_id: "batch-session".into(),
+    }));
+    assert!(matches!(
+        c.submit(&caller, create),
+        Ok(CoreReply::Completed(CoreResult::SessionCreated { .. }))
+    ));
+    for (id, prompt) in [("bg1", "first"), ("bg2", "second")] {
+        let chat = c
+            .start_process_local_chat(
+                id.into(),
+                "batch-session".into(),
+                format!("epoch-{id}"),
+                prompt.into(),
+            )
+            .unwrap();
+        let mut chat = chat;
+        chat.append("reply-text").unwrap();
+        chat.finish(drm_contracts::GenerationState::Completed)
+            .unwrap();
+    }
+    let records = c
+        .submit_process_generations_batch(vec!["bg2".into(), "bg1".into()])
+        .unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].id, "bg2");
+    assert_eq!(records[0].prompt, "second");
+    assert_eq!(records[1].id, "bg1");
+    assert_eq!(records[1].prompt, "first");
+    // Unknown id rejects the entire batch (fail-closed).
+    assert!(c
+        .submit_process_generations_batch(vec!["bg1".into(), "missing".into()])
+        .is_err());
+    c.shutdown().unwrap();
+}
