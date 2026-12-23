@@ -5,19 +5,25 @@ import { fresh } from "../runtime.mjs";
 import type { Config, Palette, PanelId } from "../runtime.mjs";
 import { skinVariables } from "../skin-view.mjs";
 import { createSkinSession } from "./session.mjs";
+import type { SkinStorage } from "./session.mjs";
 
 /**
  * Host-independent drmSkin Studio preview. Changes remain draft until Apply.
  * The embedding desktop host can persist `onApply`; the editor itself never
  * imports Tauri, calls Core or starts a process.
+ * `storage` is captured once at mount; pass a host storage port (for example
+ * createBrowserStorage() in a browser entry) to persist the active config and
+ * named versions across reloads.
  */
-export function SkinStudio({ initial, onApply }: {
+export function SkinStudio({ initial, onApply, storage }: {
   initial?: Config;
   onApply?: (config: Config) => void;
+  storage?: SkinStorage;
 }) {
-  const [session] = useState(() => createSkinSession(initial ?? fresh()));
+  const [session] = useState(() => createSkinSession(initial ?? fresh(), { storage }));
   const [snapshot, setSnapshot] = useState(() => session.current());
   const [error, setError] = useState("");
+  const [versionName, setVersionName] = useState("");
   const initialRef = useRef(initial);
   const refresh = () => setSnapshot(session.current());
 
@@ -48,6 +54,25 @@ export function SkinStudio({ initial, onApply }: {
       ? d.workspace.hidden.filter(x => x !== id)
       : [...d.workspace.hidden, id] }
   }));
+  const movePanelBy = (id: PanelId, delta: -1 | 1) => edit(d => {
+    const order = [...d.workspace.order];
+    const i = order.indexOf(id), j = i + delta;
+    if (i < 0 || j < 0 || j >= order.length) return d;
+    [order[i], order[j]] = [order[j], order[i]];
+    return { ...d, workspace: { ...d.workspace, order } };
+  });
+  const saveVersion = () => {
+    try { session.saveVersion(versionName); setVersionName(""); refresh(); setError(""); }
+    catch (e) { setError(e instanceof Error ? e.message : "Версия не сохранена"); }
+  };
+  const loadVersion = (name: string) => {
+    try { session.loadVersion(name); refresh(); setError(""); }
+    catch (e) { setError(e instanceof Error ? e.message : "Версия не загружена"); }
+  };
+  const deleteVersion = (name: string) => {
+    try { session.deleteVersion(name); refresh(); setError(""); }
+    catch (e) { setError(e instanceof Error ? e.message : "Версия не удалена"); }
+  };
   const apply = () => {
     const report = session.apply(initialRef.current);
     if (!report.applied) { setError(report.findings.map(x => x.message).join("; ")); return; }
@@ -112,9 +137,36 @@ export function SkinStudio({ initial, onApply }: {
           <label><input type="checkbox" checked={d.skin.motion} onChange={e => changeSkin({motion:e.target.checked})}/> Плавные переходы</label>
         </fieldset>
         <fieldset><legend>Панели рабочего пространства</legend>
-          {(d.workspace.order).map(id => <label key={id}><input type="checkbox"
-            disabled={id==="console"} checked={!d.workspace.hidden.includes(id)}
-            onChange={e=>togglePanel(id,e.target.checked)}/> {panelNames[id]}</label>)}
+          {(d.workspace.order).map((id, i) => <div key={id} className="skin-studio-panel-row">
+            <label><input type="checkbox"
+              disabled={id==="console"} checked={!d.workspace.hidden.includes(id)}
+              onChange={e=>togglePanel(id,e.target.checked)}/> {panelNames[id]}</label>
+            <span className="skin-studio-panel-actions">
+              <button type="button" aria-label={"Переместить выше: "+panelNames[id]}
+                disabled={i===0} onClick={()=>movePanelBy(id,-1)}>↑</button>
+              <button type="button" aria-label={"Переместить ниже: "+panelNames[id]}
+                disabled={i===d.workspace.order.length-1} onClick={()=>movePanelBy(id,1)}>↓</button>
+            </span>
+          </div>)}
+        </fieldset>
+        <fieldset><legend>Версии оформления</legend>
+          <label>Название версии<input value={versionName} maxLength={80}
+            placeholder="Например: Тёмная тема v2"
+            onChange={e=>setVersionName(e.target.value)}/></label>
+          <div className="skin-studio-actions">
+            <button type="button" disabled={!versionName.trim()} onClick={saveVersion}>Сохранить версию</button>
+          </div>
+          {snapshot.versions.length===0
+            ? <p className="skin-studio-note">Сохранённых версий нет.</p>
+            : <ul className="skin-studio-versions">{snapshot.versions.map(v=>
+                <li key={v.name}>
+                  <span>{v.name} <small>· {v.skin}</small></span>
+                  <span className="skin-studio-panel-actions">
+                    <button type="button" onClick={()=>loadVersion(v.name)}>В черновик</button>
+                    <button type="button" onClick={()=>deleteVersion(v.name)}>Удалить</button>
+                  </span>
+                </li>)}</ul>}
+          <p className="skin-studio-note">Версия сохраняет текущий черновик после проверки аудита. Загрузка версии меняет только черновик — примените её кнопкой «Применить».{storage?" Активная тема и версии сохраняются хостом между перезапусками.":""}</p>
         </fieldset>
         <div className="skin-studio-actions">
           <button type="button" onClick={apply}>Применить</button>
