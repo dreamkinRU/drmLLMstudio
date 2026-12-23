@@ -440,7 +440,10 @@ jobs:
           $crate = @(Get-ChildItem (Join-Path $cargoHome 'registry/src') -Directory | ForEach-Object { Get-ChildItem $_.FullName -Directory -Filter 'llama-cpp-sys-2-0.1.161' })
           if ($crate.Count -ne 1) { throw 'Pinned crate source not uniquely resolved' }
           Copy-Item (Join-Path $crate[0].FullName 'build.rs') runtime-evidence/
-          Get-ChildItem $crate[0].FullName -Recurse -File | Where-Object { $_.Name -match 'vulkan-shaders-gen|^ggml-vulkan\.cpp$|^ggml-vulkan\.h
+          Get-ChildItem $crate[0].FullName -Recurse -File | Where-Object { $_.Name -match 'vulkan-shaders-gen|^ggml-vulkan\.cpp$|^ggml-vulkan\.h$' } | ForEach-Object {
+            Copy-Item $_.FullName runtime-evidence/
+          }
+          $env:PATH = "$(Resolve-Path runtime-candidate);$env:PATH"
           cargo +1.100.1 test --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --lib terminal_outcome_tests -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw 'Shared runtime tests failed' }
           $baseline = (Get-Item desktop-artifact/drm-stdio-local-worker.exe).Length
