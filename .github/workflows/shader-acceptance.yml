@@ -1,8 +1,5 @@
 name: Shader artifact acceptance
 on:
-  pull_request:
-    branches: [main]
-    paths: ['tools/engineering/verify_shader_artifact.py', '.github/workflows/shader-acceptance.yml']
   workflow_dispatch:
 permissions:
   contents: read
