@@ -1,4 +1,6 @@
-use crate::db::{apply, open, read_generation, read_history, APPLICATION_ID, SCHEMA};
+use crate::db::{
+    apply, open, read_generation, read_generations_batch, read_history, APPLICATION_ID, SCHEMA,
+};
 use crate::types::{Receipt, StorageError, Terminal, Write, MAX_HISTORY};
 use crate::StorageWorker;
 use drm_contracts::{GenerationState, Sequence};
@@ -582,6 +584,178 @@ fn worker_query_history_roundtrip() {
     );
     assert!(matches!(
         worker.query_history_owned("alice".into(), "s".into(), 0),
+        Err(StorageError::InvalidInput)
+    ));
+    worker.shutdown().unwrap();
+}
+
+fn start_two_generations(db: &mut Connection) {
+    apply(
+        db,
+        Write::CreateSessionOnce {
+            caller_id: "alice".into(),
+            operation_id: "start-session".into(),
+            id: "s".into(),
+        },
+    )
+    .unwrap();
+    for (id, prompt) in [("g1", "first"), ("g2", "second")] {
+        apply(
+            db,
+            Write::StartGenerationForOwner {
+                caller_id: "alice".into(),
+                id: id.into(),
+                session_id: "s".into(),
+                prompt: prompt.into(),
+                snapshot: "{}".into(),
+            },
+        )
+        .unwrap();
+        apply(
+            db,
+            Write::Checkpoint {
+                generation_id: id.into(),
+                seq: "1".parse().unwrap(),
+                text: format!("{prompt}-reply"),
+            },
+        )
+        .unwrap();
+        apply(
+            db,
+            Write::Finish {
+                generation_id: id.into(),
+                status: Terminal::Completed,
+            },
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn batch_read_returns_all_owned_records_in_request_order() {
+    let mut db = db();
+    start_two_generations(&mut db);
+    let records =
+        read_generations_batch(&mut db, "alice", &["g2".to_owned(), "g1".to_owned()]).unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].id, "g2");
+    assert_eq!(records[0].prompt, "second");
+    assert_eq!(records[0].text, "second-reply");
+    assert_eq!(records[0].state, GenerationState::Completed);
+    assert_eq!(records[1].id, "g1");
+    assert_eq!(records[1].prompt, "first");
+    assert_eq!(records[1].text, "first-reply");
+}
+
+#[test]
+fn batch_read_fail_closed_on_foreign_missing_and_invalid_ids() {
+    let mut db = db();
+    start_two_generations(&mut db);
+    // Foreign caller: entire batch rejected.
+    assert_eq!(
+        read_generations_batch(&mut db, "bob", &["g1".to_owned()]),
+        Err(StorageError::AccessDenied)
+    );
+    // Missing id mixed with valid: entire batch rejected.
+    assert_eq!(
+        read_generations_batch(
+            &mut db,
+            "alice",
+            &["g1".to_owned(), "nonexistent".to_owned()],
+        ),
+        Err(StorageError::AccessDenied)
+    );
+    // Empty batch.
+    assert_eq!(
+        read_generations_batch(&mut db, "alice", &[]),
+        Err(StorageError::InvalidInput)
+    );
+    // Invalid id (control character).
+    assert_eq!(
+        read_generations_batch(&mut db, "alice", &["bad\nid".to_owned()]),
+        Err(StorageError::InvalidInput)
+    );
+    // Over-limit batch.
+    let too_many: Vec<String> = (0..200).map(|n| format!("g{n}")).collect();
+    assert_eq!(
+        read_generations_batch(&mut db, "alice", &too_many),
+        Err(StorageError::InvalidInput)
+    );
+}
+
+#[test]
+fn worker_batch_read_roundtrip_and_cross_owner_denied() {
+    let worker = StorageWorker::start(PathBuf::from(":memory:")).unwrap();
+    worker
+        .submit(Write::CreateSessionOnce {
+            caller_id: "alice".into(),
+            operation_id: "session-create".into(),
+            id: "s".into(),
+        })
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
+    for (id, prompt) in [("g1", "first"), ("g2", "second")] {
+        worker
+            .submit(Write::StartGenerationForOwner {
+                caller_id: "alice".into(),
+                id: id.into(),
+                session_id: "s".into(),
+                prompt: prompt.into(),
+                snapshot: "{}".into(),
+            })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        worker
+            .submit(Write::Checkpoint {
+                generation_id: id.into(),
+                seq: "1".parse().unwrap(),
+                text: format!("{prompt}-reply"),
+            })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        worker
+            .submit(Write::Finish {
+                generation_id: id.into(),
+                status: Terminal::Completed,
+            })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+    }
+    let records = worker
+        .query_generations_batch_owned("alice".into(), vec!["g1".into(), "g2".into()])
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].id, "g1");
+    assert_eq!(records[0].text, "first-reply");
+    assert_eq!(records[1].id, "g2");
+    assert_eq!(records[1].text, "second-reply");
+    // Cross-owner batch is denied.
+    assert_eq!(
+        worker
+            .query_generations_batch_owned("bob".into(), vec!["g1".into()])
+            .unwrap()
+            .recv()
+            .unwrap(),
+        Err(StorageError::AccessDenied)
+    );
+    // Invalid input rejected at the worker boundary.
+    assert!(matches!(
+        worker.query_generations_batch_owned("alice".into(), vec![]),
+        Err(StorageError::InvalidInput)
+    ));
+    assert!(matches!(
+        worker.query_generations_batch_owned("alice".into(), vec!["bad\u{0000}id".into()]),
         Err(StorageError::InvalidInput)
     ));
     worker.shutdown().unwrap();

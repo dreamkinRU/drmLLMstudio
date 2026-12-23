@@ -1,6 +1,6 @@
 use crate::types::{
     valid_id, GenerationRecord, HistoryEntry, Receipt, StorageError, StorageResult, Write,
-    MAX_CHECKPOINTS, MAX_FIELD, MAX_HISTORY, MAX_OUTPUT,
+    MAX_BATCH_GENERATIONS, MAX_CHECKPOINTS, MAX_FIELD, MAX_HISTORY, MAX_OUTPUT,
 };
 use drm_contracts::{GenerationState, Sequence};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -218,15 +218,11 @@ pub(crate) fn apply(db: &mut Connection, command: Write) -> StorageResult<Receip
     Ok(result)
 }
 
-pub(crate) fn read_generation(
-    db: &mut Connection,
+pub(crate) fn read_generation_in_tx(
+    tx: &rusqlite::Transaction,
     caller_id: &str,
-    id: String,
+    id: &str,
 ) -> StorageResult<GenerationRecord> {
-    if !valid_id(caller_id) || !valid_id(&id) {
-        return Err(StorageError::InvalidInput);
-    }
-    let tx = db.transaction()?;
     // Check ownership on the same SQLite snapshot as the generation read.
     // Unknown, foreign, and pre-v3 unowned records are never disclosed.
     let owned: i64 = tx.query_row(
@@ -302,9 +298,8 @@ pub(crate) fn read_generation(
     if seen != persisted_seq || text.len() as u64 != bytes {
         return Err(StorageError::Incompatible);
     }
-    tx.commit()?;
     Ok(GenerationRecord {
-        id,
+        id: id.to_owned(),
         session_id,
         prompt,
         snapshot,
@@ -312,6 +307,41 @@ pub(crate) fn read_generation(
         text,
         state,
     })
+}
+
+pub(crate) fn read_generation(
+    db: &mut Connection,
+    caller_id: &str,
+    id: String,
+) -> StorageResult<GenerationRecord> {
+    if !valid_id(caller_id) || !valid_id(&id) {
+        return Err(StorageError::InvalidInput);
+    }
+    let tx = db.transaction()?;
+    let record = read_generation_in_tx(&tx, caller_id, &id)?;
+    tx.commit()?;
+    Ok(record)
+}
+
+pub(crate) fn read_generations_batch(
+    db: &mut Connection,
+    caller_id: &str,
+    ids: &[String],
+) -> StorageResult<Vec<GenerationRecord>> {
+    if !valid_id(caller_id)
+        || ids.is_empty()
+        || ids.len() > MAX_BATCH_GENERATIONS
+        || !ids.iter().all(|id| valid_id(id))
+    {
+        return Err(StorageError::InvalidInput);
+    }
+    let tx = db.transaction()?;
+    let mut records = Vec::with_capacity(ids.len());
+    for id in ids {
+        records.push(read_generation_in_tx(&tx, caller_id, id)?);
+    }
+    tx.commit()?;
+    Ok(records)
 }
 
 pub(crate) fn list_sessions(db: &mut Connection, caller_id: &str) -> StorageResult<Vec<String>> {

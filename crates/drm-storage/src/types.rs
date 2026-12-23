@@ -4,6 +4,7 @@ pub(crate) const MAX_FIELD: usize = 1024 * 1024;
 pub(crate) const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
 pub(crate) const MAX_CHECKPOINTS: u64 = 65536;
 pub(crate) const MAX_HISTORY: u32 = 1024;
+pub(crate) const MAX_BATCH_GENERATIONS: usize = 128;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StorageError {
     Busy,

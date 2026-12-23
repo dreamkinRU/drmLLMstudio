@@ -1,7 +1,9 @@
-use crate::db::{apply, list_sessions, open, read_generation, read_history};
+use crate::db::{
+    apply, list_sessions, open, read_generation, read_generations_batch, read_history,
+};
 use crate::types::{
     valid_id, GenerationRecord, HistoryEntry, Receipt, StorageError, StorageResult, Write,
-    MAX_HISTORY,
+    MAX_BATCH_GENERATIONS, MAX_HISTORY,
 };
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
@@ -18,6 +20,11 @@ enum Envelope {
         caller_id: String,
         id: String,
         reply: SyncSender<StorageResult<GenerationRecord>>,
+    },
+    ReadGenerationsBatch {
+        caller_id: String,
+        ids: Vec<String>,
+        reply: SyncSender<StorageResult<Vec<GenerationRecord>>>,
     },
     ReadHistory {
         caller_id: String,
@@ -57,6 +64,14 @@ impl StorageWorker {
                                 reply,
                             } => {
                                 let _ = reply.send(read_generation(&mut db, &caller_id, id));
+                            }
+                            Envelope::ReadGenerationsBatch {
+                                caller_id,
+                                ids,
+                                reply,
+                            } => {
+                                let _ =
+                                    reply.send(read_generations_batch(&mut db, &caller_id, &ids));
                             }
                             Envelope::ReadHistory {
                                 caller_id,
@@ -155,6 +170,38 @@ impl StorageWorker {
             .try_send(Envelope::ReadGeneration {
                 caller_id,
                 id,
+                reply,
+            })
+            .map_err(|e| match e {
+                TrySendError::Full(_) => StorageError::Busy,
+                TrySendError::Disconnected(_) => StorageError::Closed,
+            })?;
+        Ok(result)
+    }
+
+    /// Batch read of multiple owned generation records in a single storage
+    /// round-trip and a single SQLite snapshot. Fail-closed: any foreign,
+    /// missing, or invalid id rejects the entire batch. Bounded by
+    /// MAX_BATCH_GENERATIONS.
+    pub fn query_generations_batch_owned(
+        &self,
+        caller_id: String,
+        ids: Vec<String>,
+    ) -> StorageResult<Receiver<StorageResult<Vec<GenerationRecord>>>> {
+        if !valid_id(&caller_id)
+            || ids.is_empty()
+            || ids.len() > MAX_BATCH_GENERATIONS
+            || !ids.iter().all(|id| valid_id(id))
+        {
+            return Err(StorageError::InvalidInput);
+        }
+        let (reply, result) = mpsc::sync_channel(1);
+        self.sender
+            .as_ref()
+            .ok_or(StorageError::Closed)?
+            .try_send(Envelope::ReadGenerationsBatch {
+                caller_id,
+                ids,
                 reply,
             })
             .map_err(|e| match e {
