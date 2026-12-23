@@ -24,6 +24,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
+      - name: Restore independent artifact regression evidence
+        id: artifact_tests
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: .artifact-test-evidence
+          key: artifact-tests-v1-${{ runner.os }}-${{ hashFiles('tools/engineering/reuse_accepted_artifact.py', 'tools/engineering/test_reuse_accepted_artifact.py') }}
+      - name: Run artifact regression tests
+        if: steps.artifact_tests.outputs.cache-hit != 'true'
+        run: |
+          python tools/engineering/test_reuse_accepted_artifact.py
+          mkdir -p .artifact-test-evidence
+          echo PASS > .artifact-test-evidence/result
+      - name: Save independent artifact regression evidence
+        if: steps.artifact_tests.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: .artifact-test-evidence
+          key: ${{ steps.artifact_tests.outputs.cache-primary-key }}
       - name: Reuse accepted modular artifact without compilation
         env:
           GH_TOKEN: ${{ github.token }}

@@ -8,7 +8,8 @@ BASE = "fb8ff70249f33f999419e1f35c3ed585b8502724"
 RUN = "51448450838"
 ARTIFACT = "drmLLMstudio-Modular-Preview"
 ALLOWED = {".github/workflows/desktop-candidate.yml",
-           "tools/engineering/reuse_accepted_artifact.py"}
+           "tools/engineering/reuse_accepted_artifact.py",
+           "tools/engineering/test_reuse_accepted_artifact.py"}
 
 def verify_revision():
     changed = subprocess.check_output(
