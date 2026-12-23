@@ -447,7 +447,14 @@ jobs:
             echo "Version already published; bump version for next update"
             exit 0
           fi
-          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" --notes "Individual Portable files for in-app hash-based updates."
+          notes_file="docs/releases/$tag.md"
+          if [[ -f "$notes_file" ]]; then
+            notes_args=(--notes-file "$notes_file")
+          else
+            echo "No $notes_file; using default notes. Add it together with the version bump PR."
+            notes_args=(--notes "Individual Portable files for in-app hash-based updates.")
+          fi
+          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" "${notes_args[@]}"
           gh release edit "$tag" --draft=false --latest
 
   publish_preview:
