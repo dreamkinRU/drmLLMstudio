@@ -15,13 +15,92 @@ function mergeEdits(base, edited, host) {
   return Object.is(base, edited) ? host : edited;
 }
 
-export function createSkinSession(initial = fresh()) {
+const STORAGE_FORMAT = "drmskinstudio";
+const STORAGE_VERSION = 1;
+const STORAGE_MAX_BYTES = 262144;
+const DEFAULT_VERSION_LIMIT = 12;
+const MAX_VERSION_LIMIT = 50;
+
+function validVersionName(name) {
+  return typeof name === "string" && name.trim().length > 0 && name.trim().length <= 80;
+}
+
+function blockingFindings(config) {
+  return auditConfig(config).filter(x => x.severity === "CRITICAL" || x.severity === "ERROR");
+}
+
+// Stored state is untrusted input: any schema or audit failure discards it
+// wholesale and the session starts from the host-provided initial config.
+function parseStored(raw, versionLimit) {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > STORAGE_MAX_BYTES) return null;
+  let payload;
+  try { payload = JSON.parse(raw); } catch { return null; }
+  if (!payload || payload.format !== STORAGE_FORMAT || payload.version !== STORAGE_VERSION) return null;
+  let storedActive;
+  try {
+    storedActive = validateConfig(payload.active);
+  } catch { return null; }
+  if (blockingFindings(storedActive).length > 0) return null;
+  const versions = [];
+  if (Array.isArray(payload.versions)) {
+    for (const entry of payload.versions) {
+      if (versions.length >= versionLimit) break;
+      if (!entry || !validVersionName(entry.name)) continue;
+      if (versions.some(v => v.name === entry.name.trim())) continue;
+      try {
+        const config = validateConfig(entry.config);
+        if (blockingFindings(config).length > 0) continue;
+        versions.push({ name: entry.name.trim(), config });
+      } catch { /* skip invalid stored version */ }
+    }
+  }
+  return { active: storedActive, versions };
+}
+
+export function createSkinSession(initial = fresh(), options = {}) {
+  const storage = options && typeof options === "object" && options.storage &&
+    typeof options.storage.load === "function" && typeof options.storage.save === "function"
+    ? options.storage : null;
+  const versionLimit = options && typeof options === "object" && options.versionLimit !== undefined
+    ? options.versionLimit : DEFAULT_VERSION_LIMIT;
+  if (!Number.isInteger(versionLimit) || versionLimit < 1 || versionLimit > MAX_VERSION_LIMIT) {
+    throw Error("Invalid version limit");
+  }
   let active = validateConfig(initial);
   let draft = validateConfig(active);
   let previous = null;
+  let versions = [];
   const clone = value => structuredClone(value);
+
+  if (storage) {
+    let raw = null;
+    try { raw = storage.load(); } catch { raw = null; }
+    const stored = parseStored(raw, versionLimit);
+    if (stored) {
+      active = stored.active;
+      draft = clone(active);
+      versions = stored.versions;
+    }
+  }
+
+  function persist() {
+    if (!storage) return;
+    try {
+      const raw = JSON.stringify({
+        format: STORAGE_FORMAT, version: STORAGE_VERSION, active, versions
+      });
+      if (raw.length <= STORAGE_MAX_BYTES) storage.save(raw);
+    } catch { /* persistence is best-effort; the session keeps working */ }
+  }
+
+  function versionMeta() {
+    return versions.map(v => ({ name: v.name, skin: v.config.skin.name }));
+  }
+
   return {
-    current() { return { active: clone(active), draft: clone(draft), canRestore: previous !== null }; },
+    current() {
+      return { active: clone(active), draft: clone(draft), canRestore: previous !== null, versions: versionMeta() };
+    },
     edit(transform) {
       if (typeof transform !== "function") throw Error("Skin edit must be a function");
       const next = transform(clone(draft));
@@ -49,6 +128,7 @@ export function createSkinSession(initial = fresh()) {
       previous = clone(host);
       active = candidate;
       draft = clone(active);
+      persist();
       return { applied: true, findings };
     },
     restore(host = active) {
@@ -61,6 +141,7 @@ export function createSkinSession(initial = fresh()) {
       previous = clone(host);
       active = restored;
       draft = clone(active);
+      persist();
       return true;
     },
     rebase(host) {
@@ -75,7 +156,43 @@ export function createSkinSession(initial = fresh()) {
           : null;
       }
       active = validated;
+      persist();
       return clone(draft);
+    },
+    saveVersion(name) {
+      if (!validVersionName(name)) throw Error("Название версии: 1–80 символов");
+      const trimmed = name.trim();
+      if (versions.some(v => v.name === trimmed)) throw Error("Версия с таким названием уже существует");
+      const candidate = validateConfig(draft);
+      const blocked = blockingFindings(candidate);
+      if (blocked.length > 0) {
+        throw Error("Версия не прошла аудит: " + blocked.map(x => x.message).join("; "));
+      }
+      versions.push({ name: trimmed, config: clone(candidate) });
+      while (versions.length > versionLimit) versions.shift();
+      persist();
+      return versionMeta();
+    },
+    loadVersion(name) {
+      const entry = versions.find(v => v.name === name);
+      if (!entry) throw Error("Версия не найдена");
+      // Stored configs were validated at save; revalidate in case the
+      // storage backend was modified externally.
+      const candidate = validateConfig(entry.config);
+      const blocked = blockingFindings(candidate);
+      if (blocked.length > 0) {
+        throw Error("Версия не прошла аудит: " + blocked.map(x => x.message).join("; "));
+      }
+      // A version loads into the draft only; Apply keeps the audit gate.
+      draft = clone(candidate);
+      return clone(draft);
+    },
+    deleteVersion(name) {
+      const index = versions.findIndex(v => v.name === name);
+      if (index < 0) return false;
+      versions.splice(index, 1);
+      persist();
+      return true;
     }
   };
 }
