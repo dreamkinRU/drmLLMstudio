@@ -446,6 +446,13 @@ jobs:
           $env:PATH = "$(Resolve-Path runtime-candidate);$env:PATH"
           cargo +1.100.1 test --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --lib terminal_outcome_tests -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw 'Shared runtime tests failed' }
+          python -m unittest discover -s tools/engineering -p test_runtime_closure.py
+          if ($LASTEXITCODE -ne 0) { throw 'Closure tests failed' }
+          python tools/engineering/runtime_closure.py runtime-candidate runtime-evidence runtime-minimal drm-stdio-local-worker.exe ggml-cpu.dll ggml-vulkan.dll | Tee-Object -FilePath runtime-evidence/closure.json
+          if ($LASTEXITCODE -ne 0) { throw 'Closure staging failed' }
+          $env:PATH = "$(Resolve-Path runtime-minimal);$($env:PATH -replace [regex]::Escape("$(Resolve-Path runtime-candidate);"), '')"
+          cargo +1.100.1 test --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --lib terminal_outcome_tests -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Minimal runtime tests failed' }
           $baseline = (Get-Item desktop-artifact/drm-stdio-local-worker.exe).Length
           $total = (Get-ChildItem runtime-candidate -File | Measure-Object Length -Sum).Sum
           Write-Host "Shared runtime total: baseline=$baseline candidate=$total delta=$($total-$baseline)"
@@ -459,6 +466,7 @@ jobs:
           path: |
             runtime-candidate/
             runtime-evidence/
+            runtime-minimal/
           if-no-files-found: error
           retention-days: 14
       - name: Observe executable PE metadata
