@@ -418,8 +418,8 @@ jobs:
           CARGO_TARGET_DIR: 'C:\drm-shared-target'
         run: |
           $ErrorActionPreference = 'Stop'
-          if (!(Test-Path (Join-Path $HOME '.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc/bin/rustfmt.exe'))) { rustup component add rustfmt --toolchain 1.100.1 }
-          if ($LASTEXITCODE -ne 0) { throw 'rustfmt setup failed' }
+          rustfmt +1.100.1 --version
+          if ($LASTEXITCODE -ne 0) { throw 'rustfmt validation failed' }
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Shared dependencies unavailable' }
           cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
