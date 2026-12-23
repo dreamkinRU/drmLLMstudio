@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "npm run verify:visual && tsc --noEmit && node build.mjs",
-    "verify:visual": "node verify-visual.mjs"
+    "verify:visual": "node verify-visual.mjs",
+    "skin:build": "node ../../packages/visual/skin/standalone/build.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.8.0",
