@@ -1,0 +1,11 @@
+.roadmap { display:grid; gap:10px; min-width:0; overflow-wrap:anywhere; padding-bottom:16px }
+.roadmap-priorities, .roadmap-filters { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)) }
+.roadmap .panel { padding:var(--padding); min-width:0 }
+.roadmap h3 span, .roadmap summary b { color:var(--accent); margin-right:6px }
+.roadmap summary { cursor:pointer; padding:3px; line-height:1.55 }
+.roadmap summary:focus-visible { outline:2px solid var(--accent) }
+.roadmap summary small { display:inline-block; margin-left:6px }
+.roadmap p { line-height:1.45 }
+.roadmap .panel p { margin-top:8px }
+.roadmap-filters label { display:grid; gap:5px; min-width:0 }
+.roadmap-filters input, .roadmap-filters select { width:100%; min-width:0 }
