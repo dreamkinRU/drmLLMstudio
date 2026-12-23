@@ -125,6 +125,35 @@ impl Core {
         result
     }
 
+    /// Batch read of multiple durable generations for the authenticated local
+    /// account. Single storage round-trip and single SQLite snapshot for all
+    /// requested IDs, replacing the N+1 pattern of repeated
+    /// submit_process_generation calls. Fail-closed: any foreign, missing, or
+    /// invalid id rejects the entire batch. Returns records in request order.
+    /// Trusted host entry point: caller is derived from the OS principal, never
+    /// from IPC; ownership is enforced inside the storage transaction.
+    pub fn submit_process_generations_batch(
+        &mut self,
+        generation_ids: Vec<String>,
+    ) -> Result<Vec<drm_storage::GenerationRecord>, CoreError> {
+        if generation_ids.is_empty()
+            || generation_ids
+                .iter()
+                .any(|id| id.is_empty() || id.len() > 128 || id.chars().any(char::is_control))
+        {
+            return Err(CoreError::Configuration);
+        }
+        let caller = Self::process_principal()?;
+        self.storage
+            .as_ref()
+            .ok_or(CoreError::Storage)?
+            .query_generations_batch_owned(caller, generation_ids)
+            .map_err(CoreError::StorageFailure)?
+            .recv()
+            .map_err(|_| CoreError::Storage)?
+            .map_err(CoreError::StorageFailure)
+    }
+
     /// Trusted user-confirmation path; challenge ID is not a bearer credential.
     pub fn confirm(
         &mut self,

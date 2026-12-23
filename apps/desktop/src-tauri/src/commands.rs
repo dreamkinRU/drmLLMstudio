@@ -72,26 +72,21 @@ pub(crate) async fn read_dialogue_page(
         } else {
             None
         };
-        let mut entries = Vec::with_capacity(history.len().min(20));
-        let mut core = host.0.lock().map_err(|_| host_unavailable("read_dialogue_page"))?;
-        for entry in history.into_iter().take(20) {
-            let request = OperationRequest {
-                contract_version: CONTRACT_VERSION.into(),
-                operation_id: "desktop-dialogue-page".into(),
-                request: Command::ReadGeneration(drm_contracts::dto::ReadGenerationParams {
-                    generation_id: entry.generation_id,
-                }),
-            };
-            let record = match core.submit_process_generation(request)
-                .map_err(|e| core_read_error("read_dialogue_page", e))? {
-                CoreReply::Completed(CoreResult::HistoricalGeneration(record)) => record,
-                _ => return Err(host_unavailable("read_dialogue_page")),
-            };
-            if record.session_id != session_id {
-                return Err(host_read_error("read_dialogue_page", "storage.not_found",
-                    "storage", RetryDisposition::Forbidden, "The requested local record was not found."));
+        let ids: Vec<String> = history.into_iter().take(20).map(|e| e.generation_id).collect();
+        let mut entries = Vec::with_capacity(ids.len());
+        if !ids.is_empty() {
+            // Batch read all page records in a single storage round-trip
+            // instead of up to 20 individual submit_process_generation calls.
+            let mut core = host.0.lock().map_err(|_| host_unavailable("read_dialogue_page"))?;
+            let records = core.submit_process_generations_batch(ids)
+                .map_err(|e| core_read_error("read_dialogue_page", e))?;
+            for record in records {
+                if record.session_id != session_id {
+                    return Err(host_read_error("read_dialogue_page", "storage.not_found",
+                        "storage", RetryDisposition::Forbidden, "The requested local record was not found."));
+                }
+                entries.push(history_record_dto(&record));
             }
-            entries.push(history_record_dto(&record));
         }
         Ok(HistoryPage { entries, next_cursor })
     }).await.map_err(|_| host_unavailable("read_dialogue_page"))?

@@ -126,14 +126,23 @@ impl ResidentWorker {
     }
 
     pub fn generate(
-        &mut self, prompt: &str, history: Vec<Turn>, response_mode: ResponseMode, cancelled: &AtomicBool,
+        &mut self, prompt: &str, history: Vec<Turn>, response_mode: ResponseMode,
+        system_prompt: Option<&str>, sampling: Option<drm_llm::local_wire::SamplingParams>,
+        cancelled: &AtomicBool,
         chat: &mut LocalChat,
         mut delta: impl FnMut(&str, &str) -> Result<(), String>,
         mut metrics: impl FnMut(&str),
     ) -> Result<(), String> {
         if cancelled.load(Ordering::Acquire) { return Err("stage=cancelled: exchange cancelled".into()); }
         let id = self.next_id;
-        let request = Request::Generate { id, prompt: prompt.to_owned(), history, response_mode };
+        let request = Request::Generate {
+            id,
+            prompt: prompt.to_owned(),
+            history,
+            response_mode,
+            system_prompt: system_prompt.map(str::to_owned),
+            sampling,
+        };
         if !request.valid() { return Err("invalid context request".into()); }
         self.input.as_ref().ok_or("resident input unavailable")?.try_send(request)
             .map_err(|_| "resident request channel unavailable")?;

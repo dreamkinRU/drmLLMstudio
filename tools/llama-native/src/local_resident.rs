@@ -79,7 +79,7 @@ pub fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), String>
     let mut previous = 0u64;
     while let Some(request) = local_wire::receive::<Request>(&mut input).map_err(|e| e.to_string())? {
         if !request.valid() { return Err("invalid local generation request".into()); }
-        let Request::Generate { id, prompt, history, response_mode } = request;
+        let Request::Generate { id, prompt, history, response_mode, system_prompt, sampling } = request;
         if previous.checked_add(1) != Some(id) { return Err("non-monotonic local generation".into()); }
         previous = id;
         let mut sequence = 0u64;
@@ -88,7 +88,8 @@ pub fn serve(mut input: impl Read, mut output: impl Write) -> Result<(), String>
         let cancelled = AtomicBool::new(false);
         // Stop is enforced by the owning host terminating/reaping this local
         // process. No protected transport or cancellation capability is claimed.
-        let result = engine.decode_conversation(&model, profile, &prompt, &history, Some(response_mode), &cancelled,
+        let result = engine.decode_conversation(&model, profile, &prompt, &history, Some(response_mode),
+            system_prompt.as_deref(), sampling, &cancelled,
             |fragment| {
                 let next = sequence.checked_add(1).ok_or(EngineError::OutputLimit)?;
                 emit(&mut **stream.borrow_mut(), Event::Delta { id, seq: next, text: fragment.to_owned() })

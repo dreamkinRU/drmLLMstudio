@@ -8,6 +8,7 @@ pub const VERSION: u32 = 2;
 pub const MAX_FRAME: usize = 1024 * 1024;
 pub const MAX_HISTORY: usize = 24;
 pub const MAX_PROMPT_BYTES: usize = 128 * 1024;
+pub const MAX_SYSTEM_PROMPT_BYTES: usize = 8 * 1024;
 
 /// Reasoning reservation enforced by the native resident decoder on recognized
 /// compatible Qwen templates: once half of the per-turn output budget is spent
@@ -34,6 +35,42 @@ pub fn is_resident_model_file_name(name: &str) -> bool {
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SamplingParams {
+    pub temperature: f32,
+    pub top_k: u32,
+    pub top_p: f32,
+    pub repeat_penalty: f32,
+}
+
+impl Default for SamplingParams {
+    /// Defaults are byte-compatible with the previously hardcoded sampler
+    /// chain `temp(0.7) + dist(0)`: top_k=0 (disabled), top_p=1.0 (disabled),
+    /// repeat_penalty=1.0 (identity). Existing hosts that do not send sampling
+    /// params produce identical generation behavior.
+    fn default() -> Self {
+        Self {
+            temperature: 0.7,
+            top_k: 0,
+            top_p: 1.0,
+            repeat_penalty: 1.0,
+        }
+    }
+}
+
+impl SamplingParams {
+    pub fn valid(&self) -> bool {
+        self.temperature.is_finite()
+            && (0.0..=2.0).contains(&self.temperature)
+            && self.top_k <= 256
+            && self.top_p.is_finite()
+            && (0.0..=1.0).contains(&self.top_p)
+            && self.repeat_penalty.is_finite()
+            && (0.0..=2.0).contains(&self.repeat_penalty)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +107,7 @@ pub fn assistant_context(raw: &str) -> Option<&str> {
     (!answer.is_empty()).then_some(answer)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Generate {
@@ -79,6 +116,10 @@ pub enum Request {
         history: Vec<Turn>,
         #[serde(default)]
         response_mode: ResponseMode,
+        #[serde(default)]
+        system_prompt: Option<String>,
+        #[serde(default)]
+        sampling: Option<SamplingParams>,
     },
 }
 
@@ -89,11 +130,19 @@ impl Request {
                 id,
                 prompt,
                 history,
+                system_prompt,
+                sampling,
                 ..
             } => {
                 *id != 0
                     && !prompt.trim().is_empty()
                     && history.len() <= MAX_HISTORY
+                    && system_prompt.as_ref().is_none_or(|s| {
+                        !s.is_empty()
+                            && s.len() <= MAX_SYSTEM_PROMPT_BYTES
+                            && !s.chars().any(char::is_control)
+                    })
+                    && sampling.as_ref().is_none_or(SamplingParams::valid)
                     && history
                         .iter()
                         .all(|t| !t.user.is_empty() && !t.assistant.is_empty())
@@ -250,6 +299,8 @@ mod tests {
                 user: "a".into(),
                 assistant: "b".into(),
             }],
+            system_prompt: None,
+            sampling: None,
         };
         assert!(v.valid());
         let mut bytes = Vec::new();
@@ -310,6 +361,8 @@ mod tests {
             prompt: "a".into(),
             history: vec![],
             response_mode: ResponseMode::ModelDefault,
+            system_prompt: None,
+            sampling: None,
         };
         assert!(!zero.valid());
         let huge = Request::Generate {
@@ -317,7 +370,126 @@ mod tests {
             prompt: "a".repeat(MAX_PROMPT_BYTES + 1),
             history: vec![],
             response_mode: ResponseMode::ModelDefault,
+            system_prompt: None,
+            sampling: None,
         };
         assert!(!huge.valid());
+    }
+
+    #[test]
+    fn older_wire_without_sampling_defaults_to_compatible_values() {
+        let wire = r#"{"type":"generate","id":1,"prompt":"hi","history":[]}"#;
+        let v: Request = serde_json::from_str(wire).unwrap();
+        match &v {
+            Request::Generate {
+                system_prompt,
+                sampling,
+                ..
+            } => {
+                assert!(system_prompt.is_none());
+                assert!(sampling.is_none());
+            }
+        }
+        assert!(v.valid());
+    }
+
+    #[test]
+    fn sampling_params_validation_bounds() {
+        let valid = SamplingParams::default();
+        assert!(valid.valid());
+        assert!(SamplingParams {
+            temperature: 0.0,
+            top_k: 0,
+            top_p: 0.0,
+            repeat_penalty: 0.0,
+        }
+        .valid());
+        assert!(SamplingParams {
+            temperature: 2.0,
+            top_k: 256,
+            top_p: 1.0,
+            repeat_penalty: 2.0,
+        }
+        .valid());
+        // Out of bounds.
+        assert!(!SamplingParams {
+            temperature: 2.1,
+            ..Default::default()
+        }
+        .valid());
+        assert!(!SamplingParams {
+            temperature: -0.1,
+            ..Default::default()
+        }
+        .valid());
+        assert!(!SamplingParams {
+            top_k: 257,
+            ..Default::default()
+        }
+        .valid());
+        assert!(!SamplingParams {
+            top_p: 1.1,
+            ..Default::default()
+        }
+        .valid());
+        assert!(!SamplingParams {
+            repeat_penalty: 2.1,
+            ..Default::default()
+        }
+        .valid());
+        // NaN/infinite rejected.
+        assert!(!SamplingParams {
+            temperature: f32::NAN,
+            ..Default::default()
+        }
+        .valid());
+        assert!(!SamplingParams {
+            top_p: f32::INFINITY,
+            ..Default::default()
+        }
+        .valid());
+    }
+
+    #[test]
+    fn system_prompt_validation_bounds() {
+        let base = |sp: Option<String>| Request::Generate {
+            id: 1,
+            prompt: "hi".into(),
+            history: vec![],
+            response_mode: ResponseMode::ModelDefault,
+            system_prompt: sp,
+            sampling: None,
+        };
+        assert!(base(None).valid());
+        assert!(base(Some("You are helpful.".into())).valid());
+        // Empty system prompt rejected (use None instead).
+        assert!(!base(Some(String::new())).valid());
+        // Control characters rejected.
+        assert!(!base(Some("bad\nprompt".into())).valid());
+        // Over-limit rejected.
+        assert!(!base(Some("x".repeat(MAX_SYSTEM_PROMPT_BYTES + 1))).valid());
+        // At limit accepted.
+        assert!(base(Some("x".repeat(MAX_SYSTEM_PROMPT_BYTES))).valid());
+    }
+
+    #[test]
+    fn request_with_sampling_round_trips() {
+        let v = Request::Generate {
+            id: 1,
+            prompt: "hi".into(),
+            history: vec![],
+            response_mode: ResponseMode::ModelDefault,
+            system_prompt: Some("Be concise.".into()),
+            sampling: Some(SamplingParams {
+                temperature: 0.5,
+                top_k: 40,
+                top_p: 0.9,
+                repeat_penalty: 1.1,
+            }),
+        };
+        assert!(v.valid());
+        let mut bytes = Vec::new();
+        send(&mut bytes, &v).unwrap();
+        assert_eq!(receive::<Request>(&mut bytes.as_slice()).unwrap(), Some(v));
     }
 }

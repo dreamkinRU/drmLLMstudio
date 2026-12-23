@@ -201,6 +201,7 @@ jobs:
         run: |
           npm ci --prefer-offline
           npm run build
+          npm run visual:build
       - name: Проверить joint acceptance адаптеров (contract §6)
         # Требует наличия adapter.ts/adapter-fixture.ts/tauri-adapter.ts в ветке
         # (интеграционная ветка адаптера v0.1); на ветках без адаптеров шаг отсутствует.
@@ -216,6 +217,8 @@ jobs:
           "$CHROMIUM_PATH" --version
           "$python_bin" packages/visual/tests/desktop-browser.py
           "$python_bin" packages/visual/tests/render-monitor-browser.py
+          "$python_bin" packages/visual/tests/skin-studio-browser.py
+          "$python_bin" packages/visual/tests/standalone-browser.py
       - name: Сохранить снимки интерфейса
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

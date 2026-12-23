@@ -19,6 +19,14 @@
 .skin-studio-actions button:disabled { opacity:.4; cursor:not-allowed; }
 .skin-studio-actions label { display:flex; flex-wrap:wrap; gap:6px; }
 .skin-studio-actions input[type=file] { max-width:170px; }
+.skin-studio-panel-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.skin-studio-panel-actions { display:inline-flex; gap:6px; }
+.skin-studio-panel-actions button { border:1px solid #5783a2; color:#e7f2ff; background:#21384a; border-radius:6px; padding:4px 10px; cursor:pointer; }
+.skin-studio-panel-actions button:disabled { opacity:.4; cursor:not-allowed; }
+.skin-studio-versions { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.skin-studio-versions li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; border:1px solid #33495b; border-radius:8px; padding:8px 10px; }
+.skin-studio-versions small { color:#a5b7c8; }
+.skin-studio-note { margin:0; color:#a5b7c8; font-size:.85em; }
 .skin-studio-error { color:#ffb0ac; border:1px solid #9a4f50; border-radius:8px; padding:10px; }
 .skin-studio-preview { background:var(--bg); color:var(--text); border-radius:12px; padding:var(--padding); font-family:var(--font); font-size:var(--font-size); min-height:340px; border:1px solid var(--accent); }
 .skin-studio-preview-head { display:flex; justify-content:space-between; gap:8px; padding:12px; border-bottom:1px solid var(--accent); color:var(--accent); font-weight:700; letter-spacing:.04em; }
