@@ -142,9 +142,10 @@ impl NativeBackend {
         &self, model: &LlamaModel, profile: Profile, prompt: &str,
         cancelled: &AtomicBool, emit: impl FnMut(&str) -> Result<(), EngineError>,
     ) -> Result<Generation, EngineError> {
-        self.decode_conversation(model, profile, prompt, &[], None, cancelled, emit, |_| Ok(()))
+        self.decode_conversation(model, profile, prompt, &[], None, None, None, cancelled, emit, |_| Ok(()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn decode_conversation(
         &self,
         model: &LlamaModel,
@@ -152,6 +153,8 @@ impl NativeBackend {
         prompt: &str,
         history: &[drm_llm::local_wire::Turn],
         response_mode: Option<drm_llm::local_wire::ResponseMode>,
+        system_prompt: Option<&str>,
+        sampling: Option<drm_llm::local_wire::SamplingParams>,
         cancelled: &AtomicBool,
         mut emit: impl FnMut(&str) -> Result<(), EngineError>,
         mut metrics: impl FnMut(&str) -> Result<(), EngineError>,
@@ -159,6 +162,18 @@ impl NativeBackend {
         let p = profile.validate()?;
         if prompt.is_empty() || prompt.len() > 128 * 1024 {
             return Err(EngineError::Prompt);
+        }
+        if let Some(sp) = system_prompt {
+            if sp.is_empty()
+                || sp.len() > drm_llm::local_wire::MAX_SYSTEM_PROMPT_BYTES
+                || sp.chars().any(char::is_control)
+            {
+                return Err(EngineError::Prompt);
+            }
+        }
+        let sampling = sampling.unwrap_or_default();
+        if !sampling.valid() {
+            return Err(EngineError::Profile);
         }
         let start = Instant::now();
         if cancelled.load(Ordering::Acquire) {
@@ -182,7 +197,12 @@ impl NativeBackend {
             && model.meta_val_str("tokenizer.chat_template").is_ok_and(|v| v.contains("<think>") && v.contains("</think>"));
         let (tokens, mut implicit_reasoning, response_policy) = loop {
             let (mut formatted_prompt, parse_special) = if let Some(ref template) = template {
-                let mut messages = Vec::with_capacity(history_used * 2 + 1);
+                let system_count = usize::from(system_prompt.is_some());
+                let mut messages = Vec::with_capacity(history_used * 2 + 1 + system_count);
+                if let Some(sp) = system_prompt {
+                    messages.push(LlamaChatMessage::new("system".into(), sp.to_owned())
+                        .map_err(|_| EngineError::Prompt)?);
+                }
                 for turn in &history[history.len()-history_used..] {
                     messages.push(LlamaChatMessage::new("user".into(), turn.user.clone())
                         .map_err(|_| EngineError::Prompt)?);
@@ -241,10 +261,28 @@ impl NativeBackend {
         // thinking / low-probability completions in low-bit quantized models.
         // Use the native distribution sampler for conversational GGUF. The
         // sampler remains fully inside the one-shot admitted worker.
-        let mut sampler = LlamaSampler::chain_simple([
-            LlamaSampler::temp(0.7),
-            LlamaSampler::dist(0),
-        ]);
+        // Sampling params default to the previously hardcoded chain
+        // (temp(0.7) + dist(0)); non-default values add penalties/top_k/top_p
+        // stages before temp. Default params produce a byte-identical chain.
+        let mut sampler_stages: Vec<LlamaSampler> = Vec::with_capacity(5);
+        if sampling.repeat_penalty != 1.0 {
+            sampler_stages.push(LlamaSampler::penalties(
+                model.n_vocab(),
+                64,
+                sampling.repeat_penalty,
+                0.0,
+                0.0,
+            ));
+        }
+        if sampling.top_k > 0 {
+            sampler_stages.push(LlamaSampler::top_k(sampling.top_k as i32));
+        }
+        if sampling.top_p < 1.0 {
+            sampler_stages.push(LlamaSampler::top_p(sampling.top_p, 1));
+        }
+        sampler_stages.push(LlamaSampler::temp(sampling.temperature));
+        sampler_stages.push(LlamaSampler::dist(0));
+        let mut sampler = LlamaSampler::chain_simple(sampler_stages);
         let mut bytes = Vec::new();
         let mut emitted = 0usize;
         let mut generated = 0u32;

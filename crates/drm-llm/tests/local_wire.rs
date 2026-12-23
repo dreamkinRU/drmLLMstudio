@@ -12,6 +12,8 @@ fn generate(id: u64, response_mode: ResponseMode) -> Request {
             assistant: "answer".into(),
         }],
         response_mode,
+        system_prompt: None,
+        sampling: None,
     }
 }
 
@@ -129,6 +131,8 @@ fn response_mode_negotiation_is_explicit_and_fail_closed() {
                 prompt: "hi".into(),
                 history: vec![],
                 response_mode: mode,
+                system_prompt: None,
+                sampling: None,
             }
         );
         assert!(parsed.valid());
