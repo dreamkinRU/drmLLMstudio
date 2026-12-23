@@ -1,6 +1,6 @@
 # ROADMAP — drmLLMstudio
 
-## Статус готовности релиза (обновлено 2026-12-22 23:05 UTC)
+## Статус готовности релиза (обновлено 2026-12-23 11:15 UTC)
 
 **Текущий стабильный релиз:** `v0.1.14` (Latest, опубликован 2026-12-22T22:56:47Z, commit `421b7acc`).
 **Scope:** partial 0.x local-only portable — см. [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md)
@@ -50,6 +50,16 @@
 - **Вошло после v0.1.13:** fix #290 (skin rollback, `24bfc7e`), fix #250 (SkinStudio state composition, `624e744`), docs-sync #293 (`e9b996a`), подпись владельца в манифесте #294 (`b2ff3d9`)
 - **One-click update:** `drm-stdio-local-worker.exe` SHA-256 совпадает с v0.1.13 — updater пропустит его загрузку; обновится только `drmLLMstudio.exe` (бамп версии). Digest'и assets сверены с `SHA256SUMS.txt` — совпадают.
 - **CI:** Fast run 51191358369 ✅ · Production run 51191358358 ✅ — publish job создал релиз автоматически как Latest.
+- **Notes:** changelog добавлен владельцем в UI 2026-12-23 (правка релизов через API сессии недоступна).
+
+### Сессия 2026-12-22/23 — после v0.1.14 (инфраструктура, native-фиксы, приёмка)
+
+- **В main, ожидает релиза v0.1.15:** native-фиксы #291 (Qwen3 thinking recovery в Auto stream, merge `f771c42`) и #292 (fixture admission gate, merge `d36f87e`). Worker.exe при этом изменится. Flow: PR с бампом версии + `docs/releases/v0.1.15.md` → явное «да» владельца → автопубликация CI.
+- **#289 и #259 закрыты как accepted (2026-12-23):** физическая приёмка владельца на Windows 10 + RX 7800 XT / Vulkan; модель Qwen3.8-27B-Q4_K_M (SHA-256 `e00082f7…`), architecture `qwen35`, шаблон с `<think>`/`</think>`; бинарь с фиксом верифицирован хешем worker `7786b153…`; [evidence packet](https://github.com/dreamkinRU/drmLLMstudio/issues/289#issuecomment-7990299524). Остаточный риск reasoning-only на непроверенных промптах принят владельцем.
+- **CI-гейт (#297, `fba688d`):** убран path-фильтр у `pull_request` в Production — docs-only PR получают обязательный чек `desktop` автоматически, ручной `workflow_dispatch` больше не нужен; push-фильтр сохранён (docs-пуши в main не жгут Windows-раннер).
+- **Release notes (#298, `4178eef`):** publish job берёт описание релиза из `docs/releases/vX.Y.Z.md`, если файл есть (конвенция: [docs/releases/README.md](docs/releases/README.md)); fallback на прежний текст сохранён.
+- **Триаж issues (2026-12-23):** закрыты 16 устаревших — #224, #260, #245 (superseded) и #76–#101, #150, #165, #170 (оркестраторная эра, заменена DEVELOPMENT_REGULATION.md). Открыты 6: #159 (R1, вне scope), #6 (CI), #2 (Visual handoff), #223/#189 (процессные решения владельца), #25 (epic Local-first Runtime — на решение владельца). Открытых PR нет.
+- **Handoff для следующих лидов:** актуальный checkpoint — [docs/engineering/LEAD_MASTER_HANDOFF.md](docs/engineering/LEAD_MASTER_HANDOFF.md), раздел «Checkpoint 2026-12-23».
 
 ---
 
