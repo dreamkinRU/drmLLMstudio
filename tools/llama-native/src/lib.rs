@@ -175,8 +175,10 @@ impl NativeBackend {
         if template.is_none() { history_used = 0; }
         // Only the resident product path can opt in. Verify capability using
         // GGUF metadata plus the actual renderer result, never the filename.
+        let qwen_architecture = model.meta_val_str("general.architecture")
+            .is_ok_and(|v| is_qwen3_architecture(&v));
         let compatible_qwen = template.is_some() && response_mode.is_some()
-            && model.meta_val_str("general.architecture").is_ok_and(|v| v.starts_with("qwen3"))
+            && qwen_architecture
             && model.meta_val_str("tokenizer.chat_template").is_ok_and(|v| v.contains("<think>") && v.contains("</think>"));
         let (tokens, mut implicit_reasoning, response_policy) = loop {
             let (mut formatted_prompt, parse_special) = if let Some(ref template) = template {
@@ -197,7 +199,7 @@ impl NativeBackend {
             let (implicit, policy) = if let Some(mode) = response_mode {
                 resident_response_prompt(&mut formatted_prompt, compatible_qwen, mode)
             } else {
-                (false, "model_default")
+                (qwen_template_opens_thinking(&formatted_prompt, qwen_architecture), "model_default")
             };
             let tokens = model.vocab().tokenize(formatted_prompt.as_bytes(), true, parse_special);
             if cancelled.load(Ordering::Acquire) {
@@ -257,15 +259,18 @@ impl NativeBackend {
                 reason = Finish::Cancelled;
                 break;
             }
-            // Reserve half of the output for the answer on recognized Qwen templates.
-            if compatible_qwen && !recovery_attempted && generated >= thinking_budget {
+            // The native streaming path uses response_mode=None; relying on
+            // compatible_qwen would disable recovery entirely. Require both a
+            // Qwen3-family architecture and observed unclosed reasoning bytes.
+            // Make the check once to avoid scanning the growing buffer per token.
+            if qwen_architecture && !recovery_attempted && generated >= thinking_budget {
+                recovery_attempted = true;
                 let text = String::from_utf8_lossy(&bytes);
-                if text.trim_start().starts_with("<think>") && !text.contains("</think>") {
+                if should_recover_qwen_reasoning(qwen_architecture, generated, p.output_tokens, &text) {
                     let closing = model.vocab().tokenize(b"\n</think>\n\n", false, true);
                     if !closing.is_empty() && closing.len() + 1 < (p.output_tokens - generated) as usize {
                         recovery_tokens.extend(closing);
                     }
-                    recovery_attempted = true;
                 }
             }
             let token = recovery_tokens.pop_front().unwrap_or_else(|| sampler.sample(&ctx, batch.n_tokens() - 1));
@@ -316,6 +321,25 @@ impl NativeBackend {
         Ok(Generation { text, prompt_tokens: tokens.len(), generated_tokens: generated,
             prefill, first_token, elapsed: start.elapsed(), reason })
     }
+}
+
+fn is_qwen3_architecture(architecture: &str) -> bool {
+    architecture.starts_with("qwen3")
+}
+
+/// The renderer may have already opened a reasoning section in Auto mode.
+/// Only recognize the actual assistant suffix, not user-supplied earlier text.
+fn qwen_template_opens_thinking(prompt: &str, qwen_architecture: bool) -> bool {
+    const ASSISTANT: &str = "<|im_start|>assistant\n";
+    qwen_architecture && prompt.rsplit_once(ASSISTANT)
+        .is_some_and(|(_, tail)| tail.trim() == "<think>")
+}
+
+fn should_recover_qwen_reasoning(
+    qwen_architecture: bool, generated: u32, total: u32, text: &str,
+) -> bool {
+    qwen_architecture && generated >= total / 2
+        && text.trim_start().starts_with("<think>") && !text.contains("</think>")
 }
 
 /// Recognize the assistant suffix actually produced by a compatible Qwen
@@ -386,6 +410,25 @@ mod resident_response_tests {
         assert_eq!(unrelated, before);
         let mut unknown = "arbitrary template".to_string();
         assert_eq!(resident_response_prompt(&mut unknown, true, ResponseMode::Fast), (false, "fast_unsupported"));
+    }
+    #[test]
+    fn qwen35_auto_prefix_is_recognized_from_rendered_template() {
+        assert!(is_qwen3_architecture("qwen35"));
+        assert!(is_qwen3_architecture("qwen3"));
+        assert!(!is_qwen3_architecture("llama"));
+        let rendered = "<|im_start|>user\nhello<|im_end|>\n<|im_start|>assistant\n<think>\n";
+        assert!(qwen_template_opens_thinking(rendered, true));
+        assert!(!qwen_template_opens_thinking(rendered, false));
+        assert!(!qwen_template_opens_thinking("<|im_start|>assistant\n", true));
+    }
+    #[test]
+    fn qwen_reasoning_recovery_is_half_budget_bounded_and_model_scoped() {
+        let reasoning = "<think>still reasoning";
+        assert!(!should_recover_qwen_reasoning(true, 127, 256, reasoning));
+        assert!(should_recover_qwen_reasoning(true, 128, 256, reasoning));
+        assert!(!should_recover_qwen_reasoning(false, 128, 256, reasoning));
+        assert!(!should_recover_qwen_reasoning(true, 128, 256, "<think>done</think>answer"));
+        assert!(!should_recover_qwen_reasoning(true, 128, 256, "plain answer"));
     }
     #[test]
     fn opening_tag_from_template_is_not_lost_or_duplicated() {
