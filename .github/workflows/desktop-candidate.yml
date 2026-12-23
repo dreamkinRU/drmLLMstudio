@@ -124,13 +124,13 @@ jobs:
           key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Restore compact compiler tools
         id: compact_cache
-        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223')) && steps.runner_image.outputs.image != ''
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: portable-dist/dependencies
           key: drm-compact-v2-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.compact }}-${{ hashFiles('.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Install pinned Vulkan SDK for Windows native worker
-        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.compact_cache.outputs.cache-hit != 'true'
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223')) && steps.compact_cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -155,7 +155,7 @@ jobs:
           "$sdk\Bin" >> $env:GITHUB_PATH
           Write-Host "Vulkan SDK $version verified: GPU execution remains untested on hosted runner"
       - name: Prepare compact compiler tools
-        if: steps.worker_cache.outputs.cache-hit != 'true'
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'))
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force portable-dist/dependencies | Out-Null
@@ -166,7 +166,7 @@ jobs:
           }
           ./.github/ci/compact-vulkan.ps1
       - name: Save compact compiler tools
-        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223')) && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: portable-dist/dependencies
