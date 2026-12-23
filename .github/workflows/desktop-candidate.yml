@@ -436,13 +436,11 @@ jobs:
       - name: Observe executable PE metadata
         shell: pwsh
         run: |
-          python -m unittest discover -s tools/engineering -p test_pe_observation.py
+          python -m unittest discover -s tools/engineering -p test_*.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/engineering/pe_observation.py desktop-artifact/drmLLMstudio.exe desktop-artifact/pe-observation.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/engineering/pe_observation.py desktop-artifact/drm-stdio-local-worker.exe desktop-artifact/worker-pe-observation.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest discover -s tools/engineering -p test_spirv_observation.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/engineering/spirv_observation.py desktop-artifact/drm-stdio-local-worker.exe desktop-artifact/worker-spirv-observation.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
