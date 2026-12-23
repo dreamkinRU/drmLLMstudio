@@ -488,6 +488,228 @@ jobs:
             runtime-minimal/
           if-no-files-found: error
           retention-days: 14
+      - name: Build isolated shader pack experiment
+        if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
+        shell: pwsh
+        env:
+          LLAMA_BUILD_SHARED_LIBS: "1"
+          GGML_CCACHE: "OFF"
+          GGML_NATIVE: "OFF"
+          CMAKE_GENERATOR: "Ninja"
+          CMAKE_BUILD_PARALLEL_LEVEL: "1"
+          CARGO_TARGET_DIR: 'C:\drm-shader-target'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $original = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+          $env:CARGO_HOME = 'C:\drm-shader-cargo'
+          New-Item -ItemType Directory -Force $env:CARGO_HOME | Out-Null
+          robocopy (Join-Path $original 'registry') (Join-Path $env:CARGO_HOME 'registry') /E /NFL /NDL /NJH /NJS /NP
+          if ($LASTEXITCODE -ge 8) { throw 'Isolated registry copy failed' }
+          $crate = @(Get-ChildItem (Join-Path $env:CARGO_HOME 'registry/src') -Directory | ForEach-Object { Get-ChildItem $_.FullName -Directory -Filter 'llama-cpp-sys-2-0.1.161' })
+          if ($crate.Count -ne 1) { throw 'Pinned source missing' }
+          python tools/engineering/shader_pack.py patch $crate[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Shader source transformation failed' }
+          $header = Get-ChildItem $crate[0].FullName -Recurse -File -Filter drm-shader-loader.h | Select-Object -First 1
+          $env:INCLUDE = "$($header.DirectoryName);$env:INCLUDE"
+          $env:CL = "/I$($header.DirectoryName) $env:CL"
+          $env:DRM_SHADER_RAW_DIR = 'C:\drm-shader-raw'
+          New-Item -ItemType Directory -Force $env:DRM_SHADER_RAW_DIR | Out-Null
+          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
+          if ($LASTEXITCODE -ne 0) { throw 'Shader runtime compilation failed' }
+          New-Item -ItemType Directory -Force shader-candidate | Out-Null
+          Copy-Item C:/drm-shader-target/release/drm-stdio-local-worker.exe shader-candidate/
+          $dlls = @(Get-ChildItem C:/drm-shader-target/release/build -Recurse -File -Filter '*.dll' | Where-Object { $_.Name -match '^(llama|ggml)([-_].*)?\.dll        shell: pwsh
+        run: |
+          foreach ($suite in @('test_pe_observation.py','test_spirv_observation.py','test_package_comparison.py')) {
+            python -m unittest discover -s tools/engineering -p $suite
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/engineering/pe_observation.py desktop-artifact/drmLLMstudio.exe desktop-artifact/pe-observation.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/engineering/pe_observation.py desktop-artifact/drm-stdio-local-worker.exe desktop-artifact/worker-pe-observation.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/engineering/spirv_observation.py desktop-artifact/drm-stdio-local-worker.exe desktop-artifact/worker-spirv-observation.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($file in @('pe-observation.json','worker-pe-observation.json')) {
+            $report = Get-Content (Join-Path desktop-artifact $file) -Raw | ConvertFrom-Json
+            Write-Host "Binary audit: $file bytes=$($report.size) sha256=$($report.sha256)"
+            foreach ($section in $report.sections) {
+              Write-Host "PE section $($section.name_hex) raw=$($section.raw_size) virtual=$($section.virtual_size)"
+            }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: drmLLMstudio-Portable
+          path: |
+            desktop-artifact/drmLLMstudio.exe
+            desktop-artifact/drm-stdio-local-worker.exe
+            desktop-artifact/README.md
+            desktop-artifact/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-pe-observation
+          path: |
+            desktop-artifact/pe-observation.json
+            desktop-artifact/worker-pe-observation.json
+            desktop-artifact/worker-spirv-observation.json
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          name: drmLLMstudio-Portable
+      - name: Publish accepted technical update payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Version already published; bump version for next update"
+            exit 0
+          fi
+          notes_file="docs/releases/$tag.md"
+          if [[ -f "$notes_file" ]]; then
+            notes_args=(--notes-file "$notes_file")
+          else
+            echo "No $notes_file; using default notes. Add it together with the version bump PR."
+            notes_args=(--notes "Individual Portable files for in-app hash-based updates.")
+          fi
+          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" "${notes_args[@]}"
+          gh release edit "$tag" --draft=false --latest
+
+  publish_preview:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: drmLLMstudio-Portable
+      - name: Publish Preview individual files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="preview-v$version-$GITHUB_RUN_NUMBER"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Preview already exists; refusing to overwrite"
+            exit 1
+          fi
+          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt --draft --prerelease --target "$PREVIEW_SHA" --title "drmLLMstudio Preview $version ($GITHUB_RUN_NUMBER)" --notes "Production verified individual Portable files."
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+
+  accept_preview_update:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
+    needs: publish_preview
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Accept real Preview network update and restart
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./apps/desktop/src-tauri/src/portable_update.ps1
+          $root = Join-Path $env:RUNNER_TEMP 'drm-preview-installed'
+          $stage = Join-Path $root '.drm-portable-update'
+          New-Item -ItemType Directory -Path $root,$stage | Out-Null
+          $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
+          $old = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/latest' -Headers $headers
+          if ($old.draft -or $old.prerelease -or $old.tag_name -cnotmatch '^v([0-9]+\.[0-9]+\.[0-9]+)$') { throw 'Invalid Stable baseline' }
+          $current = $Matches[1]
+          $env:DRM_INSTALLED_TAG = $old.tag_name
+          foreach ($name in $script:PortableNames) {
+            $asset = $old.assets | Where-Object { $_.name -ceq $name }
+            Save-ReleaseAsset $asset $old.tag_name (Join-Path $root $name) $script:Limit
+          }
+          Assert-PortableFiles $root
+          $sentinel = Join-Path $root 'user-data.txt'
+          [IO.File]::WriteAllText($sentinel,'preserve')
+          $version = (Get-Content ./apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ([version]$version -lt [version]$current) { throw 'Preview older than Stable baseline' }
+          $tag = 'preview-v' + $version + '-' + $env:GITHUB_RUN_NUMBER
+          $target = Invoke-RestMethod -Uri ("https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/" + $tag) -Headers $headers
+          if (!$target.prerelease -or $target.draft) { throw 'Expected published Preview' }
+          $latest = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/latest' -Headers $headers
+          if ($latest.tag_name -ne $old.tag_name) { throw 'Stable changed during Preview acceptance' }
+          $expectedDownloaded = 0; $expectedReused = 0; [long]$expectedBytes = 0
+          foreach ($name in $script:PortableNames) {
+            $asset = $target.assets | Where-Object { $_.name -ceq $name }
+            if ((Get-FileHash (Join-Path $root $name)).Hash -ieq $asset.digest.Substring(7)) {
+              if ($name -ne 'SHA256SUMS.txt') { $expectedReused++ }
+            } else {
+              $expectedBytes += [long]$asset.size
+              if ($name -ne 'SHA256SUMS.txt') { $expectedDownloaded++ }
+            }
+          }
+          $check = Prepare-Portable $root $stage $current -CheckOnly -Tag $tag
+          if ($check.status -ne 'available' -or $check.downloadBytes -ne $expectedBytes -or $expectedBytes -le 0) { throw ('Expected changed Preview: ' + ($check | ConvertTo-Json -Compress)) }
+          $result = Prepare-Portable $root $stage $current -Tag $tag
+          if ($result.status -ne 'staged' -or $result.downloadedFiles -ne $expectedDownloaded -or $result.reusedFiles -ne $expectedReused -or $result.downloadedBytes -ne $expectedBytes) { throw ('Differential network update failed: ' + ($result | ConvertTo-Json -Compress)) }
+          $env:DRM_UPDATE_REPORT = "Downloaded files=$($result.downloadedFiles); reused files=$($result.reusedFiles); downloaded bytes=$($result.downloadedBytes)."
+          $parent = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList '/c exit 0' -PassThru
+          $parent.WaitForExit()
+          Apply-Portable $root $stage $parent.Id $result.version
+          $report = Get-Content (Join-Path $root '.drm-portable-update-result.txt') -Raw
+          if (!$report.StartsWith("Updated to $($result.version).")) { throw $report }
+          Assert-PortableFiles $root
+          foreach ($name in $script:PortableNames) {
+            $asset = $target.assets | Where-Object { $_.name -ceq $name }
+            if ((Get-FileHash (Join-Path $root $name)).Hash -ine $asset.digest.Substring(7)) { throw "Installed digest mismatch: $name" }
+          }
+          if ([IO.File]::ReadAllText($sentinel) -ne 'preserve') { throw 'User data changed' }
+          $after = Prepare-Portable $root $root $version -CheckOnly -Tag $tag
+          if ($after.status -ne 'current' -or $after.version -ne $tag -or $after.downloadBytes -ne 0) { throw 'Update is not idempotent for exact tag' }
+          $identity = Start-Process -FilePath (Join-Path $root 'drmLLMstudio.exe') -ArgumentList @('--verify-build-tag', $tag) -WorkingDirectory $root -Wait -PassThru
+          if ($identity.ExitCode -ne 0) { throw 'Updated binary reports wrong build tag' }
+          Write-Host "PASS real network differential update, restart and preserved data: $report"
+          Get-Process drmLLMstudio -ErrorAction SilentlyContinue | Stop-Process -Force
+ })
+          foreach ($group in ($dlls | Group-Object Name)) {
+            if (@($group.Group | ForEach-Object { (Get-FileHash $_.FullName).Hash } | Select-Object -Unique).Count -ne 1) { throw "Ambiguous DLL: $($group.Name)" }
+            Copy-Item $group.Group[0].FullName shader-candidate/
+          }
+          python tools/engineering/shader_pack.py pack $env:DRM_SHADER_RAW_DIR shader-candidate/drm-shaders.pack
+          if ($LASTEXITCODE -ne 0) { throw 'Shader pack generation failed' }
+          Get-ChildItem shader-candidate -File | ForEach-Object { Write-Host "Shader candidate: $($_.Name) bytes=$($_.Length) SHA256=$((Get-FileHash $_.FullName).Hash)" }
+          $total = (Get-ChildItem shader-candidate -File | Measure-Object Length -Sum).Sum
+          Write-Host "Shader candidate full bytes=$total limit=49901568"
+          if ($total -gt 49901568) { throw 'Shader candidate exceeds size limit' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
+        with:
+          name: shader-runtime-experiment
+          path: shader-candidate/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Observe executable PE metadata
         shell: pwsh
         run: |
