@@ -1,0 +1,50 @@
+name: Shader artifact acceptance
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/engineering/verify_shader_artifact.py', '.github/workflows/shader-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'engineering/binary-anatomy-20261223'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Download and verify exact archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl.exe --fail --location --header "Authorization: Bearer $env:GH_TOKEN" --output shader.zip https://api.github.com/repos/dreamkinRU/drmLLMstudio/actions/artifacts/17705533016/zip
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          if ((Get-FileHash shader.zip).Hash -ine 'df7e4b42c4a6aaa85f3be19f8ff22196cecb2d9a5341f7385fa197a55c2372ea') { throw 'Archive digest mismatch' }
+          Expand-Archive shader.zip shader-candidate
+          if ((Get-ChildItem shader-candidate -File | Measure-Object Length -Sum).Sum -ne 30587109) { throw 'Size mismatch' }
+      - name: Decode and reject corruption
+        shell: pwsh
+        run: |
+          python tools/engineering/verify_shader_artifact.py shader-candidate/drm-shaders.pack
+          if ($LASTEXITCODE -ne 0) { throw 'Decoder test failed' }
+      - name: Isolated CPU GGUF
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'shader-isolated'
+          New-Item -ItemType Directory $root | Out-Null
+          Copy-Item shader-candidate/* $root/
+          gh release download v0.1.16 --repo dreamkinRU/drmLLMstudio --pattern drmLLMstudio.exe --dir $root
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop download failed' }
+          if ((Get-FileHash "$root/drmLLMstudio.exe").Hash -ine 'cecc3baebccc67fe4e295985bf0be1ca2d28bb39a5a0a5699968b038b23c20c6') { throw 'Desktop digest mismatch' }
+          $model = Join-Path $env:RUNNER_TEMP 'reference.gguf'
+          Invoke-WebRequest 'https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf' -OutFile $model
+          if ((Get-FileHash $model).Hash -ine '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b') { throw 'Model digest mismatch' }
+          $report = Join-Path $env:RUNNER_TEMP 'shader-report.txt'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $p = Start-Process "$root/drmLLMstudio.exe" -WorkingDirectory $root -ArgumentList @('--product-acceptance', $model, $report) -Wait -PassThru
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report) -or !(Get-Content $report -Raw).StartsWith('PASS installed_cpu_gguf=1')) { throw 'Isolated CPU GGUF failed' }
