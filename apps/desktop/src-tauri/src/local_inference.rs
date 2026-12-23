@@ -497,7 +497,7 @@ impl LocalInference {
 /// Read only completed, owned turns through existing Core policy gates. History
 /// is chronological in storage. Keep the latest bounded pairs, not oldest ones.
 fn conversation_history(core: &mut Core, session_id: &str, prompt: &str) -> Result<Vec<Turn>, String> {
-    use drm_contracts::dto::{ReadGenerationParams, ReadHistoryParams};
+    use drm_contracts::dto::ReadHistoryParams;
     let mut ids = std::collections::VecDeque::new();
     let mut after = None;
     for page in 0..128 {
@@ -522,18 +522,20 @@ fn conversation_history(core: &mut Core, session_id: &str, prompt: &str) -> Resu
         if page == 127 { return Err("Session history exceeds context scan limit; start a new session".into()); }
         after = entries.last().map(|entry| entry.generation_id.clone());
     }
+    // Batch read all collected IDs in a single storage round-trip instead of
+    // N individual submit_process_generation calls (each of which performs two
+    // storage round-trips plus policy grant/revoke). Records return in request
+    // order (newest first); ownership is enforced inside the storage transaction.
+    let id_vec: Vec<String> = ids.into_iter().rev().collect();
+    if id_vec.is_empty() {
+        return Ok(Vec::new());
+    }
+    let records = core
+        .submit_process_generations_batch(id_vec)
+        .map_err(|e| format!("history batch: {e:?}"))?;
     let mut bytes = prompt.len();
     let mut history = Vec::new();
-    for generation_id in ids.into_iter().rev() {
-        let request = OperationRequest {
-            contract_version: drm_contracts::CONTRACT_VERSION.into(),
-            operation_id: fresh_id("context-turn"),
-            request: Command::ReadGeneration(ReadGenerationParams { generation_id }),
-        };
-        let record = match core.submit_process_generation(request).map_err(|e| format!("history turn: {e:?}"))? {
-            CoreReply::Completed(CoreResult::HistoricalGeneration(record)) => record,
-            _ => return Err("unexpected context response".into()),
-        };
+    for record in records {
         if record.session_id != session_id { return Err("context session identity mismatch".into()); }
         if record.state != GenerationState::Completed || record.prompt.is_empty() || record.text.is_empty() { continue; }
         let Some(answer) = assistant_context(&record.text) else { continue; };

@@ -760,3 +760,112 @@ fn worker_batch_read_roundtrip_and_cross_owner_denied() {
     ));
     worker.shutdown().unwrap();
 }
+
+/// Measured baseline-vs-batch comparison for the N+1 history read pattern.
+/// Creates `N` completed generations, then measures wall-clock latency for
+/// N individual `query_generation_owned` round-trips vs one
+/// `query_generations_batch_owned` round-trip. Round-trip counts are
+/// deterministic from the worker queue structure: baseline = N queue
+/// round-trips, batch = 1. At the composition level each
+/// `submit_process_generation` performs two storage round-trips (ownership
+/// pre-check + execute read), so the full-stack baseline is 2N vs 1.
+#[test]
+fn batch_read_measured_vs_baseline() {
+    const N: usize = 24; // matches local_wire::MAX_HISTORY
+    let worker = StorageWorker::start(PathBuf::from(":memory:")).unwrap();
+    worker
+        .submit(Write::CreateSessionOnce {
+            caller_id: "alice".into(),
+            operation_id: "bench-session".into(),
+            id: "s".into(),
+        })
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
+    let mut ids = Vec::with_capacity(N);
+    for n in 0..N {
+        let id = format!("bench-{n}");
+        ids.push(id.clone());
+        worker
+            .submit(Write::StartGenerationForOwner {
+                caller_id: "alice".into(),
+                id: id.clone(),
+                session_id: "s".into(),
+                prompt: format!("prompt-{n}"),
+                snapshot: "{}".into(),
+            })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        worker
+            .submit(Write::Checkpoint {
+                generation_id: id.clone(),
+                seq: "1".parse().unwrap(),
+                text: format!("reply-{n}"),
+            })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        worker
+            .submit(Write::Finish {
+                generation_id: id,
+                status: Terminal::Completed,
+            })
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+    }
+
+    // Warm-up: ensure the worker thread and SQLite page cache are hot.
+    let _ = worker
+        .query_generation_owned("alice".into(), ids[0].clone())
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
+
+    // Baseline: N individual round-trips.
+    let baseline_start = std::time::Instant::now();
+    for id in &ids {
+        let record = worker
+            .query_generation_owned("alice".into(), id.clone())
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.id, *id);
+    }
+    let baseline_elapsed = baseline_start.elapsed();
+
+    // Batch: 1 round-trip for all N IDs.
+    let batch_start = std::time::Instant::now();
+    let records = worker
+        .query_generations_batch_owned("alice".into(), ids.clone())
+        .unwrap()
+        .recv()
+        .unwrap()
+        .unwrap();
+    let batch_elapsed = batch_start.elapsed();
+    assert_eq!(records.len(), N);
+
+    // Report measured evidence. Round trips are deterministic: N vs 1.
+    eprintln!(
+        "MEASURE batch_read n={N} baseline_round_trips={N} batch_round_trips=1 \
+         baseline_latency_us={} batch_latency_us={} speedup={:.2}x",
+        baseline_elapsed.as_micros(),
+        batch_elapsed.as_micros(),
+        baseline_elapsed.as_secs_f64() / batch_elapsed.as_secs_f64().max(f64::EPSILON),
+    );
+
+    // Correctness: batch returns identical records in request order.
+    for (n, record) in records.iter().enumerate() {
+        assert_eq!(record.id, format!("bench-{n}"));
+        assert_eq!(record.prompt, format!("prompt-{n}"));
+        assert_eq!(record.text, format!("reply-{n}"));
+    }
+    worker.shutdown().unwrap();
+}
