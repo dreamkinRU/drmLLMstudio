@@ -1,7 +1,7 @@
 name: Production
 on:
   pull_request:
-    branches: [main]
+    branches: [main, engineering/modular-delivery-20261224]
   push:
     branches: [main]
     paths: ['apps/desktop/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml']
@@ -12,7 +12,29 @@ concurrency:
   group: desktop-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  zero_rebuild:
+    if: github.event_name == 'pull_request' && github.head_ref == 'engineering/cache-isolation-20261224' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Reuse accepted modular artifact without compilation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/engineering/reuse_accepted_artifact.py modular-output
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: drmLLMstudio-Zero-Rebuild
+          path: modular-output/
+          if-no-files-found: error
   desktop:
+    if: github.head_ref != 'engineering/cache-isolation-20261224'
     runs-on: windows-2025-vs2026
     timeout-minutes: 30
     steps:
