@@ -231,7 +231,7 @@ jobs:
         id: release_identity
         shell: bash
         env:
-          IS_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 220 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/portable-0.1.9' }}
+          IS_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/') }}
         run: |
           set -euo pipefail
           version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')
@@ -458,7 +458,7 @@ jobs:
           gh release edit "$tag" --draft=false --latest
 
   publish_preview:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 220 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/portable-0.1.9'
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
     needs: desktop
     runs-on: ubuntu-latest
     permissions:
@@ -488,7 +488,7 @@ jobs:
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
   accept_preview_update:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 220 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/portable-0.1.9'
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
     needs: publish_preview
     runs-on: windows-2025-vs2026
     timeout-minutes: 10
@@ -517,7 +517,8 @@ jobs:
           $sentinel = Join-Path $root 'user-data.txt'
           [IO.File]::WriteAllText($sentinel,'preserve')
           $worker = (Get-FileHash (Join-Path $root 'drm-stdio-local-worker.exe')).Hash
-          $tag = 'preview-v0.1.9-' + $env:GITHUB_RUN_NUMBER
+          $version = (Get-Content ./apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $tag = 'preview-v' + $version + '-' + $env:GITHUB_RUN_NUMBER
           $automatic = Prepare-Portable $root $stage '0.1.8' -CheckOnly
           if ($automatic.status -ne 'available' -or $automatic.version -ne $tag) { throw ('Automatic release selection failed: ' + ($automatic | ConvertTo-Json -Compress)) }
           $check = Prepare-Portable $root $stage '0.1.8' -CheckOnly -Tag $tag
@@ -533,7 +534,7 @@ jobs:
           Assert-PortableFiles $root
           if ((Get-FileHash (Join-Path $root 'drm-stdio-local-worker.exe')).Hash -ne $worker) { throw 'Worker changed' }
           if ([IO.File]::ReadAllText($sentinel) -ne 'preserve') { throw 'User data changed' }
-          $after = Prepare-Portable $root $root '0.1.9' -CheckOnly -Tag $tag
+          $after = Prepare-Portable $root $root $version -CheckOnly -Tag $tag
           if ($after.status -ne 'current' -or $after.version -ne $tag -or $after.downloadBytes -ne 0) { throw 'Update is not idempotent for exact tag' }
           $identity = Start-Process -FilePath (Join-Path $root 'drmLLMstudio.exe') -ArgumentList @('--verify-build-tag', $tag) -WorkingDirectory $root -Wait -PassThru
           if ($identity.ExitCode -ne 0) { throw 'Updated binary reports wrong build tag' }
