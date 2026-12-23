@@ -399,6 +399,37 @@ jobs:
         shell: pwsh
         run: |
           "Desktop exact cache hit=${{ steps.desktop_exe.outputs.cache-hit }} SHA256=$((Get-FileHash apps/desktop/src-tauri/target/release/drmLLMstudio.exe).Hash)" >> $env:GITHUB_STEP_SUMMARY
+      - name: Experimental worker linker map and size comparison
+        if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
+        shell: pwsh
+        env:
+          LLAMA_BUILD_SHARED_LIBS: "0"
+          GGML_CCACHE: "OFF"
+          GGML_NATIVE: "OFF"
+          CMAKE_GENERATOR: "Ninja"
+          CMAKE_BUILD_PARALLEL_LEVEL: "1"
+          CARGO_TARGET_DIR: 'C:\drm-vk-target'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $map = Join-Path $PWD 'desktop-artifact/worker-experimental.map'
+          $baseline = (Get-Item desktop-artifact/drm-stdio-local-worker.exe).Length
+          cargo +1.100.1 rustc --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker -- -C "link-arg=/MAP:$map" -C link-arg=/OPT:REF -C link-arg=/OPT:ICF
+          if ($LASTEXITCODE -ne 0) { throw 'Experimental link failed' }
+          if (!(Test-Path $map)) { throw 'Linker map missing' }
+          $candidate = (Get-Item C:/drm-vk-target/release/drm-stdio-local-worker.exe).Length
+          Write-Host "Experimental linker size: baseline=$baseline candidate=$candidate delta=$($candidate-$baseline)"
+          python tools/engineering/pe_observation.py C:/drm-vk-target/release/drm-stdio-local-worker.exe desktop-artifact/worker-experimental-pe.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item desktop-artifact/drm-stdio-local-worker.exe C:/drm-vk-target/release/drm-stdio-local-worker.exe -Force
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
+        with:
+          name: worker-experimental-link
+          path: |
+            desktop-artifact/worker-experimental.map
+            desktop-artifact/worker-experimental-pe.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Observe executable PE metadata
         shell: pwsh
         run: |
