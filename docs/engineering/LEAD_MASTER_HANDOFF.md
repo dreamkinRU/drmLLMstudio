@@ -2,6 +2,27 @@
 
 Статус: adapter v0.1 **влит в main и опубликован** (stable v0.1.10, Latest). Репозиторий `dreamkinRU/drmLLMstudio`. Issue-реестр: [#245](https://github.com/dreamkinRU/drmLLMstudio/issues/245). Владелец разрешил сохранять знания для будущих разработчиков. Этот документ **не предоставляет разрешений на merge, публикацию релиза, изменение main/base или обход gates**; значимые продуктовые и архитектурные решения принимает владелец.
 
+> **АКТУАЛЬНЫЙ CHECKPOINT — 2026-12-23** (supersedes checkpoint 2026-12-21 ниже; история сохранена). Реестр #245 закрыт в триаже 2026-12-23; живой план — [ROADMAP.md](../../ROADMAP.md), актуальное состояние — этот раздел.
+
+## Checkpoint 2026-12-23 (актуальный)
+
+**Фактическое состояние (проверено через GitHub API в конце сессии):**
+- main @ `4178eef` (`ci: publish release notes from versioned file… #298`); открытых PR **нет**; стабильный релиз **v0.1.14 Latest** ([release](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.14), notes обновлены владельцем в UI).
+- **В main без релиза:** native-фиксы #291 (Qwen3 thinking recovery в Auto stream, `f771c42`) и #292 (fixture admission gate, `d36f87e`) — кандидат на **v0.1.15**; worker.exe при релизе изменится.
+- **Открытые issues (6):** #159 (R1/protected inference — осознанно вне scope 0.x), #6 (CI shared build environment), #2 (Visual spec handoff PM), #223/#189 (процессные решения владельца), #25 (epic Local-first Engineering Runtime — на решение владельца). #289 и #259 **закрыты как accepted 2026-12-23** после физической приёмки владельца ([evidence packet](https://github.com/dreamkinRU/drmLLMstudio/issues/289#issuecomment-7990299524)).
+
+**Конвенции и flow, установленные в сессии 2026-12-22/23 (обязательны к исполнению):**
+1. **Ruleset `main` 30260524:** 4 обязательных чека — `Core / Windows`, `browser`, `engineering`, `desktop`; `required_linear_history` → merge только **squash**; bypass-актор — владелец (User 12631738).
+2. **Production (`desktop-candidate.yml`) с #297 (`fba688d`) не имеет path-фильтра на `pull_request`** — каждый PR получает чек `desktop` автоматически, ручной `workflow_dispatch` не нужен. **Push-фильтр сохранён** — docs-пуши в main не запускают Production. Publish job: только push в main, защищён проверкой существования версии («Version already published») — **merge PR с бампом версии = автоматическая публикация релиза как Latest**; поэтому финальное «да» владельца требуется ДО merge.
+3. **Release notes с #298 (`4178eef`):** описание релиза берётся из `docs/releases/vX.Y.Z.md`, если файл есть (конвенция: [docs/releases/README.md](../releases/README.md)); changelog-файл добавляется **в том же PR, что и бамп версии**; fallback на шаблонный текст сохранён.
+4. **Release flow (отработан на v0.1.13/v0.1.14):** ветка `vibe/<slug>-89f044` → PR с бампом `apps/desktop/src-tauri/tauri.conf.json` (единственный файл версии) + `docs/releases/vX.Y.Z.md` → зелёные 4 чека → явное «да» владельца → squash-merge → CI публикует. Проверка после: `gh release view vX.Y.Z`, сверка digest'ей assets с `SHA256SUMS.txt`.
+5. **Ограничения credential сессии (проверены отказами):** Actions **read-only** — `workflow_dispatch` запрещён (HTTP 403), ручные запуски workflow делает владелец в UI; правка релизов через API запрещена средой («Editing GitHub releases is not allowed») — notes правит владелец в UI либо они публикуются из `docs/releases/`; connector `update_pull_request_branch` запрещён — обновление ветки делается **локальным merge origin/main в ветку + push** (без force); connector не имеет Actions-инструментов вообще.
+6. **Обновление веток PR:** локальный `git merge origin/main` + push (fast-forward, без переписывания истории). При merge main, содержащем те же изменения, что и ветка (например, #292 внутри #291), diff ветки схлопывается автоматически.
+7. **Физическая приёмка native-фиксов — протокол из #289:** модель идентифицировать хешем (`certutil -hashfile … SHA256`) и дампом header (PowerShell, окно 64 МБ: `general.architecture`, `tokenizer.chat_template` с `<think>`/`</think>` — шаблон может лежать на offset ~9 МБ, за словарём токенов); бинарь под тестом верифицировать хешем worker'а (сверять с артефактом CI); smoke на реальном железе (Auto+Fast, Stop, телеметрия статус-бара); при невоспроизведении бага — явный owner acceptance остаточного риска. **Внимание:** in-app updater при запуске CI-артефакта предлагает «Обновить до vX.Y.Z» — это откат на релизную сборку (хеши отличаются), не нажимать; артефакты Actions имеют срок хранения (у run 51292781438 — до 2027-01-06), скачиваются со страницы рана → Artifacts.
+8. **Триаж 2026-12-23:** закрыты 16 устаревших issues (#224, #260, #245, #76–#101, #150, #165, #170) с комментариями; новые закрытия — только по решению владельца.
+
+**Проверочный набор команд и технические факты из checkpoint 2026-12-21 ниже сохраняют силу**, за исключением явно устаревшего: stable v0.1.10 → **v0.1.14**; main `e94feee` → **`4178eef`**; открытые поручения #244/#235/#242 — **закрыты** (их нет среди открытых issues); реестр #245 — **закрыт**, живой план — ROADMAP.md. Toolchain-пиннинги (Rust 1.85.0 Fast / 1.100.1 desktop) на 2026-12-23 не перепроверялись — сверять с `.github/workflows/` перед использованием.
+
 ## С чего начать каждый новый сеанс
 
 1. **Фактически** запросить GitHub состояние `main` (HEAD, открытые PR/issues, последние runs). Не полагаться на SHA из диалога. Checkpoint на 2026-12-21: main `e94feee` (merge #243), stable v0.1.10 Latest; новый коммит меняет этот checkpoint.
