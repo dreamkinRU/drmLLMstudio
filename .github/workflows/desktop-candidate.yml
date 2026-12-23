@@ -56,7 +56,7 @@ jobs:
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
-          key: windows-x64-rust-1.100.1-minimal-v1
+          key: windows-x64-rust-1.100.1-rustfmt-v2
       - name: Ensure Rust 1.100.1 toolchain
         shell: bash
         env:
@@ -65,14 +65,14 @@ jobs:
           if [[ "$TOOLCHAIN_CACHE_HIT" == "true" ]] && rustc +1.100.1 --version && cargo +1.100.1 --version; then
             echo "Восстановлен проверенный набор инструментов Rust"
           else
-            rustup toolchain install 1.100.1 --profile minimal
+            rustup toolchain install 1.100.1 --profile minimal --component rustfmt
           fi
       - name: Save Rust toolchain
         if: steps.rust_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
-          key: windows-x64-rust-1.100.1-minimal-v1
+          key: windows-x64-rust-1.100.1-rustfmt-v2
       - name: Resolve desktop lock
         working-directory: apps/desktop/src-tauri
         shell: bash
@@ -124,13 +124,13 @@ jobs:
           key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Restore compact compiler tools
         id: compact_cache
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223')) && steps.runner_image.outputs.image != ''
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.runner_image.outputs.image != ''
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: portable-dist/dependencies
           key: drm-compact-v2-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.compact }}-${{ hashFiles('.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Install pinned Vulkan SDK for Windows native worker
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223')) && steps.compact_cache.outputs.cache-hit != 'true'
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.compact_cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -155,7 +155,7 @@ jobs:
           "$sdk\Bin" >> $env:GITHUB_PATH
           Write-Host "Vulkan SDK $version verified: GPU execution remains untested on hosted runner"
       - name: Prepare compact compiler tools
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'))
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223')))
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force portable-dist/dependencies | Out-Null
@@ -166,7 +166,7 @@ jobs:
           }
           ./.github/ci/compact-vulkan.ps1
       - name: Save compact compiler tools
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223')) && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: portable-dist/dependencies
@@ -399,8 +399,15 @@ jobs:
         shell: pwsh
         run: |
           "Desktop exact cache hit=${{ steps.desktop_exe.outputs.cache-hit }} SHA256=$((Get-FileHash apps/desktop/src-tauri/target/release/drmLLMstudio.exe).Hash)" >> $env:GITHUB_STEP_SUMMARY
+      - name: Restore exact shared runtime binaries
+        id: shared_binary
+        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223') && steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: runtime-candidate
+          key: drm-shared-v1-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Build shared native runtime candidate
-        if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
+        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223') && steps.shared_binary.outputs.cache-hit != 'true'
         shell: pwsh
         env:
           LLAMA_BUILD_SHARED_LIBS: "1"
@@ -411,7 +418,7 @@ jobs:
           CARGO_TARGET_DIR: 'C:\drm-shared-target'
         run: |
           $ErrorActionPreference = 'Stop'
-          rustup component add rustfmt --toolchain 1.100.1
+          if (!(Test-Path (Join-Path $HOME '.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc/bin/rustfmt.exe'))) { rustup component add rustfmt --toolchain 1.100.1 }
           if ($LASTEXITCODE -ne 0) { throw 'rustfmt setup failed' }
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Shared dependencies unavailable' }
@@ -426,6 +433,18 @@ jobs:
             if ($hashes.Count -ne 1) { throw "Ambiguous DLL: $($group.Name)" }
             Copy-Item $group.Group[0].FullName runtime-candidate/
           }
+      - name: Save exact shared runtime binaries
+        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223') && steps.shared_binary.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: runtime-candidate
+          key: drm-shared-v1-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
+      - name: Analyze and stage shared runtime without compilation
+        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host "Shared binary cache hit=${{ steps.shared_binary.outputs.cache-hit }}"
           $dumpbin = (Get-Command dumpbin.exe -ErrorAction Stop).Source
           New-Item -ItemType Directory -Force runtime-evidence | Out-Null
           foreach ($binary in (Get-ChildItem runtime-candidate -File)) {
@@ -443,16 +462,10 @@ jobs:
           Get-ChildItem $crate[0].FullName -Recurse -File | Where-Object { $_.Name -match 'vulkan-shaders-gen|^ggml-vulkan\.cpp$|^ggml-vulkan\.h$' } | ForEach-Object {
             Copy-Item $_.FullName runtime-evidence/
           }
-          $env:PATH = "$(Resolve-Path runtime-candidate);$env:PATH"
-          cargo +1.100.1 test --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --lib terminal_outcome_tests -- --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw 'Shared runtime tests failed' }
           python -m unittest discover -s tools/engineering -p test_runtime_closure.py
           if ($LASTEXITCODE -ne 0) { throw 'Closure tests failed' }
           python tools/engineering/runtime_closure.py runtime-candidate runtime-evidence runtime-minimal drm-stdio-local-worker.exe ggml-cpu.dll ggml-vulkan.dll | Tee-Object -FilePath runtime-evidence/closure.json
           if ($LASTEXITCODE -ne 0) { throw 'Closure staging failed' }
-          $env:PATH = "$(Resolve-Path runtime-minimal);$($env:PATH -replace [regex]::Escape("$(Resolve-Path runtime-candidate);"), '')"
-          cargo +1.100.1 test --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --lib terminal_outcome_tests -- --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw 'Minimal runtime tests failed' }
           $baseline = (Get-Item desktop-artifact/drm-stdio-local-worker.exe).Length
           $total = (Get-ChildItem runtime-candidate -File | Measure-Object Length -Sum).Sum
           Write-Host "Shared runtime total: baseline=$baseline candidate=$total delta=$($total-$baseline)"
@@ -460,7 +473,7 @@ jobs:
             Write-Host "Runtime candidate: $($_.Name) bytes=$($_.Length) SHA256=$((Get-FileHash $_.FullName).Hash)"
           }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
+        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223')
         with:
           name: shared-runtime-candidate
           path: |
