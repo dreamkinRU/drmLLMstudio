@@ -2,6 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $script:PortableNames = @('drmLLMstudio.exe','drm-stdio-local-worker.exe','README.md','SHA256SUMS.txt')
+$script:RuntimeNames = @('ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll','ggml.dll','llama-common.dll','llama.dll','drm-shaders.pack')
 $script:ZipName = 'drmLLMstudio-Portable.zip'
 $script:Limit = 512MB
 
@@ -35,13 +36,15 @@ function Read-PortableManifest([string]$Path, [switch]$RequireReadme) {
     foreach ($line in @(Get-Content -LiteralPath $Path)) {
         if ($line -notmatch '^([0-9a-fA-F]{64})[ \t]+\*?([A-Za-z0-9_.-]+)$') { throw 'Invalid package checksum' }
         $hash = $Matches[1]; $name = $Matches[2]
-        if ($script:PortableNames[0..2] -cnotcontains $name -or $hashes.ContainsKey($name)) { throw "Unexpected or duplicate hash: $name" }
+        if (($script:PortableNames[0..2] + $script:RuntimeNames) -cnotcontains $name -or $hashes.ContainsKey($name)) { throw "Unexpected or duplicate hash: $name" }
         $hashes[$name] = $hash
     }
     foreach ($name in $script:PortableNames[0..1]) {
         if (!$hashes.ContainsKey($name)) { throw "Missing hash: $name" }
     }
     if ($RequireReadme -and !$hashes.ContainsKey('README.md')) { throw 'README hash missing' }
+    $modules = @($script:RuntimeNames | Where-Object { $hashes.ContainsKey($_) })
+    if ($modules.Count -ne 0 -and $modules.Count -ne $script:RuntimeNames.Count) { throw 'Incomplete modular runtime manifest' }
     return $hashes
 }
 
@@ -49,6 +52,7 @@ function Assert-PortableFiles([string]$Folder) {
     foreach ($name in $script:PortableNames) { Assert-RegularFile (Join-Path $Folder $name) }
     $hashes = Read-PortableManifest (Join-Path $Folder 'SHA256SUMS.txt')
     foreach ($name in $hashes.Keys) { Assert-Hash (Join-Path $Folder $name) $hashes[$name] }
+    foreach ($name in $script:RuntimeNames) { if (!$hashes.ContainsKey($name) -and (Test-Path -LiteralPath (Join-Path $Folder $name))) { throw "Unlisted runtime module: $name" } }
 }
 
 function Test-InstalledFile([string]$Path) {
@@ -100,7 +104,7 @@ function Save-ReleaseAsset($Asset, [string]$Tag, [string]$Destination, [long]$Li
 function Stage-ChangedFiles([string]$Root, [string]$Next, [scriptblock]$Download) {
     $hashes = Read-PortableManifest (Join-Path $Next 'SHA256SUMS.txt') -RequireReadme
     $downloaded = 0; $reused = 0; [long]$bytes = 0
-    foreach ($name in $script:PortableNames[0..2]) {
+    foreach ($name in @($hashes.Keys | Sort-Object)) {
         $old = Join-Path $Root $name; $target = Join-Path $Next $name
         if ((Test-InstalledFile $old) -and (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ieq $hashes[$name]) {
             Copy-Item -LiteralPath $old -Destination $target
@@ -157,7 +161,10 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
     $assets = @{}
     [long]$total = 0
     [long]$bytes = 0
-    foreach ($name in $script:PortableNames) {
+    $modules = @($script:RuntimeNames | Where-Object { $release.assets.name -ccontains $_ })
+    if ($modules.Count -ne 0 -and $modules.Count -ne $script:RuntimeNames.Count) { throw 'Incomplete modular release' }
+    $inventory = $script:PortableNames + $modules
+    foreach ($name in $inventory) {
         $matchesForName = @($release.assets | Where-Object { $_.name -ceq $name })
         if ($matchesForName.Count -ne 1) { throw "Missing or duplicate Preview asset: $name" }
         $asset = $matchesForName[0]
@@ -170,6 +177,7 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
         if (!(Test-InstalledFile $local) -or (Get-FileHash -LiteralPath $local -Algorithm SHA256).Hash -ine $hash) { $bytes += [long]$asset.size }
     }
     if ($total -gt $script:Limit -or $assets['SHA256SUMS.txt'].size -gt 1024) { throw 'Preview inventory too large' }
+    foreach ($name in $script:RuntimeNames) { if ($modules -cnotcontains $name -and (Test-InstalledFile (Join-Path $Root $name))) { $bytes = [Math]::Max(1, $bytes) } }
     if ($bytes -eq 0) { return @{status='current';version=$tag;message='Preview already installed.';downloadBytes=0} }
     if ($CheckOnly) { return @{status='available';version=$tag;message="Preview available: $tag";downloadBytes=$bytes} }
     $next = Join-Path $Stage 'next'
@@ -185,7 +193,9 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
         $manifestBytes = $manifest.size
     }
     $hashes = Read-PortableManifest $manifestPath -RequireReadme
-    foreach ($name in $script:PortableNames[0..2]) {
+    if ($hashes.Count -ne ($inventory.Count - 1)) { throw 'Manifest inventory mismatch' }
+    foreach ($name in $inventory) { if ($name -ne 'SHA256SUMS.txt' -and !$hashes.ContainsKey($name)) { throw 'Missing inventory hash' } }
+    foreach ($name in @($hashes.Keys | Sort-Object)) {
         if ($hashes[$name] -ine $assets[$name].digest.Substring(7)) { throw "Preview manifest mismatch: $name" }
     }
     $stats = Stage-ChangedFiles $Root $next {
@@ -199,8 +209,13 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
 # Only the fixed package inventory is replaced. Backups remain in the stage until commit.
 function Replace-PortableFiles([string]$Root, [string]$Next, [string]$Backup) {
     Assert-PortableFiles $Next
-    foreach ($name in $script:PortableNames) {
+    foreach ($name in ($script:PortableNames + $script:RuntimeNames)) {
         $incoming = Join-Path $Next $name; $installed = Join-Path $Root $name
+        if (!(Test-InstalledFile $incoming)) {
+            if ($script:RuntimeNames -cnotcontains $name) { throw "Missing required file: $name" }
+            if (Test-InstalledFile $installed) { [IO.File]::Move($installed, (Join-Path $Backup $name)) }
+            continue
+        }
         if (!(Test-InstalledFile $installed)) {
             [IO.File]::WriteAllText((Join-Path $Backup ($name + '.absent')), '')
             [IO.File]::Move($incoming, $installed)
@@ -212,7 +227,7 @@ function Replace-PortableFiles([string]$Root, [string]$Next, [string]$Backup) {
     Assert-PortableFiles $Root
 }
 function Restore-PortableFiles([string]$Root, [string]$Backup) {
-    foreach ($name in $script:PortableNames) {
+    foreach ($name in ($script:PortableNames + $script:RuntimeNames)) {
         $old = Join-Path $Backup $name
         $target = Join-Path $Root $name
         if ([IO.File]::Exists((Join-Path $Backup ($name + '.absent')))) {
