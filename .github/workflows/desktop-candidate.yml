@@ -406,6 +406,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/engineering/pe_observation.py desktop-artifact/drmLLMstudio.exe desktop-artifact/pe-observation.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/engineering/pe_observation.py desktop-artifact/drm-stdio-local-worker.exe desktop-artifact/worker-pe-observation.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($file in @('pe-observation.json','worker-pe-observation.json')) {
+            $report = Get-Content (Join-Path desktop-artifact $file) -Raw | ConvertFrom-Json
+            Write-Host "Binary audit: $file bytes=$($report.size) sha256=$($report.sha256)"
+            foreach ($section in $report.sections) {
+              Write-Host "PE section $($section.name_hex) raw=$($section.raw_size) virtual=$($section.virtual_size)"
+            }
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: drmLLMstudio-Portable
@@ -419,7 +428,9 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-pe-observation
-          path: desktop-artifact/pe-observation.json
+          path: |
+            desktop-artifact/pe-observation.json
+            desktop-artifact/worker-pe-observation.json
           if-no-files-found: error
           retention-days: 14
 
