@@ -399,7 +399,7 @@ jobs:
         shell: pwsh
         run: |
           "Desktop exact cache hit=${{ steps.desktop_exe.outputs.cache-hit }} SHA256=$((Get-FileHash apps/desktop/src-tauri/target/release/drmLLMstudio.exe).Hash)" >> $env:GITHUB_STEP_SUMMARY
-      - name: Experimental worker linker map and size comparison
+      - name: Build isolated CPU-only runtime candidate
         if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
         shell: pwsh
         env:
@@ -408,29 +408,26 @@ jobs:
           GGML_NATIVE: "OFF"
           CMAKE_GENERATOR: "Ninja"
           CMAKE_BUILD_PARALLEL_LEVEL: "1"
-          CARGO_TARGET_DIR: 'C:\drm-exp-target'
+          CARGO_TARGET_DIR: 'C:\drm-cpu-target'
         run: |
           $ErrorActionPreference = 'Stop'
-          rustup component add rustfmt --toolchain 1.100.1
-          if ($LASTEXITCODE -ne 0) { throw 'rustfmt setup failed' }
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw 'Experimental dependencies unavailable' }
-          $map = Join-Path $PWD 'desktop-artifact/worker-experimental.map'
-          $baseline = (Get-Item desktop-artifact/drm-stdio-local-worker.exe).Length
-          cargo +1.100.1 rustc --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker -- -C "link-arg=/MAP:$map" -C link-arg=/OPT:REF -C link-arg=/OPT:ICF
-          if ($LASTEXITCODE -ne 0) { throw 'Experimental link failed' }
-          if (!(Test-Path $map)) { throw 'Linker map missing' }
-          $candidate = (Get-Item C:/drm-exp-target/release/drm-stdio-local-worker.exe).Length
-          Write-Host "Experimental linker size: baseline=$baseline candidate=$candidate delta=$($candidate-$baseline)"
-          python tools/engineering/pe_observation.py C:/drm-exp-target/release/drm-stdio-local-worker.exe desktop-artifact/worker-experimental-pe.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { throw 'CPU dependencies unavailable' }
+          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker --bin drm-stdio-local-worker
+          if ($LASTEXITCODE -ne 0) { throw 'CPU runtime build failed' }
+          cargo +1.100.1 test --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker --lib terminal_outcome_tests -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'CPU runtime tests failed' }
+          New-Item -ItemType Directory -Force runtime-candidate | Out-Null
+          Copy-Item C:/drm-cpu-target/release/drm-stdio-local-worker.exe runtime-candidate/drm-worker-cpu.exe
+          Copy-Item desktop-artifact/drm-stdio-local-worker.exe runtime-candidate/drm-worker-vulkan.exe
+          Get-ChildItem runtime-candidate/*.exe | ForEach-Object {
+            Write-Host "Runtime candidate: $($_.Name) bytes=$($_.Length) SHA256=$((Get-FileHash $_.FullName).Hash)"
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
         with:
-          name: worker-experimental-link
-          path: |
-            desktop-artifact/worker-experimental.map
-            desktop-artifact/worker-experimental-pe.json
+          name: isolated-runtime-candidates
+          path: runtime-candidate/*.exe
           if-no-files-found: error
           retention-days: 14
       - name: Observe executable PE metadata
