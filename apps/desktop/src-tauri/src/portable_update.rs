@@ -186,7 +186,10 @@ try {
         match result.status.as_str() {
             "current" => result.message = format!("Сборка {} уже установлена (SHA-256 совпадает)", result.version.as_deref().unwrap_or("—")),
             "older" => result.message = format!("Выбранная сборка {} старее установленной {}. Автоматический откат не выполнен.", result.version.as_deref().unwrap_or("—"), release_tag().map(str::to_owned).unwrap_or_else(|| version.clone())),
-            "noRelease" => { if let Some(tag) = tag.as_deref() { result.message = format!("Сборка {tag} не опубликована"); } else { result.message = "Опубликованного Stable пока нет".into(); } },
+            "noRelease" => {
+                if let Some(tag) = tag.as_deref() { result.message = format!("Сборка {tag} не опубликована"); }
+                else if result.message.is_empty() { result.message = "Нет опубликованной сборки для текущего канала".into(); }
+            },
             "staged" => {
                 let latest = result.version.as_deref().ok_or("Отсутствует версия обновления")?;
                 let mut helper_command = powershell(&root, &stage, latest, r#"

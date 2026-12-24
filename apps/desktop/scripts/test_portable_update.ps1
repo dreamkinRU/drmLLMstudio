@@ -165,6 +165,102 @@ try {
         "$((Get-FileHash (Join-Path $mod $_)).Hash)  $_"
     } | Set-Content -Encoding ascii (Join-Path $mod 'SHA256SUMS.txt')
     Assert-PortableFiles $mod
+
+    $channelInstalled = Join-Path $root 'channel-installed'
+    $channelTarget = Join-Path $root 'channel-target'
+    Copy-Item -LiteralPath $mod -Destination $channelInstalled -Recurse
+    Copy-Item -LiteralPath $mod -Destination $channelTarget -Recurse
+    $channelExeBefore = (Get-FileHash (Join-Path $channelInstalled 'drmLLMstudio.exe')).Hash
+    [IO.File]::WriteAllText((Join-Path $channelTarget 'drmLLMstudio.exe'), 'new modular desktop')
+    ($script:PortableNames[0..2] + $script:RuntimeNames) | ForEach-Object {
+        "$((Get-FileHash (Join-Path $channelTarget $_)).Hash)  $_"
+    } | Set-Content -Encoding ascii (Join-Path $channelTarget 'SHA256SUMS.txt')
+    $channelTag = 'preview-modular-v0.1.20-1'
+    $channelAssets = @($script:PortableNames + $script:RuntimeNames | ForEach-Object {
+        $path = Join-Path $channelTarget $_
+        @{
+            name=$_; state='uploaded'; size=(Get-Item $path).Length
+            digest=('sha256:'+(Get-FileHash $path).Hash.ToLowerInvariant())
+            browser_download_url=("https://github.com/dreamkinRU/drmLLMstudio/releases/download/$channelTag/$_")
+        }
+    })
+    $channelAssets += @(
+        @{name='drmSkinStudio.zip'; state='uploaded'; size=128; digest='sha256:0000000000000000000000000000000000000000000000000000000000000000'},
+        @{name='drmSkinStudio.zip.sha256'; state='uploaded'; size=80; digest='sha256:1111111111111111111111111111111111111111111111111111111111111111'}
+    )
+    $stableChannelRelease = @{tag_name='v0.1.20';draft=$false;prerelease=$false;published_at='2026-12-24T00:00:00Z';assets=$mockAssets}
+    $modularChannelRelease = @{tag_name=$channelTag;draft=$false;prerelease=$true;published_at='2026-12-24T01:00:00Z';assets=$channelAssets}
+    $channelReleases = @($stableChannelRelease, $modularChannelRelease)
+    function Invoke-RestMethod { param($Uri,$Headers,$TimeoutSec); $channelReleases }
+    function Invoke-WebRequest {
+        param($Uri,$OutFile,$TimeoutSec,[switch]$UseBasicParsing)
+        $name = $Uri.Split('/')[-1]
+        Copy-Item -LiteralPath (Join-Path $channelTarget $name) -Destination $OutFile
+    }
+    $savedChannelTag = $env:DRM_UPDATE_TAG
+    $savedChannelInstalled = $env:DRM_INSTALLED_TAG
+    try {
+        $env:DRM_UPDATE_TAG = ''
+        $env:DRM_INSTALLED_TAG = 'preview-modular-v0.1.18-731'
+        $runtimeBefore = @{}
+        foreach ($name in $script:RuntimeNames) {
+            $path = Join-Path $channelInstalled $name
+            $runtimeBefore[$name] = @{
+                Hash=(Get-FileHash $path).Hash
+                Timestamp=(Get-Item $path).LastWriteTimeUtc
+            }
+        }
+        $sentinel = Join-Path $channelInstalled 'user-data.txt'
+        [IO.File]::WriteAllText($sentinel, 'preserve modular channel')
+        $channelCheck = Prepare-Portable $channelInstalled $root '0.1.19' -CheckOnly
+        if ($channelCheck.status -ne 'available' -or $channelCheck.version -cne $channelTag -or $channelCheck.removedFiles -ne 0 -or $channelCheck.downloadBytes -le 0) {
+            throw ("Modular channel selected wrong release: " + ($channelCheck | ConvertTo-Json -Compress))
+        }
+        $channelReleases = @($stableChannelRelease)
+        $noModular = Prepare-Portable $channelInstalled $root '0.1.19' -CheckOnly
+        if ($noModular.status -ne 'noRelease' -or $noModular.message -notmatch 'Modular Preview') {
+            throw ("Missing modular release did not fail closed: " + ($noModular | ConvertTo-Json -Compress))
+        }
+        foreach ($name in $script:RuntimeNames) {
+            if (!(Test-Path (Join-Path $channelInstalled $name))) { throw "No-release check removed $name" }
+        }
+        $channelReleases = @($stableChannelRelease, $modularChannelRelease)
+        $partialInstalled = Join-Path $root 'channel-partial'
+        New-Fixture $partialInstalled 'partial modular recovery'
+        [IO.File]::WriteAllText((Join-Path $partialInstalled $script:RuntimeNames[0]), 'partial runtime')
+        Assert-Throws { Prepare-Portable $partialInstalled $root '0.1.19' -CheckOnly } 'incomplete automatic modular channel'
+        $partialManual = Prepare-Portable $partialInstalled $root '0.1.19' -CheckOnly -Tag $channelTag
+        if ($partialManual.status -ne 'available' -or $partialManual.version -cne $channelTag) { throw 'Manual modular recovery was blocked' }
+        $channelStage = Join-Path $root 'channel-stage'
+        $channelBackup = Join-Path $root 'channel-backup'
+        New-Item -ItemType Directory -Path $channelStage,$channelBackup -Force | Out-Null
+        $channelResult = Prepare-Portable $channelInstalled $channelStage '0.1.19'
+        if ($channelResult.status -ne 'staged' -or $channelResult.version -cne $channelTag -or $channelResult.downloadedFiles -ne 1 -or $channelResult.reusedFiles -ne 9) {
+            throw ("Modular differential staging failed: " + ($channelResult | ConvertTo-Json -Compress))
+        }
+        Replace-PortableFiles $channelInstalled (Join-Path $channelStage 'next') $channelBackup
+        Assert-PortableFiles $channelInstalled
+        if ((Get-FileHash (Join-Path $channelInstalled 'drmLLMstudio.exe')).Hash -ne (Get-FileHash (Join-Path $channelTarget 'drmLLMstudio.exe')).Hash) {
+            throw 'Modular target EXE was not installed'
+        }
+        foreach ($name in $script:RuntimeNames) {
+            $path = Join-Path $channelInstalled $name
+            if ((Get-FileHash $path).Hash -ne $runtimeBefore[$name].Hash -or (Get-Item $path).LastWriteTimeUtc -ne $runtimeBefore[$name].Timestamp) {
+                throw "Modular runtime changed: $name"
+            }
+        }
+        if ([IO.File]::ReadAllText($sentinel) -cne 'preserve modular channel') { throw 'Modular channel changed user data' }
+        Restore-PortableFiles $channelInstalled $channelBackup
+        Assert-PortableFiles $channelInstalled
+        if ((Get-FileHash (Join-Path $channelInstalled 'drmLLMstudio.exe')).Hash -ne $channelExeBefore) { throw 'Modular channel rollback failed' }
+        Write-Host 'PASS modular channel preserves runtime, fails closed without modular release and ignores optional Skin assets'
+    } finally {
+        Remove-Item Function:\Invoke-RestMethod -ErrorAction SilentlyContinue
+        Remove-Item Function:\Invoke-WebRequest -ErrorAction SilentlyContinue
+        $env:DRM_UPDATE_TAG = $savedChannelTag
+        $env:DRM_INSTALLED_TAG = $savedChannelInstalled
+    }
+
     $legacy = Join-Path $root 'legacy'
     New-Fixture $legacy 'legacy'
     $original = (Get-FileHash (Join-Path $legacy 'drmLLMstudio.exe')).Hash
