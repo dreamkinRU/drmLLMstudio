@@ -739,6 +739,10 @@ jobs:
             exit 0
           fi
           notes_file="docs/releases/$tag.md"
+          if [[ -f "$notes_file" ]] && grep -Fxq '<!-- stable-publish: hold -->' "$notes_file"; then
+            echo "Stable $tag publish held by $notes_file; no release created"
+            exit 0
+          fi
           if [[ -f "$notes_file" ]]; then
             notes_args=(--notes-file "$notes_file")
           else

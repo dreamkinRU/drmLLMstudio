@@ -171,6 +171,21 @@ class IntegrationTests(unittest.TestCase):
         updater_test = (root / "apps/desktop/scripts/test_portable_update.ps1").read_text(encoding="utf-8")
         self.assertIn("optional Skin Studio assets stay outside Portable inventory", updater_test)
 
+    def test_stable_publish_hold_precedes_release_mutations(self):
+        root = WORKFLOWS.parents[1]
+        desktop = workflow("desktop-candidate")
+        publish = desktop.split("  publish:\n", 1)[1].split("  modular_package:\n", 1)[0]
+        marker = "<!-- stable-publish: hold -->"
+        notes = (root / "docs/releases/v0.1.20.md").read_text(encoding="utf-8")
+        convention = (root / "docs/releases/README.md").read_text(encoding="utf-8")
+        self.assertIn(marker, notes.splitlines())
+        self.assertIn(marker, convention)
+        guard = "grep -Fxq '<!-- stable-publish: hold -->' \"$notes_file\""
+        self.assertIn(guard, publish)
+        self.assertLess(publish.index(guard), publish.index("gh release create"))
+        self.assertLess(publish.index(guard), publish.index("gh release edit"))
+        self.assertIn("no release created", publish)
+
     def test_modular_channel_candidate_keeps_skin_outside_updater_inventory(self):
         root = WORKFLOWS.parents[1]
         desktop = workflow("desktop-candidate")
