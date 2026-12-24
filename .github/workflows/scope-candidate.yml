@@ -1,0 +1,42 @@
+name: Scope
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: scope-candidate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  route:
+    name: Scope / Route
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+      - id: scope
+        shell: bash
+        env:
+          DRM_EVENT_NAME: ${{ github.event_name }}
+          DRM_EVENT_PATH: ${{ github.event_path }}
+          DRM_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DRM_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          trusted=tools/engineering/.scope_gate.trusted.py
+          trap 'rm -f "$trusted"' EXIT
+          if git cat-file -e "$DRM_BASE_SHA:tools/engineering/scope_gate.py" 2>/dev/null; then
+            git show "$DRM_BASE_SHA:tools/engineering/scope_gate.py" > "$trusted"
+            python "$trusted" run --event-name "$DRM_EVENT_NAME" --event-path "$DRM_EVENT_PATH" --base "$DRM_BASE_SHA" --head "$DRM_HEAD_SHA" --output "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' 'full=true' 'class=full' 'dod=standard' 'security=false' 'release=false' 'reason=trusted-classifier-unavailable' >> "$GITHUB_OUTPUT"
+            echo 'Trusted classifier unavailable; full CI required'
+          fi

@@ -19,23 +19,23 @@ Visual: [packages/visual/AGENTS.md](packages/visual/AGENTS.md). Другие о�
 
 ## R1 / First Console — обязательная передача знаний
 
-Перед изменением trust, native runtime, AppContainer, Windows ACL, sandbox-compat, DRM/DRMF, inference либо release readiness обязательно прочитать [R1 agent handoff](docs/engineering/R1_AGENT_HANDOFF.md), [R1 evidence ledger](docs/engineering/R1_EVIDENCE_LEDGER.md) и [R1 native acceptance plan](docs/engineering/R1_NATIVE_ACCEPTANCE_PLAN.md). R1 остаётся **BLOCKED** до фактической независимой Windows-приёмки. Не считать локальные Python/source-invariant PASS доказательством SEC-01/TRUST-01. После каждого фактического изменения обновлять документы, ссылки на commit/run/job/log и не закрывать незавершённые gates. Эти документы — источник состояния проекта, но не предоставляют новых прав на merge, изменения защищённых веток или выпуск.
+Перед изменением trust, native runtime, AppContainer, Windows ACL, sandbox-compat, DRM/DRMF, inference либо release readiness обязательно прочитать [R1 agent handoff](docs/engineering/R1_AGENT_HANDOFF.md), [R1 evidence ledger](docs/engineering/R1_EVIDENCE_LEDGER.md) и [R1 native acceptance plan](docs/engineering/R1_NATIVE_ACCEPTANCE_PLAN.md). R1 остаётся **BLOCKED** до фактической независимой Windows-приёмки. Не считать локальные Python/source-invariant PASS доказательством SEC-01/TRUST-01. После каждого фактического изменения обновлять документы, ссылки на commit/run/job/log и не закрывать незавершённые gates. Эти документы — доказательства R1, а не текущая очередь; актуальное состояние запрашивается через [STATE_SOURCE](docs/engineering/STATE_SOURCE.md). Они не предоставляют новых прав на merge, изменения защищённых веток или выпуск.
 
 
-## Product First / Build First — действующий порядок PR193
+## Task classes and authoritative state
 
-Перед работой получить актуальный HEAD Draft PR193 (не использовать исторический PR154 как рабочую ветку). Исторические R1 документы остаются источником доказательств, не текущим назначением. Main не менять, CAS expected_sha, force=false. Portable files only (ZIP — необязательный bootstrap), без NSIS. Не расширять security scope; действующие gates не отключать.
+Перед выбором задачи запросить актуальные `main`, open PR/issues и runs по [STATE_SOURCE](docs/engineering/STATE_SOURCE.md). GitHub является единственным авторитетным текущим состоянием; статические handoff и checkpoint являются историей и не назначают работу. Не создавать новый «актуальный» checkpoint для каждого коммита.
 
-1. Прочитать актуальный регламент и последний checkpoint. Проверить изменённые компоненты и текущие CI, не запускать повторно одинаковые проверки на том же SHA без причины.
-2. Использовать наработки dreamkinRU/drmBuildManager PR1: компактные LLVM/Vulkan, pinned toolchain, кэш загрузок и совместимых бинарников. Перед переносом сверить актуальные исходники и ключи. Не считать наличие YAML доказательством cache HIT.
-3. Для frontend сначала быстрые browser/type checks; для Rust инкрементальная сборка; native worker пересобирать при изменении его входов; документация не требует компиляции. Полная Production-приёмка обязательна для кандидата релиза. Не пропускать обязательные gates.
-4. Фиксировать SHA, runner/toolchain, cache HIT/MISS, число Downloaded/Compiling, длительность и хеши повторно используемых EXE. Цели warm Fast 1 мин, incremental 2 мин, Production 5 мин — не измеренные результаты.
-5. После каждого пакета изменений обновлять checkpoint: что сделано, ссылки на реальные CI, оставшиеся ошибки и следующий шаг. Не возвращаться к решённым проблемам без новых доказательств. Не заявлять релиз или GPU PASS без реального артефакта/приёмки.
+- **Lightweight:** docs-only или PR с label `small`, если classifier не нашёл sensitive paths. Достаточны `Scope / Route`, diff/static/targeted checks и применимое ревью. Полные Fast/Production и checkpoint на каждый коммит не требуются.
+- **Standard:** обычные code changes вне lightweight route. Выполнить применимые Fast/targeted checks и ревью; существующие full-route Production gates сохраняются, но расширенный Strict evidence packet не требуется. Для мелкой правки без полного CI заранее получить Lightweight route через classifier и label `small`.
+- **Strict:** release или security changes. Сохраняются полный Definition of Done, independent review, exact-head evidence, owner acceptance и применимые physical/native gates. Label `small` не может понизить этот класс.
+
+Classifier `tools/engineering/scope_gate.py` fail-closed при неизвестном diff. CI automation, native runtime, trust/security, release files, contracts, lockfiles и engineering automation всегда остаются вне lightweight route.
 
 
 ## Product First 2.0
 
-Применять [бюджет итерации Product First 2.0](docs/engineering/DEVELOPMENT_REGULATION.md#product-first-20--бюджет-итерации-2026-12-20): пакет полезных изменений, один Fast/Production цикл кандидата, без ручных дублей и микрокоммитов; приоритет фактической пользовательской приёмки. Не пересобирать неизменённый native worker без причины; сохранять cache identity. Portable only, действующие gates и CAS сохраняются.
+Для standard и strict задач объединять совместимые изменения в один полезный пакет, не отправлять микрокоммиты ради статуса и не запускать повторно одинаковые проверки на том же SHA без новой причины. Для lightweight задач действует короткий цикл из STATE_SOURCE. Не пересобирать неизменённый native worker без причины; сохранять cache identity. Portable only, действующие security gates и CAS сохраняются.
 
 
 ## Главная продуктовая цель — обновление одной кнопкой

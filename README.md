@@ -15,5 +15,6 @@ drmLLMstudio объединяет настольное приложение дл
 
 - [План проекта](ROADMAP.md), [спецификация](docs/SPECIFICATION.md) и [принятые решения](docs/DECISIONS.md).
 - [Координация работ](docs/product/WORKFLOW.md), [задачи](docs/product/TASKS.md) и [правила репозитория](AGENTS.md).
+- [Авторитетное текущее состояние, классы задач и lightweight CI](docs/engineering/STATE_SOURCE.md).
 - [Архитектура Visual](docs/visual/ARCHITECTURE.md), [визуальные эталоны](docs/visual/references/README.md) и [проверки интерфейса](docs/visual/EVIDENCE.md).
 - [Версии инструментов и кэши CI](.github/ci/README.md), [лицензия](LICENSE).

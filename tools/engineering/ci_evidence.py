@@ -30,6 +30,17 @@ def classify(job, logs):
     return {"step":step,"category":category,"coverage":"PARTIAL",
             "signature":hashlib.sha256(signature.lower().encode()).hexdigest()}
 
+SCOPE_ROUTE_JOBS = {"Scope / Route", "Scope / Fast route", "Scope / Production route"}
+FULL_ROUTE_JOBS = {"Core / Windows", "engineering", "browser", "desktop"}
+
+
+def evidence_route(records):
+    jobs = [job for record in records for job in record.get("jobs", [])]
+    scope_success = any(job.get("name") in SCOPE_ROUTE_JOBS and job.get("conclusion") == "success" for job in jobs)
+    full_active = any(job.get("name") in FULL_ROUTE_JOBS and job.get("conclusion") != "skipped" for job in jobs)
+    return "lightweight" if scope_success and not full_active else "full"
+
+
 def report(records, cycle=None):
     unique = {}
     for record in records:
@@ -61,11 +72,19 @@ def report(records, cycle=None):
     def total(rows, field):
         values = [r[field] for r in rows]
         return {"known_seconds":sum(v for v in values if v is not None),"known":sum(v is not None for v in values),"total":len(values)}
-    return {"schema":2,"cycle":cycle_metric(attempts, cycle),"gates":gate_coverage([a for a in attempts if cycle and a["sha"] == cycle.get("sha")]),"attempts":attempts,"jobs":list(jobs.values()),
+    result = {"schema":2,"cycle":cycle_metric(attempts, cycle),"gates":gate_coverage([a for a in attempts if cycle and a["sha"] == cycle.get("sha")]),"attempts":attempts,"jobs":list(jobs.values()),
             "workflow_time":total(attempts,"workflow_seconds"),"job_time":total(list(jobs.values()),"seconds"),
             "retries":sum(a["identity"][1]>1 for a in attempts),
             "cancelled":sum(a["conclusion"]=="cancelled" for a in attempts),
             "candidate_groups":[{"key":k,"jobs":v} for k,v in groups.items() if len(v)>1]}
+    route = evidence_route(records)
+    result["route"] = route
+    if route == "lightweight":
+        result["gates"]["status"] = "NOT_APPLICABLE"
+        result["gates"]["verified"] = 0
+        result["gates"]["gates"] = [dict(gate, status="NOT_APPLICABLE") for gate in result["gates"]["gates"]]
+        result["cycle"] = dict(result["cycle"], status="NOT_APPLICABLE", seconds=None)
+    return result
 
 def cycle_metric(attempts, cycle):
     partial = {"status":"PARTIAL","seconds":None}
