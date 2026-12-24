@@ -792,6 +792,9 @@ jobs:
           $version = (Get-Content ./apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           if ([version]$version -lt [version]$current) { throw 'Preview older than Stable baseline' }
           $tag = 'preview-v' + $version + '-' + $env:GITHUB_RUN_NUMBER
+          # The modular branch embeds the modular tag in the executable (release_identity step).
+          $embeddedTag = $tag
+          if ($env:GITHUB_HEAD_REF -eq 'preview/modular-delivery-20261224') { $embeddedTag = 'preview-modular-v' + $version + '-' + $env:GITHUB_RUN_NUMBER }
           $target = Invoke-RestMethod -Uri ("https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/" + $tag) -Headers $headers
           if (!$target.prerelease -or $target.draft) { throw 'Expected published Preview' }
           $latest = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/latest' -Headers $headers
@@ -824,7 +827,7 @@ jobs:
           if ([IO.File]::ReadAllText($sentinel) -ne 'preserve') { throw 'User data changed' }
           $after = Prepare-Portable $root $root $version -CheckOnly -Tag $tag
           if ($after.status -ne 'current' -or $after.version -ne $tag -or $after.downloadBytes -ne 0) { throw 'Update is not idempotent for exact tag' }
-          $identity = Start-Process -FilePath (Join-Path $root 'drmLLMstudio.exe') -ArgumentList @('--verify-build-tag', $tag) -WorkingDirectory $root -Wait -PassThru
+          $identity = Start-Process -FilePath (Join-Path $root 'drmLLMstudio.exe') -ArgumentList @('--verify-build-tag', $embeddedTag) -WorkingDirectory $root -Wait -PassThru
           if ($identity.ExitCode -ne 0) { throw 'Updated binary reports wrong build tag' }
           Write-Host "PASS real network differential update, restart and preserved data: $report"
           Get-Process drmLLMstudio -ErrorAction SilentlyContinue | Stop-Process -Force
