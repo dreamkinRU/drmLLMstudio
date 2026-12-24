@@ -1,10 +1,41 @@
 # Lead master: обязательный handoff после adapter v0.1 / release v0.1.10
 
+> **АКТУАЛЬНЫЙ CHECKPOINT — 2026-12-24 18:15 UTC.** Этот раздел supersedes все более старые статус-строки и checkpoint’ы ниже. Ниже сохранена история; она не подтверждает текущие SHA, releases, Issues или настройки GitHub.
+
+## Checkpoint 2026-12-24 (актуальный)
+
+**Фактическое состояние, проверенное через GitHub readback:**
+
+- **Main:** `ca2afc07432c96cba86f02e76b94e4aff140512a`. **Stable:** [v0.1.18](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.18), target `b9e752160bf4fb784482c0ff607b451ec7c1312b`. Main отличается от Stable target только documentation-only PR #322.
+- **CI текущего main:** [Fast 51620751126](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51620751126) и [CodeQL 51620750208](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51620750208) — **SUCCESS**. Production для documentation-only push — **NOT APPLICABLE** по path filter.
+- **Product/release PR:** [#318](https://github.com/dreamkinRU/drmLLMstudio/pull/318), **draft**, head `9266ae1476ddd3946265cc57a4f05fc2bb490971`. Notes v0.1.17 исправлены в существующей ветке; изменён один Markdown-файл. [Fast 51640454986](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51640454986), [Production 51640454973](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51640454973), [CodeQL 51640446810](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51640446810) — **SUCCESS**. Merge не разрешён этим checkpoint’ом. Документационные checkpoint PR отслеживаются отдельно и не являются release candidates.
+- **Открытые Issues — ровно четыре:** #223 (единая доска), #159 (R1 BLOCKED), #6 (оставшиеся CI acceptance), #2 (Visual umbrella). [#189](https://github.com/dreamkinRU/drmLLMstudio/issues/189) закрыт **COMPLETED**, [#25](https://github.com/dreamkinRU/drmLLMstudio/issues/25) — **NOT PLANNED / SUPERSEDED** по явному решению владельца. Открытых `agent:ready` — **0**.
+- **Product acceptance:** v0.1.18 принят для local-only Windows Portable scope. Это не protected-inference, R1 или полный Visual sign-off.
+
+**Текущий процесс и границы:**
+
+1. Hybrid Studio **Phase 1 ACTIVE manually**: Owner → PM → Developer → QA → Owner. Старая MASTER/WORKER-модель и фоновые исполнители не создаются; Phase 2 остаётся deferred до отдельного approved plan и инфраструктурного/credential/ruleset решения.
+2. До edits нужна approved task card с exact base SHA, paths, exclusions, acceptance и rollback. Публикация — только в свою `vibe/` ветку и draft PR; merge требует отдельного явного owner decision после ревью актуального head.
+3. Закрытия #189/#25 — индивидуальные решения владельца, не прецедент для bulk-triage. #159/#6/#2 нельзя закрывать по локальному product PASS, cache HIT или browser fixture.
+4. Admin/ruleset readback в этом checkpoint не выполнялся. Старые утверждения о protection, required checks и credential limits ниже считывать как историю; фактическое право проверять конкретной операцией, без обходов.
+5. Следующий release требует отдельного PR с version bump и notes, применимого CI, owner acceptance и явного merge/publish permission. Documentation-only merge не должен запускать Stable publish.
+
+**С чего начать следующий сеанс:**
+
+1. Запросить живые `main`, open PR/Issues, `agent:ready` и runs; не полагаться на SHA из старого диалога.
+2. Прочитать актуальный блок [ROADMAP.md](../../ROADMAP.md), этот checkpoint, [AGENTS.md](../../AGENTS.md) и [DEVELOPMENT_REGULATION.md](DEVELOPMENT_REGULATION.md); исторические разделы использовать только как контекст.
+3. Сверить approved task card и пересечения путей с открытыми PR до первого edit. Сохранять чужие ветки, историю и незавершённые gates.
+4. Фиксировать exact SHA, команды, run/job/log и честные `PASS/FAIL/NOT RUN/UNAVAILABLE/PARTIAL/NOT APPLICABLE/STALE`. Не выдавать агентское ревью за независимое человеческое.
+
+---
+
+**История ниже сохранена без переписывания.**
+
 Статус: adapter v0.1 **влит в main и опубликован** (stable v0.1.10, Latest). Репозиторий `dreamkinRU/drmLLMstudio`. Issue-реестр: [#245](https://github.com/dreamkinRU/drmLLMstudio/issues/245). Владелец разрешил сохранять знания для будущих разработчиков. Этот документ **не предоставляет разрешений на merge, публикацию релиза, изменение main/base или обход gates**; значимые продуктовые и архитектурные решения принимает владелец.
 
-> **АКТУАЛЬНЫЙ CHECKPOINT — 2026-12-23** (supersedes checkpoint 2026-12-21 ниже; история сохранена). Реестр #245 закрыт в триаже 2026-12-23; живой план — [ROADMAP.md](../../ROADMAP.md), актуальное состояние — этот раздел.
+> **ИСТОРИЧЕСКИЙ CHECKPOINT — 2026-12-23** (supersedes checkpoint 2026-12-21 ниже; история сохранена). Реестр #245 закрыт в триаже 2026-12-23; живой план — [ROADMAP.md](../../ROADMAP.md). Актуальное состояние теперь находится в checkpoint 2026-12-24 выше.
 
-## Checkpoint 2026-12-23 (актуальный)
+## Checkpoint 2026-12-23 (исторический)
 
 **Фактическое состояние (проверено через GitHub API в конце сессии):**
 - main @ `4178eef` (`ci: publish release notes from versioned file… #298`); открытых PR **нет**; стабильный релиз **v0.1.14 Latest** ([release](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.14), notes обновлены владельцем в UI).

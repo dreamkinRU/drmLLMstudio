@@ -1,5 +1,64 @@
 # ROADMAP — drmLLMstudio
 
+## Актуальный checkpoint — 2026-12-24 18:15 UTC
+
+> Этот раздел является текущей сводкой и supersedes более старые статус-блоки ниже. Предыдущие разделы сохранены как история; их даты и SHA описывают соответствующие прошлые состояния, а не сегодняшнее.
+
+- **Main:** [`ca2afc07432c96cba86f02e76b94e4aff140512a`](https://github.com/dreamkinRU/drmLLMstudio/commit/ca2afc07432c96cba86f02e76b94e4aff140512a).
+- **Stable:** [v0.1.18](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.18), target `b9e752160bf4fb784482c0ff607b451ec7c1312b`, опубликован `2026-12-24T15:44:24Z`.
+- **Scope:** local-only Windows Portable; protected inference и R1 не входят в принятый release scope.
+
+### Подтверждённое состояние
+
+| Область | Статус | Доказательство |
+|---|---|---|
+| Продукт | **ACCEPTED для local-only scope.** Владелец прошёл Windows-приёмку реального CPU GGUF, streaming, Stop, SQLite reopen, Portable update/rollback и post-publish idempotent update. Это не приёмка protected inference или GPU. | [PR #321, release evidence](https://github.com/dreamkinRU/drmLLMstudio/pull/321#issuecomment-8038534787) |
+| Main после Stable | Отличается от release target только documentation-only PR #322: четыре Markdown-файла, без functional code и version bump. | [PR #322](https://github.com/dreamkinRU/drmLLMstudio/pull/322), [post-merge evidence](https://github.com/dreamkinRU/drmLLMstudio/pull/322#issuecomment-8039040585) |
+| CI текущего main | **PASS.** На `ca2afc0` завершены Fast и CodeQL; unsuccessful/pending checks нет. Production для documentation-only push **NOT APPLICABLE** по path filter. | [Fast 51620751126](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51620751126), [CodeQL 51620750208](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51620750208) |
+| Поставка | Modular Preview/Bridge acceptance влит в #317; Hybrid Studio templates — в #320; v0.1.18 — в #321; русская документация Hybrid Studio — в #322. | [#317](https://github.com/dreamkinRU/drmLLMstudio/pull/317), [#320](https://github.com/dreamkinRU/drmLLMstudio/pull/320), [#321](https://github.com/dreamkinRU/drmLLMstudio/pull/321), [#322](https://github.com/dreamkinRU/drmLLMstudio/pull/322) |
+| Процесс | Hybrid Studio **Phase 1 ACTIVE manually**. Пилот выполнен; фаза 2 не активирована и требует отдельного плана, инфраструктурного решения, credential/webhook настройки и явного ruleset approval. | [Hybrid Studio Pilot](docs/product/HYBRID_STUDIO_PILOT.md), [регламент](docs/engineering/DEVELOPMENT_REGULATION.md) |
+| Очередь | В product/release очереди после triage один draft PR #318 с исправленными notes и зелёным CI; этот documentation checkpoint оформляется отдельно и не является release candidate. Открыты четыре Issues (#223/#159/#6/#2); `agent:ready` — **0**. #189 закрыт **COMPLETED**, #25 — **NOT PLANNED / SUPERSEDED**. Открытый Issue не является автоматическим назначением. | [Итог triage](https://github.com/dreamkinRU/drmLLMstudio/issues/223#issuecomment-8042255682), [PR #318](https://github.com/dreamkinRU/drmLLMstudio/pull/318) |
+
+### Release train
+
+| Release | Target SHA | Published UTC | Статус |
+|---|---|---|---|
+| [v0.1.15](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.15) | `d5dba83c33a668cc11bd7d2e28a3625540eaee92` | 2026-12-23 13:37:50 | Published, не Latest |
+| [v0.1.16](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.16) | `f7dbf8281414810acaf78ec3ab16d63ea4c1aa0e` | 2026-12-23 17:01:28 | Published, не Latest |
+| [v0.1.17](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.17) | `0ede5901c15b1ed253cf7b949dd1c07219782415` | 2026-12-24 12:38:44 | Published, не Latest |
+| [v0.1.18](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.18) | `b9e752160bf4fb784482c0ff607b451ec7c1312b` | 2026-12-24 15:44:24 | **Latest Stable** |
+
+Draft [PR #318](https://github.com/dreamkinRU/drmLLMstudio/pull/318) исправлен в существующей ветке: head `9266ae1476ddd3946265cc57a4f05fc2bb490971`, base `ca2afc07432c96cba86f02e76b94e4aff140512a`, изменён только `docs/releases/v0.1.17.md`. Notes разделяют четыре Stable assets и modular Preview channels; Fast `51640454986`, Production `51640454973` и CodeQL `51640446810` — **SUCCESS**. PR остаётся **draft** для owner review; опубликованный release description не изменялся.
+
+### Открытые работы и необходимые решения
+
+| Item | Текущее толкование | Следующий gate |
+|---|---|---|
+| [#2 Visual](https://github.com/dreamkinRU/drmLLMstudio/issues/2) | **OPEN как Visual umbrella.** Standalone SkinStudio влит, browser evidence 39/39 PASS, но это candidate, не approved baseline; native WebView2 и полная Visual-приёмка открыты. | Отдельная task card на native/reference comparison и оставшиеся registry items; текущий browser PASS не является финальным sign-off. |
+| [#6 Shared CI](https://github.com/dreamkinRU/drmLLMstudio/issues/6) | **OPEN.** Exact-main HIT и изоляция двух PR доказаны; остались changed lock/profile, cold run без cache, CPU/Vulkan separation и полный cold/warm report. | Отдельная acceptance task card и независимый security/CI review; не закрывать epic только по cache HIT. |
+| [#159 R1](https://github.com/dreamkinRU/drmLLMstudio/issues/159) | **OPEN / BLOCKED** для protected native trust/isolation/inference; локальный acceptance v0.1.18 не закрывает эти gates. | Реальные независимые Windows gates на одном SHA и отдельное решение о расширении scope. |
+| [#223 Единая доска](https://github.com/dreamkinRU/drmLLMstudio/issues/223) | **OPEN** как координационный индекс; старые v3 comments сохранены как история, текущий triage зафиксирован отдельным checkpoint’ом. | Новые checkpoint’ы только по фактическим readback; без выдуманных фоновых исполнителей и автоматических назначений. |
+
+### Закрытые на triage 2026-12-24
+
+| Item | Disposition | Остаток / ограничение |
+|---|---|---|
+| [#189 Product First](https://github.com/dreamkinRU/drmLLMstudio/issues/189) | **COMPLETED** по решению владельца: локальный функциональный критерий подтверждён Windows acceptance v0.1.18. | Будущие защиты остаются в #159; закрытие не является protected acceptance. [Обоснование](https://github.com/dreamkinRU/drmLLMstudio/issues/189#issuecomment-8042004081). |
+| [#25 Local-first Runtime](https://github.com/dreamkinRU/drmLLMstudio/issues/25) | **NOT PLANNED / SUPERSEDED** для старой autonomous orchestration roadmap. | Технические пакеты не объявлены выполненными; новые работы только через отдельные одобренные Issue. [Обоснование](https://github.com/dreamkinRU/drmLLMstudio/issues/25#issuecomment-8042004163). |
+
+### Следующие действия
+
+1. Владелец ревьюит draft #318 и текущий checkpoint, затем выбирает следующую продуктовую задачу; новых `agent:ready` назначений этот документ не создаёт, merge #318 отдельно не разрешён.
+2. Для #2 или #6 PM сначала готовит отдельную одобренную task card; работы с пересекающимися путями не запускаются параллельно без согласования границ.
+3. Hybrid Studio Phase 2 остаётся deferred до отдельного approved plan и фактической проверки инфраструктуры/credential/rights.
+4. Следующий release требует отдельного PR с version bump и release notes, применимого CI, owner acceptance и явного разрешения на merge/publish.
+
+---
+
+## Исторический статус готовности релиза (запись 2026-12-23 11:15 UTC)
+
+> Ниже начинается сохранённая история. Блок выше является актуальным checkpoint’ом.
+
 ## Статус готовности релиза (обновлено 2026-12-23 11:15 UTC)
 
 **Текущий стабильный релиз:** `v0.1.14` (Latest, опубликован 2026-12-22T22:56:47Z, commit `421b7acc`).

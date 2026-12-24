@@ -1,8 +1,15 @@
 # Пилот Hybrid Studio
 
-**Статус:** PILOT — фаза 1 выполняется вручную; фаза 2 предложена и защищена отдельными гейтами.
+**Статус:** PHASE 1 ACTIVE — пилот завершён; фаза 1 выполняется вручную; фаза 2 не активирована и защищена отдельными гейтами.
 
 Ссылки: [координация продукта](WORKFLOW.md) · [устав PM](PRODUCT_MANAGER.md) · [регламент разработки](../engineering/DEVELOPMENT_REGULATION.md) · [приёмка и доказательства](../quality/ACCEPTANCE.md).
+
+## Фактический прогресс на 2026-12-24
+
+- [PR #320](https://github.com/dreamkinRU/drmLLMstudio/pull/320) Merged в `ded05b9ff3a83de9d0e409f5d76bc43811a79619`: добавлены Issue/PR templates и этот pilot process.
+- [PR #321](https://github.com/dreamkinRU/drmLLMstudio/pull/321) Merged в `b9e752160bf4fb784482c0ff607b451ec7c1312b`; [v0.1.18](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.18) опубликован после явного owner approval. [Windows acceptance и release evidence](https://github.com/dreamkinRU/drmLLMstudio/pull/321#issuecomment-8038534787) подтверждают local-only scope, update/rollback и post-publish проверку.
+- [PR #322](https://github.com/dreamkinRU/drmLLMstudio/pull/322) Merged в `ca2afc07432c96cba86f02e76b94e4aff140512a`: русская документация прошла ревью и post-merge Fast/CodeQL.
+- Текущий процесс не создаёт фоновых исполнителей или ресурсы фазы 2. Агентское ревью не заменяет независимое человеческое; merge и release по-прежнему требуют отдельного явного решения владельца.
 
 ## Цель
 
