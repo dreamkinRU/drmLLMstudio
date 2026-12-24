@@ -161,15 +161,26 @@ jobs:
         with:
           path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
           key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
+      - name: Restore independent worker test evidence
+        id: worker_tests
+        if: steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: .worker-test-evidence
+          key: drm-worker-tests-v1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker_tests }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
+      - name: Validate cached worker test evidence
+        if: steps.worker_tests.outputs.cache-hit == 'true'
+        shell: bash
+        run: test "$(cat .worker-test-evidence/result)" = PASS
       - name: Restore compact compiler tools
         id: compact_cache
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.runner_image.outputs.image != ''
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.runner_image.outputs.image != ''
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: portable-dist/dependencies
           key: drm-compact-v2-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.compact }}-${{ hashFiles('.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Install pinned Vulkan SDK for Windows native worker
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.compact_cache.outputs.cache-hit != 'true'
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.compact_cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -194,7 +205,7 @@ jobs:
           "$sdk\Bin" >> $env:GITHUB_PATH
           Write-Host "Vulkan SDK $version verified: GPU execution remains untested on hosted runner"
       - name: Prepare compact compiler tools
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223')))
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223')))
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force portable-dist/dependencies | Out-Null
@@ -205,14 +216,14 @@ jobs:
           }
           ./.github/ci/compact-vulkan.ps1
       - name: Save compact compiler tools
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: portable-dist/dependencies
           key: ${{ steps.compact_cache.outputs.cache-primary-key }}
       - name: Restore incremental native target
         id: native_target
-        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true') && steps.runner_image.outputs.image != ''
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
@@ -241,7 +252,7 @@ jobs:
             cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
           cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
       - name: Test local resident terminal telemetry
-        if: steps.worker_cache.outputs.cache-hit != 'true'
+        if: steps.worker_tests.outputs.cache-hit != 'true'
         working-directory: tools/llama-native
         shell: bash
         env:
@@ -251,7 +262,17 @@ jobs:
           CMAKE_GENERATOR: "Ninja"
           CMAKE_BUILD_PARALLEL_LEVEL: "1"
           CARGO_TARGET_DIR: 'C:\drm-vk-target'
-        run: cargo +1.100.1 test --release --locked --offline --features local-worker,vulkan --lib terminal_outcome_tests -- --test-threads=1
+        run: |
+          cargo +1.100.1 fetch --locked --offline || cargo +1.100.1 fetch --locked
+          cargo +1.100.1 test --release --locked --offline --features local-worker,vulkan --lib terminal_outcome_tests -- --test-threads=1
+          mkdir -p ../../.worker-test-evidence
+          echo PASS > ../../.worker-test-evidence/result
+      - name: Save independent worker test evidence
+        if: steps.worker_tests.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: .worker-test-evidence
+          key: ${{ steps.worker_tests.outputs.cache-primary-key }}
       - name: Stage native worker
         shell: pwsh
         run: |
@@ -342,7 +363,7 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 build --release --locked
       - name: Report compiler cache statistics
-        if: always() && steps.desktop_exe.outputs.cache-hit != 'true' && steps.desktop_v2.outputs.cache-hit != 'true'
+        if: always()
         run: sccache --show-stats
       - name: Native executable smoke
         shell: pwsh
