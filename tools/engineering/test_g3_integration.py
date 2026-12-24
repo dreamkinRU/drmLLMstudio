@@ -188,7 +188,9 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("drm-shaders.pack drmSkinStudio.zip drmSkinStudio.zip.sha256 --draft", publish)
         accept = desktop.split("  accept_modular_preview_update:\n", 1)[1]
         self.assertNotIn(branch, accept.split("    steps:", 1)[0])
-        updater = (root / "apps/desktop/src-tauri/src/portable_update.ps1").read_text(encoding="utf-8")
+        updater_path = root / "apps/desktop/src-tauri/src/portable_update.ps1"
+        self.assertTrue(updater_path.read_bytes().startswith(b"\xef\xbb\xbf"))
+        updater = updater_path.read_text(encoding="utf-8")
         self.assertIn("$modularChannel", updater)
         self.assertIn("'^preview-modular-v'", updater)
         self.assertIn("Modular Preview не опубликован; модульные файлы не изменены.", updater)
@@ -223,6 +225,8 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("minify: true", build)
         self.assertIn("process.env.NODE_ENV", build)
         self.assertIn('JSON.stringify("production")', build)
+        browser_test = (root / "packages/visual/tests/skin-studio-browser.py").read_text(encoding="utf-8")
+        self.assertNotIn("wait_for_function(", browser_test)
         index = (root / "packages/visual/skin/standalone/index.html").read_text(encoding="utf-8")
         self.assertIn('http-equiv="Content-Security-Policy"', index)
         self.assertIn("connect-src 'none'", index)

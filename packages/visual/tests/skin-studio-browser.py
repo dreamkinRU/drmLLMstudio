@@ -18,7 +18,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[3]
 DIST = ROOT / "apps" / "desktop" / "dist-skin"
@@ -112,7 +112,7 @@ def main():
             # 2. Apply updates active config, host label and storage.
             theme_name_input(page).fill("Acceptance Theme")
             click_button(page, "Применить")
-            page.wait_for_function("document.querySelector('.skin-studio-status').textContent.includes('Acceptance Theme')")
+            page.wait_for_selector(".skin-studio-status:has-text('Acceptance Theme')", timeout=5000)
             check("apply: active updated", active_name(page) == "Acceptance Theme", status_text(page))
             check("apply: host label synchronized",
                   host_label(page) == "Применённая тема: Acceptance Theme", host_label(page))
@@ -142,7 +142,7 @@ def main():
             page.locator('input[type="file"]').set_input_files(
                 {"name": "bad.drmskin", "mimeType": "application/json",
                  "buffer": json.dumps(bad_skin).encode()})
-            page.wait_for_function("document.querySelector('.skin-studio-editor > label input').value === 'Low Contrast'")
+            expect(theme_name_input(page)).to_have_value("Low Contrast", timeout=5000)
             click_button(page, "Применить")
             page.wait_for_selector(".skin-studio-error", timeout=5000)
             error_text = page.locator(".skin-studio-error").inner_text()
@@ -156,7 +156,7 @@ def main():
 
             # 5. Restore returns the previous known-good config and syncs host.
             click_button(page, "Откатить")
-            page.wait_for_function("document.querySelector('.skin-studio-status').textContent.includes('Industrial Glass')")
+            page.wait_for_selector(".skin-studio-status:has-text('Industrial Glass')", timeout=5000)
             check("restore: previous config active", active_name(page) == "Industrial Glass", status_text(page))
             check("restore: host label synchronized",
                   host_label(page) == "Применённая тема: Industrial Glass", host_label(page))
@@ -174,7 +174,7 @@ def main():
             theme_name_input(page).fill("Changed Name")
             page.locator('input[placeholder*="Тёмная"]').fill("v2")
             click_button(page, "Сохранить версию")
-            page.wait_for_function("document.querySelectorAll('.skin-studio-versions li').length === 2")
+            page.wait_for_selector(".skin-studio-versions li:nth-child(2)", timeout=5000)
             check("versions: v2 listed", "v2" in page.locator(".skin-studio-versions").inner_text())
             page.locator('input[placeholder*="Тёмная"]').fill("v1")
             click_button(page, "Сохранить версию")
@@ -188,7 +188,7 @@ def main():
                   and active_name(page) == "Industrial Glass",
                   theme_name_input(page).input_value() + " / " + status_text(page))
             rows.nth(1).locator("button", has_text="Удалить").click()
-            page.wait_for_function("document.querySelectorAll('.skin-studio-versions li').length === 1")
+            page.wait_for_selector(".skin-studio-versions li:nth-child(2)", state="detached", timeout=5000)
             check("versions: delete removes v2",
                   "v2" not in page.locator(".skin-studio-versions").inner_text())
             check("versions: persisted to storage",
@@ -202,7 +202,7 @@ def main():
             check("layout: reorder changes preview order", order_before != order_after,
                   f"{order_before} -> {order_after}")
             click_button(page, "Применить")
-            page.wait_for_function("document.querySelector('.skin-studio-status').textContent.includes('Version Base')")
+            page.wait_for_selector(".skin-studio-status:has-text('Version Base')", timeout=5000)
 
             # 8. Reload restores persisted active config, versions and layout.
             page.reload(wait_until="networkidle")
@@ -228,7 +228,7 @@ def main():
             check("factory reset: draft returns to defaults",
                   theme_name_input(page).input_value() == "Industrial Glass")
             click_button(page, "Применить")
-            page.wait_for_function("document.querySelector('.skin-studio-status').textContent.includes('Industrial Glass')")
+            page.wait_for_selector(".skin-studio-status:has-text('Industrial Glass')", timeout=5000)
             check("factory reset: applied and host synchronized",
                   active_name(page) == "Industrial Glass"
                   and host_label(page) == "Применённая тема: Industrial Glass")

@@ -1,4 +1,4 @@
-# Embedded updater functions. No downloaded script or caller-controlled URL is run.
+﻿# Embedded updater functions. No downloaded script or caller-controlled URL is run.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $script:PortableNames = @('drmLLMstudio.exe','drm-stdio-local-worker.exe','README.md','SHA256SUMS.txt')
