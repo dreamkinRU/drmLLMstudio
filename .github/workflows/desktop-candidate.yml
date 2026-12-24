@@ -729,7 +729,7 @@ jobs:
           retention-days: 14
 
   publish_preview:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/') && github.head_ref != 'preview/modular-delivery-20261224'
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
     needs: desktop
     runs-on: ubuntu-latest
     permissions:
@@ -759,7 +759,7 @@ jobs:
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
   accept_preview_update:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/') && github.head_ref != 'preview/modular-delivery-20261224'
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
     needs: publish_preview
     runs-on: windows-2025-vs2026
     timeout-minutes: 10

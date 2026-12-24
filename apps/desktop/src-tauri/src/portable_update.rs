@@ -49,7 +49,7 @@ pub fn list_previews(_app: &tauri::AppHandle) -> Result<Vec<PreviewInfo>, String
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $h = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
 $r = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $h -TimeoutSec 20
-$items = @(Get-SortedPortableReleases $r | Where-Object { $_.prerelease -and $_.tag_name -cmatch '^preview-v' } | Select-Object -First 20 |
+$items = @(Get-SortedPortableReleases $r | Where-Object { $_.prerelease -and $_.tag_name -cmatch '^preview-(?:modular-)?v' } | Select-Object -First 20 |
   ForEach-Object { @{tag=[string]$_.tag_name; name=[string]$_.name; publishedAt=[string]$_.published_at; prerelease=[bool]$_.prerelease} })
 ConvertTo-Json -InputObject $items -Compress
 "#, "")?.output().map_err(|e| e.to_string())?;
