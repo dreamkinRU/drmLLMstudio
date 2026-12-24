@@ -46,6 +46,10 @@ try {
         $path = Join-Path $source $_
         @{name=$_; state='uploaded'; size=(Get-Item $path).Length; digest=('sha256:'+(Get-FileHash $path).Hash.ToLowerInvariant())}
     })
+    $mockAssets += @(
+        @{name='drmSkinStudio.zip'; state='uploaded'; size=128; digest='sha256:0000000000000000000000000000000000000000000000000000000000000000'},
+        @{name='drmSkinStudio.zip.sha256'; state='uploaded'; size=80; digest='sha256:1111111111111111111111111111111111111111111111111111111111111111'}
+    )
     $mockReleases = @(@{tag_name='preview-v0.1.9-10';draft=$false;prerelease=$true;published_at='2026-01-03T00:00:00Z';assets=$mockAssets})
     function Invoke-RestMethod { param($Uri,$Headers,$TimeoutSec); $mockReleases }
     $savedTag = $env:DRM_UPDATE_TAG; $savedInstalled = $env:DRM_INSTALLED_TAG
@@ -72,6 +76,7 @@ try {
         $mockReleases += @{tag_name='v0.1.9';draft=$false;prerelease=$false;published_at='2026-01-02T00:00:00Z';assets=$mockAssets}
         $current = Prepare-Portable $source $root '0.1.9' -CheckOnly
         if ($current.status -ne 'current' -or $current.version -ne 'v0.1.9' -or $current.downloadBytes -ne 0) { throw 'Stable must stay on stable' }
+        Write-Host 'PASS optional Skin Studio assets stay outside Portable inventory'
         $selected = Prepare-Portable $installed $root '0.1.9' -CheckOnly -Tag 'preview-v0.1.9-10'
         if ($selected.status -ne 'available' -or $selected.version -ne 'preview-v0.1.9-10') { throw 'Manual Preview selection lost' }
         $env:DRM_INSTALLED_TAG = 'preview-v0.1.9-11'

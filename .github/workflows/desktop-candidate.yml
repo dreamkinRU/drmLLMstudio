@@ -157,6 +157,9 @@ jobs:
           npm ci --offline || npm ci --prefer-offline
           npm run build
           python scripts/make_icon.py
+      - name: Test Skin Studio release package and loopback launcher
+        shell: powershell
+        run: ./apps/desktop/scripts/test_skin_studio_package.ps1
       - name: Save shared npm download archives
         if: steps.npm_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
@@ -460,6 +463,14 @@ jobs:
             "$hash  $_"
           } | Set-Content -Encoding ascii desktop-artifact/SHA256SUMS.txt
           Get-Content desktop-artifact/SHA256SUMS.txt
+      - name: Package standalone Skin Studio
+        shell: powershell
+        env:
+          DRM_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          ./packages/visual/skin/standalone/package.ps1 -InputDirectory apps/desktop/dist-skin -OutputDirectory desktop-artifact -SourceSha $env:DRM_SOURCE_SHA -AppVersion $version
       - name: Verify the emitted Portable files and run executable
         shell: powershell
         run: |
@@ -683,6 +694,14 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
+          name: drmSkinStudio-Portable
+          path: |
+            desktop-artifact/drmSkinStudio.zip
+            desktop-artifact/drmSkinStudio.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
           name: desktop-pe-observation
           path: |
             desktop-artifact/pe-observation.json
@@ -702,12 +721,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: drmLLMstudio-Portable
+      - uses: actions/download-artifact@v4
+        with:
+          name: drmSkinStudio-Portable
       - name: Publish accepted technical update payload
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sha256sum -c SHA256SUMS.txt
+          sha256sum -c drmSkinStudio.zip.sha256
           version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
@@ -722,7 +745,7 @@ jobs:
             echo "No $notes_file; using default notes. Add it together with the version bump PR."
             notes_args=(--notes "Individual Portable files for in-app hash-based updates.")
           fi
-          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" "${notes_args[@]}"
+          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt drmSkinStudio.zip drmSkinStudio.zip.sha256 --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" "${notes_args[@]}"
           gh release edit "$tag" --draft=false --latest
 
 
