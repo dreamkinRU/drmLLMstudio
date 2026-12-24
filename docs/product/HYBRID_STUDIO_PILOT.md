@@ -1,76 +1,76 @@
-# Hybrid Studio Pilot
+# Пилот Hybrid Studio
 
-**Status:** PILOT — Phase 1 is manual; Phase 2 is proposed and separately gated.
+**Статус:** PILOT — фаза 1 выполняется вручную; фаза 2 предложена и защищена отдельными гейтами.
 
-References: [product coordination](WORKFLOW.md) · [PM charter](PRODUCT_MANAGER.md) · [development regulation](../engineering/DEVELOPMENT_REGULATION.md) · [acceptance and evidence](../quality/ACCEPTANCE.md).
+Ссылки: [координация продукта](WORKFLOW.md) · [устав PM](PRODUCT_MANAGER.md) · [регламент разработки](../engineering/DEVELOPMENT_REGULATION.md) · [приёмка и доказательства](../quality/ACCEPTANCE.md).
 
-## Purpose
+## Цель
 
-Run one owner-approved task through **Owner → PM → Developer → QA → Owner** with narrow permissions, observable acceptance criteria, and evidence linked to the exact reviewed SHA. The pilot does not replace the development regulation, product gates, or human accountability.
+Выполнить одну одобренную владельцем задачу по цепочке **Владелец → PM → Разработчик → QA → Владелец** с узкими разрешениями, наблюдаемыми критериями приёмки и доказательствами, связанными с точно проверенным SHA. Пилот не заменяет регламент разработки, продуктовые гейты или человеческую ответственность.
 
-## Roles and boundaries
+## Роли и границы ответственности
 
-| Role | Accountable for | Must not do |
+| Роль | Отвечает за | Не должен |
 | --- | --- | --- |
-| Product Owner | Product scope, priorities, acceptance, human review, merge and release decisions | Delegate a decision that remains explicitly reserved to the owner |
-| PM | Task card, dependencies, assignments, acceptance criteria, escalation | Expand scope, self-certify critical work, merge, or infer permissions from documentation |
-| Developer | Implementation inside approved paths, tests, commits, draft PR, evidence | Edit excluded files, disable gates, force-push or rewrite history, change rulesets, merge, release, or close unrelated items |
-| QA | Independent review run, evidence audit, findings and retest | Present author review as human approval or mark an unrun check as `PASS` |
-| Human reviewer | Product and engineering review after the latest commit | Approve a stale SHA or unresolved blocking finding |
+| Владелец продукта | Область продукта, приоритеты, приёмку, ревью человека, решения о merge и release | Делегировать решение, которое явно оставлено за владельцем |
+| PM | Карточку задачи, зависимости, назначения, критерии приёмки и эскалацию | Расширять область, самостоятельно сертифицировать критическую работу, выполнять merge или выводить разрешения из документации |
+| Разработчик | Реализацию в одобренных путях, тесты, коммиты, draft PR и доказательства | Изменять исключённые файлы, отключать гейты, выполнять force-push или переписывать историю, менять rulesets, выполнять merge, release или закрывать посторонние элементы |
+| QA | Независимый прогон ревью, аудит доказательств, замечания и повторную проверку | Выдавать авторское ревью за одобрение человеком или отмечать невыполненную проверку как `PASS` |
+| Человек-ревьюер | Продуктовое и инженерное ревью после последнего коммита | Одобрять устаревший SHA или неразрешённое блокирующее замечание |
 
-A separate QA run is a process control, not independent human acceptance. If QA is unavailable, the affected task remains blocked instead of claiming independent review.
+Отдельный прогон QA — это процессный контроль, а не независимая приёмка человеком. Если QA недоступен, затронутая задача остаётся заблокированной вместо заявления о независимом ревью.
 
-## Task lifecycle
+## Жизненный цикл задачи
 
-1. Verify the actual base SHA, worktree state, open PRs, and file intersections.
-2. Create an Issue with the approved task card: ID, goal, owner, scope, exclusions, dependencies, acceptance, evidence, risks, rollback, status, and links.
-3. Create a temporary `vibe/<short-slug>-<suffix>` branch from the verified base.
-4. Change only approved paths and add applicable tests or validation with the change.
-5. Run the narrowest useful checks, then applicable CI; record actual commands, environments, SHAs, logs, and limitations.
-6. Open a draft PR and request a separate QA review.
-7. Resolve every blocking finding and repeat the affected checks and review.
-8. Obtain human review and the required merge permission.
-9. Recheck merge readiness, merge without adding scope, verify the resulting `main`, and record post-merge evidence.
+1. Проверить фактический базовый SHA, состояние worktree, открытые PR и пересечения файлов.
+2. Создать Issue с одобренной карточкой: ID, цель, владелец, область, исключения, зависимости, приёмка, доказательства, риски, откат, статус и ссылки.
+3. Создать временную ветку `vibe/<short-slug>-<suffix>` от проверенной базы.
+4. Изменять только одобренные пути и добавлять применимые тесты или проверки вместе с изменением.
+5. Запустить самые узкие полезные проверки, затем применимый CI; записать фактические команды, окружение, SHA, логи и ограничения.
+6. Открыть draft PR и запросить отдельное ревью QA.
+7. Устранить каждое блокирующее замечание и повторить затронутые проверки и ревью.
+8. Получить ревью человека и требуемое разрешение на merge.
+9. Повторно проверить готовность к merge, выполнить merge без расширения области, проверить итоговый `main` и записать доказательства после merge.
 
-## Evidence rules
+## Правила доказательств
 
-Use `PASS`, `FAIL`, `NOT RUN`, `UNAVAILABLE`, `PARTIAL`, `NOT APPLICABLE`, and `STALE` according to [acceptance and evidence](../quality/ACCEPTANCE.md). Every result links to the checked SHA and raw evidence. Unknown results remain unknown; documentation-only changes do not require unrelated native builds, but they do not bypass applicable required CI.
+Используйте `PASS`, `FAIL`, `NOT RUN`, `UNAVAILABLE`, `PARTIAL`, `NOT APPLICABLE` и `STALE` согласно [приёмке и доказательствам](../quality/ACCEPTANCE.md). Каждый результат связывается с проверенным SHA и исходными доказательствами. Неизвестные результаты остаются неизвестными; изменения только документации не требуют несвязанных native-сборок, но не отменяют применимый обязательный CI.
 
-## Review and merge readiness
+## Ревью и готовность к merge
 
-Merge is mechanical only when all applicable conditions hold:
+Merge является механической операцией только при выполнении всех применимых условий:
 
-- the acceptance criteria are satisfied or explicitly deferred by the owner;
-- the reviewed head SHA equals the current PR head SHA;
-- required checks pass on that SHA;
-- human approval exists after the latest commit;
-- no blocking QA finding, unresolved review thread, or merge conflict remains;
-- the branch is up to date with its base;
-- Phase 1 has separate explicit owner permission immediately before the protected-branch write;
-- squash merge preserves the required linear history.
+- критерии приёмки выполнены или явно отложены владельцем;
+- проверенный head SHA совпадает с текущим head SHA PR;
+- обязательные проверки прошли на этом SHA;
+- одобрение человеком получено после последнего коммита;
+- не осталось блокирующих замечаний QA, неразрешённых веток ревью или конфликтов merge;
+- ветка актуализирована относительно базовой;
+- для фазы 1 есть отдельное явное разрешение владельца непосредственно перед записью в защищённую ветку;
+- squash merge сохраняет требуемую линейную историю.
 
-A new commit after review invalidates the affected approval and checks. Do not add scope, rewrite the reviewed diff, or bypass a gate to make merge succeed.
+Новый коммит после ревью аннулирует затронутые одобрения и проверки. Не добавляйте область работ, не переписывайте проверенный diff и не обходите гейт ради успешного merge.
 
-## Launch matrix
+## Матрица запусков
 
-| Start | Phase 1 status | Result |
+| Запуск | Статус фазы 1 | Результат |
 | --- | --- | --- |
-| Manual Vibe run | Active | One approved Issue through the lifecycle above |
-| `ai-triage` label | Proposed for Phase 2 | PM prepares a task card; no implementation |
-| `ai-implement` label | Proposed for Phase 2 | Developer starts only after owner approval of the card |
-| PR opened, reopened, or synchronized | Proposed for Phase 2 | QA and duplicate-candidate review |
-| CI completion | Proposed for Phase 2 | Evidence update and merge-eligibility evaluation |
+| Ручной запуск Vibe | Активен | Один одобренный Issue проходит описанный жизненный цикл |
+| Label `ai-triage` | Предложен для фазы 2 | PM готовит карточку задачи; реализация не начинается |
+| Label `ai-implement` | Предложен для фазы 2 | Разработчик начинает работу только после одобрения карточки владельцем |
+| PR opened, reopened или synchronized | Предложено для фазы 2 | Ревью QA и проверка кандидатов в дубли |
+| Завершение CI | Предложено для фазы 2 | Обновление доказательств и оценка права на merge |
 
-Phase 2 labels, webhooks, triggers, deployments, and credentials are not created or activated by this document.
+Этот документ не создаёт и не активирует labels, webhooks, triggers, deployments или credentials для фазы 2.
 
-## Duplicate policy
+## Политика дублей
 
-Duplicate handling is **mark-only**. Add `duplicate-candidate` when that label is available, attach the comparison and canonical Issue or PR link, and wait for the owner. Similar titles or file lists are insufficient for closure. Phase 1 never closes duplicate Issues or PRs automatically and never rewrites commits or branch history.
+Обработка дублей выполняется **только пометкой**. Добавьте `duplicate-candidate`, если такой label доступен, приложите сравнение и каноническую ссылку на Issue или PR и дождитесь владельца. Похожих заголовков или списков файлов недостаточно для закрытия. В фазе 1 дубли Issues или PR никогда не закрываются автоматически, а коммиты и история веток не переписываются.
 
-## Phase 2 gate
+## Гейт фазы 2
 
-Phase 2 requires a separate approved plan, an infrastructure decision, a shared GitHub App credential, webhook configuration, and explicit ruleset approval. The target mode is one independent human approval followed by squash auto-merge after all required gates. The automation identity must not inherit the owner's ruleset bypass. Managed deployment quotas, connector identity, sandbox sharing, and evaluation availability must be verified before implementation.
+Для фазы 2 требуются отдельно одобренный план, решение об инфраструктуре, общий credential GitHub App, настройка webhook и явное одобрение ruleset. Целевой режим — одно независимое одобрение человеком, после которого squash auto-merge выполняется после всех обязательных гейтов. Идентификация автоматизации не должна наследовать bypass ruleset владельца. Перед реализацией необходимо проверить квоты managed deployments, идентификацию connector, совместное использование sandbox и доступность evaluations.
 
-## Rollback
+## Откат
 
-Rollback for this documentation pilot is a revert of the pilot commit after owner review. No database, migration, artifact, release, or production configuration rollback is involved.
+Откат этого документационного пилота — revert коммита пилота после ревью владельца. Откат базы данных, миграций, артефактов, release или производственной конфигурации не требуется.

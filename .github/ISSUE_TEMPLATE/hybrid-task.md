@@ -1,69 +1,69 @@
 ---
-name: Hybrid Studio task
-about: Owner-approved task card for evidence-based hybrid delivery
+name: Задача Hybrid Studio
+about: Карточка задачи, одобренная владельцем, для гибридной доставки на основе доказательств
 title: "[Hybrid] "
 ---
 
-## Task card
+## Карточка задачи
 
-- **ID:** REQUIRED
-- **Goal:** REQUIRED
-- **Accountable owner:** REQUIRED
-- **Base SHA:** REQUIRED
-- **Status:** Draft / Ready / In Progress / Review / Blocked / Accepted
-- **Priority:** REQUIRED
+- **ID:** ОБЯЗАТЕЛЬНО
+- **Цель:** ОБЯЗАТЕЛЬНО
+- **Ответственный владелец:** ОБЯЗАТЕЛЬНО
+- **Базовый SHA:** ОБЯЗАТЕЛЬНО
+- **Статус:** Draft / Ready / In Progress / Review / Blocked / Accepted
+- **Приоритет:** ОБЯЗАТЕЛЬНО
 
-### Approved scope
+### Одобренная область работ
 
-- **Allowed paths:** REQUIRED
-- **Exclusions:** REQUIRED
-- **Permissions:** branch / commits / draft PR / other explicitly granted permission
-- **Protected actions:** no merge, force-push, branch deletion, ruleset changes, release, or automatic closure without separate owner approval
-- **Existing PRs to preserve:** REQUIRED
+- **Разрешённые пути:** ОБЯЗАТЕЛЬНО
+- **Исключения:** ОБЯЗАТЕЛЬНО
+- **Разрешения:** ветка / коммиты / draft PR / другое явно выданное разрешение
+- **Защищённые действия:** без отдельного одобрения владельца запрещены merge, force-push, удаление веток, изменение rulesets, release и автоматическое закрытие
+- **Существующие PR, которые нужно сохранить:** ОБЯЗАТЕЛЬНО
 
-### Dependencies and contracts
+### Зависимости и контракты
 
-- **Prerequisites:** REQUIRED
-- **Dependent tasks:** REQUIRED or none
-- **Decision, requirement, and rule links:** REQUIRED
-- **Typed interfaces or documentation contracts:** REQUIRED or not applicable
+- **Предварительные условия:** ОБЯЗАТЕЛЬНО
+- **Зависимые задачи:** ОБЯЗАТЕЛЬНО или нет
+- **Ссылки на решения, требования и правила:** ОБЯЗАТЕЛЬНО
+- **Типизированные интерфейсы или документационные контракты:** ОБЯЗАТЕЛЬНО или не применимо
 
-### Acceptance criteria
+### Критерии приёмки
 
-- [ ] Criterion 1 with an observable result
-- [ ] Criterion 2 with an observable result
-- [ ] Criterion 3 with an observable result
+- [ ] Критерий 1 с наблюдаемым результатом
+- [ ] Критерий 2 с наблюдаемым результатом
+- [ ] Критерий 3 с наблюдаемым результатом
 
-### Test cases and commands
+### Тестовые случаи и команды
 
-- **Cases:** positive, negative, boundary, regression, and recovery cases as applicable
-- **Commands:** exact commands and required environment
-- **Scope justification:** why each applicable gate is required and why unrelated gates are not required
+- **Случаи:** позитивные, негативные, граничные, регрессионные и восстановительные, по применимости
+- **Команды:** точные команды и требуемое окружение
+- **Обоснование области:** почему каждый применимый гейт необходим и почему несвязанные гейты не требуются
 
-### Evidence
+### Доказательства
 
-- **Base and head SHA:** REQUIRED before completion
-- **Issue, commit, PR, file, and CI links:** REQUIRED before completion
-- **Results:** `PASS`, `FAIL`, `NOT RUN`, `UNAVAILABLE`, `PARTIAL`, `NOT APPLICABLE`, or `STALE` with a reason
-- **Unknowns and limitations:** REQUIRED or none
+- **Базовый и head SHA:** ОБЯЗАТЕЛЬНО перед завершением
+- **Ссылки на Issue, коммит, PR, файлы и CI:** ОБЯЗАТЕЛЬНО перед завершением
+- **Результаты:** `PASS`, `FAIL`, `NOT RUN`, `UNAVAILABLE`, `PARTIAL`, `NOT APPLICABLE` или `STALE` с указанием причины
+- **Неизвестные факторы и ограничения:** ОБЯЗАТЕЛЬНО или нет
 
-### Risks and rollback
+### Риски и откат
 
-- **Risks:** REQUIRED
-- **Rollback:** exact revert, restore, or recovery procedure
-- **Data and migrations:** REQUIRED or not applicable
+- **Риски:** ОБЯЗАТЕЛЬНО
+- **Откат:** точная процедура revert, восстановления или recovery
+- **Данные и миграции:** ОБЯЗАТЕЛЬНО или не применимо
 
-### Review and merge
+### Ревью и merge
 
-- **QA reviewer and review link:** REQUIRED before owner review
-- **QA findings and resolutions:** REQUIRED or none
-- **Human reviewer:** REQUIRED before merge
-- **Reviewed head SHA:** REQUIRED; a new commit invalidates the previous review
-- **Merge permission:** explicit owner decision and timestamp
-- **Merge method:** squash unless another method is explicitly approved
+- **QA-ревьюер и ссылка на ревью:** ОБЯЗАТЕЛЬНО перед ревью владельца
+- **Замечания QA и их устранение:** ОБЯЗАТЕЛЬНО или нет
+- **Человек-ревьюер:** ОБЯЗАТЕЛЬНО перед merge
+- **Проверенный head SHA:** ОБЯЗАТЕЛЬНО; новый коммит аннулирует предыдущее ревью
+- **Разрешение на merge:** явное решение владельца и timestamp
+- **Метод merge:** squash, если другой метод отдельно не одобрен
 
-### Duplicate candidates
+### Кандидаты в дубли
 
-- **Candidate PRs or Issues:** mark only; do not close automatically
-- **Canonical item and comparison:** REQUIRED for every candidate
-- **Owner decision:** REQUIRED before any closure
+- **PR или Issue-кандидаты:** только помечать; не закрывать автоматически
+- **Канонический элемент и сравнение:** ОБЯЗАТЕЛЬНО для каждого кандидата
+- **Решение владельца:** ОБЯЗАТЕЛЬНО перед любым закрытием
