@@ -1,63 +1,63 @@
-## Summary
+## Краткое описание
 
-- Concise bullets describing the user-visible or engineering result
+- Краткие пункты, описывающие видимый пользователю или инженерный результат
 
-## Issue and exact scope
+## Issue и точная область изменений
 
-- **Issue:** #REQUIRED
-- **Base SHA:** REQUIRED
-- **Approved paths:** REQUIRED
-- **Changed paths:** REQUIRED; explain every difference from the approved scope
-- **Exclusions confirmed:** application / native / security / CI / ruleset / release / migrations as applicable
-- **Protected actions:** no merge, force-push, branch deletion, ruleset changes, release, or automatic closure without separate owner approval
+- **Issue:** #НОМЕР
+- **Базовый SHA:** ОБЯЗАТЕЛЬНО
+- **Одобренные пути:** ОБЯЗАТЕЛЬНО
+- **Изменённые пути:** ОБЯЗАТЕЛЬНО; объясните каждое отличие от одобренной области
+- **Подтверждённые исключения:** приложение / native / security / CI / ruleset / release / миграции, по применимости
+- **Защищённые действия:** без отдельного одобрения владельца запрещены merge, force-push, удаление веток, изменение rulesets, release и автоматическое закрытие
 
-## Verification
+## Проверки
 
-| Check | Command or evidence | Result | SHA, run, or log |
+| Проверка | Команда или доказательство | Результат | SHA, run или лог |
 | --- | --- | --- | --- |
-| Diff validation | `git diff --check` | NOT RUN | REQUIRED |
-| Acceptance criteria | exact check | NOT RUN | REQUIRED |
-| Regression checks | exact check or not-applicable reason | NOT RUN | REQUIRED |
+| Проверка diff | `git diff --check` | NOT RUN | ОБЯЗАТЕЛЬНО |
+| Критерии приёмки | точная проверка | NOT RUN | ОБЯЗАТЕЛЬНО |
+| Регрессионные проверки | точная проверка или причина неприменимости | NOT RUN | ОБЯЗАТЕЛЬНО |
 
-Use `PASS` only for an executed successful check. Use `FAIL`, `NOT RUN`, `UNAVAILABLE`, `PARTIAL`, `NOT APPLICABLE`, or `STALE` with a reason; never replace an unavailable check with a claim of success.
+Используйте `PASS` только для фактически выполненной успешной проверки. Используйте `FAIL`, `NOT RUN`, `UNAVAILABLE`, `PARTIAL`, `NOT APPLICABLE` или `STALE` с указанием причины; никогда не заменяйте недоступную проверку заявлением об успехе.
 
-## Evidence
+## Доказательства
 
-- **Commit:** REQUIRED
-- **Changed files:** direct links
-- **CI runs and logs:** direct links or not-applicable reason
-- **Unrun checks and limitations:** REQUIRED or none
-- **Secrets and unrelated changes:** confirmed absent
+- **Коммит:** ОБЯЗАТЕЛЬНО
+- **Изменённые файлы:** прямые ссылки
+- **Запуски и логи CI:** прямые ссылки или причина неприменимости
+- **Невыполненные проверки и ограничения:** ОБЯЗАТЕЛЬНО или нет
+- **Секреты и посторонние изменения:** подтверждено их отсутствие
 
-## Review
+## Ревью
 
-- **QA reviewer and review link:** REQUIRED
-- **QA findings:** blocking / non-blocking / none
-- **Resolutions:** links to fixes and repeated checks
-- **Human reviewer:** REQUIRED before merge
-- **Reviewed head SHA:** REQUIRED
-- **Commits after review:** none required; otherwise repeat the affected review and checks
+- **QA-ревьюер и ссылка на ревью:** ОБЯЗАТЕЛЬНО
+- **Замечания QA:** блокирующие / неблокирующие / нет
+- **Устранение:** ссылки на исправления и повторные проверки
+- **Человек-ревьюер:** ОБЯЗАТЕЛЬНО перед merge
+- **Проверенный head SHA:** ОБЯЗАТЕЛЬНО
+- **Коммиты после ревью:** ОБЯЗАТЕЛЬНО указать «нет»; иначе повторите затронутые ревью и проверки
 
-## Merge readiness
+## Готовность к merge
 
-- [ ] Every acceptance criterion is satisfied or explicitly deferred by the owner
-- [ ] Required checks pass on the reviewed head SHA
-- [ ] Human approval is present after the latest commit
-- [ ] No unresolved review threads or merge conflicts remain
-- [ ] The branch is up to date with the base branch
-- [ ] Separate owner merge permission is recorded for Phase 1
-- [ ] Squash merge preserves linear history
+- [ ] Каждый критерий приёмки выполнен или явно отложен владельцем
+- [ ] Обязательные проверки прошли на проверенном head SHA
+- [ ] Одобрение человеком получено после последнего коммита
+- [ ] Не осталось неразрешённых веток ревью или конфликтов merge
+- [ ] Ветка актуализирована относительно базовой ветки
+- [ ] Для фазы 1 записано отдельное разрешение владельца на merge
+- [ ] Squash merge сохраняет линейную историю
 
-After all applicable boxes are checked, merge is a mechanical operation; do not add scope or rewrite the reviewed change during merge.
+После установки всех применимых флажков merge становится механической операцией; не добавляйте область работ и не переписывайте проверенные изменения во время merge.
 
-## Risks and rollback
+## Риски и откат
 
-- **Risks:** REQUIRED
-- **Rollback:** exact revert or recovery procedure
-- **Post-merge verification:** exact `main` checks and evidence links
+- **Риски:** ОБЯЗАТЕЛЬНО
+- **Откат:** точная процедура revert или восстановления
+- **Проверка после merge:** точные проверки `main` и ссылки на доказательства
 
-## Dependencies and duplicate candidates
+## Зависимости и кандидаты в дубли
 
-- **Dependencies:** REQUIRED or none
-- **Duplicate candidates:** mark only with evidence and a canonical link; do not close automatically
-- **Existing PRs preserved:** REQUIRED
+- **Зависимости:** ОБЯЗАТЕЛЬНО или нет
+- **Кандидаты в дубли:** только помечать, приложив доказательства и каноническую ссылку; не закрывать автоматически
+- **Существующие PR сохранены:** ОБЯЗАТЕЛЬНО
