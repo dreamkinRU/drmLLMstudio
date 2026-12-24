@@ -154,6 +154,51 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("--self-check", desktop)
         self.assertIn("test_portable_update.ps1", desktop)
 
+    def test_skin_studio_release_asset_is_separate_from_portable(self):
+        root = WORKFLOWS.parents[1]
+        desktop = workflow("desktop-candidate")
+        self.assertIn("name: drmSkinStudio-Portable", desktop)
+        self.assertIn("desktop-artifact/drmSkinStudio.zip", desktop)
+        self.assertIn("desktop-artifact/drmSkinStudio.zip.sha256", desktop)
+        self.assertIn("sha256sum -c drmSkinStudio.zip.sha256", desktop)
+        self.assertIn("SHA256SUMS.txt drmSkinStudio.zip drmSkinStudio.zip.sha256 --draft --target", desktop)
+        publish = desktop.split("  publish:\n", 1)[1].split("  modular_package:\n", 1)[0]
+        self.assertIn("name: drmSkinStudio-Portable", publish)
+        preview = desktop.split("  publish_preview:\n", 1)[1]
+        self.assertNotIn("drmSkinStudio.zip", preview)
+        portable = (root / "apps/desktop/src-tauri/src/portable_update.ps1").read_text(encoding="utf-8")
+        self.assertIn("$script:PortableNames = @('drmLLMstudio.exe','drm-stdio-local-worker.exe','README.md','SHA256SUMS.txt')", portable)
+        updater_test = (root / "apps/desktop/scripts/test_portable_update.ps1").read_text(encoding="utf-8")
+        self.assertIn("optional Skin Studio assets stay outside Portable inventory", updater_test)
+
+    def test_skin_studio_package_and_launcher_contract(self):
+        root = WORKFLOWS.parents[1]
+        package = (root / "packages/visual/skin/standalone/package.ps1").read_text(encoding="utf-8")
+        server = (root / "packages/visual/skin/standalone/serve.ps1").read_text(encoding="utf-8")
+        desktop = workflow("desktop-candidate")
+        for name in ("app.css", "app.js", "index.html", "BUILD-INFO.json", "SHA256SUMS.txt", "drmSkinStudio.zip.sha256"):
+            self.assertIn(name, package)
+        self.assertIn("LastWriteTime", package)
+        self.assertIn("test_skin_studio_package.ps1", desktop)
+        self.assertIn("[Net.IPAddress]::Loopback", server)
+        self.assertNotIn("[Net.IPAddress]::Any", server)
+        self.assertNotIn("0.0.0.0", server)
+        for path in ("'/index.html'", "'/app.js'", "'/app.css'"):
+            self.assertIn(path, server)
+        build = (root / "packages/visual/skin/standalone/build.mjs").read_text(encoding="utf-8")
+        self.assertIn("minify: true", build)
+        self.assertIn("process.env.NODE_ENV", build)
+        self.assertIn('JSON.stringify("production")', build)
+        index = (root / "packages/visual/skin/standalone/index.html").read_text(encoding="utf-8")
+        self.assertIn('http-equiv="Content-Security-Policy"', index)
+        self.assertIn("connect-src 'none'", index)
+        self.assertIn("connect-src 'none'", server)
+        config = json.loads((root / "apps/desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["version"], "0.1.19")
+        notes = (root / "docs/releases/v0.1.19.md").read_text(encoding="utf-8")
+        self.assertIn("drmSkinStudio.zip", notes)
+        self.assertIn("Portable updater", notes)
+
     def test_inference_still_requires_verified_release_admission(self):
         """Never bypass the trusted launcher with an arbitrary model path."""
         root = WORKFLOWS.parents[1]

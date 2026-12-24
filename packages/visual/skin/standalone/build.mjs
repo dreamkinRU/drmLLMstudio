@@ -8,8 +8,10 @@ const { build } = require("esbuild");
 const here = fileURLToPath(new URL(".", import.meta.url));
 const out = resolve(desktop, "dist-skin");
 await mkdir(out, { recursive: true });
-await build({ entryPoints: [resolve(here, "main.tsx")], bundle: true,
+await build({ entryPoints: [resolve(here, "main.tsx")], bundle: true, minify: true,
   platform: "browser", format: "esm", target: "es2022",
   nodePaths: [resolve(desktop, "node_modules")],
-  loader: { ".drmskin": "text" }, outfile: resolve(out, "app.js") });
+  loader: { ".drmskin": "text" },
+  define: { "process.env.NODE_ENV": JSON.stringify("production") },
+  outfile: resolve(out, "app.js") });
 await copyFile(resolve(here, "index.html"), resolve(out, "index.html"));
