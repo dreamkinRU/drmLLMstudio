@@ -84,7 +84,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_desktop_content_addressed_cache(self):
         steps = re.split(r"^      - ", workflow("desktop-candidate"), flags=re.M)
-        desktop = [step for step in steps if "key: drm-desktop-v2-" in step]
+        desktop = [step for step in steps if "key: drm-desktop-v3-" in step]
         self.assertTrue(desktop)
         for step in desktop:
             self.assertIn("steps.runner_image.outputs.image", step)
@@ -92,8 +92,8 @@ class IntegrationTests(unittest.TestCase):
             self.assertNotIn("github.sha", step)
             self.assertIn("hashFiles(", step)
         self.assertTrue(any("            drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-\n" in step for step in desktop))
-        executable = [step for step in steps if "key: drm-desktop-exe-v2-" in step]
-        self.assertTrue(executable)
+        executable = [step for step in steps if "key: drm-desktop-exe-v3-" in step or "key: drm-desktop-exe-v2-" in step]
+        self.assertTrue(any("key: drm-desktop-exe-v3-" in step for step in executable))
         for step in executable:
             self.assertNotIn("restore-keys:", step)
             self.assertIn("steps.desktop_config.outputs.desktop", step)
