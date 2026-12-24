@@ -48,7 +48,6 @@ jobs:
         shell: pwsh
         run: |
           & ./apps/desktop/scripts/verify_modular_candidate.ps1 -Root ./candidate -ExpectedSourceSha 'ebb1389c9bae9424e8907a6a2926a53ac4cc0766' -ExpectedTag 'preview-modular-v0.1.20-745' -ExpectedAppVersion '0.1.20' -ExpectedExeSha 'fd02a6c3a26d9d4b53149a4eddffb033b104474565bc82ca481b3f19205d6ae7' -ExpectedSkinSha '7aee00bb50248093bd6e89270bb0de7586438a6cc96b49d21925f5b955aa8ce4'
-          if ($LASTEXITCODE -ne 0) { throw 'Modular candidate verification failed' }
       - name: Verify approved main tree before manual publish
         if: github.event_name == 'workflow_dispatch'
         shell: bash
@@ -123,4 +122,3 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ./apps/desktop/scripts/accept_modular_release.ps1 -BaselineTag 'preview-modular-v0.1.17-722' -TargetTag 'preview-modular-v0.1.20-745' -CurrentVersion '0.1.17' -ExpectedSourceSha 'ebb1389c9bae9424e8907a6a2926a53ac4cc0766'
-          if ($LASTEXITCODE -ne 0) { throw 'Modular network acceptance failed; release requires owner review and was not automatically deleted' }

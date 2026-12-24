@@ -83,6 +83,14 @@ class ModularPublishWorkflowTests(unittest.TestCase):
         stable = desktop.split("  publish:\n", 1)[1].split("  modular_package:\n", 1)[0]
         self.assertIn("stable-publish: hold", stable)
 
+    def test_powershell_success_does_not_depend_on_stale_native_exit_code(self):
+        desktop = (ROOT / ".github" / "workflows" / "desktop-candidate.yml").read_text(encoding="utf-8")
+        for source in (self.text, desktop):
+            lines = source.splitlines()
+            for index, line in enumerate(lines):
+                if ("./apps/desktop/scripts/verify_modular_candidate.ps1" in line or "./apps/desktop/scripts/accept_modular_release.ps1" in line) and index + 1 < len(lines):
+                    self.assertNotIn("LASTEXITCODE", lines[index + 1])
+
     def test_candidate_verifier_checks_inventory_identity_and_executable(self):
         script = VERIFY.read_text(encoding="utf-8")
         for marker in (
