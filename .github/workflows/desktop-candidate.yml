@@ -326,14 +326,14 @@ jobs:
         id: release_identity
         shell: bash
         env:
-          IS_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'preview/') || github.head_ref == 'vibe/modular-preview-924f2c') }}
+          IS_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'preview/') || github.head_ref == 'vibe/modular-preview-924f2c' || github.head_ref == 'vibe/modular-channel-skin-4b21c1') }}
         run: |
           set -euo pipefail
           version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag=local
           if [[ "$IS_PREVIEW" == "true" ]]; then
-            if [[ "$GITHUB_HEAD_REF" == "preview/modular-delivery-20261224" || "$GITHUB_HEAD_REF" == "vibe/modular-preview-924f2c" ]]; then
+            if [[ "$GITHUB_HEAD_REF" == "preview/modular-delivery-20261224" || "$GITHUB_HEAD_REF" == "vibe/modular-preview-924f2c" || "$GITHUB_HEAD_REF" == "vibe/modular-channel-skin-4b21c1" ]]; then
               tag="preview-modular-v$version-$GITHUB_RUN_NUMBER"
             else
               tag="preview-v$version-$GITHUB_RUN_NUMBER"
@@ -750,7 +750,7 @@ jobs:
 
 
   modular_package:
-    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'preview/modular-delivery-20261224' || github.head_ref == 'vibe/modular-preview-924f2c')
+    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'preview/modular-delivery-20261224' || github.head_ref == 'vibe/modular-preview-924f2c' || github.head_ref == 'vibe/modular-channel-skin-4b21c1')
     needs: [scope, desktop]
     runs-on: ubuntu-latest
     permissions:
@@ -764,6 +764,10 @@ jobs:
         with:
           name: drmLLMstudio-Portable
           path: desktop-input
+      - uses: actions/download-artifact@v4
+        with:
+          name: drmSkinStudio-Portable
+          path: skin-input
       - name: Fetch previously verified shader runtime
         env:
           GH_TOKEN: ${{ github.token }}
@@ -773,9 +777,10 @@ jobs:
           test "$(sha256sum runtime-input/drm-shaders.pack | cut -d' ' -f1)" = ad546c907b040d29a87d4d3c6b0f59bee32dd4bac4d17f3fd1936f645a20d003
       - name: Assemble modular Preview
         run: |
-          python tools/engineering/package_modular_preview.py desktop-input runtime-input modular-output
+          python tools/engineering/package_modular_preview.py desktop-input runtime-input modular-output --skin skin-input
           cd modular-output
           sha256sum -c SHA256SUMS.txt
+          sha256sum -c drmSkinStudio.zip.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: drmLLMstudio-Modular-Preview
@@ -907,6 +912,7 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum -c SHA256SUMS.txt
+          sha256sum -c drmSkinStudio.zip.sha256
           version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="preview-modular-v$version-$GITHUB_RUN_NUMBER"
@@ -914,7 +920,7 @@ jobs:
             echo "Preview already exists; refusing to overwrite"
             exit 1
           fi
-          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt ggml-base.dll ggml-cpu.dll ggml-vulkan.dll ggml.dll llama-common.dll llama.dll drm-shaders.pack --draft --prerelease --target "$PREVIEW_SHA" --title "drmLLMstudio Preview $version ($GITHUB_RUN_NUMBER)" --notes "Production verified individual Portable files."
+          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt ggml-base.dll ggml-cpu.dll ggml-vulkan.dll ggml.dll llama-common.dll llama.dll drm-shaders.pack drmSkinStudio.zip drmSkinStudio.zip.sha256 --draft --prerelease --target "$PREVIEW_SHA" --title "drmLLMstudio Preview $version ($GITHUB_RUN_NUMBER)" --notes "Production verified modular Portable files with separate optional Skin Studio assets."
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
   accept_modular_preview_update:

@@ -134,6 +134,24 @@ function Get-SortedPortableReleases($Releases) {
 function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [switch]$CheckOnly, [string]$Tag = '') {
     if (-not $Tag) { $Tag = [string]$env:DRM_UPDATE_TAG }
     $explicitTag = [bool]$Tag
+    $installedTag = [string]$env:DRM_INSTALLED_TAG
+    $installedRuntime = @{}
+    $localManifest = Join-Path $Root 'SHA256SUMS.txt'
+    if (Test-InstalledFile $localManifest) {
+        $installedHashes = Read-PortableManifest $localManifest
+        foreach ($name in $script:RuntimeNames) {
+            if ($installedHashes.ContainsKey($name)) { $installedRuntime[$name] = $true }
+        }
+    }
+    foreach ($name in $script:RuntimeNames) {
+        if (Test-InstalledFile (Join-Path $Root $name)) { $installedRuntime[$name] = $true }
+    }
+    $modularChannel = $installedTag -cmatch '^preview-modular-'
+    if ($installedRuntime.Count -eq $script:RuntimeNames.Count) {
+        $modularChannel = $true
+    } elseif ($installedRuntime.Count -gt 0 -and $modularChannel -and -not $explicitTag) {
+        throw 'Incomplete installed modular runtime; refusing automatic channel migration'
+    }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
     $releases = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $headers -TimeoutSec 20
@@ -141,16 +159,19 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
     if ($Tag) {
         $release = $candidates | Where-Object { [string]$_.tag_name -ceq $Tag -and $_.prerelease -and $_.tag_name -cmatch '^preview-(?:modular-)?v' } | Select-Object -First 1
         if (!$release) { return @{status='noRelease';version=$null;message="Preview $Tag не опубликован."} }
+    } elseif ($modularChannel) {
+        $release = $candidates | Where-Object { $_.prerelease -and $_.tag_name -cmatch '^preview-modular-v' } | Select-Object -First 1
+        if (!$release) { return @{status='noRelease';version=$null;message='Modular Preview не опубликован; модульные файлы не изменены.'} }
     } else {
         $release = $candidates | Where-Object { !$_.prerelease -and $_.tag_name -cmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' } | Select-Object -First 1
+        if (!$release) { return @{status='noRelease';version=$null;message='Опубликованного Stable пока нет.'} }
     }
-    if (!$release) { return @{status='noRelease';version=$null;message='No published Stable.'} }
     $tag = [string]$release.tag_name
     if ($tag -cmatch '^(?:preview-(?:modular-)?)?v?([0-9]+\.[0-9]+\.[0-9]+)') { $tagVersion = [version]$Matches[1] } else { $tagVersion = [version]'0.0.0' }
     if ($tagVersion -lt [version]$Current) {
         return @{status='older';version=$tag;message='Installed version is newer.'}
     }
-    # Stable outranks every Preview of the same version. Manual choice is explicit.
+    # Stable outranks non-modular Preview of the same version; modular installations keep their channel.
     if (!$explicitTag -and $tagVersion -eq [version]$Current -and $release.prerelease) {
         $installed = $env:DRM_INSTALLED_TAG
         $targetRun = if ($tag -cmatch '-([0-9]+)$') { [long]$Matches[1] } else { [long]0 }

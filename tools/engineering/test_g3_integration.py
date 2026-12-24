@@ -164,12 +164,36 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("SHA256SUMS.txt drmSkinStudio.zip drmSkinStudio.zip.sha256 --draft --target", desktop)
         publish = desktop.split("  publish:\n", 1)[1].split("  modular_package:\n", 1)[0]
         self.assertIn("name: drmSkinStudio-Portable", publish)
-        preview = desktop.split("  publish_preview:\n", 1)[1]
+        preview = desktop.split("  publish_preview:\n", 1)[1].split("  accept_preview_update:\n", 1)[0]
         self.assertNotIn("drmSkinStudio.zip", preview)
         portable = (root / "apps/desktop/src-tauri/src/portable_update.ps1").read_text(encoding="utf-8")
         self.assertIn("$script:PortableNames = @('drmLLMstudio.exe','drm-stdio-local-worker.exe','README.md','SHA256SUMS.txt')", portable)
         updater_test = (root / "apps/desktop/scripts/test_portable_update.ps1").read_text(encoding="utf-8")
         self.assertIn("optional Skin Studio assets stay outside Portable inventory", updater_test)
+
+    def test_modular_channel_candidate_keeps_skin_outside_updater_inventory(self):
+        root = WORKFLOWS.parents[1]
+        desktop = workflow("desktop-candidate")
+        branch = "vibe/modular-channel-skin-4b21c1"
+        identity = desktop.split("      - name: Identify exact published build tag\n", 1)[1].split("      - name: Identify desktop executable configuration\n", 1)[0]
+        self.assertEqual(identity.count(branch), 2)
+        modular = desktop.split("  modular_package:\n", 1)[1].split("  publish_preview:\n", 1)[0]
+        self.assertIn(branch, modular)
+        self.assertIn("name: drmSkinStudio-Portable", modular)
+        self.assertIn("--skin skin-input", modular)
+        self.assertIn("sha256sum -c drmSkinStudio.zip.sha256", modular)
+        publish = desktop.split("  publish_modular_preview:\n", 1)[1].split("  accept_modular_preview_update:\n", 1)[0]
+        self.assertNotIn(branch, publish.split("    steps:", 1)[0])
+        self.assertIn("sha256sum -c drmSkinStudio.zip.sha256", publish)
+        self.assertIn("drm-shaders.pack drmSkinStudio.zip drmSkinStudio.zip.sha256 --draft", publish)
+        accept = desktop.split("  accept_modular_preview_update:\n", 1)[1]
+        self.assertNotIn(branch, accept.split("    steps:", 1)[0])
+        updater = (root / "apps/desktop/src-tauri/src/portable_update.ps1").read_text(encoding="utf-8")
+        self.assertIn("$modularChannel", updater)
+        self.assertIn("'^preview-modular-v'", updater)
+        self.assertIn("Modular Preview не опубликован; модульные файлы не изменены.", updater)
+        rust = (root / "apps/desktop/src-tauri/src/portable_update.rs").read_text(encoding="utf-8")
+        self.assertIn("result.message.is_empty()", rust)
 
     def test_skin_studio_package_and_launcher_contract(self):
         root = WORKFLOWS.parents[1]
@@ -204,8 +228,8 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("connect-src 'none'", index)
         self.assertIn("connect-src 'none'", server)
         config = json.loads((root / "apps/desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
-        self.assertEqual(config["version"], "0.1.19")
-        notes = (root / "docs/releases/v0.1.19.md").read_text(encoding="utf-8")
+        self.assertEqual(config["version"], "0.1.20")
+        notes = (root / "docs/releases/v0.1.20.md").read_text(encoding="utf-8")
         self.assertIn("drmSkinStudio.zip", notes)
         self.assertIn("Portable updater", notes)
 
