@@ -45,7 +45,7 @@ class FinalEvidenceTests(unittest.TestCase):
             count = 0 if now[0] == 0 else len(ids)-1 if now[0] < 75 else len(ids)
             return [{"workflow_id": w, "id": w, "run_attempt": 1,
                      "status": "completed", "conclusion": "success"} for w in ids[:count]]
-        result = {"gates": {"status": "PASS", "verified": len(ids)},
+        result = {"route": "full", "gates": {"status": "PASS", "verified": len(ids)},
                   "cycle": {"status": "PASS", "seconds": 75}}
         def reader(*args):
             calls.append(("full", now[0]))
@@ -85,3 +85,8 @@ class FinalEvidenceTests(unittest.TestCase):
                                 reader=lambda *a: None, sleep=lambda d: self.fail("unexpected wait"))
         self.assertFalse(accepted(result))
         self.assertEqual(result["early_exit"]["failed"], [REQUIRED_GATES[w]])
+
+    def test_lightweight_route_is_not_full_acceptance(self):
+        result = {"route": "lightweight", "gates": {"status": "NOT_APPLICABLE", "verified": 0},
+                  "cycle": {"status": "NOT_APPLICABLE", "seconds": None}}
+        self.assertFalse(accepted(result))

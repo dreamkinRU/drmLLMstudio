@@ -9,7 +9,9 @@ Gate acceptance remains separate from individual test results. [Tasks](../produc
 | G4 | G3 + all declared G4 requirements including model discovery/catalog/download, verified packages and QA-02 cross-engine (G4-CLOSE), no unsupported claims |
 | G5 | G4 + measured profiles/quality regression, simulator calibration, approved optimization; renderer evidence if claimed |
 | G6 | All required full-platform scope tasks, independent security/recovery, migrations and release acceptance |
-Each gate requires all applicable mandatory REQ/test cases, previous applicable gates, no critical safety blocker, documented scope and owner acceptance. A test family is not a gate. For a partial 0.x scope, record specific applicable subset without claiming full later gate. 
+Each gate requires all applicable mandatory REQ/test cases, previous applicable gates, no critical safety blocker, documented scope and owner acceptance. A test family is not a gate. For a partial 0.x scope, record specific applicable subset without claiming full later gate.
+
+For Lightweight and Standard task closure, use only the applicable scoped checks and do not claim G0–G6 closure. The complete gate/evidence packet remains mandatory for Strict release and security changes; critical security independently blocks regardless of task label.
 ## Test families
 | ID | Cases / stages |
 |---|---|

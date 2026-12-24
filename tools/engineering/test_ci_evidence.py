@@ -1,5 +1,5 @@
 import unittest
-from ci_evidence import classify, report
+from ci_evidence import classify, evidence_route, report
 
 class EvidenceTests(unittest.TestCase):
     def test_first_failure(self):
@@ -72,3 +72,18 @@ class EvidenceTests(unittest.TestCase):
         a = {"sha":"a","workflow_id":1,"identity":(1,1),"conclusion":None,"completed_at":None}
         self.assertEqual(cycle_metric([a],cycle)["status"],"PARTIAL")
         self.assertEqual(cycle_metric([dict(a,conclusion="failure")],cycle)["status"],"NOT_VERIFIED")
+
+    def test_lightweight_route_is_not_reported_as_full_pass(self):
+        start = "2026-01-01T00:00:00Z"
+        run = {"id": 1, "run_attempt": 1, "head_sha": "a", "workflow_id": 1,
+               "status": "completed", "conclusion": "success", "created_at": start, "run_started_at": start}
+        record = {"run": run, "jobs": [
+            {"id": 1, "name": "Scope / Fast route", "conclusion": "success", "started_at": start, "completed_at": start},
+            {"id": 2, "name": "Core / Windows", "conclusion": "skipped", "started_at": start, "completed_at": start},
+        ]}
+        self.assertEqual(evidence_route([record]), "lightweight")
+        result = report([record])
+        self.assertEqual(result["route"], "lightweight")
+        self.assertEqual(result["gates"]["status"], "NOT_APPLICABLE")
+        record["jobs"].append({"id": 3, "name": "Core / Windows", "conclusion": "success", "started_at": start, "completed_at": start})
+        self.assertEqual(evidence_route([record]), "full")

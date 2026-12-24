@@ -1,8 +1,10 @@
 # ROADMAP — drmLLMstudio
 
-## Статус готовности релиза (обновлено 2026-12-23 11:15 UTC)
+> Текущее состояние `main`, releases, PR, issues и CI запрашивается через [STATE_SOURCE](docs/engineering/STATE_SOURCE.md). Ниже сохранены продуктовый план и исторические статус-блоки; они не являются актуальным checkpoint или назначением на повторную работу.
 
-**Текущий стабильный релиз:** `v0.1.14` (Latest, опубликован 2026-12-22T22:56:47Z, commit `421b7acc`).
+## Исторический статус готовности релиза (snapshot 2026-12-23 11:15 UTC)
+
+**Исторический стабильный релиз на snapshot:** `v0.1.14` (Latest, опубликован 2026-12-22T22:56:47Z, commit `421b7acc`).
 **Scope:** partial 0.x local-only portable — см. [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md)
 
 ### Гейт-матрица (partial 0.x scope, owner-accepted)
@@ -56,14 +58,14 @@
 
 - **В main, ожидает релиза v0.1.15:** native-фиксы #291 (Qwen3 thinking recovery в Auto stream, merge `f771c42`) и #292 (fixture admission gate, merge `d36f87e`). Worker.exe при этом изменится. Flow: PR с бампом версии + `docs/releases/v0.1.15.md` → явное «да» владельца → автопубликация CI.
 - **#289 и #259 закрыты как accepted (2026-12-23):** физическая приёмка владельца на Windows 10 + RX 7800 XT / Vulkan; модель Qwen3.8-27B-Q4_K_M (SHA-256 `e00082f7…`), architecture `qwen35`, шаблон с `<think>`/`</think>`; бинарь с фиксом верифицирован хешем worker `7786b153…`; [evidence packet](https://github.com/dreamkinRU/drmLLMstudio/issues/289#issuecomment-7990299524). Остаточный риск reasoning-only на непроверенных промптах принят владельцем.
-- **CI-гейт (#297, `fba688d`):** убран path-фильтр у `pull_request` в Production — docs-only PR получают обязательный чек `desktop` автоматически, ручной `workflow_dispatch` больше не нужен; push-фильтр сохранён (docs-пуши в main не жгут Windows-раннер).
+- **CI-гейт (#297, `fba688d`, исторический):** тогда docs-only PR получали обязательный `desktop`. Текущая маршрутизация определяется `scope-candidate.yml` и `scope_gate.py`; этот исторический блок не является инструкцией для новых PR.
 - **Release notes (#298, `4178eef`):** publish job берёт описание релиза из `docs/releases/vX.Y.Z.md`, если файл есть (конвенция: [docs/releases/README.md](docs/releases/README.md)); fallback на прежний текст сохранён.
 - **Триаж issues (2026-12-23):** закрыты 16 устаревших — #224, #260, #245 (superseded) и #76–#101, #150, #165, #170 (оркестраторная эра, заменена DEVELOPMENT_REGULATION.md). Открыты 6: #159 (R1, вне scope), #6 (CI), #2 (Visual handoff), #223/#189 (процессные решения владельца), #25 (epic Local-first Runtime — на решение владельца). Открытых PR нет.
-- **Handoff для следующих лидов:** актуальный checkpoint — [docs/engineering/LEAD_MASTER_HANDOFF.md](docs/engineering/LEAD_MASTER_HANDOFF.md), раздел «Checkpoint 2026-12-23».
+- **Startup для следующих лидов:** [STATE_SOURCE](docs/engineering/STATE_SOURCE.md) и фактический GitHub readback; [исторический handoff](docs/engineering/LEAD_MASTER_HANDOFF.md) использовать только как evidence.
 
 ---
 
-## Текущая очередь разработки
+## Продуктовая очередь (сверять с актуальным GitHub state)
 
 **[Генеральный план и история восстановления](docs/product/recovery/README.md)** · [Сверка 54 задач и 109 решений](apps/desktop/src/visual/roadmap.json) · [Исходный граф G0–G6](docs/product/TASKS.md)
 

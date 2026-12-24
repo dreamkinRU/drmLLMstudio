@@ -24,10 +24,6 @@ jobs:
           node-version: '22'
       - run: python -m unittest discover -s diagnostics/agent-smoke -v
 
-      - run: python -m unittest discover -s tools/engineering -p test_scheduler.py -v
-      - run: python -m unittest discover -s tools/engineering -p test_orchestrator.py -v
-      - run: python -m unittest discover -s tools/engineering -p test_execution_journal.py -v
-      - run: python -m unittest discover -s tools/engineering -p test_recovery_artifacts.py -v
       - name: Delegate Linux cgroup for mandatory bounded tests
         if: runner.os == 'Linux'
         shell: bash

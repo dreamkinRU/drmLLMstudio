@@ -4,7 +4,6 @@ on:
     branches: [main, engineering/modular-delivery-20261224]
   push:
     branches: [main]
-    paths: ['apps/desktop/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,8 +11,39 @@ concurrency:
   group: desktop-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  scope:
+    name: Scope / Production route
+    runs-on: ubuntu-latest
+    outputs:
+      full: ${{ steps.classify.outputs.full }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+      - id: classify
+        shell: bash
+        env:
+          DRM_EVENT_NAME: ${{ github.event_name }}
+          DRM_EVENT_PATH: ${{ github.event_path }}
+          DRM_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DRM_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          trusted=tools/engineering/.scope_gate.trusted.py
+          trap 'rm -f "$trusted"' EXIT
+          if git cat-file -e "$DRM_BASE_SHA:tools/engineering/scope_gate.py" 2>/dev/null; then
+            git show "$DRM_BASE_SHA:tools/engineering/scope_gate.py" > "$trusted"
+            python "$trusted" classify --event-name "$DRM_EVENT_NAME" --event-path "$DRM_EVENT_PATH" --base "$DRM_BASE_SHA" --head "$DRM_HEAD_SHA" --output "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' 'full=true' 'class=full' 'dod=standard' 'security=false' 'release=false' 'reason=trusted-classifier-unavailable' >> "$GITHUB_OUTPUT"
+            echo 'Trusted classifier unavailable; full CI required'
+          fi
   zero_rebuild:
-    if: github.event_name == 'pull_request' && github.head_ref == 'engineering/cache-isolation-20261224' && github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.head_ref == 'engineering/cache-isolation-20261224' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: scope
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -52,6 +82,8 @@ jobs:
           path: modular-output/
           if-no-files-found: error
   desktop:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     runs-on: windows-2025-vs2026
     timeout-minutes: 30
     steps:
@@ -660,8 +692,8 @@ jobs:
           retention-days: 14
 
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: desktop
+    if: needs.scope.outputs.full == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [scope, desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -695,8 +727,8 @@ jobs:
 
 
   modular_package:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
-    needs: desktop
+    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
+    needs: [scope, desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -729,8 +761,8 @@ jobs:
           retention-days: 14
 
   publish_preview:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
-    needs: desktop
+    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
+    needs: [scope, desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -759,8 +791,8 @@ jobs:
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
   accept_preview_update:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
-    needs: publish_preview
+    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
+    needs: [scope, publish_preview]
     runs-on: windows-2025-vs2026
     timeout-minutes: 10
     permissions:
@@ -833,8 +865,8 @@ jobs:
           Get-Process drmLLMstudio -ErrorAction SilentlyContinue | Stop-Process -Force
 
   publish_modular_preview:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
-    needs: modular_package
+    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
+    needs: [scope, modular_package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -863,8 +895,8 @@ jobs:
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
   accept_modular_preview_update:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
-    needs: publish_modular_preview
+    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
+    needs: [scope, publish_modular_preview]
     runs-on: windows-2025-vs2026
     timeout-minutes: 10
     permissions:

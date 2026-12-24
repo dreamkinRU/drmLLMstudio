@@ -1,4 +1,4 @@
-"""Independent, bounded final acceptance of a PR revision."""
+"""Independent, bounded final acceptance of a full-route PR revision."""
 import argparse
 import json
 import os
@@ -32,7 +32,8 @@ def snapshot(repo, sha, token, discovery=discover, collector=collect):
 
 
 def accepted(result):
-    return bool(result and result.get("gates", {}).get("status") == "PASS"
+    return bool(result and result.get("route") == "full"
+                and result.get("gates", {}).get("status") == "PASS"
                 and result["gates"]["verified"] == len(REQUIRED_GATES)
                 and result["cycle"]["status"] == "PASS"
                 and result["cycle"]["seconds"] is not None)
