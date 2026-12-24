@@ -938,63 +938,50 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Accept real Preview network update and restart
+      - name: Accept real Preview network update, restart and rollback
         shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          . ./apps/desktop/src-tauri/src/portable_update.ps1
-          $root = Join-Path $env:RUNNER_TEMP 'drm-preview-installed'
-          $stage = Join-Path $root '.drm-portable-update'
-          New-Item -ItemType Directory -Path $root,$stage | Out-Null
-          $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
-          $old = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/preview-v0.1.17-716' -Headers $headers
-          if ($old.draft -or !$old.prerelease -or $old.tag_name -cne 'preview-v0.1.17-716') { throw 'Invalid Bridge baseline' }
-          $stableBefore = (Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/latest' -Headers $headers).tag_name
-          $current = '0.1.17'
-          $env:DRM_INSTALLED_TAG = $old.tag_name
-          foreach ($name in $script:PortableNames) {
-            $asset = $old.assets | Where-Object { $_.name -ceq $name }
-            Save-ReleaseAsset $asset $old.tag_name (Join-Path $root $name) $script:Limit
-          }
-          Assert-PortableFiles $root
-          $sentinel = Join-Path $root 'user-data.txt'
-          [IO.File]::WriteAllText($sentinel,'preserve')
           $version = (Get-Content ./apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          if ([version]$version -lt [version]$current) { throw 'Preview older than Stable baseline' }
           $tag = 'preview-modular-v' + $version + '-' + $env:GITHUB_RUN_NUMBER
-          $target = Invoke-RestMethod -Uri ("https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/" + $tag) -Headers $headers
-          if (!$target.prerelease -or $target.draft) { throw 'Expected published Preview' }
-          $latest = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/latest' -Headers $headers
-          if ($latest.tag_name -ne $stableBefore) { throw 'Stable changed during Preview acceptance' }
-          $expectedDownloaded = 0; $expectedReused = 0; [long]$expectedBytes = 0
-          foreach ($name in ($script:PortableNames + $script:RuntimeNames)) {
-            $asset = $target.assets | Where-Object { $_.name -ceq $name }
-            if ((Test-Path (Join-Path $root $name)) -and (Get-FileHash (Join-Path $root $name)).Hash -ieq $asset.digest.Substring(7)) {
-              if ($name -ne 'SHA256SUMS.txt') { $expectedReused++ }
-            } else {
-              $expectedBytes += [long]$asset.size
-              if ($name -ne 'SHA256SUMS.txt') { $expectedDownloaded++ }
-            }
+          ./apps/desktop/scripts/accept_modular_release.ps1 -BaselineTag 'preview-v0.1.17-716' -TargetTag $tag -CurrentVersion '0.1.17'
+          if ($LASTEXITCODE -ne 0) { throw 'Preview network acceptance failed' }
+
+  modular_publish_verify:
+    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'vibe/modular-publish-4b21c1'
+    needs: [scope]
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Parse modular acceptance script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path './apps/desktop/scripts/accept_modular_release.ps1'), [ref]$tokens, [ref]$errors) > $null
+          if ($errors.Count) { throw ($errors | Out-String) }
+      - name: Download exact modular artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $artifact = gh api repos/dreamkinRU/drmLLMstudio/actions/artifacts/17807633269 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Artifact metadata read failed' }
+          if ($artifact.id -ne 17807633269 -or $artifact.name -cne 'drmLLMstudio-Modular-Preview' -or $artifact.expired -or $artifact.digest -cne 'sha256:7a0db5e7daaca63b86c5c7217175d6f8557b72252867a9ab59eef978e6f4db7a' -or $artifact.workflow_run.id -ne 51682554532 -or $artifact.workflow_run.head_sha -cne 'ebb1389c9bae9424e8907a6a2926a53ac4cc0766') {
+            throw 'Modular artifact identity mismatch'
           }
-          $check = Prepare-Portable $root $stage $current -CheckOnly -Tag $tag
-          if ($check.status -ne 'available' -or $check.downloadBytes -ne $expectedBytes -or $expectedBytes -le 0) { throw ('Expected changed Preview: ' + ($check | ConvertTo-Json -Compress)) }
-          $result = Prepare-Portable $root $stage $current -Tag $tag
-          if ($result.status -ne 'staged' -or $result.downloadedFiles -ne $expectedDownloaded -or $result.reusedFiles -ne $expectedReused -or $result.downloadedBytes -ne $expectedBytes) { throw ('Differential network update failed: ' + ($result | ConvertTo-Json -Compress)) }
-          $env:DRM_UPDATE_REPORT = "Downloaded files=$($result.downloadedFiles); reused files=$($result.reusedFiles); downloaded bytes=$($result.downloadedBytes)."
-          $parent = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList '/c exit 0' -PassThru
-          $parent.WaitForExit()
-          Apply-Portable $root $stage $parent.Id $result.version
-          $report = Get-Content (Join-Path $root '.drm-portable-update-result.txt') -Raw
-          if (!$report.StartsWith("Updated to $($result.version).")) { throw $report }
-          Assert-PortableFiles $root
-          foreach ($name in ($script:PortableNames + $script:RuntimeNames)) {
-            $asset = $target.assets | Where-Object { $_.name -ceq $name }
-            if ((Get-FileHash (Join-Path $root $name)).Hash -ine $asset.digest.Substring(7)) { throw "Installed digest mismatch: $name" }
-          }
-          if ([IO.File]::ReadAllText($sentinel) -ne 'preserve') { throw 'User data changed' }
-          $after = Prepare-Portable $root $root $version -CheckOnly -Tag $tag
-          if ($after.status -ne 'current' -or $after.version -ne $tag -or $after.downloadBytes -ne 0) { throw 'Update is not idempotent for exact tag' }
-          $identity = Start-Process -FilePath (Join-Path $root 'drmLLMstudio.exe') -ArgumentList @('--verify-build-tag', $tag) -WorkingDirectory $root -Wait -PassThru
-          if ($identity.ExitCode -ne 0) { throw 'Updated binary reports wrong build tag' }
-          Write-Host "PASS real network differential update, restart and preserved data: $report"
-          Get-Process drmLLMstudio -ErrorAction SilentlyContinue | Stop-Process -Force
+          gh run download 51682554532 --repo dreamkinRU/drmLLMstudio --name drmLLMstudio-Modular-Preview --dir candidate
+          if ($LASTEXITCODE -ne 0) { throw 'Modular artifact download failed' }
+      - name: Verify modular inventory hashes and executable tag
+        shell: pwsh
+        run: |
+          & ./apps/desktop/scripts/verify_modular_candidate.ps1 -Root ./candidate -ExpectedSourceSha 'ebb1389c9bae9424e8907a6a2926a53ac4cc0766' -ExpectedTag 'preview-modular-v0.1.20-745' -ExpectedAppVersion '0.1.20' -ExpectedExeSha 'fd02a6c3a26d9d4b53149a4eddffb033b104474565bc82ca481b3f19205d6ae7' -ExpectedSkinSha '7aee00bb50248093bd6e89270bb0de7586438a6cc96b49d21925f5b955aa8ce4'
+          if ($LASTEXITCODE -ne 0) { throw 'Modular candidate verification failed' }

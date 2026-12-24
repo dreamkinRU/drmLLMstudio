@@ -203,6 +203,8 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("drm-shaders.pack drmSkinStudio.zip drmSkinStudio.zip.sha256 --draft", publish)
         accept = desktop.split("  accept_modular_preview_update:\n", 1)[1]
         self.assertNotIn(branch, accept.split("    steps:", 1)[0])
+        self.assertIn("apps/desktop/scripts/accept_modular_release.ps1 -BaselineTag 'preview-v0.1.17-716' -TargetTag $tag", accept)
+        self.assertNotIn("Apply-Portable $root", accept)
         updater_path = root / "apps/desktop/src-tauri/src/portable_update.ps1"
         self.assertTrue(updater_path.read_bytes().startswith(b"\xef\xbb\xbf"))
         updater = updater_path.read_text(encoding="utf-8")

@@ -1,0 +1,104 @@
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github" / "workflows" / "modular-publish.yml"
+VERIFY = ROOT / "apps" / "desktop" / "scripts" / "verify_modular_candidate.ps1"
+ACCEPT = ROOT / "apps" / "desktop" / "scripts" / "accept_modular_release.ps1"
+SOURCE = "ebb1389c9bae9424e8907a6a2926a53ac4cc0766"
+TREE = "2504bf848324e5a87fd61d0538d3311ed89a7a24"
+TAG = "preview-modular-v0.1.20-745"
+
+
+class ModularPublishWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.text = WORKFLOW.read_text(encoding="utf-8")
+
+    def test_publish_and_accept_require_explicit_manual_confirmation(self):
+        self.assertNotRegex(self.text, r"(?m)^  (pull_request|push):")
+        self.assertIn("workflow_dispatch:", self.text)
+        self.assertIn("confirm_publish:", self.text)
+        self.assertIn("default: false", self.text)
+        self.assertIn("cancel-in-progress: false", self.text)
+        condition = "github.event_name == 'workflow_dispatch' && inputs.confirm_publish == true"
+        self.assertEqual(self.text.count(condition), 2)
+        publish = self.text.split("  publish:\n", 1)[1].split("  accept:\n", 1)[0]
+        accept = self.text.split("  accept:\n", 1)[1]
+        self.assertIn("needs: verify", publish)
+        self.assertIn("needs: publish", accept)
+        self.assertNotIn("pull_request_target", self.text)
+        self.assertNotIn("--latest=true", self.text)
+
+    def test_manual_verify_uses_exact_artifact_identity(self):
+        verify = self.text.split("  verify:\n", 1)[1].split("  publish:\n", 1)[0]
+        self.assertNotIn("inputs.confirm_publish == true", verify)
+        self.assertIn("Parse modular acceptance script", verify)
+        self.assertIn("verify_modular_candidate.ps1", verify)
+        for value in (
+            "17807633269",
+            "51682554532",
+            TAG,
+            SOURCE,
+            TREE,
+            "sha256:7a0db5e7daaca63b86c5c7217175d6f8557b72252867a9ab59eef978e6f4db7a",
+            "fd02a6c3a26d9d4b53149a4eddffb033b104474565bc82ca481b3f19205d6ae7",
+            "7aee00bb50248093bd6e89270bb0de7586438a6cc96b49d21925f5b955aa8ce4",
+        ):
+            self.assertIn(value, self.text)
+
+    def test_existing_pr_job_verifies_without_publish(self):
+        desktop = (ROOT / ".github" / "workflows" / "desktop-candidate.yml").read_text(encoding="utf-8")
+        job = desktop.split("  modular_publish_verify:\n", 1)[1]
+        self.assertIn("github.head_ref == 'vibe/modular-publish-4b21c1'", job.split("    steps:", 1)[0])
+        self.assertIn("verify_modular_candidate.ps1", job)
+        self.assertNotIn("gh release create", job)
+
+    def test_release_contains_exact_13_files_and_never_becomes_latest(self):
+        create = next(line for line in self.text.splitlines() if "gh release create" in line)
+        expected = {
+            "drmLLMstudio.exe", "drm-stdio-local-worker.exe", "README.md", "SHA256SUMS.txt",
+            "ggml-base.dll", "ggml-cpu.dll", "ggml-vulkan.dll", "ggml.dll",
+            "llama-common.dll", "llama.dll", "drm-shaders.pack",
+            "drmSkinStudio.zip", "drmSkinStudio.zip.sha256",
+        }
+        self.assertEqual(len(expected), 13)
+        for name in expected:
+            self.assertIn(name, create)
+        self.assertIn("--draft --prerelease --target", create)
+        self.assertIn(SOURCE, create)
+        self.assertIn("--draft=false --prerelease --latest=false", self.text)
+        self.assertIn("Refusing to overwrite an existing modular release", self.text)
+
+    def test_existing_and_new_acceptance_reuse_one_script(self):
+        desktop = (ROOT / ".github" / "workflows" / "desktop-candidate.yml").read_text(encoding="utf-8")
+        existing = desktop.split("  accept_modular_preview_update:\n", 1)[1]
+        self.assertIn("apps/desktop/scripts/accept_modular_release.ps1 -BaselineTag 'preview-v0.1.17-716' -TargetTag $tag", existing)
+        self.assertNotIn("Apply-Portable $root", existing)
+        manual = self.text.split("  accept:\n", 1)[1]
+        self.assertIn("-BaselineTag 'preview-modular-v0.1.17-722'", manual)
+        self.assertIn("-TargetTag 'preview-modular-v0.1.20-745'", manual)
+        script = ACCEPT.read_text(encoding="utf-8")
+        for marker in ("Prepare-Portable", "Apply-Portable", "Restore-PortableFiles", "--verify-build-tag", "MODULAR_ACCEPTANCE_PASS"):
+            self.assertIn(marker, script)
+        stable = desktop.split("  publish:\n", 1)[1].split("  modular_package:\n", 1)[0]
+        self.assertIn("stable-publish: hold", stable)
+
+    def test_candidate_verifier_checks_inventory_identity_and_executable(self):
+        script = VERIFY.read_text(encoding="utf-8")
+        for marker in (
+            "$actualNames.Count -ne 13",
+            "$manifest.Count -ne 10",
+            "$lines.Count -ne 7",
+            "$ExpectedSourceSha",
+            "$ExpectedTag",
+            "$ExpectedExeSha",
+            "$ExpectedSkinSha",
+            "--self-check",
+            "--verify-build-tag",
+            "MODULAR_CANDIDATE_VERIFY_PASS",
+        ):
+            self.assertIn(marker, script)
+
+
+if __name__ == "__main__":
+    unittest.main()
