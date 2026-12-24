@@ -465,10 +465,12 @@ jobs:
           Get-Content desktop-artifact/SHA256SUMS.txt
       - name: Package standalone Skin Studio
         shell: powershell
+        env:
+          DRM_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          ./packages/visual/skin/standalone/package.ps1 -InputDirectory apps/desktop/dist-skin -OutputDirectory desktop-artifact -SourceSha $env:GITHUB_SHA -AppVersion $version
+          ./packages/visual/skin/standalone/package.ps1 -InputDirectory apps/desktop/dist-skin -OutputDirectory desktop-artifact -SourceSha $env:DRM_SOURCE_SHA -AppVersion $version
       - name: Verify the emitted Portable files and run executable
         shell: powershell
         run: |

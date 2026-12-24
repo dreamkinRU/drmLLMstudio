@@ -186,6 +186,10 @@ class IntegrationTests(unittest.TestCase):
             self.assertIn(name, package)
         self.assertIn("LastWriteTime", package)
         self.assertIn("test_skin_studio_package.ps1", desktop)
+        self.assertIn("DRM_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}", desktop)
+        self.assertIn("-SourceSha $env:DRM_SOURCE_SHA", desktop)
+        package_step = desktop.split("      - name: Package standalone Skin Studio\n", 1)[1].split("      - name: Verify the emitted Portable files", 1)[0]
+        self.assertNotIn("$env:GITHUB_SHA", package_step)
         self.assertIn("[Net.IPAddress]::Loopback", server)
         self.assertNotIn("[Net.IPAddress]::Any", server)
         self.assertNotIn("0.0.0.0", server)
