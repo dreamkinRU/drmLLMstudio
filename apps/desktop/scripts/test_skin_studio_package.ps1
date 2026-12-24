@@ -16,19 +16,35 @@ function Assert-Throws {
   if (-not $rejected) { throw "Expected rejection: $Reason" }
 }
 
-function Assert-HttpError {
-  param([string]$Uri, [string]$Method, [int]$Expected)
-  $completed = $false
-  $response = $null
+function Get-RawHttpStatus {
+  param([int]$Port, [string]$Method, [string]$Path)
+  $client = [Net.Sockets.TcpClient]::new()
   try {
-    $null = Invoke-WebRequest -UseBasicParsing -Uri $Uri -Method $Method -TimeoutSec 5
-    $completed = $true
-  } catch {
-    $response = $_.Exception.Response
+    $client.ReceiveTimeout = 5000
+    $client.SendTimeout = 5000
+    $client.Connect([Net.IPAddress]::Loopback, $Port)
+    $stream = $client.GetStream()
+    $writer = [IO.StreamWriter]::new($stream, [Text.Encoding]::ASCII)
+    $writer.Write("$Method $Path HTTP/1.1`r`n")
+    $writer.Write("Host: 127.0.0.1:$Port`r`n")
+    $writer.Write("Connection: close`r`n`r`n")
+    $writer.Flush()
+    $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::ASCII)
+    $statusLine = $reader.ReadLine()
+    if ($statusLine -notmatch '^HTTP/1\.[01] ([0-9]{3})(?: |$)') {
+      throw "Invalid HTTP status line: $statusLine"
+    }
+    return [int]$Matches[1]
+  } finally {
+    $client.Dispose()
   }
-  if ($completed) { throw "Expected HTTP $Expected from $Method $Uri" }
-  if ($null -eq $response -or [int]$response.StatusCode -ne $Expected) {
-    throw "Unexpected HTTP result from $Method $Uri; expected $Expected"
+}
+
+function Assert-HttpError {
+  param([int]$Port, [string]$Path, [string]$Method, [int]$Expected)
+  $actual = Get-RawHttpStatus -Port $Port -Path $Path -Method $Method
+  if ($actual -ne $Expected) {
+    throw "Unexpected HTTP $actual from $Method $Path; expected $Expected"
   }
 }
 
@@ -144,9 +160,9 @@ try {
   $head = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/" -Method Head -TimeoutSec 5
   if ($head.StatusCode -ne 200) { throw 'HEAD request failed' }
   foreach ($path in @('/README.md', '/serve.ps1', '/../LICENSE.txt', '/%2e%2e/LICENSE.txt')) {
-    Assert-HttpError -Uri "http://127.0.0.1:$port$path" -Method 'GET' -Expected 404
+    Assert-HttpError -Port $port -Path $path -Method 'GET' -Expected 404
   }
-  Assert-HttpError -Uri "http://127.0.0.1:$port/" -Method 'POST' -Expected 405
+  Assert-HttpError -Port $port -Path '/' -Method 'POST' -Expected 405
   Write-Host 'PASS loopback GET/HEAD, frontend allowlist, traversal denial and POST 405'
 } finally {
   if ($null -ne $process -and -not $process.HasExited) {

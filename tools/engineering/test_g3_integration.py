@@ -180,6 +180,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("Add-Type -AssemblyName System.IO.Compression\n", package)
         self.assertIn("Add-Type -AssemblyName System.IO.Compression.FileSystem", package)
         self.assertIn("Add-Type -AssemblyName System.IO.Compression\n", package_test)
+        self.assertIn("function Get-RawHttpStatus", package_test)
         self.assertLess(package.index("Add-Type -AssemblyName System.IO.Compression\n"), package.index("[IO.Compression.ZipArchiveMode]"))
         for name in ("app.css", "app.js", "index.html", "BUILD-INFO.json", "SHA256SUMS.txt", "drmSkinStudio.zip.sha256"):
             self.assertIn(name, package)
