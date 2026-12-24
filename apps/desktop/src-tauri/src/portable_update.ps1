@@ -161,10 +161,10 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
         if (!$release) { return @{status='noRelease';version=$null;message="Preview $Tag не опубликован."} }
     } elseif ($modularChannel) {
         $release = $candidates | Where-Object { $_.prerelease -and $_.tag_name -cmatch '^preview-modular-v' } | Select-Object -First 1
-        if (!$release) { return @{status='noRelease';version=$null;message='Modular Preview не опубликован; модульные файлы не изменены.'} }
+        if (!$release) { return @{status='noRelease';version=$null;message="Modular Preview не опубликован; модульные файлы не изменены."} }
     } else {
         $release = $candidates | Where-Object { !$_.prerelease -and $_.tag_name -cmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' } | Select-Object -First 1
-        if (!$release) { return @{status='noRelease';version=$null;message='Опубликованного Stable пока нет.'} }
+        if (!$release) { return @{status='noRelease';version=$null;message="Опубликованного Stable пока нет."} }
     }
     $tag = [string]$release.tag_name
     if ($tag -cmatch '^(?:preview-(?:modular-)?)?v?([0-9]+\.[0-9]+\.[0-9]+)') { $tagVersion = [version]$Matches[1] } else { $tagVersion = [version]'0.0.0' }
