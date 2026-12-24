@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 const WORKER: &str = "drm-stdio-local-worker.exe";
+const CPU_WORKER: &str = "drm-worker-cpu.exe";
 
 
 #[derive(Clone, Serialize)]
@@ -173,14 +174,20 @@ pub struct LocalInference {
     resident: Mutex<Option<ResidentWorker>>,
 }
 
-fn worker_binary() -> Result<PathBuf, String> {
+fn select_worker(exe: &Path, backend: BackendMode) -> Result<PathBuf, String> {
+    if backend == BackendMode::Cpu {
+        let cpu = exe.with_file_name(CPU_WORKER);
+        if cpu.is_file() { return Ok(cpu); }
+    }
+    let worker = exe.with_file_name(WORKER);
+    if !worker.is_file() { return Err("Requested runtime is missing from this installation".into()); }
+    Ok(worker)
+}
+
+fn worker_binary(backend: BackendMode) -> Result<PathBuf, String> {
     if !cfg!(windows) { return Err("Local CPU worker is Windows-only".into()); }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let worker = exe.with_file_name(WORKER);
-    if !worker.is_file() {
-        return Err("CPU worker is missing from this installation".into());
-    }
-    Ok(worker)
+    select_worker(&exe, backend)
 }
 
 // Conservative filename association; never claims runtime vision compatibility.
@@ -290,16 +297,15 @@ impl LocalInference {
     }
 
     pub fn available(&self) -> bool {
-        let has_model = self.state.lock().is_ok_and(|s| s.model.is_some());
-        has_model && worker_binary().is_ok()
+        self.state.lock().is_ok_and(|s| s.model.is_some() && worker_binary(s.settings.backend).is_ok())
     }
 
     pub fn select_model(&self, path: String) -> Result<ModelInfo, String> {
         let selected = PathBuf::from(path);
         let info = valid_model(&selected)?;
         validate_model_kind(&selected)?;
-        worker_binary()?;
         let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
+        worker_binary(state.settings.backend)?;
         if state.job.is_some() {
             return Err("Stop the active generation before changing models".into());
         }
@@ -362,22 +368,22 @@ impl LocalInference {
         {
             return Err("Invalid session or prompt".into());
         }
-        let worker = worker_binary()?;
         let id = StartedGeneration {
             generation_id: fresh_id("gen"),
             session_id,
             stream_epoch: fresh_id("epoch"),
         };
         let cancelled = Arc::new(AtomicBool::new(false));
-        let (model, settings) = {
+        let (model, settings, worker) = {
             let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
             if state.stopping || state.updating { return Err("runtime is shutting down or updating".into()); }
             if state.job.is_some() { return Err("Another generation is active".into()); }
             let model = state.model.clone().ok_or("Select a GGUF first")?;
             valid_model(&model)?;
             validate_model_kind(&model)?;
+            let worker = worker_binary(state.settings.backend)?;
             state.job = Some(Job { id: id.clone(), cancelled: Arc::clone(&cancelled), join: None });
-            (model, state.settings.clone())
+            (model, state.settings.clone(), worker)
         };
         let (chat, history) = match (|| -> Result<(LocalChat, Vec<Turn>), String> {
             let mut core = core.lock().map_err(|_| "core unavailable".to_owned())?;
@@ -739,7 +745,7 @@ pub fn verify_installed_cpu(
     core: &Arc<Mutex<Core>>, model: &Path,
 ) -> Result<Vec<(String, String, String)>, String> {
     valid_model(model)?;
-    let worker = worker_binary()?;
+    let worker = worker_binary(BackendMode::Cpu)?;
     let runtime = LocalInference::default();
     runtime.select_model(model.display().to_string())?;
     let mut records = Vec::new();
@@ -816,4 +822,26 @@ pub fn verify_installed_cpu(
     }
     runtime.stop_all()?;
     Ok(records)
+}
+
+#[cfg(test)]
+mod runtime_selection_tests {
+    use super::*;
+    #[test]
+    fn cpu_prefers_split_runtime_and_vulkan_never_uses_cpu_only() {
+        let dir = std::env::temp_dir().join(fresh_id("runtime-selection"));
+        fs::create_dir(&dir).unwrap();
+        let exe = dir.join("drmLLMstudio.exe");
+        let cpu = dir.join(CPU_WORKER);
+        let legacy = dir.join(WORKER);
+        fs::write(&cpu, b"fixture").unwrap();
+        assert_eq!(select_worker(&exe, BackendMode::Cpu).unwrap(), cpu);
+        assert!(select_worker(&exe, BackendMode::Vulkan).is_err());
+        assert!(select_worker(&exe, BackendMode::Auto).is_err());
+        fs::write(&legacy, b"fixture").unwrap();
+        assert_eq!(select_worker(&exe, BackendMode::Auto).unwrap(), legacy);
+        fs::remove_file(cpu).unwrap();
+        assert_eq!(select_worker(&exe, BackendMode::Cpu).unwrap(), legacy);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

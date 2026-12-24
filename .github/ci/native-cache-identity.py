@@ -14,5 +14,6 @@ compact = ["Install pinned Vulkan SDK for Windows native worker", "Prepare compa
 print("compact=" + digest(compact))
 print("worker=" + digest(compact + [
     "Build native CPU/Vulkan GGUF worker for Portable",
-    "Test local resident terminal telemetry",
 ]))
+
+print("worker_tests=" + digest(compact + ["Build native CPU/Vulkan GGUF worker for Portable", "Test local resident terminal telemetry"]))

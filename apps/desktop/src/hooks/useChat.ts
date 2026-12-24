@@ -354,7 +354,7 @@ export function useChat(services: ChatServices){
  async function togglePreviews(){
    const next=!previewsOpen;
    setPreviewsOpen(next);
-   if(next&&previews===null)void loadPreviews();
+   if(next)void loadPreviews();
  }
  async function updatePortable(tag?:string){
    if(updateBusyRef.current||generationStartingRef.current||generating)return;

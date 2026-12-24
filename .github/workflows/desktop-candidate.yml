@@ -1,7 +1,7 @@
 name: Production
 on:
   pull_request:
-    branches: [main]
+    branches: [main, engineering/modular-delivery-20261224]
   push:
     branches: [main]
     paths: ['apps/desktop/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml']
@@ -12,6 +12,45 @@ concurrency:
   group: desktop-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  zero_rebuild:
+    if: github.event_name == 'pull_request' && github.head_ref == 'engineering/cache-isolation-20261224' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Restore independent artifact regression evidence
+        id: artifact_tests
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: .artifact-test-evidence
+          key: artifact-tests-v1-${{ runner.os }}-${{ hashFiles('tools/engineering/reuse_accepted_artifact.py', 'tools/engineering/test_reuse_accepted_artifact.py') }}
+      - name: Run artifact regression tests
+        if: steps.artifact_tests.outputs.cache-hit != 'true'
+        run: |
+          python tools/engineering/test_reuse_accepted_artifact.py
+          mkdir -p .artifact-test-evidence
+          echo PASS > .artifact-test-evidence/result
+      - name: Save independent artifact regression evidence
+        if: steps.artifact_tests.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: .artifact-test-evidence
+          key: ${{ steps.artifact_tests.outputs.cache-primary-key }}
+      - name: Reuse accepted modular artifact without compilation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/engineering/reuse_accepted_artifact.py modular-output
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: drmLLMstudio-Zero-Rebuild
+          path: modular-output/
+          if-no-files-found: error
   desktop:
     runs-on: windows-2025-vs2026
     timeout-minutes: 30
@@ -56,7 +95,7 @@ jobs:
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
-          key: windows-x64-rust-1.100.1-minimal-v1
+          key: windows-x64-rust-1.100.1-rustfmt-v2
       - name: Ensure Rust 1.100.1 toolchain
         shell: bash
         env:
@@ -65,14 +104,14 @@ jobs:
           if [[ "$TOOLCHAIN_CACHE_HIT" == "true" ]] && rustc +1.100.1 --version && cargo +1.100.1 --version; then
             echo "Восстановлен проверенный набор инструментов Rust"
           else
-            rustup toolchain install 1.100.1 --profile minimal
+            rustup toolchain install 1.100.1 --profile minimal --component rustfmt
           fi
       - name: Save Rust toolchain
         if: steps.rust_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
-          key: windows-x64-rust-1.100.1-minimal-v1
+          key: windows-x64-rust-1.100.1-rustfmt-v2
       - name: Resolve desktop lock
         working-directory: apps/desktop/src-tauri
         shell: bash
@@ -122,15 +161,26 @@ jobs:
         with:
           path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
           key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
+      - name: Restore independent worker test evidence
+        id: worker_tests
+        if: steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: .worker-test-evidence
+          key: drm-worker-tests-v1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker_tests }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
+      - name: Validate cached worker test evidence
+        if: steps.worker_tests.outputs.cache-hit == 'true'
+        shell: bash
+        run: test "$(cat .worker-test-evidence/result)" = PASS
       - name: Restore compact compiler tools
         id: compact_cache
-        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.runner_image.outputs.image != ''
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: portable-dist/dependencies
           key: drm-compact-v2-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.compact }}-${{ hashFiles('.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Install pinned Vulkan SDK for Windows native worker
-        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.compact_cache.outputs.cache-hit != 'true'
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.compact_cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -155,7 +205,7 @@ jobs:
           "$sdk\Bin" >> $env:GITHUB_PATH
           Write-Host "Vulkan SDK $version verified: GPU execution remains untested on hosted runner"
       - name: Prepare compact compiler tools
-        if: steps.worker_cache.outputs.cache-hit != 'true'
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223')))
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force portable-dist/dependencies | Out-Null
@@ -166,14 +216,14 @@ jobs:
           }
           ./.github/ci/compact-vulkan.ps1
       - name: Save compact compiler tools
-        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: portable-dist/dependencies
           key: ${{ steps.compact_cache.outputs.cache-primary-key }}
       - name: Restore incremental native target
         id: native_target
-        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true') && steps.runner_image.outputs.image != ''
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
@@ -202,7 +252,7 @@ jobs:
             cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
           cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
       - name: Test local resident terminal telemetry
-        if: steps.worker_cache.outputs.cache-hit != 'true'
+        if: steps.worker_tests.outputs.cache-hit != 'true'
         working-directory: tools/llama-native
         shell: bash
         env:
@@ -212,7 +262,17 @@ jobs:
           CMAKE_GENERATOR: "Ninja"
           CMAKE_BUILD_PARALLEL_LEVEL: "1"
           CARGO_TARGET_DIR: 'C:\drm-vk-target'
-        run: cargo +1.100.1 test --release --locked --offline --features local-worker,vulkan --lib terminal_outcome_tests -- --test-threads=1
+        run: |
+          cargo +1.100.1 fetch --locked --offline || cargo +1.100.1 fetch --locked
+          cargo +1.100.1 test --release --locked --offline --features local-worker,vulkan --lib terminal_outcome_tests -- --test-threads=1
+          mkdir -p ../../.worker-test-evidence
+          echo PASS > ../../.worker-test-evidence/result
+      - name: Save independent worker test evidence
+        if: steps.worker_tests.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: .worker-test-evidence
+          key: ${{ steps.worker_tests.outputs.cache-primary-key }}
       - name: Stage native worker
         shell: pwsh
         run: |
@@ -238,7 +298,11 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag=local
           if [[ "$IS_PREVIEW" == "true" ]]; then
-            tag="preview-v$version-$GITHUB_RUN_NUMBER"
+            if [[ "$GITHUB_HEAD_REF" == "preview/modular-delivery-20261224" ]]; then
+              tag="preview-modular-v$version-$GITHUB_RUN_NUMBER"
+            else
+              tag="preview-v$version-$GITHUB_RUN_NUMBER"
+            fi
           elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
             tag="v$version"
           fi
@@ -254,9 +318,15 @@ jobs:
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
+          key: drm-desktop-exe-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.desktop_config.outputs.desktop }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/binaries/*.exe', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/environment.json', 'apps/desktop/scripts/make_icon.py', 'apps/desktop/launch-trust/**', 'apps/desktop/public/**', 'apps/desktop/src-tauri/icons/**', '.cargo/**', 'rust-toolchain*') }}-${{ steps.release_identity.outputs.tag }}
+      - name: Restore exact v2 executable for migration
+        id: desktop_v2
+        if: steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
           key: drm-desktop-exe-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.desktop_config.outputs.desktop }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/binaries/*.exe', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'apps/desktop/scripts/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', 'apps/desktop/launch-trust/**', 'apps/desktop/public/**', 'apps/desktop/src-tauri/icons/**', '.cargo/**', 'rust-toolchain*') }}-${{ steps.release_identity.outputs.tag }}
       - name: Fetch locked Windows dependencies
-        if: steps.desktop_exe.outputs.cache-hit != 'true'
         working-directory: apps/desktop/src-tauri
         shell: bash
         run: |
@@ -271,18 +341,17 @@ jobs:
             ~/.cargo/registry/cache
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
       - name: Cache compiled desktop outputs with compatible revision fallback
-        if: steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: steps.runner_image.outputs.image != ''
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target
-          key: drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'apps/desktop/scripts/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', '.github/workflows/desktop-candidate.yml') }}
+          key: drm-desktop-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'packages/visual/src/**', 'packages/visual/package.json', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**') }}
           restore-keys: |
+            drm-desktop-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-
             drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-
             drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-
       - uses: mozilla-actions/sccache-action@v0.0.11
-        if: steps.desktop_exe.outputs.cache-hit != 'true'
       - name: Native integration tests
-        if: steps.desktop_exe.outputs.cache-hit != 'true'
         env:
           SCCACHE_GHA_ENABLED: 'true'
           RUSTC_WRAPPER: sccache
@@ -290,7 +359,7 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 test --release --locked
       - name: Build executable
-        if: steps.desktop_exe.outputs.cache-hit != 'true'
+        if: steps.desktop_exe.outputs.cache-hit != 'true' && steps.desktop_v2.outputs.cache-hit != 'true'
         env:
           SCCACHE_GHA_ENABLED: 'true'
           RUSTC_WRAPPER: sccache
@@ -298,7 +367,7 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 build --release --locked
       - name: Report compiler cache statistics
-        if: always() && steps.desktop_exe.outputs.cache-hit != 'true'
+        if: always()
         run: sccache --show-stats
       - name: Native executable smoke
         shell: pwsh
@@ -398,14 +467,178 @@ jobs:
       - name: Report Desktop binary reuse
         shell: pwsh
         run: |
-          "Desktop exact cache hit=${{ steps.desktop_exe.outputs.cache-hit }} SHA256=$((Get-FileHash apps/desktop/src-tauri/target/release/drmLLMstudio.exe).Hash)" >> $env:GITHUB_STEP_SUMMARY
+          "Desktop exact cache hit=${{ steps.desktop_exe.outputs.cache-hit }} v2 migration=${{ steps.desktop_v2.outputs.cache-hit }} SHA256=$((Get-FileHash apps/desktop/src-tauri/target/release/drmLLMstudio.exe).Hash)" >> $env:GITHUB_STEP_SUMMARY
+      - name: Restore exact shared runtime binaries
+        id: shared_binary
+        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223') && steps.runner_image.outputs.image != ''
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: runtime-candidate
+          key: drm-shared-v1-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
+      - name: Build shared native runtime candidate
+        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223') && steps.shared_binary.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          LLAMA_BUILD_SHARED_LIBS: "1"
+          GGML_CCACHE: "OFF"
+          GGML_NATIVE: "OFF"
+          CMAKE_GENERATOR: "Ninja"
+          CMAKE_BUILD_PARALLEL_LEVEL: "1"
+          CARGO_TARGET_DIR: 'C:\drm-shared-target'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustfmt +1.100.1 --version
+          if ($LASTEXITCODE -ne 0) { throw 'rustfmt validation failed' }
+          cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Shared dependencies unavailable' }
+          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
+          if ($LASTEXITCODE -ne 0) { throw 'Shared runtime build failed' }
+          New-Item -ItemType Directory -Force runtime-candidate | Out-Null
+          Copy-Item C:/drm-shared-target/release/drm-stdio-local-worker.exe runtime-candidate/
+          $dlls = @(Get-ChildItem C:/drm-shared-target/release/build -Recurse -File -Filter '*.dll' | Where-Object { $_.Name -match '^(llama|ggml)([-_].*)?\.dll$' })
+          if ($dlls.Count -eq 0) { throw 'Shared build produced no native runtime DLLs' }
+          foreach ($group in ($dlls | Group-Object Name)) {
+            $hashes = @($group.Group | ForEach-Object { (Get-FileHash $_.FullName).Hash } | Select-Object -Unique)
+            if ($hashes.Count -ne 1) { throw "Ambiguous DLL: $($group.Name)" }
+            Copy-Item $group.Group[0].FullName runtime-candidate/
+          }
+      - name: Save exact shared runtime binaries
+        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223') && steps.shared_binary.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: runtime-candidate
+          key: drm-shared-v1-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
+      - name: Analyze and stage shared runtime without compilation
+        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host "Shared binary cache hit=${{ steps.shared_binary.outputs.cache-hit }}"
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          if (!(Test-Path $vswhere)) { throw 'Visual Studio locator missing' }
+          $dumpbin = & $vswhere -latest -prerelease -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' | Select-Object -First 1
+          if (!$dumpbin -or !(Test-Path $dumpbin)) { throw 'MSVC dumpbin not found' }
+          Write-Host "Dependency inspector: $dumpbin"
+          cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned source fetch failed' }
+          New-Item -ItemType Directory -Force runtime-evidence | Out-Null
+          foreach ($binary in (Get-ChildItem runtime-candidate -File)) {
+            & $dumpbin /DEPENDENTS $binary.FullName | Out-File "runtime-evidence/$($binary.Name).imports.txt"
+            if ($LASTEXITCODE -ne 0) { throw 'Dependency inspection failed' }
+            python tools/engineering/pe_observation.py $binary.FullName "runtime-evidence/$($binary.Name).pe.json"
+            if ($LASTEXITCODE -ne 0) { throw 'PE inspection failed' }
+          }
+          python tools/engineering/spirv_observation.py runtime-candidate/ggml-vulkan.dll runtime-evidence/vulkan-spirv.json
+          if ($LASTEXITCODE -ne 0) { throw 'Shader inspection failed' }
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+          $crate = @(Get-ChildItem (Join-Path $cargoHome 'registry/src') -Directory | ForEach-Object { Get-ChildItem $_.FullName -Directory -Filter 'llama-cpp-sys-2-0.1.161' })
+          if ($crate.Count -ne 1) { throw 'Pinned crate source not uniquely resolved' }
+          Copy-Item (Join-Path $crate[0].FullName 'build.rs') runtime-evidence/
+          Get-ChildItem $crate[0].FullName -Recurse -File | Where-Object { $_.Name -match 'vulkan-shaders-gen|^ggml-vulkan\.cpp$|^ggml-vulkan\.h$' } | ForEach-Object {
+            Copy-Item $_.FullName runtime-evidence/
+          }
+          python -m unittest discover -s tools/engineering -p test_runtime_closure.py
+          if ($LASTEXITCODE -ne 0) { throw 'Closure tests failed' }
+          python tools/engineering/runtime_closure.py runtime-candidate runtime-evidence runtime-minimal drm-stdio-local-worker.exe ggml-cpu.dll ggml-vulkan.dll | Tee-Object -FilePath runtime-evidence/closure.json
+          if ($LASTEXITCODE -ne 0) { throw 'Closure staging failed' }
+          $baseline = (Get-Item desktop-artifact/drm-stdio-local-worker.exe).Length
+          $total = (Get-ChildItem runtime-candidate -File | Measure-Object Length -Sum).Sum
+          Write-Host "Shared runtime total: baseline=$baseline candidate=$total delta=$($total-$baseline)"
+          Get-ChildItem runtime-candidate -File | ForEach-Object {
+            Write-Host "Runtime candidate: $($_.Name) bytes=$($_.Length) SHA256=$((Get-FileHash $_.FullName).Hash)"
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223')
+        with:
+          name: shared-runtime-candidate
+          path: |
+            runtime-candidate/
+            runtime-evidence/
+            runtime-minimal/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Restore exact shader runtime
+        id: shader_binary
+        if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: shader-candidate
+          key: drm-shader-v1-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', 'tools/engineering/shader_pack.py', 'tools/engineering/drm-shader-loader.h', '.github/workflows/desktop-candidate.yml', '.github/ci/**') }}
+      - name: Build isolated shader pack experiment
+        if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223' && steps.shader_binary.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          LLAMA_BUILD_SHARED_LIBS: "1"
+          GGML_CCACHE: "OFF"
+          GGML_NATIVE: "OFF"
+          CMAKE_GENERATOR: "Ninja"
+          CMAKE_BUILD_PARALLEL_LEVEL: "1"
+          CARGO_TARGET_DIR: 'C:\drm-shader-target'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $original = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+          $env:CARGO_HOME = 'C:\drm-shader-cargo'
+          New-Item -ItemType Directory -Force $env:CARGO_HOME | Out-Null
+          robocopy (Join-Path $original 'registry') (Join-Path $env:CARGO_HOME 'registry') /E /NFL /NDL /NJH /NJS /NP
+          if ($LASTEXITCODE -ge 8) { throw 'Isolated registry copy failed' }
+          $crate = @(Get-ChildItem (Join-Path $env:CARGO_HOME 'registry/src') -Directory | ForEach-Object { Get-ChildItem $_.FullName -Directory -Filter 'llama-cpp-sys-2-0.1.161' })
+          if ($crate.Count -ne 1) { throw 'Pinned source missing' }
+          python tools/engineering/shader_pack.py patch $crate[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Shader source transformation failed' }
+          $header = Get-ChildItem $crate[0].FullName -Recurse -File -Filter drm-shader-loader.h | Select-Object -First 1
+          $env:INCLUDE = "$($header.DirectoryName);$env:INCLUDE"
+          $env:CL = "/I$($header.DirectoryName) $env:CL"
+          $env:DRM_SHADER_RAW_DIR = 'C:\drm-shader-raw'
+          New-Item -ItemType Directory -Force $env:DRM_SHADER_RAW_DIR | Out-Null
+          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
+          if ($LASTEXITCODE -ne 0) { throw 'Shader runtime compilation failed' }
+          New-Item -ItemType Directory -Force shader-candidate | Out-Null
+          Copy-Item C:/drm-shader-target/release/drm-stdio-local-worker.exe shader-candidate/
+          $dlls = @(Get-ChildItem C:/drm-shader-target/release/build -Recurse -File -Filter '*.dll' | Where-Object { $_.Name -match '^(llama|ggml)([-_].*)?\.dll$' })
+          foreach ($group in ($dlls | Group-Object Name)) {
+            if (@($group.Group | ForEach-Object { (Get-FileHash $_.FullName).Hash } | Select-Object -Unique).Count -ne 1) { throw "Ambiguous DLL: $($group.Name)" }
+            Copy-Item $group.Group[0].FullName shader-candidate/
+          }
+          python tools/engineering/shader_pack.py pack $env:DRM_SHADER_RAW_DIR shader-candidate/drm-shaders.pack
+          if ($LASTEXITCODE -ne 0) { throw 'Shader pack generation failed' }
+          Get-ChildItem shader-candidate -File | ForEach-Object { Write-Host "Shader candidate: $($_.Name) bytes=$($_.Length) SHA256=$((Get-FileHash $_.FullName).Hash)" }
+          $total = (Get-ChildItem shader-candidate -File | Measure-Object Length -Sum).Sum
+          Write-Host "Shader candidate full bytes=$total limit=49901568"
+          if ($total -gt 49901568) { throw 'Shader candidate exceeds size limit' }
+      - name: Save exact shader runtime
+        if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223' && steps.shader_binary.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: shader-candidate
+          key: drm-shader-v1-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', 'tools/engineering/shader_pack.py', 'tools/engineering/drm-shader-loader.h', '.github/workflows/desktop-candidate.yml', '.github/ci/**') }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
+        with:
+          name: shader-runtime-experiment
+          path: shader-candidate/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Observe executable PE metadata
         shell: pwsh
         run: |
-          python -m unittest discover -s tools/engineering -p test_pe_observation.py
+          foreach ($suite in @('test_pe_observation.py','test_spirv_observation.py','test_package_comparison.py')) {
+            python -m unittest discover -s tools/engineering -p $suite
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/engineering/pe_observation.py desktop-artifact/drmLLMstudio.exe desktop-artifact/pe-observation.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/engineering/pe_observation.py desktop-artifact/drm-stdio-local-worker.exe desktop-artifact/worker-pe-observation.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/engineering/spirv_observation.py desktop-artifact/drm-stdio-local-worker.exe desktop-artifact/worker-spirv-observation.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($file in @('pe-observation.json','worker-pe-observation.json')) {
+            $report = Get-Content (Join-Path desktop-artifact $file) -Raw | ConvertFrom-Json
+            Write-Host "Binary audit: $file bytes=$($report.size) sha256=$($report.sha256)"
+            foreach ($section in $report.sections) {
+              Write-Host "PE section $($section.name_hex) raw=$($section.raw_size) virtual=$($section.virtual_size)"
+            }
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: drmLLMstudio-Portable
@@ -419,7 +652,10 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-pe-observation
-          path: desktop-artifact/pe-observation.json
+          path: |
+            desktop-artifact/pe-observation.json
+            desktop-artifact/worker-pe-observation.json
+            desktop-artifact/worker-spirv-observation.json
           if-no-files-found: error
           retention-days: 14
 
@@ -456,6 +692,41 @@ jobs:
           fi
           gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" "${notes_args[@]}"
           gh release edit "$tag" --draft=false --latest
+
+
+  modular_package:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: drmLLMstudio-Portable
+          path: desktop-input
+      - name: Fetch previously verified shader runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 51434014931 --name shader-runtime-experiment --dir runtime-input
+          test "$(sha256sum runtime-input/drm-shaders.pack | cut -d' ' -f1)" = ad546c907b040d29a87d4d3c6b0f59bee32dd4bac4d17f3fd1936f645a20d003
+      - name: Assemble modular Preview
+        run: |
+          python tools/engineering/package_modular_preview.py desktop-input runtime-input modular-output
+          cd modular-output
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: drmLLMstudio-Modular-Preview
+          path: modular-output/
+          if-no-files-found: error
+          retention-days: 14
 
   publish_preview:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
@@ -521,6 +792,9 @@ jobs:
           $version = (Get-Content ./apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           if ([version]$version -lt [version]$current) { throw 'Preview older than Stable baseline' }
           $tag = 'preview-v' + $version + '-' + $env:GITHUB_RUN_NUMBER
+          # The modular branch embeds the modular tag in the executable (release_identity step).
+          $embeddedTag = $tag
+          if ($env:GITHUB_HEAD_REF -eq 'preview/modular-delivery-20261224') { $embeddedTag = 'preview-modular-v' + $version + '-' + $env:GITHUB_RUN_NUMBER }
           $target = Invoke-RestMethod -Uri ("https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/" + $tag) -Headers $headers
           if (!$target.prerelease -or $target.draft) { throw 'Expected published Preview' }
           $latest = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/latest' -Headers $headers
@@ -547,6 +821,108 @@ jobs:
           if (!$report.StartsWith("Updated to $($result.version).")) { throw $report }
           Assert-PortableFiles $root
           foreach ($name in $script:PortableNames) {
+            $asset = $target.assets | Where-Object { $_.name -ceq $name }
+            if ((Get-FileHash (Join-Path $root $name)).Hash -ine $asset.digest.Substring(7)) { throw "Installed digest mismatch: $name" }
+          }
+          if ([IO.File]::ReadAllText($sentinel) -ne 'preserve') { throw 'User data changed' }
+          $after = Prepare-Portable $root $root $version -CheckOnly -Tag $tag
+          if ($after.status -ne 'current' -or $after.version -ne $tag -or $after.downloadBytes -ne 0) { throw 'Update is not idempotent for exact tag' }
+          $identity = Start-Process -FilePath (Join-Path $root 'drmLLMstudio.exe') -ArgumentList @('--verify-build-tag', $embeddedTag) -WorkingDirectory $root -Wait -PassThru
+          if ($identity.ExitCode -ne 0) { throw 'Updated binary reports wrong build tag' }
+          Write-Host "PASS real network differential update, restart and preserved data: $report"
+          Get-Process drmLLMstudio -ErrorAction SilentlyContinue | Stop-Process -Force
+
+  publish_modular_preview:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
+    needs: modular_package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: drmLLMstudio-Modular-Preview
+      - name: Publish Preview individual files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="preview-modular-v$version-$GITHUB_RUN_NUMBER"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Preview already exists; refusing to overwrite"
+            exit 1
+          fi
+          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt ggml-base.dll ggml-cpu.dll ggml-vulkan.dll ggml.dll llama-common.dll llama.dll drm-shaders.pack --draft --prerelease --target "$PREVIEW_SHA" --title "drmLLMstudio Preview $version ($GITHUB_RUN_NUMBER)" --notes "Production verified individual Portable files."
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+
+  accept_modular_preview_update:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
+    needs: publish_modular_preview
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Accept real Preview network update and restart
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./apps/desktop/src-tauri/src/portable_update.ps1
+          $root = Join-Path $env:RUNNER_TEMP 'drm-preview-installed'
+          $stage = Join-Path $root '.drm-portable-update'
+          New-Item -ItemType Directory -Path $root,$stage | Out-Null
+          $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
+          $old = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/preview-v0.1.17-716' -Headers $headers
+          if ($old.draft -or !$old.prerelease -or $old.tag_name -cne 'preview-v0.1.17-716') { throw 'Invalid Bridge baseline' }
+          $stableBefore = (Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/latest' -Headers $headers).tag_name
+          $current = '0.1.17'
+          $env:DRM_INSTALLED_TAG = $old.tag_name
+          foreach ($name in $script:PortableNames) {
+            $asset = $old.assets | Where-Object { $_.name -ceq $name }
+            Save-ReleaseAsset $asset $old.tag_name (Join-Path $root $name) $script:Limit
+          }
+          Assert-PortableFiles $root
+          $sentinel = Join-Path $root 'user-data.txt'
+          [IO.File]::WriteAllText($sentinel,'preserve')
+          $version = (Get-Content ./apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ([version]$version -lt [version]$current) { throw 'Preview older than Stable baseline' }
+          $tag = 'preview-modular-v' + $version + '-' + $env:GITHUB_RUN_NUMBER
+          $target = Invoke-RestMethod -Uri ("https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/tags/" + $tag) -Headers $headers
+          if (!$target.prerelease -or $target.draft) { throw 'Expected published Preview' }
+          $latest = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/latest' -Headers $headers
+          if ($latest.tag_name -ne $stableBefore) { throw 'Stable changed during Preview acceptance' }
+          $expectedDownloaded = 0; $expectedReused = 0; [long]$expectedBytes = 0
+          foreach ($name in ($script:PortableNames + $script:RuntimeNames)) {
+            $asset = $target.assets | Where-Object { $_.name -ceq $name }
+            if ((Test-Path (Join-Path $root $name)) -and (Get-FileHash (Join-Path $root $name)).Hash -ieq $asset.digest.Substring(7)) {
+              if ($name -ne 'SHA256SUMS.txt') { $expectedReused++ }
+            } else {
+              $expectedBytes += [long]$asset.size
+              if ($name -ne 'SHA256SUMS.txt') { $expectedDownloaded++ }
+            }
+          }
+          $check = Prepare-Portable $root $stage $current -CheckOnly -Tag $tag
+          if ($check.status -ne 'available' -or $check.downloadBytes -ne $expectedBytes -or $expectedBytes -le 0) { throw ('Expected changed Preview: ' + ($check | ConvertTo-Json -Compress)) }
+          $result = Prepare-Portable $root $stage $current -Tag $tag
+          if ($result.status -ne 'staged' -or $result.downloadedFiles -ne $expectedDownloaded -or $result.reusedFiles -ne $expectedReused -or $result.downloadedBytes -ne $expectedBytes) { throw ('Differential network update failed: ' + ($result | ConvertTo-Json -Compress)) }
+          $env:DRM_UPDATE_REPORT = "Downloaded files=$($result.downloadedFiles); reused files=$($result.reusedFiles); downloaded bytes=$($result.downloadedBytes)."
+          $parent = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList '/c exit 0' -PassThru
+          $parent.WaitForExit()
+          Apply-Portable $root $stage $parent.Id $result.version
+          $report = Get-Content (Join-Path $root '.drm-portable-update-result.txt') -Raw
+          if (!$report.StartsWith("Updated to $($result.version).")) { throw $report }
+          Assert-PortableFiles $root
+          foreach ($name in ($script:PortableNames + $script:RuntimeNames)) {
             $asset = $target.assets | Where-Object { $_.name -ceq $name }
             if ((Get-FileHash (Join-Path $root $name)).Hash -ine $asset.digest.Substring(7)) { throw "Installed digest mismatch: $name" }
           }
