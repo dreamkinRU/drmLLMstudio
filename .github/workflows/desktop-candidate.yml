@@ -323,14 +323,14 @@ jobs:
         id: release_identity
         shell: bash
         env:
-          IS_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/') }}
+          IS_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'preview/') || github.head_ref == 'vibe/modular-preview-924f2c') }}
         run: |
           set -euo pipefail
           version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag=local
           if [[ "$IS_PREVIEW" == "true" ]]; then
-            if [[ "$GITHUB_HEAD_REF" == "preview/modular-delivery-20261224" ]]; then
+            if [[ "$GITHUB_HEAD_REF" == "preview/modular-delivery-20261224" || "$GITHUB_HEAD_REF" == "vibe/modular-preview-924f2c" ]]; then
               tag="preview-modular-v$version-$GITHUB_RUN_NUMBER"
             else
               tag="preview-v$version-$GITHUB_RUN_NUMBER"
@@ -727,7 +727,7 @@ jobs:
 
 
   modular_package:
-    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
+    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'preview/modular-delivery-20261224' || github.head_ref == 'vibe/modular-preview-924f2c')
     needs: [scope, desktop]
     runs-on: ubuntu-latest
     permissions:
