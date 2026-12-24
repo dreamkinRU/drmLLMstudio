@@ -14,6 +14,8 @@ PINNED = {
     ".github/workflows/desktop-candidate.yml": "18254f40db6ee00cd73b55a3275804176b22d890"
 }
 ALLOWED = set(PINNED) | {
+           "packages/visual/tests/desktop-browser.py",
+           "apps/desktop/scripts/test_portable_update.ps1",
            "tools/engineering/reuse_accepted_artifact.py",
            "tools/engineering/test_reuse_accepted_artifact.py"}
 

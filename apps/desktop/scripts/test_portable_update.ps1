@@ -141,6 +141,15 @@ try {
     Write-Host 'PASS differential file staging, no worker download/replacement, rollback'
 
 
+    $routing = @(
+        @{tag_name='preview-v0.1.17-707';draft=$false;prerelease=$true;published_at='2026-12-23T00:00:00Z'},
+        @{tag_name='preview-modular-v0.1.18-1';draft=$false;prerelease=$true;published_at='2026-12-24T00:00:00Z'}
+    )
+    if (@(Get-SortedPortableReleases $routing)[0].tag_name -cne 'preview-modular-v0.1.18-1') { throw 'Modular tag routing failed' }
+    $legacyRouting = @($routing | Where-Object { $_.tag_name -cmatch '^(preview-)?v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' })
+    if ($legacyRouting.Count -ne 1 -or $legacyRouting[0].tag_name -cne 'preview-v0.1.17-707') { throw 'Legacy routing isolation failed' }
+    Write-Host 'PASS modular tag routing and legacy isolation'
+
     # Exercise both directions with actual filesystem operations and rollback.
     $mod = Join-Path $root 'modular'
     New-Fixture $mod 'modular'
