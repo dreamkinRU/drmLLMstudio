@@ -55,6 +55,7 @@ try {
     throw 'External checksum mismatch'
   }
 
+  Add-Type -AssemblyName System.IO.Compression
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $extract = Join-Path $root 'extracted'
   New-Item -ItemType Directory -Path $extract | Out-Null

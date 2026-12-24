@@ -174,8 +174,13 @@ class IntegrationTests(unittest.TestCase):
     def test_skin_studio_package_and_launcher_contract(self):
         root = WORKFLOWS.parents[1]
         package = (root / "packages/visual/skin/standalone/package.ps1").read_text(encoding="utf-8")
+        package_test = (root / "apps/desktop/scripts/test_skin_studio_package.ps1").read_text(encoding="utf-8")
         server = (root / "packages/visual/skin/standalone/serve.ps1").read_text(encoding="utf-8")
         desktop = workflow("desktop-candidate")
+        self.assertIn("Add-Type -AssemblyName System.IO.Compression\n", package)
+        self.assertIn("Add-Type -AssemblyName System.IO.Compression.FileSystem", package)
+        self.assertIn("Add-Type -AssemblyName System.IO.Compression\n", package_test)
+        self.assertLess(package.index("Add-Type -AssemblyName System.IO.Compression\n"), package.index("[IO.Compression.ZipArchiveMode]"))
         for name in ("app.css", "app.js", "index.html", "BUILD-INFO.json", "SHA256SUMS.txt", "drmSkinStudio.zip.sha256"):
             self.assertIn(name, package)
         self.assertIn("LastWriteTime", package)

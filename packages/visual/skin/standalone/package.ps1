@@ -92,6 +92,7 @@ try {
   [IO.File]::WriteAllLines((Join-Path $stage 'SHA256SUMS.txt'), [string[]]$manifestLines, [Text.ASCIIEncoding]::new())
   $entryNames = @($manifestNames + 'SHA256SUMS.txt') | Sort-Object
 
+  Add-Type -AssemblyName System.IO.Compression
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
   try {
