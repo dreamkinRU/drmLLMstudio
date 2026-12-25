@@ -5,6 +5,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "modular-publish.yml"
 VERIFY = ROOT / "apps" / "desktop" / "scripts" / "verify_modular_candidate.ps1"
 ACCEPT = ROOT / "apps" / "desktop" / "scripts" / "accept_modular_release.ps1"
+UPDATER = ROOT / "apps" / "desktop" / "src-tauri" / "src" / "portable_update.ps1"
 SOURCE = "ebb1389c9bae9424e8907a6a2926a53ac4cc0766"
 TREE = "2504bf848324e5a87fd61d0538d3311ed89a7a24"
 TAG = "preview-modular-v0.1.20-745"
@@ -20,10 +21,10 @@ class ModularPublishWorkflowTests(unittest.TestCase):
         self.assertIn("confirm_publish:", self.text)
         self.assertIn("default: false", self.text)
         self.assertIn("cancel-in-progress: false", self.text)
-        condition = "github.event_name == 'workflow_dispatch' && inputs.confirm_publish == true && github.ref == 'refs/heads/main'"
+        condition = "github.event_name == 'workflow_dispatch' && inputs.confirm_publish == true && inputs.confirm_accept == false && github.ref == 'refs/heads/main'"
         self.assertEqual(self.text.count(condition), 2)
         publish = self.text.split("  publish:\n", 1)[1].split("  accept:\n", 1)[0]
-        accept = self.text.split("  accept:\n", 1)[1]
+        accept = self.text.split("  accept:\n", 1)[1].split("  accept_existing:\n", 1)[0]
         self.assertIn("needs: verify", publish)
         self.assertIn("needs: publish", accept)
         self.assertNotIn("pull_request_target", self.text)
@@ -31,7 +32,9 @@ class ModularPublishWorkflowTests(unittest.TestCase):
 
     def test_manual_verify_uses_exact_artifact_identity(self):
         verify = self.text.split("  verify:\n", 1)[1].split("  publish:\n", 1)[0]
-        self.assertNotIn("inputs.confirm_publish == true", verify)
+        verification = verify.split("      - name: Parse modular acceptance script\n", 1)[1]
+        self.assertNotIn("inputs.confirm_publish == true", verification)
+        self.assertNotIn("inputs.confirm_accept == true", verification)
         self.assertIn("Parse modular acceptance script", verify)
         self.assertIn("verify_modular_candidate.ps1", verify)
         for value in (
@@ -53,17 +56,19 @@ class ModularPublishWorkflowTests(unittest.TestCase):
         self.assertIn("type: string", inputs)
         self.assertNotIn("HEAD^{tree}", self.text)
         self.assertEqual(self.text.count(f"git rev-parse '{SOURCE}^{{tree}}'"), 2)
-        self.assertEqual(self.text.count("gh api repos/dreamkinRU/drmLLMstudio/commits/main"), 4)
+        self.assertEqual(self.text.count("gh api repos/dreamkinRU/drmLLMstudio/commits/main"), 5)
         verify = self.text.split("  verify:\n", 1)[1].split("  publish:\n", 1)[0]
         publish = self.text.split("  publish:\n", 1)[1].split("  accept:\n", 1)[0]
-        accept = self.text.split("  accept:\n", 1)[1]
-        for section in (verify, publish, accept):
+        accept = self.text.split("  accept:\n", 1)[1].split("  accept_existing:\n", 1)[0]
+        accept_existing = self.text.split("  accept_existing:\n", 1)[1]
+        for section in (verify, publish, accept, accept_existing):
             self.assertIn("EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}", section)
             self.assertIn("gh api repos/dreamkinRU/drmLLMstudio/commits/main", section)
         self.assertIn("if [[ \"${DISPATCH_REF}\" == 'refs/heads/main' ]]", verify)
         mutation = publish.split("      - name: Publish approved modular Preview\n", 1)[1]
         self.assertLess(mutation.index("commits/main"), mutation.index("gh release create"))
-        self.assertIn("test \"${DISPATCH_SHA}\" = \"${EXPECTED_MAIN_SHA}\"", accept)
+        for section in (accept, accept_existing):
+            self.assertIn("test \"${DISPATCH_SHA}\" = \"${EXPECTED_MAIN_SHA}\"", section)
 
     def test_existing_pr_job_verifies_without_publish(self):
         desktop = (ROOT / ".github" / "workflows" / "desktop-candidate.yml").read_text(encoding="utf-8")
@@ -93,7 +98,7 @@ class ModularPublishWorkflowTests(unittest.TestCase):
         existing = desktop.split("  accept_modular_preview_update:\n", 1)[1]
         self.assertIn("apps/desktop/scripts/accept_modular_release.ps1 -BaselineTag 'preview-v0.1.17-716' -TargetTag $tag", existing)
         self.assertNotIn("Apply-Portable $root", existing)
-        manual = self.text.split("  accept:\n", 1)[1]
+        manual = self.text.split("  accept:\n", 1)[1].split("  accept_existing:\n", 1)[0]
         self.assertIn("-BaselineTag 'preview-modular-v0.1.17-722'", manual)
         self.assertIn("-TargetTag 'preview-modular-v0.1.20-745'", manual)
         script = ACCEPT.read_text(encoding="utf-8")
@@ -101,6 +106,44 @@ class ModularPublishWorkflowTests(unittest.TestCase):
             self.assertIn(marker, script)
         stable = desktop.split("  publish:\n", 1)[1].split("  modular_package:\n", 1)[0]
         self.assertIn("stable-publish: hold", stable)
+
+    def test_accept_existing_is_non_mutating_and_verifies_exact_release(self):
+        condition = "github.event_name == 'workflow_dispatch' && inputs.confirm_accept == true && inputs.confirm_publish == false && github.ref == 'refs/heads/main'"
+        self.assertEqual(self.text.count(condition), 1)
+        self.assertEqual(self.text.count("inputs.confirm_accept == false"), 2)
+        verify = self.text.split("  verify:\n", 1)[1].split("  publish:\n", 1)[0]
+        self.assertIn("Reject conflicting publish and accept modes", verify)
+        self.assertIn("if: inputs.confirm_publish == true && inputs.confirm_accept == true", verify)
+        resume = self.text.split("  accept_existing:\n", 1)[1]
+        self.assertIn("needs: verify", resume)
+        self.assertNotIn("contents: write", resume)
+        self.assertNotIn("gh release create", resume)
+        self.assertNotIn("gh release edit", resume)
+        self.assertEqual(self.text.count("gh release create"), 1)
+        self.assertEqual(self.text.count("gh release edit"), 1)
+        for marker in (
+            "gh release download 'preview-modular-v0.1.20-745'",
+            "len(release['assets']) != 13",
+            "58c991c3e91c73ab1dc3379a709fbf77df57b4973adecca98677f89aa68f6baf",
+            "fd02a6c3a26d9d4b53149a4eddffb033b104474565bc82ca481b3f19205d6ae7",
+            "7aee00bb50248093bd6e89270bb0de7586438a6cc96b49d21925f5b955aa8ce4",
+            "sha256sum -c SHA256SUMS.txt",
+            "EXISTING_MODULAR_RELEASE_IDENTITY_PASS",
+            "accept_modular_release.ps1",
+        ):
+            self.assertIn(marker, resume)
+
+    def test_manifest_mismatch_reports_runtime_identity(self):
+        script = UPDATER.read_text(encoding="utf-8")
+        for marker in (
+            "hashes=$($hashes.Count)",
+            "inventory=$($inventory.Count)",
+            "modules=$($modules.Count)",
+            "assets=$($release.assets.Count)",
+            "tag=$tag",
+            "manifestSha256=$manifestReadbackHash",
+        ):
+            self.assertIn(marker, script)
 
     def test_ci_engineering_includes_modular_publish_contract(self):
         core = (ROOT / ".github" / "workflows" / "core-candidate.yml").read_text(encoding="utf-8")
