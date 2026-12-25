@@ -45,7 +45,7 @@ try {
   }
   Copy-Item -LiteralPath $sentinel -Destination (Join-Path $baselineCopy 'user-data.txt')
   $baselineExeHash = (Get-FileHash -LiteralPath (Join-Path $baselineCopy 'drmLLMstudio.exe') -Algorithm SHA256).Hash
-  $runtimeNames = @($script:PortableNames[1]) + $script:RuntimeNames
+  $rollbackRuntimeNames = @($script:PortableNames[1]) + $script:RuntimeNames
 
   $version = (Get-Content ./apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
   if ([version]$version -lt [version]$CurrentVersion) { throw 'Target is older than baseline' }
@@ -113,7 +113,7 @@ try {
   $rollbackSentinel = Join-Path $rollback 'user-data.txt'
   Copy-Item -LiteralPath (Join-Path $baselineCopy 'user-data.txt') -Destination $rollbackSentinel
   $timestamps = @{}
-  foreach ($name in $runtimeNames) {
+  foreach ($name in $rollbackRuntimeNames) {
     $path = Join-Path $rollback $name
     if (Test-Path -LiteralPath $path) { $timestamps[$name] = (Get-Item -LiteralPath $path).LastWriteTimeUtc }
   }
