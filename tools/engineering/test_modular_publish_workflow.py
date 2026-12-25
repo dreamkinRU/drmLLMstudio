@@ -20,7 +20,7 @@ class ModularPublishWorkflowTests(unittest.TestCase):
         self.assertIn("confirm_publish:", self.text)
         self.assertIn("default: false", self.text)
         self.assertIn("cancel-in-progress: false", self.text)
-        condition = "github.event_name == 'workflow_dispatch' && inputs.confirm_publish == true"
+        condition = "github.event_name == 'workflow_dispatch' && inputs.confirm_publish == true && github.ref == 'refs/heads/main'"
         self.assertEqual(self.text.count(condition), 2)
         publish = self.text.split("  publish:\n", 1)[1].split("  accept:\n", 1)[0]
         accept = self.text.split("  accept:\n", 1)[1]
@@ -45,6 +45,25 @@ class ModularPublishWorkflowTests(unittest.TestCase):
             "7aee00bb50248093bd6e89270bb0de7586438a6cc96b49d21925f5b955aa8ce4",
         ):
             self.assertIn(value, self.text)
+
+    def test_main_gate_uses_exact_dispatch_sha_without_self_reference(self):
+        inputs = self.text.split("    inputs:\n", 1)[1].split("\n\nconcurrency:", 1)[0]
+        self.assertIn("expected_main_sha:", inputs)
+        self.assertIn("required: true", inputs)
+        self.assertIn("type: string", inputs)
+        self.assertNotIn("HEAD^{tree}", self.text)
+        self.assertEqual(self.text.count(f"git rev-parse '{SOURCE}^{{tree}}'"), 2)
+        self.assertEqual(self.text.count("gh api repos/dreamkinRU/drmLLMstudio/commits/main"), 4)
+        verify = self.text.split("  verify:\n", 1)[1].split("  publish:\n", 1)[0]
+        publish = self.text.split("  publish:\n", 1)[1].split("  accept:\n", 1)[0]
+        accept = self.text.split("  accept:\n", 1)[1]
+        for section in (verify, publish, accept):
+            self.assertIn("EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}", section)
+            self.assertIn("gh api repos/dreamkinRU/drmLLMstudio/commits/main", section)
+        self.assertIn("if [[ \"${DISPATCH_REF}\" == 'refs/heads/main' ]]", verify)
+        mutation = publish.split("      - name: Publish approved modular Preview\n", 1)[1]
+        self.assertLess(mutation.index("commits/main"), mutation.index("gh release create"))
+        self.assertIn("test \"${DISPATCH_SHA}\" = \"${EXPECTED_MAIN_SHA}\"", accept)
 
     def test_existing_pr_job_verifies_without_publish(self):
         desktop = (ROOT / ".github" / "workflows" / "desktop-candidate.yml").read_text(encoding="utf-8")

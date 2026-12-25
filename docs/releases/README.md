@@ -13,8 +13,9 @@ Changelog опубликованных релизов живёт в git рядо
 ## Modular Preview publish
 
 - Job `modular_publish_verify` в `.github/workflows/desktop-candidate.yml` выполняет verify exact artifact только на выделенной PR-ветке. `.github/workflows/modular-publish.yml` является manual-only `workflow_dispatch`; automatic PR/push publish не добавляется.
-- Фактический publish требует ручного `workflow_dispatch` с `confirm_publish=true` после отдельного owner approval. Текущий candidate зафиксирован как artifact `17807633269`, run `51682554532`, tag `preview-modular-v0.1.20-745` и source SHA `ebb1389c9bae9424e8907a6a2926a53ac4cc0766`.
-- Перед publish проверяются artifact digest, 13 файлов, все hashes, EXE build tag и совпадение дерева `main` с approved candidate. При изменении `main` или истечении artifact нужен новый candidate, а не обход проверки.
+- Manual dispatch требует exact `expected_main_sha` — 40-hex SHA `main`, отдельно approved владельцем для этого запуска. `confirm_publish=false` выполняет только verify; фактические publish и accept дополнительно требуют `confirm_publish=true` и dispatch именно с `refs/heads/main`. Текущий candidate зафиксирован как artifact `17807633269`, run `51682554532`, tag `preview-modular-v0.1.20-745` и source SHA `ebb1389c9bae9424e8907a6a2926a53ac4cc0766`.
+- Verify, publish и accept сверяют фактический SHA `main` через GitHub API с `expected_main_sha`; для dispatch с `main` также требуется совпадение `github.sha`, а перед `gh release create` проверка повторяется. Candidate source tree остаётся pinned к `2504bf848324e5a87fd61d0538d3311ed89a7a24`; самоссылающееся сравнение `HEAD^{tree}` не используется. При изменении `main` нужен новый owner-approved `expected_main_sha`, при истечении artifact — новый candidate.
+- Перед publish проверяются artifact digest, 13 файлов, все hashes и EXE build tag.
 - Publish создаёт prerelease с `--latest=false`, после чего отдельный job проверяет real network update, restart, idempotence и rollback. При отказе acceptance release автоматически не удаляется; требуется owner review.
 - Modular publish не снимает `stable-publish: hold` и не публикует Stable. Actions artifact сам по себе не является Release.
 

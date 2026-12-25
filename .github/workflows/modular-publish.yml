@@ -2,6 +2,10 @@ name: Modular Preview publish
 on:
   workflow_dispatch:
     inputs:
+      expected_main_sha:
+        description: 'Exact main commit SHA approved for this verify/publish dispatch'
+        required: true
+        type: string
       confirm_publish:
         description: 'Publish exact modular artifact 17807633269 as preview-modular-v0.1.20-745 after verification'
         required: true
@@ -48,16 +52,25 @@ jobs:
         shell: pwsh
         run: |
           & ./apps/desktop/scripts/verify_modular_candidate.ps1 -Root ./candidate -ExpectedSourceSha 'ebb1389c9bae9424e8907a6a2926a53ac4cc0766' -ExpectedTag 'preview-modular-v0.1.20-745' -ExpectedAppVersion '0.1.20' -ExpectedExeSha 'fd02a6c3a26d9d4b53149a4eddffb033b104474565bc82ca481b3f19205d6ae7' -ExpectedSkinSha '7aee00bb50248093bd6e89270bb0de7586438a6cc96b49d21925f5b955aa8ce4'
-      - name: Verify approved main tree before manual publish
+      - name: Verify approved main SHA and candidate source tree
         if: github.event_name == 'workflow_dispatch'
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+          DISPATCH_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse 'HEAD^{tree}')" = '2504bf848324e5a87fd61d0538d3311ed89a7a24'
+          [[ "${EXPECTED_MAIN_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          test "$(gh api repos/dreamkinRU/drmLLMstudio/commits/main --jq '.sha')" = "${EXPECTED_MAIN_SHA}"
+          if [[ "${DISPATCH_REF}" == 'refs/heads/main' ]]; then
+            test "${DISPATCH_SHA}" = "${EXPECTED_MAIN_SHA}"
+          fi
           test "$(git rev-parse 'ebb1389c9bae9424e8907a6a2926a53ac4cc0766^{tree}')" = '2504bf848324e5a87fd61d0538d3311ed89a7a24'
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.confirm_publish == true
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_publish == true && github.ref == 'refs/heads/main'
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -66,16 +79,20 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
+      EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
+      DISPATCH_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check approved tree and release absence
+      - name: Check approved main SHA and release absence
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse 'HEAD^{tree}')" = '2504bf848324e5a87fd61d0538d3311ed89a7a24'
+          [[ "${EXPECTED_MAIN_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          test "${DISPATCH_SHA}" = "${EXPECTED_MAIN_SHA}"
+          test "$(gh api repos/dreamkinRU/drmLLMstudio/commits/main --jq '.sha')" = "${EXPECTED_MAIN_SHA}"
           test "$(git rev-parse 'ebb1389c9bae9424e8907a6a2926a53ac4cc0766^{tree}')" = '2504bf848324e5a87fd61d0538d3311ed89a7a24'
           if gh release view 'preview-modular-v0.1.20-745' --repo dreamkinRU/drmLLMstudio >/dev/null 2>&1; then
             echo 'Refusing to overwrite an existing modular release'
@@ -101,11 +118,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "${DISPATCH_SHA}" = "${EXPECTED_MAIN_SHA}"
+          test "$(gh api repos/dreamkinRU/drmLLMstudio/commits/main --jq '.sha')" = "${EXPECTED_MAIN_SHA}"
           gh release create 'preview-modular-v0.1.20-745' drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt ggml-base.dll ggml-cpu.dll ggml-vulkan.dll ggml.dll llama-common.dll llama.dll drm-shaders.pack drmSkinStudio.zip drmSkinStudio.zip.sha256 --repo dreamkinRU/drmLLMstudio --draft --prerelease --target 'ebb1389c9bae9424e8907a6a2926a53ac4cc0766' --title 'drmLLMstudio Modular Preview 0.1.20 (745)' --notes 'Production verified modular Portable files with separate optional Skin Studio assets. Exact artifact 17807633269 from run 51682554532.'
           gh release edit 'preview-modular-v0.1.20-745' --repo dreamkinRU/drmLLMstudio --draft=false --prerelease --latest=false
 
   accept:
-    if: github.event_name == 'workflow_dispatch' && inputs.confirm_publish == true
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_publish == true && github.ref == 'refs/heads/main'
     needs: publish
     runs-on: windows-2025-vs2026
     timeout-minutes: 20
@@ -116,6 +135,17 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Check approved main SHA before acceptance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "${EXPECTED_MAIN_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          test "${DISPATCH_SHA}" = "${EXPECTED_MAIN_SHA}"
+          test "$(gh api repos/dreamkinRU/drmLLMstudio/commits/main --jq '.sha')" = "${EXPECTED_MAIN_SHA}"
       - name: Accept modular network update restart and rollback
         shell: powershell
         env:
