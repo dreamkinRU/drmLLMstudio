@@ -16,6 +16,26 @@ function Assert-Throws([scriptblock]$Action, [string]$Reason) {
     try { & $Action } catch { $rejected = $true }
     if (-not $rejected) { throw "Expected rejection: $Reason" }
 }
+function Test-AcceptRollbackScope([string]$TestRoot) {
+    $root = Join-Path $TestRoot 'accept-source'
+    $rollback = Join-Path $TestRoot 'accept-rollback'
+    $next = Join-Path $TestRoot 'accept-next'
+    New-Fixture $root 'target'
+    New-Fixture $rollback 'baseline'
+    New-Item -ItemType Directory -Path $next | Out-Null
+    $script:PortableNames[0..2] | ForEach-Object {
+        "$((Get-FileHash -LiteralPath (Join-Path $root $_)).Hash)  $_"
+    } | Set-Content -Encoding ascii (Join-Path $next 'SHA256SUMS.txt')
+    $acceptSourceRoot = $root
+    $acceptText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'accept_modular_release.ps1'))
+    $match = [regex]::Match($acceptText, '\$null = Stage-ChangedFiles \$rollback \$next \{(?<body>.*?)\}', [Text.RegularExpressions.RegexOptions]::Singleline)
+    if (!$match.Success) { throw 'Accept rollback scriptblock missing' }
+    $download = [scriptblock]::Create($match.Groups['body'].Value)
+    $null = Stage-ChangedFiles $rollback $next $download
+    foreach ($name in $script:PortableNames[0..2]) {
+        Assert-Hash (Join-Path $next $name) (Get-FileHash -LiteralPath (Join-Path $root $name)).Hash
+    }
+}
 try {
     # Mixed real release tag shapes: stable tags are not Int64, numeric run
     # numbers sort numerically, and drafts/non-version tags never participate.
@@ -144,7 +164,8 @@ try {
     Restore-PortableFiles $installed $deltaBackup
     Assert-PortableFiles $installed
     Write-Host 'PASS differential file staging, no worker download/replacement, rollback'
-
+    Test-AcceptRollbackScope $root
+    Write-Host 'PASS accept rollback scriptblock preserves target source scope'
 
     $routing = @(
         @{tag_name='preview-v0.1.17-707';draft=$false;prerelease=$true;published_at='2026-12-23T00:00:00Z'},

@@ -118,9 +118,10 @@ try {
     if (Test-Path -LiteralPath $path) { $timestamps[$name] = (Get-Item -LiteralPath $path).LastWriteTimeUtc }
   }
   Copy-Item -LiteralPath (Join-Path $root 'SHA256SUMS.txt') -Destination (Join-Path $next 'SHA256SUMS.txt')
+  $acceptSourceRoot = $root
   $null = Stage-ChangedFiles $rollback $next {
     param($name, $destination)
-    Copy-Item -LiteralPath (Join-Path $root $name) -Destination $destination -Force
+    Copy-Item -LiteralPath (Join-Path $acceptSourceRoot $name) -Destination $destination -Force
   }
   Replace-PortableFiles $rollback $next $backup
   Assert-PortableFiles $rollback
