@@ -107,6 +107,12 @@ class ModularPublishWorkflowTests(unittest.TestCase):
         stable = desktop.split("  publish:\n", 1)[1].split("  modular_package:\n", 1)[0]
         self.assertIn("stable-publish: hold", stable)
 
+    def test_accept_script_preserves_script_runtime_inventory(self):
+        script = ACCEPT.read_text(encoding="utf-8")
+        self.assertIn("$rollbackRuntimeNames = @($script:PortableNames[1]) + $script:RuntimeNames", script)
+        self.assertIn("foreach ($name in $rollbackRuntimeNames)", script)
+        self.assertNotRegex(script, r"(?im)^\s*\$runtimeNames\s*=")
+
     def test_accept_existing_is_non_mutating_and_verifies_exact_release(self):
         condition = "github.event_name == 'workflow_dispatch' && inputs.confirm_accept == true && inputs.confirm_publish == false && github.ref == 'refs/heads/main'"
         self.assertEqual(self.text.count(condition), 1)
