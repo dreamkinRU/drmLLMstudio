@@ -32,7 +32,7 @@ class FinalTriggerContractTests(unittest.TestCase):
                 self.assertIn("needs.scope.outputs.full == 'true'", source)
 
     def test_diagnostics_are_manual(self):
-        for name in ("engineering-ci-final", "engineering-ci-evidence", "cancel-webview", "r1-native-acceptance", "vulkan-candidate", "shader-acceptance"):
+        for name in ("engineering-ci-final", "engineering-ci-evidence", "cancel-webview", "r1-native-acceptance", "vulkan-candidate", "shader-acceptance", "modular-publish"):
             source = (ROOT / (name + ".yml")).read_text(encoding="utf-8")
             self.assertRegex(source, r"(?m)^  workflow_dispatch:")
             self.assertNotRegex(source, r"(?m)^  (pull_request|push):")
