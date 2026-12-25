@@ -194,7 +194,6 @@ jobs:
         run: |
           set -euo pipefail
           release_json="${RUNNER_TEMP}/modular-release.json"
-          release_check="${RUNNER_TEMP}/modular-release-check"
           gh release view 'preview-modular-v0.1.20-745' --repo dreamkinRU/drmLLMstudio --json tagName,isDraft,isPrerelease,targetCommitish,assets > "$release_json"
           python - "$release_json" <<'PY'
           import json
@@ -215,17 +214,20 @@ jobs:
               raise SystemExit('Existing modular release inventory mismatch')
           print('EXISTING_MODULAR_RELEASE_IDENTITY_PASS assets=13 sourceSha=' + release['targetCommitish'])
           PY
-          mkdir -p "$release_check"
-          gh release download 'preview-modular-v0.1.20-745' --repo dreamkinRU/drmLLMstudio --dir "$release_check"
-          test "$(find "$release_check" -maxdepth 1 -type f | wc -l)" -eq 13
-          test "$(find "$release_check" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 0
-          test "$(sha256sum "$release_check/SHA256SUMS.txt" | cut -d' ' -f1)" = '58c991c3e91c73ab1dc3379a709fbf77df57b4973adecca98677f89aa68f6baf'
-          test "$(sha256sum "$release_check/drmLLMstudio.exe" | cut -d' ' -f1)" = 'fd02a6c3a26d9d4b53149a4eddffb033b104474565bc82ca481b3f19205d6ae7'
-          test "$(sha256sum "$release_check/drmSkinStudio.zip" | cut -d' ' -f1)" = '7aee00bb50248093bd6e89270bb0de7586438a6cc96b49d21925f5b955aa8ce4'
-          cd "$release_check"
-          sha256sum -c SHA256SUMS.txt
-          sha256sum -c drmSkinStudio.zip.sha256
-          grep -Fxq '7aee00bb50248093bd6e89270bb0de7586438a6cc96b49d21925f5b955aa8ce4  drmSkinStudio.zip' drmSkinStudio.zip.sha256
+      - name: Verify existing modular release files
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $releaseCheck = Join-Path $env:RUNNER_TEMP 'modular-release-check'
+          New-Item -ItemType Directory -Path $releaseCheck -Force | Out-Null
+          gh release download 'preview-modular-v0.1.20-745' --repo dreamkinRU/drmLLMstudio --dir $releaseCheck
+          if ($LASTEXITCODE -ne 0) { throw 'Existing modular release download failed' }
+          $manifestPath = Join-Path $releaseCheck 'SHA256SUMS.txt'
+          $manifestHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
+          if ($manifestHash -ine '58c991c3e91c73ab1dc3379a709fbf77df57b4973adecca98677f89aa68f6baf') { throw "Existing modular manifest SHA-256 mismatch: $manifestHash" }
+          Write-Host "EXISTING_MODULAR_MANIFEST_SHA_PASS sha256=$manifestHash"
+          & ./apps/desktop/scripts/verify_modular_candidate.ps1 -Root $releaseCheck -ExpectedSourceSha 'ebb1389c9bae9424e8907a6a2926a53ac4cc0766' -ExpectedTag 'preview-modular-v0.1.20-745' -ExpectedAppVersion '0.1.20' -ExpectedExeSha 'fd02a6c3a26d9d4b53149a4eddffb033b104474565bc82ca481b3f19205d6ae7' -ExpectedSkinSha '7aee00bb50248093bd6e89270bb0de7586438a6cc96b49d21925f5b955aa8ce4'
       - name: Accept existing modular network update restart and rollback
         shell: powershell
         env:
