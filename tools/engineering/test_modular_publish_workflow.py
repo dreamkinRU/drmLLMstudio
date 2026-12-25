@@ -127,11 +127,20 @@ class ModularPublishWorkflowTests(unittest.TestCase):
             "58c991c3e91c73ab1dc3379a709fbf77df57b4973adecca98677f89aa68f6baf",
             "fd02a6c3a26d9d4b53149a4eddffb033b104474565bc82ca481b3f19205d6ae7",
             "7aee00bb50248093bd6e89270bb0de7586438a6cc96b49d21925f5b955aa8ce4",
-            "sha256sum -c SHA256SUMS.txt",
+            "Verify existing modular release files",
+            "EXISTING_MODULAR_MANIFEST_SHA_PASS",
+            "verify_modular_candidate.ps1 -Root $releaseCheck",
+            "Existing modular release download failed",
             "EXISTING_MODULAR_RELEASE_IDENTITY_PASS",
             "accept_modular_release.ps1",
         ):
             self.assertIn(marker, resume)
+        self.assertNotIn('find "$release_check"', resume)
+        self.assertNotIn("sha256sum -c SHA256SUMS.txt", resume)
+        self.assertIn("$manifestHash -ine '58c991c3e91c73ab1dc3379a709fbf77df57b4973adecca98677f89aa68f6baf'", resume)
+        self.assertNotIn("$manifestHash -cne", resume)
+        download = resume.split("gh release download 'preview-modular-v0.1.20-745'", 1)[1]
+        self.assertLess(download.index("LASTEXITCODE"), download.index("verify_modular_candidate.ps1"))
 
     def test_manifest_mismatch_reports_runtime_identity(self):
         script = UPDATER.read_text(encoding="utf-8")
