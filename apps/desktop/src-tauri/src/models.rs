@@ -16,7 +16,7 @@ fn push_known_root(roots: &mut Vec<PathBuf>, path: PathBuf) {
     }
 }
 
-fn known_model_roots_from(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+pub(crate) fn known_model_roots_from(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     for key in ["OLLAMA_MODELS", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"] {
         if let Some(path) = get(key) {
@@ -42,7 +42,7 @@ fn known_model_roots() -> Vec<PathBuf> {
     known_model_roots_from(|key| std::env::var_os(key))
 }
 
-fn discover_known_model_files_in(roots: Vec<PathBuf>) -> Result<Vec<ModelCandidate>, String> {
+pub(crate) fn discover_known_model_files_in(roots: Vec<PathBuf>) -> Result<Vec<ModelCandidate>, String> {
     let mut files = Vec::new();
     let mut errors = Vec::new();
     for root in roots {
