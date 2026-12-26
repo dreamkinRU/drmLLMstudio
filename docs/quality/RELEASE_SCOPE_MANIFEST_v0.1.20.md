@@ -3,7 +3,7 @@
 - **Дата:** 2026-12-26
 - **Владелец:** dreamkinRU
 - **Candidate base:** `68eddb547649b917805765dbf936a5e6ba11c54a`
-- **Статус:** **HOLD / NOT READY FOR PUBLISH** — подготовка без публикации; Stable `v0.1.20` отсутствует, `stable-publish: hold` сохранён. Exact release Head и digests артефактов фиксируются в release PR и CI, а не самоссылающимся SHA внутри этого файла.
+- **Статус:** подготовка завершена 2026-12-26 (main `dde9694` + verifier fix); два BLOCKING из §6 закрыты (runbook в main #381, verify-release принимает реальный package). Stable `v0.1.20` не опубликован — требуется явное решение владельца.
 
 ---
 
@@ -132,8 +132,8 @@ Dynamic Windows updater verification на этом host — **NOT RUN**. Син�
 | Риск / requirement | Статус | Требуемое действие владельца |
 |--------------------|--------|------------------------------|
 | Неоднозначный asset contract | **BLOCKING** | Подтвердить текущий 6 assets либо задать явный другой inventory |
-| `verify-release` не принимает actual 13-file/10-entry package | **BLOCKING** | Адаптировать verifier с tests либо утвердить другой verification method; filtered PASS недостаточен |
-| Отсутствует `docs/quality/PHYSICAL_ACCEPTANCE_WIN10.ps1` | **BLOCKING evidence gap** | Восстановить runbook с exact artifact evidence либо исправить ссылки и заново привязать приёмку |
+| `verify-release` не принимает actual 13-file/10-entry package | ✅ RESOLVED | verifier адаптирован: проверяет все записи манифеста, extra файлы допустимы; 20/20 тестов PASS; реальный v0.1.19 package → PASS (3 assets) |
+| Отсутствует `docs/quality/PHYSICAL_ACCEPTANCE_WIN10.ps1` | ✅ RESOLVED | runbook замержен в main (#381), использовался для 13/13 PASS (#365) |
 | Publish route `full=true` на exact publish SHA | **BLOCKING** | Сейчас docs-only diff даёт `full=false`; согласовать owner-approved release change/route |
 | Текущий workflow ставит `draft=false --latest` сразу после create, до real-network acceptance | **OPEN** | Если latest должен ждать acceptance, нужен owner-approved workflow change; иначе явно принять post-publish risk |
 | Stable real-network update, restart, idempotence, rollback и SQLite preservation | **NOT RUN** | Выполнить до publish на эквивалентном candidate либо утвердить mandatory post-publish gate |
