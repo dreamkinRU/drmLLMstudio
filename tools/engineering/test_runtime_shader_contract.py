@@ -239,6 +239,17 @@ class ContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing"):
             verify_release(self.assets, sums)
 
+    def test_verify_release_parses_comments_and_star_markers(self):
+        import hashlib
+        sums = self.root / "SHA256SUMS.txt"
+        entry = self.assets / "README.md"
+        if not entry.exists():
+            entry.write_bytes(b"readme")
+        digest = hashlib.sha256(entry.read_bytes()).hexdigest()
+        sums.write_text(f"# release manifest v0.1.20\n{digest} *README.md\n")
+        matched = verify_release(self.assets, sums)
+        self.assertEqual(matched, {"README.md": digest})
+
     def test_verify_release_cli_dispatch(self):
         sums = self.root / "SHA256SUMS.txt"
         sums.write_text("".join(
