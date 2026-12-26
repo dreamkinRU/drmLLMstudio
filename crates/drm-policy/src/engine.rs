@@ -93,7 +93,10 @@ impl PolicyEngine {
         scope: Scope,
         grant: Option<Grant>,
     ) -> Result<(), PolicyError> {
-        let global = matches!(action, Action::ReadStatus | Action::ReadHardware);
+        let global = matches!(
+            action,
+            Action::ReadStatus | Action::ReadHardware | Action::ReadPerformance
+        );
         if !id(caller)
             || match &scope {
                 Scope::Global => !global,

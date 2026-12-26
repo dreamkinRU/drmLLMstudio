@@ -308,6 +308,10 @@ fn route(req: &Request, host: &Host, token: &str) -> Response {
             Ok(value) => json_value(200, &value),
             Err(e) => json_response(500, serde_json::json!({"error": e})),
         },
+        ("GET", "/api/performance") => match host.performance() {
+            Ok(value) => json_value(200, &value),
+            Err(e) => json_response(500, serde_json::json!({"error": e})),
+        },
         ("GET", "/api/sessions") => match host.sessions() {
             Ok(value) => json_value(200, &value),
             Err(e) => json_response(500, serde_json::json!({"error": e})),
@@ -341,8 +345,10 @@ fn route(req: &Request, host: &Host, token: &str) -> Response {
                 Err(_) => json_response(400, serde_json::json!({"error": "bad cancel body"})),
             }
         }
-        (_, "/api/status") | (_, "/api/hardware") | (_, "/api/sessions") | (_, "/api/history")
-        | (_, "/api/cancel") => json_response(405, serde_json::json!({"error": "method"})),
+        (_, "/api/status") | (_, "/api/hardware") | (_, "/api/performance")
+        | (_, "/api/sessions") | (_, "/api/history") | (_, "/api/cancel") => {
+            json_response(405, serde_json::json!({"error": "method"}))
+        }
         _ => json_response(404, serde_json::json!({"error": "not found"})),
     }
 }

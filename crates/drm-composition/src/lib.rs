@@ -1,6 +1,6 @@
 //! Typed composition candidate. Explicit activation only; no external IPC gateway.
 #![forbid(unsafe_code)]
-use drm_contracts::dto::{CancelGenerationResult, Command, OperationRequest};
+use drm_contracts::dto::{CancelGenerationResult, Command, OperationRequest, PerformanceSnapshot};
 use drm_policy::{
     Action, Authorization, ChallengeId, Decision, Grant, PolicyEngine, PolicyError, Scope,
 };
@@ -32,6 +32,7 @@ pub enum CoreError {
 pub enum CoreResult {
     Status(RuntimeStatus),
     Hardware(Box<drm_platform::HardwarePassport>),
+    Performance(Box<PerformanceSnapshot>),
     SessionCreated { session_id: String, replay: bool },
     HistoricalGeneration(Box<GenerationRecord>),
     History(Vec<HistoryEntry>),
@@ -68,6 +69,7 @@ pub struct Core {
     generations: BTreeMap<String, ActiveGeneration>,
     llm_quarantine: Vec<llm_session::Coordinator<Arc<Reservation>, std::process::Child>>,
     llm_retry_after: Option<Instant>,
+    performance: PerformanceSnapshot,
 }
 /// Resolved by the trusted host, never from IPC resource estimates.
 pub struct GenerationLaunch {

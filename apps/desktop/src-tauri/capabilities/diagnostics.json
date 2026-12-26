@@ -19,6 +19,7 @@
     "allow-select-local-model",
     "allow-configure-local-inference",
     "allow-generate-local",
+    "allow-read-performance",
     "allow-check-portable-update",
     "allow-update-portable",
     "core:event:allow-listen",

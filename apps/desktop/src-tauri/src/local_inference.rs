@@ -5,7 +5,10 @@ use drm_composition::{Core, CoreReply, CoreResult, LocalChat};
 use drm_llm::local_wire::{assistant_context, ResponseMode, Turn, MAX_HISTORY, MAX_PROMPT_BYTES};
 use crate::resident_worker::ResidentWorker;
 use drm_contracts::{
-    dto::{CancelGenerationParams, CancelGenerationResult, CancellationOutcome, Command, OperationRequest},
+    dto::{
+        CancelGenerationParams, CancelGenerationResult, CancellationOutcome, Command,
+        OperationRequest, PerformanceSnapshot,
+    },
     GenerationState,
 };
 use serde::{Deserialize, Serialize};
@@ -166,6 +169,7 @@ struct State {
     settings: InferenceSettings,
     stopping: bool,
     updating: bool,
+    performance: PerformanceSnapshot,
 }
 
 #[derive(Default)]
@@ -374,7 +378,7 @@ impl LocalInference {
             stream_epoch: fresh_id("epoch"),
         };
         let cancelled = Arc::new(AtomicBool::new(false));
-        let (model, settings, worker) = {
+        let (model, settings, worker, performance) = {
             let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
             if state.stopping || state.updating { return Err("runtime is shutting down or updating".into()); }
             if state.job.is_some() { return Err("Another generation is active".into()); }
@@ -383,10 +387,16 @@ impl LocalInference {
             validate_model_kind(&model)?;
             let worker = worker_binary(state.settings.backend)?;
             state.job = Some(Job { id: id.clone(), cancelled: Arc::clone(&cancelled), join: None });
-            (model, state.settings.clone(), worker)
+            state.performance = PerformanceSnapshot {
+                generation_id: Some(id.generation_id.clone()),
+                session_id: Some(id.session_id.clone()),
+                ..PerformanceSnapshot::default()
+            };
+            (model, state.settings.clone(), worker, state.performance.clone())
         };
         let (chat, history) = match (|| -> Result<(LocalChat, Vec<Turn>), String> {
             let mut core = core.lock().map_err(|_| "core unavailable".to_owned())?;
+            core.update_performance(performance);
             if !core.storage_active() {
                 return Err("Create or select a local session first".into());
             }
@@ -405,6 +415,7 @@ impl LocalInference {
             }
         };
         let runtime = Arc::clone(self);
+        let metrics_core = Arc::clone(&core);
         let id_for_thread = id.clone();
         let launch = thread::Builder::new().name("drm-local-worker".into()).spawn(move || {
             let mut chat = chat;
@@ -418,6 +429,21 @@ impl LocalInference {
                 });
                 Ok(())
             }, |report| {
+                let snapshot = runtime.state.lock().ok().map(|mut state| {
+                    let snapshot = crate::performance::merge_report(
+                        &state.performance,
+                        &id_for_thread.generation_id,
+                        &id_for_thread.session_id,
+                        report,
+                    );
+                    state.performance = snapshot.clone();
+                    snapshot
+                });
+                if let Some(snapshot) = snapshot {
+                    if let Ok(mut core) = metrics_core.lock() {
+                        core.update_performance(snapshot);
+                    }
+                }
                 let _ = app.emit("local-generation-metrics", MetricsEvent {
                     generation_id: id_for_thread.generation_id.clone(),
                     session_id: id_for_thread.session_id.clone(),

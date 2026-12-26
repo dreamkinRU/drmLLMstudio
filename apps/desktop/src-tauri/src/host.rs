@@ -4,7 +4,7 @@ use drm_composition::{Core, CoreError, CoreReply, CoreResult};
 use drm_contracts::{
     dto::{
         CancelGenerationParams, CancelGenerationResult, Command, GpuInfo, HardwarePassport,
-        HistoryEntry, OperationRequest, ReadHistoryParams, StructuredError,
+        HistoryEntry, OperationRequest, PerformanceSnapshot, ReadHistoryParams, StructuredError,
     },
     RetryDisposition, CONTRACT_VERSION,
 };
@@ -97,6 +97,7 @@ impl Host {
         let operation_id = match command {
             Command::GetStatus => "desktop-status",
             Command::HardwareSnapshot => "desktop-hardware",
+            Command::PerformanceSnapshot => "desktop-performance",
             Command::ReadHistory(_) => "desktop-history",
             _ => return Err("unsupported diagnostic command".into()),
         };
@@ -133,6 +134,13 @@ impl Host {
                 architecture: value.architecture.into(),
             }),
             _ => Err("unexpected hardware response".into()),
+        }
+    }
+
+    pub(crate) fn performance(&self) -> Result<PerformanceSnapshot, String> {
+        match self.query(Command::PerformanceSnapshot)? {
+            CoreResult::Performance(value) => Ok(*value),
+            _ => Err("unexpected performance response".into()),
         }
     }
 

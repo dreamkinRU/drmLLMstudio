@@ -136,6 +136,9 @@ pub enum Command {
     #[serde(rename = "hardware.get_snapshot")]
     #[ts(rename = "hardware.get_snapshot")]
     HardwareSnapshot,
+    #[serde(rename = "performance.get_snapshot")]
+    #[ts(rename = "performance.get_snapshot")]
+    PerformanceSnapshot,
     #[serde(rename = "models.register")]
     #[ts(rename = "models.register")]
     RegisterModel(RegisterParams),
@@ -296,6 +299,27 @@ pub struct HardwarePassport {
     pub architecture: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct PerformanceSnapshot {
+    pub generation_id: Option<String>,
+    pub session_id: Option<String>,
+    pub stage: Option<String>,
+    pub backend: Option<String>,
+    pub device: Option<String>,
+    pub first_token_ms: Option<u32>,
+    pub prefill_ms: Option<u32>,
+    pub decode_ms: Option<u32>,
+    pub generated_tokens: Option<u32>,
+    pub decode_tokens_per_second: Option<f64>,
+    pub gpu_total_bytes: Option<String>,
+    pub gpu_free_bytes: Option<String>,
+    pub ram_total_bytes: Option<String>,
+    pub ram_available_bytes: Option<String>,
+}
+
 /// Adapter contract v0.1: full durable generation record for Visual.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -354,6 +378,7 @@ pub fn typescript_dtos() -> String {
         StatusResult,
         GpuInfo,
         HardwarePassport,
+        PerformanceSnapshot,
         HistoryRecord,
         HistoryPage
     );

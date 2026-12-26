@@ -8,6 +8,7 @@ const MAX_INPUT: usize = 1024 * 1024;
 pub enum Action {
     ReadStatus,
     ReadHardware,
+    ReadPerformance,
     RegisterModel,
     LoadModel,
     Generate,
@@ -22,6 +23,7 @@ pub(crate) fn action(command: &Command) -> Action {
     match command {
         Command::GetStatus => Action::ReadStatus,
         Command::HardwareSnapshot => Action::ReadHardware,
+        Command::PerformanceSnapshot => Action::ReadPerformance,
         Command::RegisterModel(_) => Action::RegisterModel,
         Command::Load(_) => Action::LoadModel,
         Command::Generate(_) => Action::Generate,
@@ -41,7 +43,9 @@ pub enum Scope {
 
 pub(crate) fn scope(command: &Command) -> Scope {
     match command {
-        Command::GetStatus | Command::HardwareSnapshot => Scope::Global,
+        Command::GetStatus | Command::HardwareSnapshot | Command::PerformanceSnapshot => {
+            Scope::Global
+        }
         Command::RegisterModel(p) => Scope::Resource(p.broker_selection.clone()),
         Command::Load(p) => Scope::Resource(p.artifact_id.clone()),
         Command::Generate(p) => Scope::Resource(p.session_id.clone()),
@@ -62,7 +66,7 @@ pub(crate) fn valid(request: &OperationRequest) -> bool {
         return false;
     }
     match &request.request {
-        Command::GetStatus | Command::HardwareSnapshot => true,
+        Command::GetStatus | Command::HardwareSnapshot | Command::PerformanceSnapshot => true,
         Command::RegisterModel(p) => id(&p.broker_selection),
         Command::CreateSession(p) => id(&p.session_id),
         Command::ReadGeneration(p) => id(&p.generation_id),

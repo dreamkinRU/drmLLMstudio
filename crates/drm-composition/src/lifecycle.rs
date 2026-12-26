@@ -20,6 +20,7 @@ impl Core {
             generations: BTreeMap::new(),
             llm_quarantine: Vec::new(),
             llm_retry_after: None,
+            performance: PerformanceSnapshot::default(),
         })
     }
 
@@ -89,6 +90,10 @@ impl Core {
             return Err(CoreError::Lifecycle);
         }
         Ok(drm_platform::discover())
+    }
+
+    pub fn update_performance(&mut self, snapshot: PerformanceSnapshot) {
+        self.performance = snapshot;
     }
 
     pub fn resource_snapshot(&self) -> Result<Snapshot, CoreError> {

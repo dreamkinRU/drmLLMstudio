@@ -5,7 +5,7 @@ use drm_composition::{history_record_dto, CoreReply, CoreResult};
 use drm_contracts::{
     dto::{
         CancelGenerationResult, Command, HardwarePassport, HistoryEntry, HistoryPage, HistoryRecord,
-        OperationRequest, StatusResult, StructuredError,
+        OperationRequest, PerformanceSnapshot, StatusResult, StructuredError,
     },
     RetryDisposition, CONTRACT_VERSION,
 };
@@ -30,6 +30,13 @@ pub(crate) async fn read_hardware(state: State<'_, Host>) -> Result<HardwarePass
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || host.hardware().map_err(|_| host_unavailable("read_hardware")))
         .await.map_err(|_| host_unavailable("read_hardware"))?
+}
+
+#[tauri::command]
+pub(crate) async fn read_performance(state: State<'_, Host>) -> Result<PerformanceSnapshot, StructuredError> {
+    let host = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || host.performance().map_err(|_| host_unavailable("read_performance")))
+        .await.map_err(|_| host_unavailable("read_performance"))?
 }
 
 #[tauri::command]

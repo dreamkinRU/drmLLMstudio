@@ -2,7 +2,7 @@ use super::*;
 use crate::host::{core_read_error, HostReadFailure};
 use crate::models::discover_model_files;
 use drm_composition::CoreError;
-use drm_contracts::dto::Command;
+use drm_contracts::dto::{Command, PerformanceSnapshot};
 use drm_contracts::RetryDisposition;
 use drm_storage::StorageError;
 
@@ -64,6 +64,30 @@ fn ollama_manifest_discovery_uses_original_blob() {
 fn actual_core_diagnostic_path() {
     self_check().unwrap();
 }
+#[test]
+fn performance_read_uses_core_policy_and_preserves_worker_measurements() {
+    let host = Host::new().unwrap();
+    host.0.lock().unwrap().update_performance(PerformanceSnapshot {
+        generation_id: Some("generation".into()),
+        session_id: Some("session".into()),
+        first_token_ms: Some(125),
+        decode_ms: Some(1000),
+        decode_tokens_per_second: Some(12.5),
+        gpu_total_bytes: Some("1000".into()),
+        gpu_free_bytes: Some("250".into()),
+        ..PerformanceSnapshot::default()
+    });
+    let snapshot = host.performance().unwrap();
+    assert_eq!(snapshot.first_token_ms, Some(125));
+    assert_eq!(snapshot.decode_tokens_per_second, Some(12.5));
+    assert_eq!(snapshot.gpu_free_bytes.as_deref(), Some("250"));
+    host.0.lock().unwrap()
+        .configure_grant(CALLER, Action::ReadPerformance, Scope::Global, None)
+        .unwrap();
+    assert!(host.performance().is_err());
+    host.stop().unwrap();
+}
+
 #[test]
 fn diagnostic_history_rejects_invalid_cursors() {
     let host = Host::new().unwrap();

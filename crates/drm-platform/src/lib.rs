@@ -45,6 +45,14 @@ fn nonempty(value: &str) -> Option<String> {
     (!value.trim().is_empty()).then(|| value.to_owned())
 }
 
+pub fn ram_snapshot() -> (Option<u64>, Option<u64>) {
+    let mut system = System::new();
+    system.refresh_memory();
+    let total = positive(system.total_memory());
+    let available = total.map(|_| system.available_memory());
+    (total, available)
+}
+
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 fn features() -> Option<Vec<&'static str>> {
     let mut found = Vec::new();
@@ -128,6 +136,10 @@ mod tests {
         assert!(p.disks.len() <= 64);
         if let (Some(a), Some(t)) = (p.ram_available_bytes, p.ram_total_bytes) {
             assert!(a <= t);
+        }
+        let (total, available) = ram_snapshot();
+        if let (Some(available), Some(total)) = (available, total) {
+            assert!(available <= total);
         }
     }
     #[cfg(not(windows))]
