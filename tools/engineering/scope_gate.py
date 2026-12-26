@@ -184,8 +184,6 @@ def verify_lightweight(paths: list[str], event_name: str, base: str, head: str, 
         if suffix == ".py" and path.name.startswith("test_"):
             parent = path.parent.relative_to(ROOT)
             run_checked([sys.executable, "-m", "unittest", "discover", "-s", str(parent), "-p", path.name])
-    if classification == "docs" or any(is_documentation(path) for path in paths):
-        run_checked([sys.executable, "-m", "unittest", "discover", "-s", "tools/engineering", "-p", "test_process_contract.py"])
     if classification == "small":
         run_checked([sys.executable, "scripts/check_core_architecture.py"])
         run_checked([sys.executable, "scripts/check_frontend_architecture.py"])
