@@ -128,7 +128,13 @@ jobs:
       - name: Parse Portable update and acceptance scripts
         shell: powershell
         run: |
-          foreach ($path in @('./apps/desktop/src-tauri/src/portable_update.ps1', './apps/desktop/scripts/test_portable_update.ps1', './apps/desktop/scripts/accept_modular_release.ps1')) {
+          foreach ($path in @(
+            './apps/desktop/src-tauri/src/portable_update.ps1',
+            './apps/desktop/scripts/test_portable_update.ps1',
+            './apps/desktop/scripts/accept_modular_release.ps1',
+            './apps/desktop/scripts/accept_stable_release.ps1',
+            './docs/quality/UPDATER_ACCEPTANCE_WIN10.ps1'
+          )) {
             $tokens = $null; $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path), [ref]$tokens, [ref]$errors) > $null
             if ($errors.Count) { throw ("{0}: {1}" -f $path, ($errors | Out-String)) }

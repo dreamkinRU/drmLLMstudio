@@ -50,11 +50,12 @@ try {
         @{tag_name='preview-v0.1.9-10'; draft=$false; prerelease=$true; published_at='2026-01-03T00:00:00Z'},
         @{tag_name='v0.1.9'; draft=$false; prerelease=$false; published_at='2026-01-05T00:00:00Z'},
         @{tag_name='v0.1.20'; draft=$false; prerelease=$false; published_at='2026-01-08T00:00:00Z'},
+        @{tag_name='v0.1.21'; draft=$false; prerelease=$false; published_at='2026-01-09T00:00:00Z'},
         @{tag_name='v0.2.0'; draft=$true; prerelease=$false; published_at='2026-01-06T00:00:00Z'},
         @{tag_name='nightly'; draft=$false; prerelease=$true; published_at='2026-01-07T00:00:00Z'}
     )
     $sorted = @(Get-SortedPortableReleases $releases | ForEach-Object { $_.tag_name })
-    if (($sorted -join ',') -cne 'v0.1.20,v0.1.9,preview-v0.1.9-10,preview-v0.1.9-9,v0.1.8') {
+    if (($sorted -join ',') -cne 'v0.1.21,v0.1.20,v0.1.9,preview-v0.1.9-10,preview-v0.1.9-9,v0.1.8') {
         throw ('Incorrect mixed release ordering: ' + ($sorted -join ','))
     }
     $stableOnly = @(Get-SortedPortableReleases @($releases[0],$releases[3]))
@@ -356,6 +357,164 @@ try {
     Remove-Item (Join-Path $mod 'drm-shaders.pack')
     Assert-Throws { Assert-PortableFiles $mod } 'missing shader pack'
     Write-Host 'PASS modular migration, reverse migration, rollback and user data'
+
+    $acceptInstalled = Join-Path $root 'stable-accept-installed'
+    $acceptTarget = Join-Path $root 'stable-accept-target'
+    $acceptBaseline = Join-Path $root 'stable-accept-baseline'
+    $acceptStage = Join-Path $acceptInstalled '.drm-portable-update'
+    New-Fixture $acceptInstalled 'stable-old'
+    New-Fixture $acceptTarget 'stable-new'
+    $script:PortableNames[0..2] | ForEach-Object {
+        "$((Get-FileHash -LiteralPath (Join-Path $acceptTarget $_)).Hash)  $_"
+    } | Set-Content -Encoding ascii (Join-Path $acceptTarget 'SHA256SUMS.txt')
+    New-Item -ItemType Directory -Path $acceptBaseline, $acceptStage | Out-Null
+    Copy-Item -Path (Join-Path $acceptInstalled '*') -Destination $acceptBaseline
+    $acceptTag = 'v0.1.21'
+    $acceptAssets = @($script:PortableNames | ForEach-Object {
+        $path = Join-Path $acceptTarget $_
+        @{
+            name=$_; state='uploaded'; size=(Get-Item $path).Length
+            digest=('sha256:'+(Get-FileHash $path).Hash.ToLowerInvariant())
+            browser_download_url=("https://github.com/dreamkinRU/drmLLMstudio/releases/download/$acceptTag/$_")
+        }
+    })
+    $acceptRelease = @{tag_name=$acceptTag;draft=$false;prerelease=$false;published_at='2026-12-26T18:39:52Z';assets=$acceptAssets}
+    $script:acceptCorruptDownload = $false
+    $script:acceptStartCalls = @()
+    $script:acceptSelfCheckExit = 0
+    $script:acceptProcessId = 1000
+    function Invoke-RestMethod { param($Uri,$Headers,$TimeoutSec); $acceptRelease }
+    function Invoke-WebRequest {
+        param($Uri,$OutFile,$TimeoutSec,[switch]$UseBasicParsing)
+        $name = $Uri.Split('/')[-1]
+        Copy-Item -LiteralPath (Join-Path $acceptTarget $name) -Destination $OutFile
+        if ($script:acceptCorruptDownload -and $name -ceq 'drmLLMstudio.exe') {
+            $bytes = [IO.File]::ReadAllBytes($OutFile)
+            $bytes[0] = $bytes[0] -bxor 0xff
+            [IO.File]::WriteAllBytes($OutFile, $bytes)
+        }
+    }
+    function Start-Process {
+        param($FilePath,$ArgumentList,$WorkingDirectory,$PassThru,$Wait)
+        $arguments = @($ArgumentList) -join ' '
+        $script:acceptStartCalls += @{file=$FilePath;arguments=$arguments;workingDirectory=$WorkingDirectory}
+        $isCheck = $arguments -ceq '--self-check'
+        $script:acceptProcessId++
+        $process = [pscustomobject]@{
+            Id=$script:acceptProcessId
+            ExitCode=$(if ($isCheck) { $script:acceptSelfCheckExit } else { 0 })
+            HasExited=$isCheck
+        }
+        $process | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($Milliseconds) return $this.HasExited }
+        $process | Add-Member -MemberType ScriptMethod -Name Kill -Value { $this.HasExited=$true; $this.ExitCode=1 }
+        return $process
+    }
+    function Get-Process { param($Id,$ErrorAction) return $null }
+    function Get-AcceptHashes([string]$Folder) {
+        $hashes = @{}
+        foreach ($name in $script:PortableNames) { $hashes[$name] = (Get-FileHash -LiteralPath (Join-Path $Folder $name)).Hash }
+        return $hashes
+    }
+    function Assert-AcceptHashes([string]$Folder, $Expected) {
+        foreach ($name in $script:PortableNames) {
+            if ((Get-FileHash -LiteralPath (Join-Path $Folder $name)).Hash -cne $Expected[$name]) { throw "Stable acceptance hash mismatch: $name" }
+        }
+    }
+    function Reset-AcceptInstalled {
+        foreach ($name in $script:PortableNames) {
+            Copy-Item -LiteralPath (Join-Path $acceptBaseline $name) -Destination (Join-Path $acceptInstalled $name) -Force
+        }
+        Remove-Item -LiteralPath (Join-Path $acceptInstalled '.drm-portable-update-result.txt') -Force -ErrorAction SilentlyContinue
+    }
+    function Reset-AcceptStage {
+        Remove-Item -LiteralPath $acceptStage -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Path (Join-Path $acceptStage 'next') -Force | Out-Null
+        foreach ($name in $script:PortableNames) {
+            Copy-Item -LiteralPath (Join-Path $acceptTarget $name) -Destination (Join-Path (Join-Path $acceptStage 'next') $name)
+        }
+    }
+    $savedAcceptInstalled = $env:DRM_INSTALLED_TAG
+    $savedAcceptUpdate = $env:DRM_UPDATE_TAG
+    try {
+        $env:DRM_INSTALLED_TAG = 'v0.1.20'
+        $env:DRM_UPDATE_TAG = ''
+        $acceptBaselineHashes = Get-AcceptHashes $acceptInstalled
+        $acceptTargetHashes = Get-AcceptHashes $acceptTarget
+        $script:acceptCorruptDownload = $true
+        $corruptFailure = $null
+        try { Prepare-Portable $acceptInstalled $acceptStage '0.1.20' | Out-Null } catch { $corruptFailure = $_.Exception.Message }
+        if ($corruptFailure -notmatch 'SHA-256 mismatch') { throw "Corrupted download was not rejected by hash: $corruptFailure" }
+        Assert-AcceptHashes $acceptInstalled $acceptBaselineHashes
+        if (Test-Path (Join-Path $acceptInstalled '.drm-portable-update-result.txt')) { throw 'Corrupted download reached apply.' }
+        $null = Invoke-SqliteAcceptance @('verify', $historyDb, $historyBefore.sha256)
+
+        $script:acceptCorruptDownload = $false
+        Reset-AcceptStage
+        Remove-Item -LiteralPath (Join-Path $acceptStage 'next') -Recurse -Force
+        $stagedAccept = Prepare-Portable $acceptInstalled $acceptStage '0.1.20'
+        $expectedAcceptBytes = @($script:PortableNames | ForEach-Object { (Get-Item (Join-Path $acceptTarget $_)).Length } | Measure-Object -Sum).Sum
+        if ($stagedAccept.status -ne 'staged' -or $stagedAccept.downloadedFiles -ne 3 -or $stagedAccept.reusedFiles -ne 0 -or $stagedAccept.downloadedBytes -ne $expectedAcceptBytes -or @($stagedAccept.downloadedFileNames).Count -ne 4) {
+            throw ("Stable acceptance staging failed: " + ($stagedAccept | ConvertTo-Json -Compress))
+        }
+        Apply-Portable $acceptInstalled $acceptStage 0 $acceptTag
+        $acceptReport = [IO.File]::ReadAllText((Join-Path $acceptInstalled '.drm-portable-update-result.txt'))
+        if (-not $acceptReport.StartsWith("Updated to $acceptTag.")) { throw $acceptReport }
+        Assert-AcceptHashes $acceptInstalled $acceptTargetHashes
+        if ($script:acceptStartCalls.Count -ne 2 -or $script:acceptStartCalls[0].arguments -cne '--self-check') { throw 'Stable acceptance self-check/restart sequence missing.' }
+        if (Test-Path $acceptStage) { throw 'Successful apply left stage behind.' }
+        $env:DRM_INSTALLED_TAG = $acceptTag
+        $idle = Prepare-Portable $acceptInstalled $acceptInstalled '0.1.21' -CheckOnly
+        if ($idle.status -ne 'current' -or $idle.downloadBytes -ne 0) { throw 'Stable acceptance is not idempotent.' }
+        $null = Invoke-SqliteAcceptance @('verify', $historyDb, $historyBefore.sha256)
+
+        Reset-AcceptInstalled
+        Reset-AcceptStage
+        $script:acceptStartCalls = @()
+        $script:acceptSelfCheckExit = 23
+        Apply-Portable $acceptInstalled $acceptStage 0 $acceptTag
+        $acceptReport = [IO.File]::ReadAllText((Join-Path $acceptInstalled '.drm-portable-update-result.txt'))
+        if (-not $acceptReport.StartsWith('Update failed; original files retained/restored.')) { throw $acceptReport }
+        Assert-AcceptHashes $acceptInstalled $acceptBaselineHashes
+        if ($script:acceptStartCalls.Count -ne 2) { throw 'Self-check failure did not restart the restored application.' }
+        if (Test-Path $acceptStage) { throw 'Failed self-check left stage behind.' }
+        $null = Invoke-SqliteAcceptance @('verify', $historyDb, $historyBefore.sha256)
+
+        Reset-AcceptInstalled
+        Reset-AcceptStage
+        $script:acceptStartCalls = @()
+        $script:acceptSelfCheckExit = 0
+        $faultExe = Join-Path $acceptStage 'next/drmLLMstudio.exe'
+        $bytes = [IO.File]::ReadAllBytes($faultExe)
+        $bytes[0] = $bytes[0] -bxor 0xff
+        [IO.File]::WriteAllBytes($faultExe, $bytes)
+        Apply-Portable $acceptInstalled $acceptStage 0 $acceptTag
+        $acceptReport = [IO.File]::ReadAllText((Join-Path $acceptInstalled '.drm-portable-update-result.txt'))
+        if (-not $acceptReport.StartsWith('Update failed; original files retained/restored.')) { throw $acceptReport }
+        Assert-AcceptHashes $acceptInstalled $acceptBaselineHashes
+        if ($script:acceptStartCalls.Count -ne 1) { throw 'Hash fault should restart without running the corrupted self-check.' }
+        $null = Invoke-SqliteAcceptance @('verify', $historyDb, $historyBefore.sha256)
+
+        Reset-AcceptInstalled
+        Reset-AcceptStage
+        $script:acceptStartCalls = @()
+        $lockedManifest = [IO.File]::Open((Join-Path $acceptInstalled 'SHA256SUMS.txt'), 'Open', 'Read', 'None')
+        try { Apply-Portable $acceptInstalled $acceptStage 0 $acceptTag } finally { $lockedManifest.Dispose() }
+        $acceptReport = [IO.File]::ReadAllText((Join-Path $acceptInstalled '.drm-portable-update-result.txt'))
+        if (-not $acceptReport.StartsWith('Update failed; original files retained/restored.')) { throw $acceptReport }
+        Assert-AcceptHashes $acceptInstalled $acceptBaselineHashes
+        Assert-PortableFiles $acceptInstalled
+        if ($script:acceptStartCalls.Count -ne 1) { throw 'Interrupted apply did not restart the restored application.' }
+        if (Test-Path $acceptStage) { throw 'Interrupted apply left stage behind.' }
+        $null = Invoke-SqliteAcceptance @('verify', $historyDb, $historyBefore.sha256)
+        Write-Host 'PASS stable v0.1.21 download/stage/apply/idempotence and hash/interruption rollback; process facade simulated, filesystem and SQLite schema v3 verified'
+    } finally {
+        Remove-Item Function:\Invoke-RestMethod -ErrorAction SilentlyContinue
+        Remove-Item Function:\Invoke-WebRequest -ErrorAction SilentlyContinue
+        Remove-Item Function:\Start-Process -ErrorAction SilentlyContinue
+        Remove-Item Function:\Get-Process -ErrorAction SilentlyContinue
+        $env:DRM_INSTALLED_TAG = $savedAcceptInstalled
+        $env:DRM_UPDATE_TAG = $savedAcceptUpdate
+    }
 
     # A correctly hashed archive with an extra entry still must not be extracted.
     [IO.File]::WriteAllText((Join-Path $source 'unexpected.txt'), 'extra')
