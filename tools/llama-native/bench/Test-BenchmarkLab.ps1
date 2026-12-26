@@ -46,6 +46,9 @@ foreach ($path in @((Join-Path $PSScriptRoot 'BenchmarkLab.psm1'), (Join-Path $P
   if (@($parseErrors).Count -gt 0) { throw "PowerShell parse failed for $path`: $parseErrors" }
 }
 
+$webView2 = Get-BenchmarkWebView2Version
+if ([string]::IsNullOrWhiteSpace($webView2)) { throw 'WebView2 environment query returned an empty value' }
+
 $suite = Read-BenchmarkSuite -Path (Join-Path $PSScriptRoot 'suite.v1.example.json')
 $tierCount = @($suite.tiers).Count
 Assert-Equal 3 $tierCount 'three tiers'
@@ -135,12 +138,20 @@ try {
   Add-BenchmarkMemorySamplerType
   $sampler = [BenchmarkLab.ProcessMemorySampler]::new($PID)
   Start-Sleep -Milliseconds 350
+  $sampler.Dispose()
   $memory = $sampler.Report()
+  $csv = $sampler.Csv()
   $sampler.Dispose()
   $sampler = $null
   $parts = $memory.Split('|')
   Assert-Equal 3 $parts.Count 'memory report fields'
   if ([long]($parts[0]) -le 0 -or [long]($parts[1]) -le 0 -or [int]($parts[2]) -le 0) { throw 'Memory sampler returned no measured samples' }
+  $csvLines = @($csv -split "`r?`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+  Assert-Equal 'sample_index,working_set_bytes,os_peak_working_set_bytes' ($csvLines[0]) 'RAM CSV header'
+  if ($csvLines.Count -lt 2) { throw 'RAM CSV contains no samples' }
+  $firstSample = $csvLines[1].Split(',')
+  Assert-Equal 3 $firstSample.Count 'RAM CSV sample fields'
+  if ([long]($firstSample[1]) -le 0 -or [long]($firstSample[2]) -le 0) { throw 'RAM CSV sample is not measured' }
 } finally {
   if ($null -ne $sampler) { $sampler.Dispose() }
   Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
