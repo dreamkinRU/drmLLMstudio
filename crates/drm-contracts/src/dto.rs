@@ -318,6 +318,14 @@ pub struct PerformanceSnapshot {
     pub gpu_free_bytes: Option<String>,
     pub ram_total_bytes: Option<String>,
     pub ram_available_bytes: Option<String>,
+    pub model_sha256: Option<String>,
+    pub context_length: Option<u32>,
+    pub gpu_layers: Option<u32>,
+    pub gpu_model_buffer_mib: Option<f64>,
+    pub host_model_buffer_mib: Option<f64>,
+    pub prompt_tokens: Option<u32>,
+    #[ts(type = "number | null")]
+    pub sampled_at_unix_ms: Option<u64>,
 }
 
 /// Adapter contract v0.1: full durable generation record for Visual.

@@ -77,6 +77,7 @@ try:
           if (cmd === 'read_status') return {state:'ready',modelRequired:false,inferenceAvailable:!!window.fixtureInference,appVersion:'0.1.9',releaseTag:'preview-v0.1.9-531'};
           if (cmd === 'list_preview_releases') return [{tag:'preview-v0.1.9-531',name:'Fixture Preview',publishedAt:'2026-12-21T11:27:18',prerelease:true}];
           if (cmd === 'read_hardware') return {cpu:'Fixture CPU',logicalCpus:8,ramTotalBytes:'17179869184',ramAvailableBytes:'8589934592',gpus:[{name:'Fixture GPU',dedicatedBytes:'4294967296',software:false}],os:'Fixture OS',architecture:'x86_64'};
+          if (cmd === 'read_performance') return {generationId:null,sessionId:null,stage:null,backend:null,device:null,firstTokenMs:null,prefillMs:null,decodeMs:null,generatedTokens:null,decodeTokensPerSecond:null,gpuTotalBytes:null,gpuFreeBytes:null,ramTotalBytes:null,ramAvailableBytes:null,modelSha256:null,contextLength:null,gpuLayers:null,gpuModelBufferMib:null,hostModelBufferMib:null,promptTokens:null,sampledAtUnixMs:null};
           if (cmd === 'list_sessions') return ['A','B','C','D','E'];
           if (cmd === 'read_dialogue_page') return {entries:[{generationId:'dialogue-A',sessionId:args.sessionId,prompt:'Fixture prompt',text:'Fixture reply',state:'completed'}],nextCursor:null};
           if (cmd === 'read_history') {
@@ -214,6 +215,14 @@ try:
         page.keyboard.press("Control+k")
         expect(page.get_by_role("dialog")).to_be_visible()
         page.keyboard.press("Escape")
+        page.get_by_label("Навигация").get_by_role("button",name="▣ Чат",exact=True).click()
+        performance_panel = page.locator("section.panel").filter(has_text="Performance Inspector")
+        performance_panel.get_by_role("button",name="Показать",exact=True).click()
+        simulator = page.get_by_test_id("resource-simulator")
+        expect(simulator).to_be_visible()
+        expect(simulator.locator("[data-calibration-status='unknown']")).to_be_visible()
+        expect(simulator.locator("[data-warning-id='unknown']")).to_be_visible()
+        expect(simulator.locator("[data-metric-id='ttft'][data-status='unknown']")).to_be_visible()
         page.get_by_role("button",name="Настройки",exact=True).click()
         expect(page.get_by_role("heading",name="Настройки интерфейса")).to_be_visible()
         shell = page.locator(".visual-shell")

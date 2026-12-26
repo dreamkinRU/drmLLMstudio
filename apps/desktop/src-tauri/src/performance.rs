@@ -1,5 +1,6 @@
 use drm_contracts::dto::PerformanceSnapshot;
 use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn text(value: &str, limit: usize) -> Option<String> {
     (!value.is_empty() && value.len() <= limit && !value.chars().any(char::is_control))
@@ -91,9 +92,42 @@ pub(crate) fn merge_report(
                     next.gpu_free_bytes = Some(value.to_string());
                 }
             }
+            "gpu_layers_requested" => {
+                if let Ok(value) = value.parse::<u32>() {
+                    next.gpu_layers = Some(value);
+                }
+            }
+            "gpu_model_buffer_mib" => {
+                if let Ok(value) = value.parse::<f64>() {
+                    if value.is_finite() && value >= 0.0 {
+                        next.gpu_model_buffer_mib = Some(value);
+                    }
+                }
+            }
+            "host_model_buffer_mib" => {
+                if let Ok(value) = value.parse::<f64>() {
+                    if value.is_finite() && value >= 0.0 {
+                        next.host_model_buffer_mib = Some(value);
+                    }
+                }
+            }
+            "prompt_tokens" => {
+                if let Ok(value) = value.parse::<u32>() {
+                    next.prompt_tokens = Some(value);
+                }
+            }
             _ => {}
         }
     }
+    next.sampled_at_unix_ms = Some(
+        u64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis(),
+        )
+        .unwrap_or(u64::MAX),
+    );
     next
 }
 
@@ -117,6 +151,13 @@ mod tests {
             gpu_free_bytes: Some("250".into()),
             ram_total_bytes: Some("2000".into()),
             ram_available_bytes: Some("1000".into()),
+            model_sha256: Some("a".repeat(64)),
+            context_length: Some(2048),
+            gpu_layers: Some(24),
+            gpu_model_buffer_mib: Some(1024.0),
+            host_model_buffer_mib: Some(512.0),
+            prompt_tokens: Some(32),
+            sampled_at_unix_ms: Some(1_000),
         }
     }
 
@@ -146,7 +187,9 @@ mod tests {
             "session",
             "device=\nfirst_token_ms=NaN\ndecode_ms=-1\ngenerated_tokens=4294967296\ntokens_per_second=inf\ngpu_total_bytes=1.5\ngpu_free_bytes=",
         );
-        assert_eq!(next, snapshot());
+        let mut expected = snapshot();
+        expected.sampled_at_unix_ms = next.sampled_at_unix_ms;
+        assert_eq!(next, expected);
     }
 
     #[test]
@@ -172,6 +215,38 @@ mod tests {
         assert_eq!(next_backend.device, None);
         assert_eq!(next_backend.first_token_ms, None);
         assert_eq!(next_backend.gpu_total_bytes.as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn calibration_fields_come_only_from_valid_worker_reports() {
+        let next = merge_report(
+            &snapshot(),
+            "gen-old",
+            "session",
+            "gpu_layers_requested=32\ngpu_model_buffer_mib=1536.5\nhost_model_buffer_mib=256.25\nprompt_tokens=128",
+        );
+        assert_eq!(next.gpu_layers, Some(32));
+        assert_eq!(next.gpu_model_buffer_mib, Some(1536.5));
+        assert_eq!(next.host_model_buffer_mib, Some(256.25));
+        assert_eq!(next.prompt_tokens, Some(128));
+        assert!(next.sampled_at_unix_ms.is_some());
+
+        let invalid = merge_report(
+            &snapshot(),
+            "gen-old",
+            "session",
+            "gpu_layers_requested=-1\ngpu_model_buffer_mib=NaN\nhost_model_buffer_mib=-2\nprompt_tokens=4294967296",
+        );
+        assert_eq!(invalid.gpu_layers, snapshot().gpu_layers);
+        assert_eq!(
+            invalid.gpu_model_buffer_mib,
+            snapshot().gpu_model_buffer_mib
+        );
+        assert_eq!(
+            invalid.host_model_buffer_mib,
+            snapshot().host_model_buffer_mib
+        );
+        assert_eq!(invalid.prompt_tokens, snapshot().prompt_tokens);
     }
 
     #[test]
