@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Физическая приёмка drmLLMstudio v0.1.19 на Windows 10 x64 + RX 7800 XT.
