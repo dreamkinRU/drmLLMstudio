@@ -32,6 +32,7 @@
   - [x] Пункт 4: same-SHA cold/warm — [15m16s](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51957879849/job/160644386735) vs [3m29s](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51959901518/job/160650629325)
   - [x] Пункт 5: [security аудит cache keys](https://github.com/dreamkinRU/drmLLMstudio/issues/338#issuecomment-8092389803)
   - [x] Пункт 6: rollback disable/enable cache — required checks PASS
+- [ ] Полный applicable CI и warm-cache readback на финальном `main` после documentation merge — NOT RUN; docs-only post-merge Scope/Fast/Production PASS, но desktop job был `skipped`
 - [ ] Решение по `preview-modular-v0.1.20-745` (publish / hold / abort) — требуется явное решение владельца
 - [ ] Физическая приёмка Skin Studio на Windows/WebView2
 
@@ -46,10 +47,10 @@
 
 - [x] Русская документация, batches 1–2: [#339](https://github.com/dreamkinRU/drmLLMstudio/pull/339) и [#347](https://github.com/dreamkinRU/drmLLMstudio/pull/347) merged
 - [x] Batch 3 general: [#357](https://github.com/dreamkinRU/drmLLMstudio/pull/357) merged
-- [ ] Batch 3 R1 Strict: [#358](https://github.com/dreamkinRU/drmLLMstudio/pull/358) — ready for review, Scope PASS; owner acceptance записан, перед merge нужен independent Strict review
+- [x] Batch 3 R1 Strict: [#358](https://github.com/dreamkinRU/drmLLMstudio/pull/358) merged как `7df59d3`; post-merge CI PASS. Independent Strict APPROVED до owner self-merge не записан
 - [x] Сжатие PNG в `docs/visual/` (4 MB → ~1 MB): [#356](https://github.com/dreamkinRU/drmLLMstudio/pull/356) merged
 - [x] MIX-файлы (ARCHITECTURE.md, DECISIONS.md, TASKS.md): [#359](https://github.com/dreamkinRU/drmLLMstudio/pull/359) merged
-- [ ] Финальный аудит ссылок в `docs/` после merge открытых documentation PR
+- [x] Финальный аудит ссылок на `7df59d3`: 85 Markdown файлов, 551 вхождение; relative files PASS, 7/7 anchors PASS, 229/229 external URL PASS
 
 ### Вне scope (tracking)
 
