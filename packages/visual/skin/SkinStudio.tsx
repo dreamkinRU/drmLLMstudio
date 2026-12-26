@@ -217,7 +217,7 @@ export function SkinStudio({ initial, onApply, storage }: {
             </article>)}</div>
           <p className="skin-studio-note">Перетаскивание профиля в предпросмотр меняет только черновик. «Переключить» применяет текущий черновик с выбранным оформлением после аудита, без перезапуска.</p>
         </fieldset>
-        <RuleEditor config={d}/>
+        <RuleEditor config={d} onChange={next => edit(() => next)}/>
         <fieldset><legend>Панели рабочего пространства</legend>
           {(d.workspace.order).map((id, i) => <div key={id} data-panel-id={id} draggable
             className={"skin-studio-panel-row" + (drag?.kind === "panel" && drag.id === id ? " is-dragging" : "") + (dropTarget === id ? " is-drop-target" : "")}

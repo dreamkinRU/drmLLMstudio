@@ -184,7 +184,7 @@ try:
         expect(studio.locator(".skin-studio-status")).not_to_contain_text("Custom")
         expect(interval).to_have_value("90")
         expect(studio.locator(".skin-studio-profile-card")).to_have_count(4)
-        expect(studio.locator(".rule-editor legend")).to_have_text("Редактор правил · визуальный аудитор")
+        expect(studio.locator(".rule-editor legend")).to_have_text("Редактор правил 2.0 · визуальный аудитор")
         expect(studio.locator(".skin-studio-preview-head")).to_contain_text("Готово")
         severity_filter = studio.get_by_label("Фильтр критичности")
         severity_filter.select_option("CRITICAL")

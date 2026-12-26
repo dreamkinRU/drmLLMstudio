@@ -7,7 +7,7 @@ or set CHROMIUM_PATH to a system Chrome). Serves apps/desktop/dist-skin on
 
 Covers: Apply (incl. audit gate), Cancel, Restore, reload persistence,
 named profiles, host state synchronization, panel/profile DnD and cancellation,
-Rule Editor severity filters, Russian localization, computed DnD animation,
+Rule Editor severity filters and Custom Rule editing, Russian localization, computed DnD animation,
 blur/reduced-motion handling, invalid storage fallback. Screenshots are evidence candidates, never
 approved baselines. Exit code 0 only when every check passes.
 """
@@ -149,7 +149,7 @@ def main():
             check("boot: no persisted payload yet", stored_payload(page) is None)
             check("profiles: four built-in presets", page.locator(".skin-studio-profile-card").count() == 4)
             check("localization: studio chrome",
-                  page.locator(".rule-editor legend").inner_text() == "Редактор правил · визуальный аудитор"
+                  page.locator(".rule-editor legend").inner_text() == "Редактор правил 2.0 · визуальный аудитор"
                   and "Готово" in page.locator(".skin-studio-preview-head").inner_text()
                   and "Ready" not in page.locator(".skin-studio-preview-head").inner_text()
                   and "Визуальные плагины" in page.locator(".skin-studio-preview-panels").inner_text()
@@ -164,8 +164,8 @@ def main():
                       '.skin-studio-profile-card[data-profile-id="terminal"]').inner_text())
             check("localization: rule registry",
                   "Восстановить допустимую конфигурацию" in page.locator(".rule-editor").inner_text()
-                  and "системные · защищено" in page.locator(".rule-editor").inner_text()
-                  and "пользовательских правил" in page.locator(".rule-editor").inner_text())
+                  and "системные · read-only" in page.locator(".rule-editor").inner_text()
+                  and "Custom Rules" in page.locator(".rule-editor").inner_text())
             file_input = page.locator(".skin-file-picker-input")
             file_input.focus()
             check("localization: file picker keeps keyboard focus",
@@ -186,6 +186,20 @@ def main():
             check("rules: empty INFO state", page.locator(".rule-editor-list li").count() == 0
                   and "Нет правил" in page.locator(".rule-editor").inner_text())
             severity_filter.select_option("ALL")
+            click_button(page, "Добавить правило")
+            check("rules: custom rule editor creates bounded v1 draft",
+                  page.locator('.rule-editor-custom-list li[data-rule-id="CUSTOM-RULE-1"]').count() == 1
+                  and page.get_by_label("Порог CUSTOM-RULE-1").is_visible()
+                  and page.locator('.rule-editor-custom-list [data-rule-id="CORE-SCHEMA"]').count() == 0
+                  and page.locator('.rule-editor-custom-list [data-rule-id="CORE-CONTRAST"]').count() == 0)
+            page.get_by_label("Порог CUSTOM-RULE-1").fill("6.5")
+            page.get_by_label("Сообщение CUSTOM-RULE-1").fill("Browser custom rule")
+            click_button(page, "Сохранить Custom Rules")
+            page.wait_for_selector('.rule-editor-list li[data-rule-id="CUSTOM-RULE-1"]', timeout=5000)
+            check("rules: custom rule saves into studio draft",
+                  page.locator('.rule-editor-list li[data-rule-id="CUSTOM-RULE-1"]').count() == 1
+                  and page.get_by_label("Порог CUSTOM-RULE-1").input_value() == "6.5"
+                  and page.get_by_label("Сообщение CUSTOM-RULE-1").input_value() == "Browser custom rule")
             page.screenshot(path=str(OUT / "01-boot.png"), full_page=True)
 
             # 2. Apply updates active config, host label and storage.
