@@ -20,7 +20,7 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 try:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH", "/usr/bin/chromium"), headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
-        page = browser.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=1, locale="ru-RU")
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_init_script("""window.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => {
@@ -184,6 +184,8 @@ try:
         expect(studio.locator(".skin-studio-status")).not_to_contain_text("Custom")
         expect(interval).to_have_value("90")
         expect(studio.locator(".skin-studio-profile-card")).to_have_count(4)
+        expect(studio.locator(".rule-editor legend")).to_have_text("Редактор правил · визуальный аудитор")
+        expect(studio.locator(".skin-studio-preview-head")).to_contain_text("Готово")
         severity_filter = studio.get_by_label("Фильтр критичности")
         severity_filter.select_option("CRITICAL")
         assert studio.locator(".rule-editor-list li").count() > 0
@@ -198,6 +200,10 @@ try:
         expect(interval).to_have_value("90")
         summary.click()
         page.get_by_role("button", name="Внешний вид", exact=True).click()
+        page.get_by_role("button", name="Расширенный редактор", exact=True).click()
+        expect(page.get_by_role("heading", name="Семантический цветовой движок")).to_be_visible()
+        expect(page.get_by_role("heading", name="Редактор компонентов · глобальный уровень")).to_be_visible()
+        page.get_by_role("button", name="Свернуть", exact=True).click()
         for profile, accent in (("Cyber Grid", "#bf9fff"), ("Terminal Classic", "#79ef8e")):
             before = shell.evaluate("el => el.style.getPropertyValue('--accent')")
             page.get_by_role("button", name=re.compile(profile)).click()
@@ -205,6 +211,7 @@ try:
             page.get_by_role("button", name="Применить", exact=True).click()
             expect(shell).to_have_css("--accent", accent)
             page.get_by_role("button", name="Экспорт / Импорт", exact=True).click()
+            expect(page.get_by_text("Выберите файл", exact=True)).to_be_visible()
             page.get_by_role("button", name="Откат", exact=True).click()
             page.get_by_role("button", name="Внешний вид", exact=True).click()
             expect(shell).to_have_css("--accent", before)
@@ -232,7 +239,7 @@ try:
         assert plan.evaluate("node => node.scrollWidth <= node.clientWidth + 2")
         page.set_viewport_size({"width": 1440, "height": 900})
         page.get_by_role("button",name="Раскладка",exact=True).click()
-        expect(page.get_by_role("heading",name="Universal Workspace Composer")).to_be_visible()
+        expect(page.get_by_role("heading",name="Компоновщик рабочего пространства")).to_be_visible()
         page.get_by_role("button",name="Уведомления",exact=False).first.click()
         expect(page.get_by_label("Уведомления",exact=True)).to_be_visible()
         page.get_by_role("button",name="Закрыть уведомления").click()
@@ -260,7 +267,7 @@ try:
         assert result == {"id": 7}, result
         # Browser accessibility modes are separate from an actual DarkReader extension.
         page.emulate_media(forced_colors="active", reduced_motion="reduce")
-        expect(page.get_by_role("heading",name="Universal Workspace Composer")).to_be_visible()
+        expect(page.get_by_role("heading",name="Компоновщик рабочего пространства")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), "Forced-colors overflow"
         page.screenshot(path=str(OUT/"settings-forced-colors-fixture.png"),full_page=True,animations="disabled")
 
@@ -579,6 +586,22 @@ try:
         assert len(call)==1 and call[0]["args"]["prompt"]=="Retry the same prompt", call
         expect(denied_page.get_by_role("alert")).to_have_count(0)
         denied_page.close()
+        page.emulate_media(forced_colors="none", reduced_motion="no-preference")
+        page.set_viewport_size({"width": 1440, "height": 1000})
+        page.get_by_role("button", name="Настройки", exact=True).click()
+        tabs = page.locator("nav.tabs")
+        for tab, filename in (("Внешний вид", "localization-appearance.png"),
+                              ("Раскладка", "localization-layout.png"),
+                              ("Поведение", "localization-behavior.png"),
+                              ("Уведомления", "localization-notifications.png"),
+                              ("Доступность", "localization-accessibility.png"),
+                              ("Экспорт / Импорт", "localization-configuration.png")):
+            tabs.get_by_role("button", name=tab, exact=True).click()
+            if tab == "Внешний вид":
+                page.get_by_role("button", name="Расширенный редактор", exact=True).click()
+                page.screenshot(path=str(OUT / "localization-advanced.png"), full_page=True, animations="disabled")
+                page.get_by_role("button", name="Свернуть", exact=True).click()
+            page.screenshot(path=str(OUT / filename), full_page=True, animations="disabled")
         ipc_page.close()
         assert not errors, errors
         print("PASS: desktop React fixture; screenshots are not native/real telemetry evidence; Chromium",browser.version)

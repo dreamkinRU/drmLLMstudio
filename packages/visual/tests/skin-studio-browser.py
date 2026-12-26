@@ -7,8 +7,8 @@ or set CHROMIUM_PATH to a system Chrome). Serves apps/desktop/dist-skin on
 
 Covers: Apply (incl. audit gate), Cancel, Restore, reload persistence,
 named profiles, host state synchronization, panel/profile DnD and cancellation,
-Rule Editor severity filters, computed DnD animation, blur/reduced-motion handling,
-invalid storage fallback. Screenshots are evidence candidates, never
+Rule Editor severity filters, Russian localization, computed DnD animation,
+blur/reduced-motion handling, invalid storage fallback. Screenshots are evidence candidates, never
 approved baselines. Exit code 0 only when every check passes.
 """
 import json
@@ -102,7 +102,7 @@ def synthetic_drag(page, source_selector, target_selector, kind):
 
 def new_page(browser, base, errors, init_script=None, reduced_motion="no-preference"):
     context = browser.new_context(viewport={"width": 1440, "height": 1400},
-                                  reduced_motion=reduced_motion)
+                                  locale="ru-RU", reduced_motion=reduced_motion)
     if init_script:
         context.add_init_script(init_script)
     page = context.new_page()
@@ -148,6 +148,31 @@ def main():
                   host_label(page) == "Применённая тема: Industrial Glass", host_label(page))
             check("boot: no persisted payload yet", stored_payload(page) is None)
             check("profiles: four built-in presets", page.locator(".skin-studio-profile-card").count() == 4)
+            check("localization: studio chrome",
+                  page.locator(".rule-editor legend").inner_text() == "Редактор правил · визуальный аудитор"
+                  and "Готово" in page.locator(".skin-studio-preview-head").inner_text()
+                  and "Ready" not in page.locator(".skin-studio-preview-head").inner_text()
+                  and "Визуальные плагины" in page.locator(".skin-studio-preview-panels").inner_text()
+                  and page.locator(".skin-studio-editor select").first.locator("option").all_inner_texts() ==
+                  ["Системный / Segoe UI", "Без засечек", "Моноширинный"]
+                  and page.locator(".skin-file-picker").inner_text() == "Импорт .drmskin"
+                  and page.locator(".skin-file-picker-input").evaluate(
+                      "node => getComputedStyle(node).clipPath") == "inset(50%)")
+            check("localization: profile descriptions",
+                  "Промышленный · системный шрифт" in page.locator(".skin-studio-profile-card").first.inner_text()
+                  and "Терминал · моноширинный" in page.locator(
+                      '.skin-studio-profile-card[data-profile-id="terminal"]').inner_text())
+            check("localization: rule registry",
+                  "Восстановить допустимую конфигурацию" in page.locator(".rule-editor").inner_text()
+                  and "системные · защищено" in page.locator(".rule-editor").inner_text()
+                  and "пользовательских правил" in page.locator(".rule-editor").inner_text())
+            file_input = page.locator(".skin-file-picker-input")
+            file_input.focus()
+            check("localization: file picker keeps keyboard focus",
+                  file_input.evaluate("node => document.activeElement === node")
+                  and page.locator(".skin-file-picker").evaluate(
+                      "node => getComputedStyle(node).outlineStyle") == "solid")
+            file_input.evaluate("node => node.blur()")
             severity_filter = page.locator('.rule-editor select[aria-label="Фильтр критичности"]')
             check("rules: all approved severity filters",
                   severity_filter.locator("option").all_inner_texts() ==
@@ -200,6 +225,8 @@ def main():
             click_button(page, "Применить")
             page.wait_for_selector(".skin-studio-error", timeout=5000)
             error_text = page.locator(".skin-studio-error").inner_text()
+            check("localization: audit messages",
+                  "текст / фон" in error_text and "текст / поверхность" in error_text, error_text[:120])
             check("audit gate: critical contrast blocks apply", "CORE-CONTRAST" in error_text
                   or "4.5" in error_text or "контраст" in error_text.lower(), error_text[:120])
             check("audit gate: active unchanged", active_name(page) == "Acceptance Theme", status_text(page))

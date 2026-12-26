@@ -1,158 +1,158 @@
 # R1 — нативный путь к закрытию и матрица независимой приёмки
 
-Status: **BLOCKED**. Цель — верифицировать защищённую цепь выпуска и запуска, без изменения требований SEC-01/TRUST-01/CHAT-06. Следовать [handoff](R1_AGENT_HANDOFF.md) и [evidence ledger](R1_EVIDENCE_LEDGER.md).
+Статус: **BLOCKED**. Цель — проверить защищённую цепочку выпуска и запуска без изменения требований SEC-01/TRUST-01/CHAT-06. Следовать [handoff](R1_AGENT_HANDOFF.md) и [журналу доказательств](R1_EVIDENCE_LEDGER.md).
 
 ## Зависимости и границы
 
 ```text
-authenticated host policy/key + release signature / revocations + SBOM + DLL inventory
-    ↓ trusted issuance (no caller-supplied digest-as-authorization)
-VerifiedRelease → exclusive staging + pinned open File IDs → VerifiedStaging
-    ↓ exact SID + DACL snapshot *before* grants
-one-use LaunchPermit (consume-once, no Clone) → suspended token/Job verified
-    ↓ protected spawn; no fallback/no inherited environment/network capabilities
-DRMF v2 handshake/generation/cancel/terminal → real, pinned GGUF inference
-    ↓ ALL Job processes exited/reaped; verified closed pipes
-DACL restore+readback exact original objects/inheritance → release profile/stage
-    ↓ independent raw evidence, source SHA and owner scope approval
-Release-ready decision (never inferred from unit PASS)
+Аутентифицированная политика/ключи хоста + подпись релиза / revocations + SBOM + инвентарь DLL
+    ↓ доверенная выдача (digest, переданный вызывающим кодом, не является авторизацией)
+VerifiedRelease → эксклюзивный staging + закреплённые открытые File IDs → VerifiedStaging
+    ↓ точный SID + снимок DACL *до* grants
+Одноразовый LaunchPermit (consume-once, no Clone) → проверенные suspended token/Job
+    ↓ protected spawn; без fallback, унаследованного окружения или network capabilities
+DRMF v2 handshake/generation/cancel/terminal → реальный inference на закреплённом GGUF
+    ↓ ВСЕ процессы Job завершены/reaped; каналы проверены как закрытые
+Восстановление DACL + readback точных исходных объектов/наследования → release profile/stage
+    ↓ независимые исходные доказательства, source SHA и одобрение scope владельцем
+Решение о готовности релиза (никогда не выводится из unit PASS)
 ```
 
-## Implementation sequence and independent cases
+## Последовательность реализации и независимые случаи
 
-| Order | Work product | PASS criterion | Negative / failure injection |
+| Порядок | Результат работы | Критерий PASS | Негативные случаи / injection ошибок |
 |---|---|---|---|
-| 1 | Rust toolchain check on Windows pinned upstream | `cargo +1.90.0 check` and `cargo test` with `--locked`, exact source SHA and raw logs | ABI, symbol, lifetime, null handling, missing features, bad path |
-| 2 | Native file identity | real `GetFileInformationByHandleEx(FileIdInfo)`, final path, DOS/UNC policy, worker/model/ALL DLL digest, directory ancestry pins retained through launch/teardown | file replacement/hardlink, ancestor junction, alias/case changes, new RO DLL, racing writers |
-| 3 | Native release authorization | external authenticated key/policy, release signature and expiry, revocation freshness, SBOM/dll inventory, build/source binding; trusted constructor only; one-use `LaunchPermit` | forged manifest, wrong commit/build, stale/invalid revocation, altered/unsigned DLL, replay/duplicate |
-| 4 | Native ACL transaction | exact AppContainer SID; all existing descendants snapshot before `build_state` grant; compare physical object identity and restored DACL/flags after Job scope | partial grant error, inherited ACE, new RW object, rename, missing handle, concurrent user writes, restore fails → quarantine |
-| 5 | Job + token safety | suspended process token: TokenIsAppContainer=1, exact SID, capabilities=0; assigned *owned* Job before ResumeThread; active process count 0 before restore | spawn failure, OOM, child/descendant escape, cancel race, panic, blocked IO, timeout; no system process kill |
-| 6 | Production DRMF v2 | verified production worker actually spawned; Hello/HelloAck exact build, Generate, Text, Terminal watermark, cancellation, full EOF, scope exit | malformed length/header, duplicate frames, bad build, wrong generation, truncated streams, protocol error, hung worker |
-| 7 | Actual GGUF inference | worker loads pinned reference GGUF and produces genuine generated tokens under protected AppContainer, captures backend/cold/warm metrics | corrupt model, swapped model, over-limit tokens, OOM, cancel during generation, unload |
-| 8 | Independent acceptance | independent reviewer reproduces cases on **same source commit**; immutable run/job/log IDs, exact model/worker hashes, environment and duration; owner release scope approved | reviewer missing, stale run, tests skipped/paths filters, mismatched source SHA → NOT ACCEPTED |
+| 1 | Проверка набора инструментов Rust в Windows с закреплённым upstream | `cargo +1.90.0 check` и `cargo test` с `--locked`, точный SHA исходного кода и необработанные журналы | ABI, символы, время жизни, обработка null, отсутствующие возможности, неверный путь |
+| 2 | Нативная идентичность файла | Реальные `GetFileInformationByHandleEx(FileIdInfo)`, конечный путь, политика DOS/UNC, digest worker/model/всех DLL; закрепления родительских каталогов сохраняются до запуска и teardown | Замена файла или hardlink, junction предка, псевдоним или смена регистра, новый RO DLL, параллельные writers |
+| 3 | Авторизация нативного релиза | Внешние аутентифицированные ключи и политика, подпись и срок действия релиза, актуальность revocation, SBOM и инвентарь DLL, привязка сборки к исходному коду; только доверенный конструктор; одноразовый `LaunchPermit` | Подделанный манифест, неверные коммит или сборка, устаревшая или недействительная revocation, изменённая или неподписанная DLL, повторное использование или дубликат |
+| 4 | Нативная транзакция ACL | Точный AppContainer SID; снимок всех существующих потомков до grant в `build_state`; сравнение физической идентичности объектов и восстановленных DACL и флагов после области Job | Ошибка partial grant, унаследованный ACE, новый RW-объект, переименование, отсутствующий handle, параллельные записи пользователя; при ошибке восстановления — карантин |
+| 5 | Безопасность Job и token | Suspended process token: TokenIsAppContainer=1, точный SID, capabilities=0; назначение *собственного* Job до ResumeThread; число активных процессов 0 перед восстановлением | Ошибка spawn, OOM, выход дочернего процесса или потомка за пределы, гонка отмены, panic, блокировка IO, тайм-аут; никакого завершения системного процесса |
+| 6 | Production DRMF v2 | Проверенный production worker фактически запущен; Hello/HelloAck с точной сборкой, Generate, Text, терминальная метка, отмена, полный EOF и выход из области | Неверные длина или заголовок, повторные кадры, неверная сборка или генерация, усечённые потоки, ошибка протокола, зависший worker |
+| 7 | Фактический GGUF inference | Worker загружает закреплённый эталонный GGUF и создаёт реальные сгенерированные токены под protected AppContainer, захватывая метрики backend и cold/warm | Повреждённая или подменённая модель, превышение лимита токенов, OOM, отмена во время генерации, выгрузка |
+| 8 | Независимая приёмка | Независимый ревьюер воспроизводит случаи на **том же коммите исходного кода**; неизменяемые идентификаторы run/job/log, точные хеши модели и worker, окружение и длительность; область релиза одобрена владельцем | Отсутствует ревьюер, устаревший запуск, пропущенные тесты или фильтры путей, несовпадение SHA исходного кода → NOT ACCEPTED |
 
-Each stage is blocked if a mandatory earlier gate is not passed. A CI workflow with `paths:` filters may **not run** on a documentation-only change; absence of a run is `NOT RUN`, never success. Avoid new broad Windows ACL grants, unpinned software downloads or lowering gates.
+Каждый этап блокируется, если обязательный предыдущий gate не пройден. CI workflow с фильтрами `paths:` может **не запуститься** при изменении только документации; отсутствие запуска — это `NOT RUN`, никогда успех. Не добавлять широкие Windows ACL grants, загрузки непроверенного software и не снижать gates.
 
-## Critical review of current offline native candidate (not yet a validated implementation)
+## Критический разбор текущего автономного native-кандидата (ещё не проверенная реализация)
 
-- Upstream `build_state` performs recursive pathname-based DACL mutations. A separate `NativeAclTransaction` snapshots specific objects, but coverage of inheritance, concurrent creation and every failure path is unproven. In particular, if capture succeeds and `build_state` fails, the transaction destructor must reliably restore or abort/quarantine; perform native failure injection to prove it.
-- `native_file_identity.rs` checks path-vs-held-handle and inventory; a holding handle is not an immutable directory snapshot. All reparse, hardlink, rename and handle share semantics require Windows test.
-- `native_release_boundary.rs` contains types only, **no trusted constructor or connection to actual launcher**, so `LaunchPermit` must not be reported PASS.
-- `drm-stdio-fixture-worker.rs` emits fixed test text and may claim Cancel capability without implementing post-Generate cancellation. It is not inference.
-- Existing `prepare_native_fixture.py` appends modules/dependencies to the upstream checkout. Candidate `prepare_production_stdio_fixture.py` injects additional modules through text anchors and must be applied only when exact upstream pin, previous source transform, Git blob and empty output paths have been independently verified.
-- A successful `cargo check` is necessary, **not sufficient** for native AppContainer, DACL, inference or E2E acceptance. Refuse to execute an unreviewed runner to get a green checkbox.
+- Вышестоящий `build_state` выполняет рекурсивные pathname-based мутации DACL. Отдельный `NativeAclTransaction` снимает состояние конкретных объектов, но покрытие наследования, параллельного создания и каждого пути ошибки не доказано. В частности, если capture успешен, а `build_state` завершается ошибкой, деструктор транзакции должен надёжно восстановить состояние или abort/quarantine; это нужно доказать native failure injection.
+- `native_file_identity.rs` проверяет соответствие path и retained handle, а также inventory; удерживаемый handle не является неизменяемым снимком каталога. Вся семантика reparse, hardlink, rename и handle share требует теста Windows.
+- `native_release_boundary.rs` содержит только типы, **без trusted constructor и связи с фактическим launcher**, поэтому `LaunchPermit` нельзя отмечать PASS.
+- `drm-stdio-fixture-worker.rs` выводит фиксированный тестовый текст и может объявлять возможность Cancel без реализации отмены после Generate. Это не inference.
+- Существующий `prepare_native_fixture.py` добавляет модули/зависимости в upstream checkout. Кандидат `prepare_production_stdio_fixture.py` injects дополнительные модули через text anchors и должен применяться только после независимой проверки точного upstream pin, предыдущего source transform, Git blob и пустых output paths.
+- Успешный `cargo check` необходим, **но недостаточен** для приёмки native AppContainer, DACL, inference или E2E. Нельзя выполнять непроверенный runner ради зелёной галочки.
 
-## Reproducible Windows verification, after controlled test publication
+## Воспроизводимая проверка Windows после контролируемой тестовой публикации
 
-1. Create a disposable test branch from the current verified head (not main/base), preserving PR #154 Draft. Apply only reviewed source files from a SHA256-checked archive; inspect complete diff; avoid conflict/merge by stale base. Use `expected_sha`, `force=false`.
-2. Collect exact original tree and upstream pin; compile via Windows runner with pinned toolchain and lockfiles. If compile fails, use the actual job log and correct confirmed source/type errors. Do not mask failures with an overbroad fallback.
-3. Build dedicated disposable fixture with exact worker/model digest; implement and validate explicit opt-in for real ACL mutation in hosted disposable runner; never use developer's host with privileges.
-4. Run trust negative tests, then file identity and ACL fault injection, then DRMF and actual inference. Capture before/after ACL on every modified object and exact profile SID. Abort/quarantine on unresolved restore or drift.
-5. Check full owned Job emptiness and profile deletion after DACL restoration. Review missing CI cases, fingerprints and time per job. Link exact GitHub run/job/log pages.
-6. Update ledger with independent PASS/FAIL including source commit; do not close SEC-01, TRUST-01, G2/G3 or release gate unless all required cases pass. Owner release authorization remains separate.
+1. Создать disposable test branch от текущего проверенного head (не main/base), сохраняя PR #154 Draft. Применить только reviewed source files из архива с проверенным SHA256; inspect complete diff; не допустить conflict/merge со stale base. Использовать `expected_sha`, `force=false`.
+2. Собрать точные исходные tree и upstream pin; скомпилировать через Windows runner с закреплёнными toolchain и lockfiles. При ошибке компиляции использовать фактический job log и исправлять подтверждённые source/type errors. Не маскировать ошибки чрезмерно broad fallback.
+3. Собрать disposable fixture с точным worker/model digest; реализовать и проверить явный opt-in для реальной ACL mutation в hosted disposable runner; никогда не использовать привилегированный хост разработчика.
+4. Запустить trust negative tests, затем file identity и ACL fault injection, затем DRMF и фактический inference. Захватывать before/after ACL на каждом изменённом объекте и точный profile SID. При неразрешённом restore или drift выполнять abort/quarantine.
+5. Проверить полное опустошение owned Job и удаление profile после DACL restoration. Review missing CI cases, fingerprints и время каждого job. Дать ссылки на точные GitHub run/job/log pages.
+6. Обновить ledger независимыми PASS/FAIL с source commit; не закрывать SEC-01, TRUST-01, G2/G3 или release gate, пока не пройдены все обязательные случаи. Owner release authorization остаётся отдельным действием.
 
-## Time is the primary engineering metric
+## Время — основной инженерный метрический показатель
 
-Record `critical_path_seconds` and `runner_seconds` independently; include queue wait separately. Baseline on published HEAD: critical path 418.534 s and runners 1602.924 s. Historical previous HEAD: 171.461 s, 661.019 s. New Windows evidence must be compared only if exact workload and runner image are comparable; include all relevant jobs (not just fastest). Python suite median R1.11 0.975463 s is a **different workload**, not a CI speedup.
+Записывать `critical_path_seconds` и `runner_seconds` независимо; queue wait учитывать отдельно. Baseline на опубликованном HEAD: critical path 418.534 s и runners 1602.924 s. Исторический предыдущий HEAD: 171.461 s, 661.019 s. Новое Windows evidence можно сравнивать только при сопоставимых exact workload и runner image; включать все relevant jobs, а не только самый быстрый. Медиана Python suite R1.11 0.975463 s — это **другая workload**, а не CI speedup.
 
-## Status at handoff
+## Статус при передаче работ
 
-| Requirement | State |
+| Требование | Состояние |
 |---|---|
-| Local Python checks / synthetic source-invariants | 89/89 PASS (offline R1.11) |
-| Verified native Rust ABI/build | UNAVAILABLE in local environment; Windows CI NOT RUN for candidate |
-| Native policy/one-use permit | NOT IMPLEMENTED |
-| Native DACL rollback/ownership proof | NOT RUN |
-| Protected DRMF + real GGUF | NOT RUN |
-| Independent evidence and release | BLOCKED |
+| Локальные проверки Python и синтетические инварианты исходного кода | 89/89 PASS (автономный R1.11) |
+| Проверенные нативные Rust ABI и сборка | UNAVAILABLE в локальном окружении; Windows CI для кандидата NOT RUN |
+| Нативная политика и одноразовый permit | NOT IMPLEMENTED |
+| Доказательство нативного отката DACL и владения | NOT RUN |
+| Protected DRMF и реальный GGUF | NOT RUN |
+| Независимые доказательства и релиз | BLOCKED |
 
-An agent must **not** close R1 merely because all source-level tests pass. Document additional implementation and runtime evidence with exact commit, job IDs, logs and reviewer before changing status.
-
-
-## Windows evidence: 2026-12-12, PR #160
-
-Source dae2b73df8e81fe684eae75c98a28221fd39baba: [run 48918875359](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48918875359), Windows job 150452728786 FAIL path identity, real GGUF worker compile PASS (not executed), Linux job 150452729105 PASS. Job window 553 s, runner sum 556 s.
-
-Source e170064549320a15ad223771bda5fe7756219c43: [run 48919338945](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48919338945), Windows job 150454295752 FAIL independent ACL readback for ro; native path unit PASS, real worker compile PASS, wrong worker/model digest, precancel, wrong build, scope exit and synthetic DRMF result PASS. Linux job 150454295993 94/94 PASS. Job window 463 s, runner sum 468 s (second-resolution timestamps, queue excluded). Stage quarantined. No real inference or full ACL acceptance.
-
-Confirmed verification gap: native rollback compared ACL bytes and protected bit only, omitting other DACL control flags. New candidate checks present/defaulted/auto-inherit-request/auto-inherited/protected flags and reports mismatches; independent SDDL comparison retained with control-flag diagnostics. This is diagnostic hardening, not a proven restoration fix. Exact cause of observed SDDL difference remains unknown. TRUST-01/SEC-01 and release BLOCKED. Continue on stacked Draft PR #160, not PR #154/main/base.
+Агент **не должен** закрывать R1 только потому, что все source-level tests пройдены. До изменения статуса документировать дополнительные implementation и runtime evidence с точными commit, job IDs, logs и reviewer.
 
 
-## Windows inheritance evidence — run 48920328958
+## Доказательства Windows: 2026-12-12, PR #160
 
-Source `4632e13cbc4be464d91a70a226012dc7341d351f`, [Windows job 150457653380](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48920328958/job/150457653380) FAIL: all five captured targets have identical ACL bytes but control 0x0004 -> 0x0404 (SE_DACL_AUTO_INHERITED). Native abort and quarantine confirmed. Worker/model digest rejection PASS; subsequent cases not accepted. Linux job 150457653750: 95 tests PASS, 0.290 s test runtime. Job window 694 s, runner sum 696 s, Windows 690 s; queue excluded. New candidate records flags immediately before rollback, adds separate disposable PowerShell no-op inheritance probe (may not exercise a native write if provider optimizes it), and rejects pre-cancel before ACL mutation/spawn. Exact restoration fix still NOT PROVEN; do not normalize baseline or mask 0x0400. Real inference NOT RUN; trusted issuer and one-use permit NOT IMPLEMENTED. Release BLOCKED. Next: isolate grant versus restore transition, test exact descriptor restoration on disposable objects, then protected real decode and trust acceptance.
+Источник `dae2b73df8e81fe684eae75c98a28221fd39baba`: [запуск 48918875359](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48918875359), задание Windows 150452728786 завершилось FAIL при проверке идентичности пути; реальный GGUF worker скомпилирован успешно (PASS), но не запускался; задание Linux 150452729105 — PASS. Длительность задания 553 s, суммарное время исполнителей 556 s.
 
+Источник `e170064549320a15ad223771bda5fe7756219c43`: [запуск 48919338945](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48919338945), задание Windows 150454295752 — FAIL независимого обратного чтения ACL для ro. Модульный тест нативного пути, компиляция реального worker, негативные проверки неверных digest worker/model, precancel, неверной сборки, выхода из области и синтетического результата DRMF — PASS. Задание Linux 150454295993 — 94/94 PASS. Длительность задания 463 s, суммарное время исполнителей 468 s (метки времени с точностью до секунды, очередь не включена). Staging помещён в карантин. Реальный inference и полная приёмка ACL не выполнялись.
 
-## Windows evidence — run 48939415877
-
-Source 01ef0c49edab3f62fa416f3ff128d53d8e555c04, [run](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48939415877), Windows job 150520466919 FAIL, 563 s; Linux job 150520467137 95 PASS in 0.119 s, job 5 s; window 563 s, runner sum 568 s. Independent Set-Acl no-op on fresh probe root changes AutoInherited false to true; child and leaf unchanged after parent operation. All five stage targets already 0x0404 before restore, ACL bytes changed; after restore bytes equal but control remains 0x0404. Precancellation and digest negatives PASS; quarantine confirmed. Candidate replaces ACL-only SetSecurityInfo restore with SetKernelObjectSecurity on retained original descriptor, preserving exact readback mask and identity checks; attempts retained-object restore even if pathname rebound. This is an experimental API change, NOT proven to preserve control flags on NTFS. No baseline normalization or flag masking. Real inference and trusted issuer remain blocked pending prior mandatory gates. Source regression added; new Windows result required.
-
-
-## Run 48940388406 — intermediate evidence
-
-Source 73b76028d1a9b5428ab39fa1c2a39d6014635218. Linux job 150523658644: 96 tests, 1 failure, 0.136 s; stale source assertion in test_r1_native_integration.py expects SetSecurityInfo instead of SetKernelObjectSecurity. Updated assertion to require the replacement API, retaining descriptor lifetime and strict readback tests. Windows job 150523658391 was compiling at observation; runtime logs unavailable (404 BlobNotFound), not a runtime failure or PASS. No exact rollback acceptance yet. Do not start another expensive API experiment before collecting this Windows result. If it fails, evaluate creation-time scoped security descriptors on exclusive disposable objects, with original source ACL unchanged; this is a distinct architecture requiring acceptance, not baseline normalization. TRUST-01 and real inference remain incomplete.
+Подтверждённый пробел проверки: нативный откат сравнивал только байты ACL и бит защиты, пропуская остальные флаги управления DACL. Новый кандидат проверяет флаги present/defaulted/auto-inherit-request/auto-inherited/protected и сообщает о несовпадениях; независимое сравнение SDDL сохранено с диагностикой флагов управления. Это усиление диагностики, а не доказанное исправление восстановления. Точная причина различия SDDL неизвестна. TRUST-01/SEC-01 и релиз — BLOCKED. Продолжать во вложенном Draft PR #160, а не в PR #154/main/base.
 
 
-## Completed Windows evidence — 48940388406 / 48940518307
+## Доказательства наследования Windows — запуск 48920328958
 
-Windows jobs [150523658391](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48940388406/job/150523658391) (73b76028) and [150524099932](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48940518307/job/150524099932) (50529802) both SUCCESS, actual logs reviewed. Both show original 0x0004 -> grant 0x0404, then successful strict native descriptor restoration and independent known-target SDDL readback, digest negatives, precancel, wrong build, synthetic result and scope exit PASS. No-op Set-Acl still reproduces inheritance drift. Full acl_rollback marker remains not_run; no real inference or trusted issuance acceptance. Native five targets include marker; independent PowerShell covers four persistent objects. prepare_upstream.py removes apply_baseline_readonly call and implementation; this is candidate-specific, not proof of production-wide coverage. Remaining gates include hardlinks, partial grants, new RW entries, failure teardown, exact SID and trusted issuer. Do not mask flags. Run 48940388406: Windows 703s, Linux 4s (95/96 FAIL), job window 703s, runner sum 707s. Run 48940518307: Windows 678s, Linux 5s (96/96 PASS 0.127s), window 679s, runner sum 683s; queue excluded. Release BLOCKED.
-
-
-## SEC-01 candidate after a9d6a58
-
-Handle-based FileStandardInfo rejects non-directory link counts other than one and delete-pending targets at capture and inventory recheck. ACL transaction starts unarmed; arm checks inventory immediately before build_state, and Drop restores only armed transactions. Retained descriptor API and strict control mask unchanged. Source regression added; native compile/runtime NOT RUN on this candidate. This does not eliminate concurrent hardlink races or prove partial-grant recovery. Exact SID, native fault cases, real inference and trusted issuer remain open. Release BLOCKED.
+Источник `4632e13cbc4be464d91a70a226012dc7341d351f`, [задание Windows 150457653380](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48920328958/job/150457653380) — FAIL: у всех пяти захваченных целей байты ACL идентичны, но контрольное значение изменилось 0x0004 -> 0x0404 (SE_DACL_AUTO_INHERITED). Нативное аварийное завершение и карантин подтверждены. Отклонение digest worker/model — PASS; последующие случаи не приняты. Задание Linux 150457653750: 95 тестов PASS, время тестов 0.290 s. Длительность задания 694 s, суммарное время исполнителей 696 s, Windows 690 s; очередь не включена. Новый кандидат записывает флаги непосредственно перед откатом, добавляет отдельную одноразовую проверку наследования PowerShell no-op (провайдер может оптимизировать операцию и не выполнить нативную запись) и отклоняет предварительную отмену до изменения ACL/spawn. Точное исправление восстановления всё ещё NOT PROVEN; нельзя нормализовать baseline или маскировать 0x0400. Реальный inference — NOT RUN; доверенный issuer и одноразовый permit — NOT IMPLEMENTED. Релиз — BLOCKED. Далее: изолировать переход между grant и restore, проверить точное восстановление дескриптора на одноразовых объектах, затем защищённое реальное декодирование и приёмку доверия.
 
 
-## SEC-01 follow-up on 377bfc7
+## Доказательства Windows — запуск 48939415877
 
-Run 48954089542 Linux job 150567877078: 97 tests, 1 failure, 0.137s. Exact injection test expected two check_inventory calls; arm now replaces the pre-grant call and checks inventory internally. Corrected count and ordering assertions. Added actual disposable NTFS hardlink negative in production stdio acceptance: model alias in RW, exact capture rejection required, alias removed before normal cases. This tests an alias across RO/RW, not an external-stage alias or concurrent race. Windows job 150567876837 in progress at observation; new candidate not yet accepted. Partial grant, exact SID, new RW and failure teardown still open. Real inference NOT RUN, TRUST-01 incomplete. Release BLOCKED.
-
-
-## SEC-01 evidence and partial-grant candidate
-
-Run 48954089542 Windows job 150567876837 SUCCESS 672s; Linux 4s FAIL 96/97; runner sum 676s. Run 48954318409 Windows job 150568618031 SUCCESS 438s, Linux job 150568618196 SUCCESS 97/97 in 0.135s, job 6s, runner sum 444s, critical path 438s. Actual Windows logs confirm hardlink_rejection, digest negatives, precancel, build rejection, scope exit, synthetic result and known-target readback PASS. Full acl_rollback still not_run. New fixture-only thread-local one-shot fault returns error immediately after first successful real grant in pinned upstream grant_recursive; acceptance requires exact error and survival of armed Drop restoration. No production fault switch. New candidate compile/runtime NOT RUN; external alias, exact SID, new RW and full rollback matrix remain open. Real inference NOT RUN, TRUST-01 incomplete. Release BLOCKED.
+Источник `01ef0c49edab3f62fa416f3ff128d53d8e555c04`, [запуск](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48939415877), задание Windows 150520466919 — FAIL, 563 s; задание Linux 150520467137 — 95 PASS за 0.119 s, задание 5 s; окно 563 s, суммарное время исполнителей 568 s. Независимый Set-Acl no-op на новом корне тестового объекта изменяет AutoInherited с false на true; дочерний и конечный объекты после операции с родителем не изменились. Все пять целей staging уже имели 0x0404 перед восстановлением, байты ACL изменились; после восстановления байты совпали, но контрольное значение осталось 0x0404. Предварительная отмена и негативные проверки digest — PASS; карантин подтверждён. Кандидат заменяет восстановление только ACL через SetSecurityInfo на SetKernelObjectSecurity с сохранённым исходным дескриптором, сохраняя точную маску обратного чтения и проверки идентичности; восстановление сохранённого объекта пытается выполниться даже если pathname привязан заново. Это экспериментальное изменение API; сохранение флагов управления в NTFS НЕ доказано. Нормализация baseline и маскирование флагов не выполнялись. Реальный inference и доверенный issuer остаются заблокированными до предыдущих обязательных контролей. Добавлена регрессионная проверка исходного кода; требуется новый результат Windows.
 
 
-## Windows acceptance evidence 2026-12-12 — source 8f48a419
+## Запуск 48940388406 — промежуточные доказательства
 
-[Run 48971372160](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48971372160) completed SUCCESS. Windows [job 150622750886](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48971372160/job/150622750886) SUCCESS 692s; Linux [job 150622751321](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48971372160/job/150622751321) SUCCESS (97/97 regressions, test runtime 0.136s), job 5s. Critical path 692s, runner sum 697s, queue excluded. Windows log proves `production_stdio.partial_grant_rollback=pass`: injected error after first actual grant; pre-restore diagnostics: RO three objects original=0x0004 current=0x0004 bytes_equal=true, RW directory and marker original=0x0004 current=0x0404 bytes_equal=false; armed Drop successfully restored before marker and later protected synthetic DRMF success. Hardlink RO/RW rejection, worker/model digests, precancel, wrong build, scope exit and independent known-target SDDL readback PASS. `production_stdio.acl_rollback=not_run` remains explicitly unaccepted for full ACL lifecycle. Windows step timings: fixture worker compile 312s, protected stdio smoke 308s, upstream compile 20s, pinned path unit 14s, dependency fetch 12s, Rust setup 11s. Previous Windows 438s; increase 254s (+58%), causal attribution NOT PROVEN.
-
-New CI-only acceptance candidate adds a same-volume hardlink pointing outside staging and a late RW entry after native snapshot before arm; requires exact negative outcomes and removes test objects. No production trust grant. New candidate native compile and behavior NOT RUN until fresh Windows CI. Exact AppContainer SID attribution, post-grant RW mutation, crash/restore fault injection, real GGUF inference, issuer-owned one-use LaunchPermit, complete DLL inventory and full SEC-01 remain OPEN. Release BLOCKED.
+Источник `73b76028d1a9b5428ab39fa1c2a39d6014635218`. Задание Linux 150523658644: 96 тестов, 1 ошибка, 0.136 s; устаревшая проверка исходного кода в test_r1_native_integration.py ожидала SetSecurityInfo вместо SetKernelObjectSecurity. Проверка обновлена и требует новый API, сохраняя проверки времени жизни дескриптора и строгого обратного чтения. Задание Windows 150523658391 на момент наблюдения компилировалось; журналы выполнения недоступны (404 BlobNotFound), это не ошибка выполнения и не PASS. Точной приёмки отката ещё нет. Не начинать другой дорогой эксперимент с API до получения этого результата Windows. При ошибке оценить дескрипторы безопасности с областью, заданной при создании, на исключительных одноразовых объектах с неизменным исходным ACL; это отдельная архитектура, требующая приёмки, а не нормализации baseline. TRUST-01 и реальный inference остаются незавершёнными.
 
 
-## CI 48981279044 — compile correction
+## Завершённые доказательства Windows — 48940388406 / 48940518307
 
-Windows job 150654497007 FAIL: two E0603 errors, fixture sibling cannot call private verify_digest. Runtime external hardlink and late RW scenarios NOT RUN. Linux job 150654496821 PASS 98/98 in 0.162s. Job durations [{"id":150654496821,"seconds":3},{"id":150654497007,"seconds":63}]. Fix limited to hash-locked disposable fixture injection: pub(super) visibility for verify_digest, original production source unchanged. Mock injection and assertion updated. Fresh native CI required; no gate relaxed. Release BLOCKED.
-
-
-## Current native acceptance checkpoint — CI 48981759721
-
-Exact [PR #160](https://github.com/dreamkinRU/drmLLMstudio/pull/160) source `8f8eeb0c7c49699ae9830cf9aa96434c3aac1a6d`. [Run 48981759721](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48981759721): [Windows 150656031728](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48981759721/job/150656031728) SUCCESS 463s, [Linux 150656031803](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48981759721/job/150656031803) SUCCESS 98/98 in 0.123s, job 4s. Runner sum 467s; critical-path window 463s; queue excluded. The candidate compiles with pinned Rust 1.100.1. Earlier E0603 corrected.
-
-**New independently observed negatives:** external NTFS hardlink to a separate disposable same-volume target denied; RW entry created *after capture, before arm* denied; injected partial grant rollback, digest negatives, precancel, wrong build and known-target SDDL readback PASS. The synthetic protected DRMF transport PASS is not real GGUF inference; the real GGUF worker only compiled. A separate no-op Set-Acl probe produced root inheritance control drift. Full `production_stdio.acl_rollback=not_run` remains the authoritative coverage marker. Do not equate exact readback on selected known objects with a complete SEC-01 proof.
-
-Remaining mandatory work, in dependency order: (1) exact SID, exhaustive transitive ACL/ancestor and newly-created post-grant inventory; restore fault/panic/rename/concurrency, fail-closed quarantine on a disposable hosted runner; (2) authenticated host policy/key anchor, source/build signatures, revocation freshness and complete DLL/SBOM inventory; non-constructible-to-untrusted-callers consume-once LaunchPermit wired into native launcher; (3) actual protected fixed GGUF CPU decode with cancellation during Generate, bounded termination, malformed protocol, negative corruption and genuine load/unload metrics; (4) independent same-revision evidence and owner release decision. The code at this SHA does not implement a trusted issuer; do not manufacture a permit from caller-supplied digests. **Release BLOCKED.**
-
-## First Console G3 integration · 2026-12-13
-
-The integration branch combines [R1 #160](https://github.com/dreamkinRU/drmLLMstudio/commit/0b86f072bc596eab8e4994191ae1e2a4dab0d9d8) and [cancellation #158](https://github.com/dreamkinRU/drmLLMstudio/commit/28261fbf099d75f1572da92cd238ce960af7336b) on [cached main](https://github.com/dreamkinRU/drmLLMstudio/commit/9d89b86f763e9ccf07ff87e7e7068ccf7675f974). The [R1 Windows log](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/49003723608/job/150726244258) and [Linux regressions](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/49003723608/job/150726244607) describe the source PR only. Its exact SID check covered seven targets. Partial-grant rollback and recursive inventory readback passed. **Full rollback NOT RUN, real GGUF inference NOT RUN, authenticated release permit missing. SEC-01 and TRUST-01 PARTIAL. CHAT-06 and release BLOCKED.**
-
-Recheck R1, the sandbox fixture, the Windows desktop self-check and the isolated WebView denial probe on the integrated tree, in addition to the nine Final gates. Use shared download caches only for R1 and the instrumented WebView. Never promote the instrumented build to a desktop artifact. Keep post-grant mutations, fault-injected restoration, permit validation and protected real inference open.
+Задания Windows [150523658391](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48940388406/job/150523658391) (73b76028) и [150524099932](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48940518307/job/150524099932) (50529802) оба SUCCESS, фактические журналы проверены. Оба показывают исходное 0x0004 -> grant 0x0404, затем успешное строгое нативное восстановление дескриптора и независимое обратное чтение SDDL известных целей; негативные проверки digest, предварительная отмена, неверная сборка, синтетический результат и выход из области — PASS. No-op Set-Acl по-прежнему воспроизводит drift наследования. Полный маркер acl_rollback остаётся not_run; приёмки реального inference или доверенной выдачи нет. Пять нативных целей включают маркер; независимый PowerShell охватывает четыре постоянных объекта. prepare_upstream.py удаляет вызов и реализацию apply_baseline_readonly; это изменение конкретного кандидата, а не доказательство покрытия всего production. Оставшиеся контроли включают hardlinks, partial grants, новые RW-записи, teardown при отказе, точный SID и доверенный issuer. Нельзя маскировать флаги. Запуск 48940388406: Windows 703s, Linux 4s (95/96 FAIL), длительность задания 703s, суммарное время исполнителей 707s. Запуск 48940518307: Windows 678s, Linux 5s (96/96 PASS 0.127s), окно 679s, суммарное время исполнителей 683s; очередь не включена. Релиз — BLOCKED.
 
 
-## G2-01 candidate — per-scenario independent ACL readback
+## Кандидат SEC-01 после a9d6a58
 
-PR #164: separate CI fixture host invocation for each of nine existing scenarios; compare the original persistent stage inventory and exact SDDL after each successful host exit, before the next scenario. Retain quarantine and full rollback NOT RUN marker. No production ACL changes. Windows execution and source regressions NOT RUN at publication; SEC-01/TRUST-01 PARTIAL, release BLOCKED. Post-grant new objects and crash recovery remain outside scope.
-
-
-G2-01 source regression: [job 151095541352](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/49118938077/job/151095541352), head e47f936c, 97/98 passed (0.063s), teardown guard rejected Remove-Item used for environment cleanup. Replace with process environment API; retain guard unchanged. Windows and Final logs unavailable while running at observation. New candidate NOT RUN; SEC-01/TRUST-01 PARTIAL.
+Handle-based FileStandardInfo отклоняет объекты, не являющиеся каталогами, с числом связей, отличным от одного, и объекты, ожидающие удаления, при захвате и повторной проверке инвентаря. Транзакция ACL начинается без armed; arm проверяет инвентарь непосредственно перед build_state, а Drop восстанавливает только armed-транзакции. API сохранённого дескриптора и строгая маска управления не изменены. Добавлена регрессионная проверка исходного кода; нативные компиляция и выполнение для этого кандидата — NOT RUN. Это не устраняет параллельные гонки hardlink и не доказывает восстановление после partial grant. Точный SID, нативные случаи отказов, реальный inference и доверенный issuer остаются открытыми. Релиз — BLOCKED.
 
 
-## Product First resident candidate v0.1.0 — separate local scope
+## Продолжение SEC-01 на 377bfc7
 
-See [resident candidate handoff](PRODUCT_RESIDENT_V010.md). This explicitly local, user-selected GGUF path does not change protected staged DRMF admission or establish a trusted release. New Windows and physical GPU evidence pending; existing R1 gates remain unchanged.
+Запуск 48954089542, задание Linux 150567877078: 97 тестов, 1 ошибка, 0.137s. Точный injection-тест ожидал два вызова check_inventory; теперь arm заменяет вызов перед grant и проверяет инвентарь внутри себя. Исправлены проверки количества и порядка. В приёмку production stdio добавлена фактическая негативная проверка одноразового NTFS hardlink: псевдоним модели в RW должен быть точно отклонён при захвате, после чего псевдоним удаляется перед обычными случаями. Проверяется псевдоним между RO/RW, а не внешнего staging или параллельная гонка. Задание Windows 150567876837 выполнялось на момент наблюдения; новый кандидат ещё не принят. Partial grant, точный SID, новый RW и teardown при отказе остаются открытыми. Реальный inference — NOT RUN, TRUST-01 не завершён. Релиз — BLOCKED.
 
 
-## Local Product First Portable 0.1.5 — PR #193
+## Доказательства SEC-01 и кандидат partial-grant
 
-See [product candidate details and evidence](PRODUCT_RESIDENT_V010.md#product-first-015--per-turn-response-policy-and-native-placement-evidence). Response policy and placement diagnostics are confined to the local resident path. No protected release permit, AppContainer or ACL/admission changes; native and physical Qwen acceptance remain pending. Existing R1 gates remain unchanged.
+Запуск 48954089542, задание Windows 150567876837 — SUCCESS 672s; Linux 4s — FAIL 96/97; суммарное время исполнителей 676s. Запуск 48954318409, задание Windows 150568618031 — SUCCESS 438s, задание Linux 150568618196 — SUCCESS 97/97 за 0.135s, задание 6s, суммарное время исполнителей 444s, критический путь 438s. Фактические журналы Windows подтверждают отклонение hardlink, негативные проверки digest, предварительную отмену, отклонение сборки, выход из области, синтетический результат и обратное чтение известной цели — PASS. Полный acl_rollback по-прежнему not_run. Новый одноразовый thread-local сбой только для fixture возвращает ошибку сразу после первого успешного реального grant в закреплённом upstream grant_recursive; приёмка требует точной ошибки и сохранения восстановления armed Drop. Производственного переключателя сбоев нет. Компиляция и выполнение нового кандидата — NOT RUN; внешний псевдоним, точный SID, новый RW и полная матрица отката остаются открытыми. Реальный inference — NOT RUN, TRUST-01 не завершён. Релиз — BLOCKED.
+
+
+## Доказательства приёмки Windows 2026-12-12 — источник 8f48a419
+
+[Запуск 48971372160](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48971372160) завершён SUCCESS. Windows [задание 150622750886](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48971372160/job/150622750886) — SUCCESS 692s; Linux [задание 150622751321](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48971372160/job/150622751321) — SUCCESS (97/97 регрессионных проверок, время тестов 0.136s), задание 5s. Критический путь 692s, суммарное время исполнителей 697s, очередь не включена. Журнал Windows доказывает `production_stdio.partial_grant_rollback=pass`: внедрённая ошибка после первого фактического grant; диагностика перед восстановлением: три RO-объекта original=0x0004 current=0x0004 bytes_equal=true, RW directory и marker original=0x0004 current=0x0404 bytes_equal=false; armed Drop успешно восстановил объекты перед marker и последующим protected synthetic DRMF success. Отклонение hardlink RO/RW, digest worker/model, предварительная отмена, неверная сборка, выход из области и независимое обратное чтение SDDL известных целей — PASS. `production_stdio.acl_rollback=not_run` остаётся явно непринятым для полного жизненного цикла ACL. Длительности шагов Windows: компиляция fixture worker 312s, protected stdio smoke 308s, компиляция upstream 20s, модульный тест закреплённого path 14s, получение зависимостей 12s, настройка Rust 11s. Предыдущий Windows 438s; увеличение 254s (+58%), причинная атрибуция NOT PROVEN.
+
+Новый кандидат приёмки только для CI добавляет hardlink в том же томе, указывающий вне staging, и позднюю RW-запись после нативного snapshot перед arm; требуются точные негативные результаты и удаление тестовых объектов. Производственный trust grant не добавляется. Нативные компиляция и поведение нового кандидата — NOT RUN до свежего Windows CI. Точная атрибуция AppContainer SID, изменение RW после grant, инъекция сбоя при crash/restore, реальный GGUF inference, одноразовый LaunchPermit, контролируемый issuer, полный инвентарь DLL и полный SEC-01 остаются OPEN. Релиз — BLOCKED.
+
+
+## CI 48981279044 — исправление компиляции
+
+Задание Windows 150654497007 — FAIL: две ошибки E0603, смежный fixture-компонент не может вызвать private verify_digest. Сценарии выполнения external hardlink и late RW — NOT RUN. Задание Linux 150654496821 — PASS 98/98 за 0.162s. Длительности заданий [{"id":150654496821,"seconds":3},{"id":150654497007,"seconds":63}]. Исправление ограничено hash-locked инъекцией в одноразовый fixture: видимость pub(super) для verify_digest, исходный производственный код не изменён. Mock-инъекция и проверка обновлены. Требуется свежий native CI; контроли не ослаблены. Релиз — BLOCKED.
+
+
+## Текущая контрольная точка native-приёмки — CI 48981759721
+
+Точный исходный код [PR #160](https://github.com/dreamkinRU/drmLLMstudio/pull/160): `8f8eeb0c7c49699ae9830cf9aa96434c3aac1a6d`. [Запуск 48981759721](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48981759721): [Windows 150656031728](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48981759721/job/150656031728) — SUCCESS 463s, [Linux 150656031803](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/48981759721/job/150656031803) — SUCCESS 98/98 за 0.123s, задание 4s. Суммарное время исполнителей 467s; окно критического пути 463s; очередь не включена. Кандидат компилируется с закреплённым Rust 1.100.1. Предыдущая ошибка E0603 исправлена.
+
+**Новые независимо наблюдавшиеся негативные случаи:** внешний NTFS hardlink на отдельную одноразовую цель в том же томе отклонён; RW-запись, созданная *после захвата, но перед arm*, отклонена; откат после внедрённого partial grant, негативные проверки digest, предварительная отмена, неверная сборка и обратное чтение SDDL известной цели — PASS. Синтетический защищённый транспорт DRMF со статусом PASS не является реальным GGUF inference; реальный GGUF worker только скомпилирован. Отдельная проверка Set-Acl no-op вызвала изменение флагов наследования корня. Полный `production_stdio.acl_rollback=not_run` остаётся авторитетным маркером покрытия. Нельзя приравнивать точное обратное чтение выбранных известных объектов к полному доказательству SEC-01.
+
+Оставшаяся обязательная работа в порядке зависимостей: (1) точный SID, исчерпывающие транзитивные ACL и инвентарь предков и объектов, созданных после grant; отказы восстановления, panic, rename и параллельные изменения, а также fail-closed карантин на одноразовом размещённом исполнителе; (2) якорь аутентифицированной политики и ключей хоста, подписи исходного кода и сборки, актуальность revocation и полный инвентарь DLL/SBOM; одноразовый LaunchPermit, который ненадёжный вызывающий код не может создать и который подключён к нативному launcher; (3) фактическое защищённое декодирование фиксированного GGUF на CPU с отменой во время Generate, ограниченным завершением, проверкой неправильного протокола и повреждения, а также реальными метриками загрузки и выгрузки; (4) независимые доказательства той же ревизии и решение владельца о релизе. Код на этом SHA не реализует доверенного issuer; нельзя создавать permit из digest, переданных вызывающим кодом. **Релиз BLOCKED.**
+
+## Интеграция First Console G3 · 2026-12-13
+
+Интеграционная ветка объединяет [R1 #160](https://github.com/dreamkinRU/drmLLMstudio/commit/0b86f072bc596eab8e4994191ae1e2a4dab0d9d8) и [отмену #158](https://github.com/dreamkinRU/drmLLMstudio/commit/28261fbf099d75f1572da92cd238ce960af7336b) на [кэшированном main](https://github.com/dreamkinRU/drmLLMstudio/commit/9d89b86f763e9ccf07ff87e7e7068ccf7675f974). [Журнал R1 Windows](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/49003723608/job/150726244258) и [регрессионные проверки Linux](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/49003723608/job/150726244607) описывают только исходный PR. Проверка точного SID охватила семь целей. Откат после partial grant и рекурсивное обратное чтение инвентаря пройдены. **Полный rollback NOT RUN, реальный GGUF inference NOT RUN, аутентифицированный release permit отсутствует. SEC-01 и TRUST-01 PARTIAL. CHAT-06 и релиз BLOCKED.**
+
+На интегрированном дереве повторно проверить R1, sandbox fixture, Windows desktop self-check и изолированную проверку отказа WebView в дополнение к девяти Final gates. Общие кэши загрузки использовать только для R1 и инструментированного WebView. Никогда не продвигать инструментированную сборку в desktop-артефакт. Изменения после grant, восстановление с внедрёнными сбоями, проверку permit и защищённый реальный inference оставить открытыми.
+
+
+## Кандидат G2-01 — независимое ACL readback для каждого сценария
+
+PR #164: отдельный вызов CI fixture host для каждого из девяти существующих сценариев. После каждого успешного завершения host и перед следующим сценарием сравниваются исходный инвентарь постоянного staging и точный SDDL. Сохраняются карантин и маркер полного rollback NOT RUN. Production ACL не изменяются. На момент публикации выполнение Windows и регрессионные проверки исходного кода — NOT RUN; SEC-01/TRUST-01 PARTIAL, релиз BLOCKED. Новые объекты после grant и восстановление после сбоя остаются вне области.
+
+
+Регрессионная проверка исходного кода G2-01: [задание 151095541352](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/49118938077/job/151095541352), head e47f936c, пройдено 97/98 (0.063s); teardown guard отклонил Remove-Item, использованный для очистки окружения. Его нужно заменить на process environment API, оставив guard без изменений. На момент наблюдения журналы Windows и Final были недоступны во время выполнения. Новый кандидат — NOT RUN; SEC-01/TRUST-01 PARTIAL.
+
+
+## Локальный resident-кандидат Product First v0.1.0 — отдельный объём работ
+
+См. [передачу работ по resident-кандидату](PRODUCT_RESIDENT_V010.md). Этот явно локальный путь GGUF, выбранный пользователем, не изменяет protected staged DRMF admission и не подтверждает доверенный релиз. Новые доказательства Windows и физического GPU ожидаются; существующие контроли R1 остаются без изменений.
+
+
+## Локальный Product First Portable 0.1.5 — PR #193
+
+См. [сведения и доказательства продуктового кандидата](PRODUCT_RESIDENT_V010.md#product-first-015--политика-ответа-на-оборот-и-доказательства-native-размещения). Политика ответов и диагностика размещения ограничены локальным resident-путём. Protected release permit, AppContainer и ACL/admission не изменяются; нативная и физическая приёмка Qwen остаются pending. Существующие контроли R1 остаются без изменений.

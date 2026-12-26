@@ -1,8 +1,8 @@
-# Lead master: исторический handoff после adapter v0.1 / release v0.1.10
+# Lead master: историческая передача работ после adapter v0.1 и release v0.1.10
 
 > **ИСТОРИЧЕСКИЙ ДОКУМЕНТ.** Ниже сохранены доказательства и решения прошлых сессий; они не являются текущим назначением, очередью или разрешением на merge/release. Актуальные `main`, PR, issues, releases и runs запрашиваются через [STATE_SOURCE](STATE_SOURCE.md). Не продолжать работу по SHA и спискам из этого файла.
 
-## Checkpoint 2026-12-23 (исторический)
+## Контрольная точка 2026-12-23 (исторический)
 
 **Фактическое состояние (проверено через GitHub API в конце сессии):**
 - main @ `4178eef` (`ci: publish release notes from versioned file… #298`); открытых PR **нет**; стабильный релиз **v0.1.14 Latest** ([release](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.14), notes обновлены владельцем в UI).
@@ -21,7 +21,7 @@
 
 **Исторический проверочный набор ниже сохранён только как evidence прошлых сессий; он не подтверждает текущие SHA, toolchain, issues или gates.**
 
-## Текущий startup для нового сеанса
+## Текущий запуск нового сеанса
 
 1. Выполнить GitHub readback из [STATE_SOURCE](STATE_SOURCE.md) и использовать только полученные сейчас SHA, PR, issues и runs.
 2. Определить класс задачи через `tools/engineering/scope_gate.py`; для Lightweight использовать Scope gate без полного CI и без checkpoint на коммит.
@@ -31,20 +31,20 @@
 
 - **Контракт адаптера v0.1**: `docs/contracts/ADAPTER_CONTRACT.md`. Нормативны §3.3 (интерфейс `CoreAdapter`: readStatus/readHardware/readHistory/readGeneration), §3.5 (модель ошибок), §6 (joint acceptance). Семантика `readHistory` запинана: `limit` = максимум возвращаемых записей (клиентское усечение, `nextCursor` = id последней возвращённой записи), unknown session/cursor → `storage.not_found`; host `read_dialogue_page` отдаёт фиксированную страницу 20.
 - **DTO**: `crates/drm-contracts/src/dto.rs` (StatusResult, GpuInfo, HardwarePassport, HistoryRecord, HistoryPage). TS — `packages/contracts/enums.generated.ts`, **генерируемый файл, ручные правки запрещены**; регенерация: `cargo run -p drm-contracts --bin export-ts`, проверка parity diff.
-- **Wire**: `state` = enum `GenerationState`; `persistedSeq` = canonical uint64 decimal **строка**. Tauri-команды возвращают контрактные DTO; маппинг `drm-composition::history_record_dto`.
-- **Visual adapters**: `packages/visual/adapter.ts` (интерфейс), `packages/visual/adapter-fixture.ts` (browser fixture, данные помечены), `apps/desktop/src/adapters/tauri-adapter.ts` + `index.ts` (singleton). **Единственная граница импорта `@tauri-apps/api` — `apps/desktop/src/adapters/**`**; `packages/**` никогда не импортирует Tauri; package→app импорты запрещены. Guard: `scripts/check-no-tauri-imports.mjs` (детектирует реальные импорты; ALLOWLIST сейчас: `main.tsx`, `localStream.ts`, `platform/diagnostics.ts`; `--strict` после #235).
-- **Joint acceptance**: `apps/desktop/tests/adapter-joint/` (entry.ts, mock-tauri.mjs с реальной host-семантикой, run.mjs). Запуск: `node apps/desktop/tests/adapter-joint/run.mjs` (нужен `npm ci` в apps/desktop). Эталон: 7/7 сценариев идентичны Tauri-vs-fixture; подключён к CI Fast/browser.
+- **Формат передачи**: `state` = enum `GenerationState`; `persistedSeq` = canonical uint64 decimal **строка**. Tauri-команды возвращают контрактные DTO; маппинг `drm-composition::history_record_dto`.
+- **Визуальные адаптеры**: `packages/visual/adapter.ts` (интерфейс), `packages/visual/adapter-fixture.ts` (browser fixture, данные помечены), `apps/desktop/src/adapters/tauri-adapter.ts` + `index.ts` (singleton). **Единственная граница импорта `@tauri-apps/api` — `apps/desktop/src/adapters/**`**; `packages/**` никогда не импортирует Tauri; package→app импорты запрещены. Guard: `scripts/check-no-tauri-imports.mjs` (детектирует реальные импорты; ALLOWLIST сейчас: `main.tsx`, `localStream.ts`, `platform/diagnostics.ts`; `--strict` после #235).
+- **Совместная приёмка**: `apps/desktop/tests/adapter-joint/` (entry.ts, mock-tauri.mjs с реальной host-семантикой, run.mjs). Запуск: `node apps/desktop/tests/adapter-joint/run.mjs` (нужен `npm ci` в apps/desktop). Эталон: 7/7 сценариев идентичны Tauri-vs-fixture; подключён к CI Fast/browser.
 - **S06-01 (вариант B, подтверждён владельцем)**: каждый процесс имеет одного владельца в своём домене. Локальный CPU-режим — процессы host-owned (LocalInference/ResidentWorker), Core только персистентность; protected — Core-owned (WorkerSupervisor). `Host::stop`: `stop_all()` **до** `Core::shutdown()`, порядок менять запрещено. Регресс-тест `local_chat_does_not_register_processes_in_core` (cfg(windows), Core/Windows CI). Пересмотр единого владельца — на G4.
-- **Release mechanics**: версия только в `apps/desktop/src-tauri/tauri.conf.json` (строка 3). Publish job на push main создаёт `v<version>` + latest, если релиза ещё нет; иначе «Version already published». `publish_preview` зашит на PR #220 (legacy). **Credential агента не может создавать релизы** («Creating GitHub releases is not allowed») и не может re-run workflows (actions read-only) — релизы публикует владелец через UI либо CI.
-- **Toolchains**: Fast/core-candidate пиннен на Rust **1.85.0**; desktop-candidate использует **1.100.1**; TypeScript **5.8.3**, `moduleResolution: "Bundler"` (импорты generated DTO — без расширения `.ts`).
-- **Pre-existing, не путать с регрессиями**: (а) clippy 1.100.1 флагает duplicated attribute `drm-llm/pipe_transport.rs:277-278`, пиннед 1.85.0 — нет; (б) [#244](https://github.com/dreamkinRU/drmLLMstudio/issues/244) — рассинхрон валидации модели хост/worker существовал и в v0.1.9 (diff merge по этим файлам пустой).
+- **Механика релиза**: версия только в `apps/desktop/src-tauri/tauri.conf.json` (строка 3). Publish job на push main создаёт `v<version>` + latest, если релиза ещё нет; иначе «Version already published». `publish_preview` зашит на PR #220 (legacy). **Credential агента не может создавать релизы** («Creating GitHub releases is not allowed») и не может re-run workflows (actions read-only) — релизы публикует владелец через UI либо CI.
+- **Наборы инструментов**: Fast/core-candidate пиннен на Rust **1.85.0**; desktop-candidate использует **1.100.1**; TypeScript **5.8.3**, `moduleResolution: "Bundler"` (импорты generated DTO — без расширения `.ts`).
+- **Существовавшие ранее проблемы — не путать с регрессиями**: (а) clippy 1.100.1 флагает duplicated attribute `drm-llm/pipe_transport.rs:277-278`, пиннед 1.85.0 — нет; (б) [#244](https://github.com/dreamkinRU/drmLLMstudio/issues/244) — рассинхрон валидации модели хост/worker существовал и в v0.1.9 (diff merge по этим файлам пустой).
 
 ## Исторические открытые поручения (snapshot, не текущая очередь)
 
 1. **#244 — баг валидации моделей (высокий, user-facing)**: хост принимает Ollama-блобы `sha256-<64hex>` (`local_inference.rs:219`), worker требует `.gguf` (`tools/llama-native/src/local_resident.rs:14-21`) → `model_load_failed: invalid resident worker layout`. Найден на приёмке v0.1.10. Фикс: единый авторитет валидации (хост режет blob-имена заранее ИЛИ worker принимает правила хоста) — значимое решение, сначала варианты владельцу. Ориентир: патч v0.1.11. Оговорка: ту же ошибку дают другие условия layout (cwd=`rw`, canary) — сверить env worker'а.
 2. **#235 — декомпозиция `main.tsx`** (контракт §4): main.tsx < 200 строк, ноль `invoke(`; hooks `useChat.ts`/`useSessions.ts`; после миграции удалить `platform/diagnostics.ts`, сократить ALLOWLIST, CI на `--strict`. `localStream.ts` — осознанное исключение до v0.2.
 3. **#242 — structured host errors (v0.1.1)**: host-wire `Result<T,String>` не несёт доменные коды (Tauri-путь оборачивает всё в `transport.ipc_failed`, fixture выдаёт `storage.not_found`). Нужны serde-ошибки host-команд; **осторожно с catch-обработчиками в main.tsx** (связано с #235).
-4. **Deferred v0.2+**: stream subscription (blocked CHAT-01), generate через Core (CHAT-06/G2 trust), settings, model registration via Core.
+4. **Отложено на v0.2+**: подписка на поток (заблокирована CHAT-01), generate через Core (CHAT-06/G2 trust), settings и регистрация модели через Core.
 
 ## Исторические роли (не текущие назначения)
 
@@ -73,7 +73,7 @@ node apps/desktop/tests/adapter-joint/run.mjs
 
 Desktop Tauri build в Linux-sandbox недоступен (glib/MSVC) — покрывается CI desktop (Windows). cfg(windows)-тесты исполняются только в Core/Windows CI; компилируемость тела проверяется на Linux временным снятием cfg с последующим восстановлением.
 
-## Checkpoint 2026-12-21 (исторический)
+## Контрольная точка 2026-12-21 (исторический)
 
 - main `e94feee` (merge #243); предыдущий `63f4a9c` (merge #241, adapter stack). Stable **v0.1.10 Latest** ([release](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/v0.1.10)); v0.1.9 более не latest.
 - CI: [Production run 50834494951](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/50834494951) и Fast run 50834494840 на `e94feee` — success; publish создал v0.1.10. На PR #243 ([run 50828960609](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/50828960609)) Core/Windows, browser (включая joint acceptance), desktop, engineering — pass; Windows-тест S06-01 `local_chat_does_not_register_processes_in_core ... ok` ([job 156852238711](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/50823594376/job/156852238711)).

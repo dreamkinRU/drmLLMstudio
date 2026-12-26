@@ -6,7 +6,8 @@
 ## Текущий статус
 
 **Latest Stable:** `v0.1.19` (2026-12-24)
-**Held Candidate:** `preview-modular-v0.1.20-745` (pre-release, ожидает решения владельца)
+**Modular Preview:** [`preview-modular-v0.1.20-745`](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/preview-modular-v0.1.20-745) — опубликован как prerelease; **Stable `v0.1.20`: HOLD**
+**Next Stable Notes:** [v0.1.20](docs/releases/v0.1.20.md) — подготовлены; `stable-publish: hold` сохранён
 **Scope:** local-only Windows Portable, GGUF inference (CPU/Vulkan)
 
 ### Гейт-матрица (partial 0.x scope)
@@ -24,32 +25,63 @@
 
 ### Приоритет 1: Стабилизация текущего scope
 
-- [ ] [#338](https://github.com/dreamkinRU/drmLLMstudio/issues/338) — валидация shared CI cache
-  - [x] Пункт 2: cache miss при изменении inputs (PR #340)
-  - [x] Пункт 5: security аудит cache keys
-  - [ ] Пункт 1: два независимых тестовых PR (PR #340 + #341)
-  - [ ] Пункт 3: cold run без кэша
-  - [ ] Пункт 4: формальный разбор cold/warm (данные: 10m44s miss vs ~3m hit)
-  - [ ] Пункт 6: rollback проверка
-- [ ] Решение по `preview-modular-v0.1.20-745` (publish / hold / abort) — требуется явное решение владельца
-- [ ] Физическая приёмка Skin Studio на Windows/WebView2
+- [x] [#338](https://github.com/dreamkinRU/drmLLMstudio/issues/338) — валидация shared CI cache; [финальный разбор](https://github.com/dreamkinRU/drmLLMstudio/issues/338#issuecomment-8095235417)
+  - [x] Пункт 1: два full-route PR (#340 + #350); lightweight #341 не засчитан
+  - [x] Пункт 2: cache miss при изменении inputs ([PR #340](https://github.com/dreamkinRU/drmLLMstudio/pull/340))
+  - [x] Пункт 3: [cold run](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51957879849/job/160644386735) — 15m16s, required tests PASS
+  - [x] Пункт 4: same-SHA cold/warm — [15m16s](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51957879849/job/160644386735) vs [3m29s](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51959901518/job/160650629325)
+  - [x] Пункт 5: [security аудит cache keys](https://github.com/dreamkinRU/drmLLMstudio/issues/338#issuecomment-8092389803)
+  - [x] Пункт 6: rollback disable/enable cache — required checks PASS
+- [x] Полный applicable CI и warm-cache readback на финальном `main` `905f390` — PASS
+  - [Scope / Route](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51964412422) — `full=true`, `success`
+  - [Fast](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51964415851) — `full=true`; engineering, browser и Core / Windows `success`
+  - [Production](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51963958123) — `full=true`; desktop 141s, 8 cache hits, native integration 25/25 и GGUF acceptance PASS
+- [x] Решение по `preview-modular-v0.1.20-745` / Stable `v0.1.20` — **HOLD подтверждён владельцем** ([#324](https://github.com/dreamkinRU/drmLLMstudio/issues/324#issuecomment-8085698381)); preview остаётся published prerelease, Stable не публикуется
+- [x] Физическая приёмка Skin Studio на Windows 10 + WebView2 + RX 7800 XT — **13/13 PASS** ([#365](https://github.com/dreamkinRU/drmLLMstudio/pull/365), runbook `docs/quality/PHYSICAL_ACCEPTANCE_WIN10.ps1`)
 
-### Приоритет 2: Развитие local-only scope
+### Приоритет 2: Развитие local-only scope — выполнено в спринте 2026-12-26
 
-- [ ] Skin Studio: DnD, больше профилей, Rule Editor
-- [ ] Performance Inspector: реальные замеры, предупреждения
-- [ ] Loopback Monitor: расширение функций (сейчас read + stop/cancel)
-- [ ] One-click differential update: завершение приёмки
+- [x] Skin Studio: DnD, профили, Rule Editor — [#348](https://github.com/dreamkinRU/drmLLMstudio/pull/348), [#351](https://github.com/dreamkinRU/drmLLMstudio/pull/351), [#353](https://github.com/dreamkinRU/drmLLMstudio/pull/353)
+- [x] Performance Inspector: реальные замеры + предупреждения — [#349](https://github.com/dreamkinRU/drmLLMstudio/pull/349), [#352](https://github.com/dreamkinRU/drmLLMstudio/pull/352)
+- [x] Loopback Monitor: расширенный read-only API — [#349](https://github.com/dreamkinRU/drmLLMstudio/pull/349), тесты 7/7 PASS
+- [x] One-click differential update: evidence приёмки — [#352](https://github.com/dreamkinRU/drmLLMstudio/pull/352)
 
 ### Приоритет 3: Инфраструктура и документация
 
-- [ ] Доперевод документации на русский (~40 EN/MIX файлов осталось, batch 1 merged в #339)
-- [ ] Сжатие PNG в `docs/visual/` (4 MB → ~1 MB)
-- [ ] Обновление MIX-файлов (ARCHITECTURE.md, DECISIONS.md, TASKS.md — EN секции)
+- [x] Русская документация, batches 1–2: [#339](https://github.com/dreamkinRU/drmLLMstudio/pull/339) и [#347](https://github.com/dreamkinRU/drmLLMstudio/pull/347) merged
+- [x] Batch 3 general: [#357](https://github.com/dreamkinRU/drmLLMstudio/pull/357) merged
+- [x] Batch 3 R1 Strict: [#358](https://github.com/dreamkinRU/drmLLMstudio/pull/358) merged как `7df59d3`; post-merge CI PASS. Independent Strict APPROVED до owner self-merge не записан
+- [x] Сжатие PNG в `docs/visual/` (4 MB → ~1 MB): [#356](https://github.com/dreamkinRU/drmLLMstudio/pull/356) merged
+- [x] MIX-файлы (ARCHITECTURE.md, DECISIONS.md, TASKS.md): [#359](https://github.com/dreamkinRU/drmLLMstudio/pull/359) merged
+- [x] Финальный аудит ссылок на `7df59d3`: 85 Markdown файлов, 551 вхождение; relative files PASS, 7/7 anchors PASS, 229/229 external URL PASS
 
 ### Вне scope (tracking)
 
 - [#159](https://github.com/dreamkinRU/drmLLMstudio/issues/159) — R1 protected inference (AppContainer, DACL, TRUST-01). BLOCKED: Windows DACL inheritance flags необратимо меняются при grant/restore. Возврат при расширении scope beyond local-only.
+
+## Новая очередь (актуально на 2026-12-26, main `30e86c3`)
+
+### Приоритет 1: Следующий стабильный релиз
+
+- [ ] Решение по Stable `v0.1.20`: publish / hold — [#324](https://github.com/dreamkinRU/drmLLMstudio/issues/324), notes в [v0.1.20](docs/releases/v0.1.20.md)
+- [ ] Release Scope Manifest для v0.1.20 по шаблону `docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md`
+- [ ] Публикация Stable с 4 Portable-файлами + SHA256SUMS.txt (решение владельца)
+
+### Приоритет 2: Native контракт и modular
+
+- [ ] [#354](https://github.com/dreamkinRU/drmLLMstudio/issues/354) / [PR #355](https://github.com/dreamkinRU/drmLLMstudio/pull/355) — integrity-only Runtime/Shader contract (draft, `verify-release` добавлен); owner review, затем решить merge
+- [ ] Hermetic Windows native compile + shader decode как следующий gate #354 (после owner approval)
+
+### Приоритет 3: Дальнейшее развитие local-only
+
+- [ ] G4-lite: model discovery (offline-first Ollama/HF/LM Studio каталоги), manual GGUF registration improvements
+- [ ] Benchmark Lab: measured baseline suite (TTFT/decode/VRAM) на RX 7800 XT
+- [ ] Resource Simulator: калибровка на реальных замерах
+- [ ] Skin Studio: расширенный Rule Editor (редактирование правил, не только просмотр)
+
+### Вне scope (tracking)
+
+- [#159](https://github.com/dreamkinRU/drmLLMstudio/issues/159) — R1 protected inference, BLOCKED
 
 ## Репозиторий после чистки (2026-12-26)
 

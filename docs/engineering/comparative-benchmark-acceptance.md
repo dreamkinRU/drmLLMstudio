@@ -1,33 +1,22 @@
-# Comparative benchmark acceptance matrix
+# Матрица приёмки сравнительных тестов производительности
 
-Status: proposed measurement procedure for #80; no measurements performed.
-Execution requires integrated P2, an authorized runner and MASTER approval of the
-actual comparison commit, workloads and resource budget.
+Статус: предложенная процедура измерений для #80; измерения не выполнялись.
+Для выполнения необходимы интегрированный P2, авторизованный исполнитель и одобрение MASTER фактического коммита сравнения, рабочих нагрузок и бюджета ресурсов.
 
-## Matrix
+## Матрица
 
-| OS | Cache state | Scheduling | Minimum independent observations |
+| ОС | Состояние кэша | Режим | Минимум независимых наблюдений |
 |---|---|---|---:|
-| Windows | Cold | Serial / parallel | 20 each |
-| Windows | Warm | Serial / parallel | 20 each |
-| Linux | Cold | Serial / parallel | 20 each |
-| Linux | Warm | Serial / parallel | 20 each |
+| Windows | `cold` | `serial` / `parallel` | по 20 |
+| Windows | `warm` | `serial` / `parallel` | по 20 |
+| Linux | `cold` | `serial` / `parallel` | по 20 |
+| Linux | `warm` | `serial` / `parallel` | по 20 |
 
-Each cell uses the same pinned commit, task plan, inputs, toolchain and total
-resource budget within its OS. Serial means one worker; parallel means two
-workers for two independent tasks. Record actual concurrency; do not compare
-a single-task plan as evidence of parallel speedup. Compare within OS, not
-across unlike hardware. Alternate serial/parallel order across paired blocks.
-Record runner image, CPU, RAM, disk, versions, background load and cache policy.
-Cold means documented reset of relevant caches before every observation;
-warm means documented priming with identical inputs. Never delete shared caches.
-If isolation prevents warm reuse, report that limitation rather than relabeling.
+В каждой ячейке используются одинаковые закреплённый коммит, план задач, входные данные, набор инструментов и общий бюджет ресурсов в пределах своей ОС. Режим `serial` означает одного исполнителя; `parallel` — двух исполнителей для двух независимых задач. Фиксируйте фактическую параллельность; нельзя выдавать план с одной задачей за доказательство параллельного ускорения. Сравнивайте результаты внутри одной ОС, а не на разном оборудовании. Чередуйте порядок `serial`/`parallel` в парных блоках. Записывайте образ исполнителя, CPU, RAM, диск, версии, фоновую нагрузку и политику кэша. Состояние `cold` означает документированный сброс соответствующих кэшей перед каждым наблюдением; `warm` — документированный прогрев одинаковыми входными данными. Никогда не удаляйте общие кэши. Если изоляция не позволяет повторно использовать тёплый кэш, сообщите об этом ограничении, а не меняйте классификацию ячейки.
 
-## Reproduction
+## Воспроизведение
 
-Use a clean detached worktree at the approved integrated SHA. Keep all output,
-plans and policies outside it. Python 3.10+ and Git are required; use Python
-3.12 and Node 22 to match engineering smoke CI. Run from repository root.
+Используйте чистый worktree в состоянии detached HEAD на одобренном интегрированном SHA. Все результаты, планы и политики храните вне него. Требуются Python 3.10+ и Git; для соответствия engineering smoke CI используйте Python 3.12 и Node 22. Запускайте из корня репозитория.
 
     git rev-parse HEAD
     git status --porcelain
@@ -36,61 +25,32 @@ plans and policies outside it. Python 3.10+ and Git are required; use Python
     python -m unittest discover -s tools/engineering -p "test_*.py"
     python tools/engineering/smoke_orchestrator.py
 
-For the wall-clock baseline (not a parallel experiment):
+Для базового измерения астрономического времени (не параллельного эксперимента):
 
     python tools/engineering/measure.py --output ../engineering-results --phase cold --runs 1 -- python tools/engineering/smoke_orchestrator.py
     python tools/engineering/measure.py --output ../engineering-results --phase warm --runs 20 -- python tools/engineering/smoke_orchestrator.py
 
-Use a fresh external output root per observation, e.g. ../results/windows-cold-serial-001; never reuse an observation root. Replace the example --output paths with unique roots containing OS, cache state, mode and observation ID. For the warm 20-run baseline, retain the unique series root and each indexed log; for individually paired observations use --runs 1 and a fresh root each time. Repeat cold command after each documented reset. Warm observations must use
-the same documented cache state; the phase flag alone is not proof.
+Используйте новый внешний корень вывода для каждого наблюдения, например ../results/windows-cold-serial-001; никогда не переиспользуйте корень наблюдения. Замените примеры путей --output на уникальные корни, содержащие ОС, состояние кэша, режим и идентификатор наблюдения. Для baseline из 20 тёплых запусков сохраните уникальный корень серии и каждый индексированный журнал; для индивидуально парных наблюдений используйте --runs 1 и каждый раз новый корень. Повторяйте cold-команду после каждого документированного сброса. Тёплые наблюдения должны использовать одно и то же документированное состояние кэша; одного флага phase недостаточно как доказательства.
 
-For serial/parallel comparisons save this example as ../benchmark-plan.json:
+Для сравнений `serial`/`parallel` сохраните этот пример как ../benchmark-plan.json:
 
     {"schema":1,"tasks":[{"id":"a","depends_on":[],"request":{"schema":1,"task":"web-gateway-tests","runs":1,"timeout_seconds":180}},{"id":"b","depends_on":[],"request":{"schema":1,"task":"web-gateway-tests","runs":1,"timeout_seconds":180}}]}
 
-The example matches task_dag.layers and executor.validate: exact schema/tasks keys, unique ASCII IDs, empty dependency lists, approved web-gateway-tests task, integer runs=1 and timeout_seconds=180 within bounds. The executor labels its internal measurement warm; external reset evidence, not that label, determines the matrix cell.
+Пример соответствует task_dag.layers и executor.validate: точные ключи schema/tasks, уникальные ASCII-идентификаторы, пустые списки зависимостей, одобренная задача web-gateway-tests, целочисленные runs=1 и timeout_seconds=180 в допустимых границах. Executor называет своё внутреннее измерение тёплым; ячейку матрицы определяет внешнее доказательство сброса, а не эта метка.
 
-Use a reviewed external resource policy JSON with memory_bytes, cpu_percent,
-max_processes and timeout_seconds, identical for both modes. Linux requires
-an authorized delegated cgroup parent; Windows uses its native controller.
-Do not run an unbounded substitute and call it a bounded comparison.
+Используйте проверенный внешний JSON политики ресурсов с memory_bytes, cpu_percent, max_processes и timeout_seconds, одинаковый для обоих режимов. Для Linux требуется авторизованный делегированный родительский cgroup; Windows использует собственный контроллер. Не запускайте неограниченный заменитель и не называйте его ограниченным сравнением.
 
     python tools/engineering/orchestrator.py ../benchmark-plan.json --output ../serial-results --workers 1 --resource-policy ../policy.json
     python tools/engineering/orchestrator.py ../benchmark-plan.json --output ../parallel-results --workers 2 --resource-policy ../policy.json
 
-On Linux append --cgroup-parent with the actual authorized delegated path to
-both commands. Replace ../serial-results and ../parallel-results with fresh per-observation roots as above. The orchestrator divides the plan-wide policy by worker count;
-record effective per-worker limits. Repeat each command in its assigned
-matrix cell. Confirm independent writable worktrees/build outputs and no
-cross-task cache writes. The example is a gateway workload, not full product
-acceptance; additional approved workloads need their own matrix.
+В Linux добавьте --cgroup-parent с фактическим авторизованным делегированным путём к обеим командам. Замените ../serial-results и ../parallel-results на новые корни для каждого наблюдения, как описано выше. Orchestrator делит политику всего плана на число исполнителей; записывайте фактические ограничения на каждого исполнителя. Повторяйте каждую команду в назначенной ячейке матрицы. Подтвердите независимые доступные для записи worktree и каталоги сборки, а также отсутствие записи задач друг друга в кэш. Пример описывает gateway-нагрузку, а не полную приёмку продукта; для дополнительных одобренных нагрузок нужна собственная матрица.
 
-## Evidence and acceptance
+## Доказательства и приёмка
 
-Retain every attempted run, including failed, cancelled, timed-out, skipped
-and launch-error runs. Record run ID, attempt, commit, command/plan digest,
-environment fingerprint, reset/prime evidence, timestamps, exit status,
-summary.json, artifact-index.json, CAS digest and executor/resource logs.
-For measure.py retain report.json and referenced logs. Verify artifact digests
-and redact sensitive logs before publication.
+Сохраняйте каждую попытку запуска, включая завершившиеся ошибкой, отменённые, превысившие тайм-аут, пропущенные и не запустившиеся. Записывайте идентификатор запуска, номер попытки, коммит, дайджест команды/плана, отпечаток окружения, доказательства сброса/прогрева, метки времени, код выхода, summary.json, artifact-index.json, CAS-дайджест и журналы исполнителя/ресурсов. Для measure.py сохраняйте report.json и журналы, на которые он ссылается. Проверяйте дайджесты артефактов и удаляйте чувствительные данные из журналов перед публикацией.
 
-Report wall-clock makespan, per-task execution time, queue delay separately
-from execution, CPU time/utilization, peak process-tree RAM, cache hits/misses
-and bytes, failure/timeout/cancellation counts and test counts. Use authorized
-runner instrumentation for metrics not exposed by existing tools; mark
-unavailable metrics NOT MEASURED, never zero. GitHub queue time is separate
-from local scheduler queue time. Record sampling interval and units.
+Отдельно сообщайте общее астрономическое время, время выполнения каждой задачи, задержку в очереди отдельно от выполнения, процессорное время и утилизацию, пиковую оперативную память дерева процессов, попадания/промахи кэша и объём байтов, количество ошибок, тайм-аутов, отмен и тестов. Для метрик, которые текущие инструменты не предоставляют, используйте авторизованную инструментацию исполнителя; недоступные метрики отмечайте NOT MEASURED, никогда нулём. Время очереди GitHub отделяйте от времени очереди локального планировщика. Записывайте интервал выборки и единицы измерения.
 
-Report n attempted, n valid, p50 and nearest-rank p95 for comparable successful
-observations, plus paired speedup and uncertainty (e.g. paired bootstrap 95%
-interval with recorded seed and resample count). Do not pool incompatible
-cells or silently discard failures. Incomplete/failed series are not accepted
-as successful performance evidence; retain raw data and repeat after diagnosis.
-No numeric speedup threshold is approved here. MASTER must approve thresholds
-before execution; do not infer acceptance from a single faster run.
+Для сопоставимых успешных наблюдений сообщайте число попыток, число допустимых наблюдений, p50 и p95 по ближайшему рангу, а также парное ускорение и неопределённость (например, 95% интервал парного бутстрапа с записанным начальным значением генератора и числом перевыборок). Не объединяйте несовместимые ячейки и не отбрасывайте сбои молча. Неполные серии или серии с ошибками не принимаются как успешные доказательства производительности; сохраняйте исходные данные и повторяйте измерение после диагностики. Здесь не одобрен числовой порог ускорения. MASTER должен одобрить пороги до выполнения; нельзя выводить приёмку из одного более быстрого запуска.
 
-All mandatory tests and resource isolation checks must pass without weakening
-gates. Verify identical workload/test coverage and no unexplained skips.
-Report missing instrumentation as a blocker to the corresponding metric.
-Independent review must verify raw evidence, provenance, scope and reproducibility.
-Rollback: revert this documentation PR. No runtime or CI changes.
+Все обязательные тесты и проверки изоляции ресурсов должны пройти без ослабления контролей. Подтвердите одинаковое покрытие нагрузок и тестов и отсутствие необъяснённых пропусков. Отсутствующую инструментацию сообщайте как блокер соответствующей метрики. Независимое ревью должно проверить исходные доказательства, происхождение, объём работ и воспроизводимость. Откат: revert этого PR с документацией. Изменений runtime или CI нет.
