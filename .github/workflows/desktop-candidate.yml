@@ -5,8 +5,17 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      disable_cache:
+        description: Skip cache restore/save and compiler cache for cold validation
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
+env:
+  DRM_CACHE_ENABLED: ${{ github.event_name != 'workflow_dispatch' || !inputs.disable_cache }}
+  SCCACHE_GHA_ENABLED: ${{ github.event_name != 'workflow_dispatch' || !inputs.disable_cache }}
 concurrency:
   group: desktop-${{ github.ref }}
   cancel-in-progress: true
@@ -85,7 +94,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.full == 'true'
     runs-on: windows-2025-vs2026
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.disable_cache && 60 || 30 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -105,6 +114,14 @@ jobs:
           cmake --version
           if (Get-Command clang -ErrorAction SilentlyContinue) { clang --version }
           Write-Host "Windows SDK environment: $env:WindowsSDKVersion"
+      - name: Record cache validation mode
+        shell: pwsh
+        run: |
+          Write-Host "Cache restore/save enabled=${{ env.DRM_CACHE_ENABLED }}"
+          "Cache restore/save enabled=${{ env.DRM_CACHE_ENABLED }}" >> $env:GITHUB_STEP_SUMMARY
+      - name: Validate cold cache controls and required checks
+        shell: bash
+        run: python -m unittest discover -s tools/engineering -p "test_desktop_cache_validation.py" -v
       - name: Validate desktop Tauri IPC permissions and command manifest
         shell: bash
         run: python tools/engineering/test_desktop_ipc_contract.py
@@ -115,6 +132,7 @@ jobs:
         shell: pwsh
         run: '"npm_config_cache=$env:RUNNER_TEMP/drm-npm-cache" >> $env:GITHUB_ENV'
       - name: Restore shared npm download archives
+        if: env.DRM_CACHE_ENABLED == 'true'
         id: npm_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
@@ -123,6 +141,7 @@ jobs:
           restore-keys: |
             drm-shared-v1-windows-x64-npm-
       - name: Restore Rust 1.100.1 toolchain
+        if: env.DRM_CACHE_ENABLED == 'true'
         id: rust_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
@@ -139,7 +158,7 @@ jobs:
             rustup toolchain install 1.100.1 --profile minimal --component rustfmt
           fi
       - name: Save Rust toolchain
-        if: steps.rust_cache.outputs.cache-hit != 'true'
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.rust_cache.outputs.cache-hit != 'true')
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
@@ -161,12 +180,13 @@ jobs:
         shell: powershell
         run: ./apps/desktop/scripts/test_skin_studio_package.ps1
       - name: Save shared npm download archives
-        if: steps.npm_cache.outputs.cache-hit != 'true'
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.npm_cache.outputs.cache-hit != 'true')
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ env.npm_config_cache }}
           key: ${{ steps.npm_cache.outputs.cache-primary-key }}
       - name: Restore shared Cargo download archives
+        if: env.DRM_CACHE_ENABLED == 'true'
         id: cargo_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
@@ -191,14 +211,14 @@ jobs:
         run: python .github/ci/native-cache-identity.py >> "$GITHUB_OUTPUT"
       - name: Restore exact native worker binary
         id: worker_cache
-        if: steps.runner_image.outputs.image != ''
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.runner_image.outputs.image != '')
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
           key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Restore independent worker test evidence
         id: worker_tests
-        if: steps.runner_image.outputs.image != ''
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.runner_image.outputs.image != '')
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: .worker-test-evidence
@@ -209,7 +229,7 @@ jobs:
         run: test "$(cat .worker-test-evidence/result)" = PASS
       - name: Restore compact compiler tools
         id: compact_cache
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true') && steps.runner_image.outputs.image != ''
+        if: env.DRM_CACHE_ENABLED == 'true' && ((steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true') && steps.runner_image.outputs.image != '')
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: portable-dist/dependencies
@@ -251,14 +271,14 @@ jobs:
           }
           ./.github/ci/compact-vulkan.ps1
       - name: Save compact compiler tools
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true') && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: env.DRM_CACHE_ENABLED == 'true' && ((steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true') && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: portable-dist/dependencies
           key: ${{ steps.compact_cache.outputs.cache-primary-key }}
       - name: Restore incremental native target
         id: native_target
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true') && steps.runner_image.outputs.image != ''
+        if: env.DRM_CACHE_ENABLED == 'true' && ((steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true') && steps.runner_image.outputs.image != '')
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
@@ -303,7 +323,7 @@ jobs:
           mkdir -p ../../.worker-test-evidence
           echo PASS > ../../.worker-test-evidence/result
       - name: Save independent worker test evidence
-        if: steps.worker_tests.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.worker_tests.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: .worker-test-evidence
@@ -349,14 +369,14 @@ jobs:
         run: python .github/ci/desktop-cache-identity.py >> "$GITHUB_OUTPUT"
       - name: Restore exact accepted Desktop executable
         id: desktop_exe
-        if: steps.runner_image.outputs.image != ''
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.runner_image.outputs.image != '')
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
           key: drm-desktop-exe-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.desktop_config.outputs.desktop }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/binaries/*.exe', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/environment.json', 'apps/desktop/scripts/make_icon.py', 'apps/desktop/launch-trust/**', 'apps/desktop/public/**', 'apps/desktop/src-tauri/icons/**', '.cargo/**', 'rust-toolchain*') }}-${{ steps.release_identity.outputs.tag }}
       - name: Restore exact v2 executable for migration
         id: desktop_v2
-        if: steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
@@ -368,7 +388,7 @@ jobs:
           cargo +1.100.1 fetch --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --locked --target x86_64-pc-windows-msvc
       - name: Save shared Cargo download archives
-        if: steps.cargo_cache.outputs.cache-hit != 'true' && (steps.worker_cache.outputs.cache-hit != 'true' || steps.desktop_exe.outputs.cache-hit != 'true')
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.cargo_cache.outputs.cache-hit != 'true' && (steps.worker_cache.outputs.cache-hit != 'true' || steps.desktop_exe.outputs.cache-hit != 'true'))
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
@@ -376,7 +396,7 @@ jobs:
             ~/.cargo/registry/cache
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
       - name: Cache compiled desktop outputs with compatible revision fallback
-        if: steps.runner_image.outputs.image != ''
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.runner_image.outputs.image != '')
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target
@@ -388,16 +408,16 @@ jobs:
       - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Native integration tests
         env:
-          SCCACHE_GHA_ENABLED: 'true'
-          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: ${{ env.DRM_CACHE_ENABLED }}
+          RUSTC_WRAPPER: ${{ env.DRM_CACHE_ENABLED == 'true' && 'sccache' || '' }}
           CARGO_INCREMENTAL: '0'
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 test --release --locked
       - name: Build executable
         if: steps.desktop_exe.outputs.cache-hit != 'true' && steps.desktop_v2.outputs.cache-hit != 'true'
         env:
-          SCCACHE_GHA_ENABLED: 'true'
-          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: ${{ env.DRM_CACHE_ENABLED }}
+          RUSTC_WRAPPER: ${{ env.DRM_CACHE_ENABLED == 'true' && 'sccache' || '' }}
           CARGO_INCREMENTAL: '0'
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 build --release --locked
@@ -410,6 +430,7 @@ jobs:
           $p = Start-Process -FilePath "apps/desktop/src-tauri/target/release/drmLLMstudio.exe" -ArgumentList "--self-check" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Core diagnostic smoke failed: $($p.ExitCode)" }
       - name: Restore pinned acceptance GGUF
+        if: env.DRM_CACHE_ENABLED == 'true'
         id: gguf_cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
@@ -445,7 +466,7 @@ jobs:
           if (-not ((Get-Content $report -Raw).Contains('warm_model_reuse=1'))) { throw 'Resident warm reuse evidence missing' }
           Write-Host 'PASS: Portable app, GGUF, resident warm reuse, stream, Stop and durable SQLite restart'
       - name: Save pinned acceptance GGUF
-        if: steps.gguf_cache.outputs.cache-hit != 'true'
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.gguf_cache.outputs.cache-hit != 'true')
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/drm-reference-acceptance.gguf
@@ -487,7 +508,7 @@ jobs:
             Write-Host "PASS embedded build tag $env:DRM_BUILD_RELEASE_TAG"
           }
       - name: Save accepted incremental native target
-        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.native_target.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.worker_cache.outputs.cache-hit != 'true' && steps.native_target.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
@@ -496,13 +517,13 @@ jobs:
             C:/drm-vk-target/release/.fingerprint
           key: ${{ steps.native_target.outputs.cache-primary-key }}
       - name: Save accepted native worker
-        if: steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
           key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Save exact accepted Desktop executable
-        if: steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
