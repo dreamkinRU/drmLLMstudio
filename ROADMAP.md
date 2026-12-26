@@ -32,7 +32,10 @@
   - [x] Пункт 4: same-SHA cold/warm — [15m16s](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51957879849/job/160644386735) vs [3m29s](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51959901518/job/160650629325)
   - [x] Пункт 5: [security аудит cache keys](https://github.com/dreamkinRU/drmLLMstudio/issues/338#issuecomment-8092389803)
   - [x] Пункт 6: rollback disable/enable cache — required checks PASS
-- [ ] Полный applicable CI и warm-cache readback на финальном `main` после documentation merge — NOT RUN; docs-only post-merge Scope/Fast/Production PASS, но desktop job был `skipped`
+- [x] Полный applicable CI и warm-cache readback на финальном `main` `905f390` — PASS
+  - [Scope / Route](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51964412422) — `full=true`, `success`
+  - [Fast](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51964415851) — `full=true`; engineering, browser и Core / Windows `success`
+  - [Production](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51963958123) — `full=true`; desktop 141s, 8 cache hits, native integration 25/25 и GGUF acceptance PASS
 - [ ] Решение по `preview-modular-v0.1.20-745` (publish / hold / abort) — требуется явное решение владельца
 - [ ] Физическая приёмка Skin Studio на Windows/WebView2
 
