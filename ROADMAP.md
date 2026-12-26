@@ -63,9 +63,10 @@
 
 ### Приоритет 1: Следующий стабильный релиз
 
-- [ ] Решение по Stable `v0.1.20`: publish / hold — [#375](https://github.com/dreamkinRU/drmLLMstudio/issues/375), финальные аргументы и blockers в [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.20.md); сейчас **HOLD**
+- [x] Блокеры подготовки закрыты: runbook приёмки в main ([#381](https://github.com/dreamkinRU/drmLLMstudio/pull/381)), verify-release принимает реальный package ([#382](https://github.com/dreamkinRU/drmLLMstudio/pull/382), проверено на v0.1.19 → PASS, 20/20 тестов)
+- [ ] Решение по Stable `v0.1.20`: publish / hold — [#375](https://github.com/dreamkinRU/drmLLMstudio/issues/375). Осталось: owner-approved publish route (full=true), real-network updater test, independent review; сейчас **HOLD**
 - [x] [Release Scope Manifest для v0.1.20](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.20.md) дополнен: REQ/task IDs, known limitations, фактический `verify-release` и Stable publish-чеклист; applicable Strict evidence, verifier compatibility, publish route и owner decision остаются открытыми
-- [ ] Публикация Stable (не draft/prerelease): owner должен подтвердить asset contract и verification method — текущий workflow публикует 6 assets, updater использует 4 файла включая SHA256SUMS.txt и README; actual `verify-release` на preview 745 даёт compatibility FAIL; notes в [v0.1.20](docs/releases/v0.1.20.md)
+- [ ] Публикация Stable (не draft/prerelease): asset contract = 6 assets (4 updater + 2 optional Skin), verify-release валидирован на реальном package; требуется явное решение владельца; notes в [v0.1.20](docs/releases/v0.1.20.md)
 
 ### Приоритет 2: Native контракт и modular — контракт принят
 
