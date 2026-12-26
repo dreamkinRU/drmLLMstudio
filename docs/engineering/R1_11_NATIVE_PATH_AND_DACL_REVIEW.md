@@ -1,28 +1,28 @@
-# R1.11 — offline native identity and ACL alias review
+# R1.11 — автономная проверка native identity и ACL alias
 
-Repository: dreamkinRU/drmLLMstudio, PR #154, expected HEAD `57231a320393c2cbabccfe5b0c67e22af6432b5e`, base `cf6b3f1bbb39f11a63779ca747834334995f5edd`, Open/Draft. No GitHub writes and no CI runs authorized under prior explicit constraints.
+Репозиторий: dreamkinRU/drmLLMstudio, PR #154, ожидаемый HEAD `57231a320393c2cbabccfe5b0c67e22af6432b5e`, base `cf6b3f1bbb39f11a63779ca747834334995f5edd`, Open/Draft. В рамках прежних явных ограничений записи в GitHub и запуски CI не разрешались.
 
-## Independently identified source defects and local fixes
+## Независимо выявленные дефекты исходников и локальные исправления
 
-1. `native_file_identity.rs::open_directory()` previously opened **every ancestor of staging, including the drive root**, with `FILE_SHARE_READ` only (except `rw`). Denying `FILE_SHARE_WRITE` on broad ancestors could affect unrelated host file operations. It now uses `FILE_SHARE_READ | FILE_SHARE_WRITE` for all pinned directories and intentionally omits `FILE_SHARE_DELETE` to discourage path replacement. This does **not** make directory contents immutable; explicit inventory checks remain necessary. Win32 behavior has **not** been executed or proven.
-2. `PinnedLaunchFiles::check()` previously checked retained handles and directory names, but did not open the current pathname again and compare the resulting File ID. Retained handles alone do not prove the name points to the object. It now reopens each directory and both components with no reparse traversal, compares Volume Serial Number + 128-bit File ID against pinned handles, and refuses mismatches. Existing RO/root inventory checks remain in place. The hash-gated launcher injection already calls `check` before spawn and after Job teardown.
-3. `NativeAclTransaction::capture()` previously allowed the *same* Volume ID/File ID to occur under two distinct ACL snapshot paths (e.g., hard links or aliased entries), risking multiple restoration operations of the same security object. It now refuses duplicate identities before any grant.
-4. Added `test_r1_native_contract_review.py` with four portable source-invariant tests; existing source-injection and Python mock tests retained.
+1. `native_file_identity.rs::open_directory()` ранее открывал **каждого предка staging, включая корень диска**, только с `FILE_SHARE_READ` (кроме `rw`). Запрет `FILE_SHARE_WRITE` для широкого набора предков мог влиять несвязанные файловые операции хоста. Теперь для всех закреплённых каталогов используется `FILE_SHARE_READ | FILE_SHARE_WRITE`, а `FILE_SHARE_DELETE` намеренно опущен, чтобы затруднить замену пути. Это **не** делает содержимое каталога неизменяемым; явные проверки инвентаря по-прежнему необходимы. Поведение Win32 **не** выполнялось и не доказано.
+2. `PinnedLaunchFiles::check()` ранее проверял сохранённые handles и имена каталогов, но не открывал текущий pathname повторно и не сравнивал полученный File ID. Сами сохранённые handles не доказывают, что имя указывает на тот же объект. Теперь каждый каталог и оба компонента открываются заново без прохода через reparse point, Volume Serial Number + 128-bit File ID сравниваются с закреплёнными handles, а несовпадения отклоняются. Существующие проверки инвентаря RO/root сохранены. Лаунчер с hash gate уже вызывает `check` перед spawn и после teardown Job.
+3. `NativeAclTransaction::capture()` ранее допускал появление *одинаковых* Volume ID/File ID по двум различным путям снимков ACL (например, hard links или aliased entries), что создавало риск многократного восстановления одного объекта безопасности. Теперь повторяющиеся identities отклоняются до любого grant.
+4. Добавлен `test_r1_native_contract_review.py` с четырьмя переносимыми source-invariant тестами; существующие тесты source-injection и Python mock сохранены.
 
-## Evidence available in this environment
+## Доказательства, доступные в этом окружении
 
-- Exact original Cargo baseline Git blob is `05995862d9979b57513da4fdd9c22ddf85aa0348`. Source patch validated relative to this baseline, **not** to the full 412-object GitHub repository.
-- 89 Python tests passed before packaging. They validate Python behavior/source invariants and injection, NOT Win32 ABI, Rust typecheck, Windows ACL, actual Job, real DRMF stream, or inference.
-- `cargo` and `rustc` absent; HTTPS download from `static.rust-lang.org` failed DNS resolution. No toolchain or Windows runner can be operated locally.
-- Recorded historic GitHub CI critical path **418.534s**, total runner time **1602.924s**; new CI runs **0**.
+- Точный Git blob исходного baseline Cargo: `05995862d9979b57513da4fdd9c22ddf85aa0348`. Патч исходников проверен относительно этого baseline, **а не** полного GitHub-репозитория из 412 объектов.
+- Перед упаковкой пройдены 89 Python-тестов. Они проверяют поведение Python, source invariants и injection, но НЕ Win32 ABI, typecheck Rust, Windows ACL, фактический Job, реальный DRMF stream или inference.
+- `cargo` и `rustc` отсутствуют; HTTPS-загрузка с `static.rust-lang.org` завершилась ошибкой DNS. Локально нельзя использовать toolchain или Windows runner.
+- Записанный исторический критический путь GitHub CI — **418.534s**, общее время runner — **1602.924s**; новых запусков CI — **0**.
 
-## Remaining release blockers
+## Оставшиеся блокеры релиза
 
-1. Native policy verification, trusted code-signing/key anchor, source/build/SBOM/provenance and revocation freshness, authenticated DLL inventory, and unforgeable single-use LaunchPermit are **not implemented**. Current `native_release_boundary.rs` is an uninstantiable type skeleton. The `launch_verified` candidate still receives digests from its internal caller and is not authorized product API. **TRUST-01 partial.**
-2. Upstream `build_state` uses recursive, pathname-based `rappct::acl::grant_to_package`; native DACL snapshots and best-effort rollback exist as offline candidate only. No Windows ACL inheritance/concurrent writes, object ownership, exact profile SID, all failure path and quarantine acceptance. **SEC-01 partial.**
-3. Production DRMF worker in R1 candidate is synthetic, fixed text, not actual llama inference, and advertises Cancel without a demonstrated post-Generate cancellation implementation. Real GGUF generation and user history/admission checks are absent; cannot pass LLM/CHAT readiness.
-4. Rust Windows compile/link and independent execution evidence are **NOT RUN**. Need controlled Windows test branch, explicit authorization for GitHub publication and CI, exact run/job/log/source commit, and full teardown evidence. Release stays **BLOCKED** and PR **Draft**.
+1. Проверка native policy, доверенный якорь code-signing/ключей, source/build/SBOM/provenance и актуальность revocation, аутентифицированный инвентарь DLL и неподделываемый одноразовый LaunchPermit **не реализованы**. Текущий `native_release_boundary.rs` — неинстанцируемый скелет типа. Кандидат `launch_verified` по-прежнему получает digests от внутреннего вызывающего кода и не является авторизованным продуктовым API. **TRUST-01 частично.**
+2. Вышестоящий `build_state` использует рекурсивный pathname-based `rappct::acl::grant_to_package`; native DACL snapshots и best-effort rollback существуют только как автономный кандидат. Нет приёмки наследования Windows ACL и параллельных записей, владельца объекта, точного profile SID, всех путей отказа и quarantine. **SEC-01 частично.**
+3. Production DRMF worker в кандидате R1 синтетический, выводит фиксированный текст, а не фактический llama inference, и объявляет Cancel без доказанной реализации отмены после Generate. Реальные генерация GGUF и проверки истории пользователя/admission отсутствуют; готовность LLM/CHAT подтвердить нельзя.
+4. Компиляция/линковка Rust для Windows и независимые доказательства выполнения — **NOT RUN**. Нужны контролируемая тестовая ветка Windows, явное разрешение на публикацию GitHub и CI, точные run/job/log/source commit и полные доказательства teardown. Релиз остаётся **BLOCKED**, PR — **Draft**.
 
-## Explicit scope
+## Явный объём работ
 
-Local-only R1.11 candidate. Do not merge PR, edit main or base branch, remove Draft, or assert release readiness. The new handle-sharing and pathname-reopening rules are provisional until they compile and run on Windows. The source-injection workflow still requires a disposable, uniquely owned staging area and explicit CI opt-in.
+Только локальный кандидат R1.11. Не объединять PR, не изменять main или base branch, не снимать Draft и не заявлять готовность релиза. Новые правила разделения handles и повторного открытия pathname предварительны, пока они не скомпилируются и не выполнятся на Windows. Workflow source-injection по-прежнему требует одноразовую область staging с уникальным владельцем и явный opt-in для CI.
