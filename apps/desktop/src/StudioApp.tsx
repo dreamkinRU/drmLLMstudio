@@ -49,12 +49,13 @@ export function StudioApp({services}:{services:ChatServices}){
  const modelSetup=<><div className="model-discovery" style={{display:"grid",gap:8,margin:"12px 0",gridTemplateColumns:"minmax(0,1fr) auto",alignItems:"end"}}>
    <label>Каталог моделей GGUF<input style={{display:"block",width:"100%",height:36,boxSizing:"border-box"}} aria-label="Каталог моделей" value={modelDirectory} onChange={event=>setModelDirectory(event.target.value)} disabled={generating||modelScanBusy}/></label>
    <button style={{height:36,minHeight:36,alignSelf:"end",paddingBlock:0}} onClick={()=>void scanLocalModels()} disabled={modelScanBusy||generating||!modelDirectory.trim()}>{modelScanBusy?"Поиск…":"Найти GGUF"}</button>
+   <button style={{gridColumn:"1 / -1",height:36,minHeight:36,paddingBlock:0}} onClick={()=>void scanLocalModels(true)} disabled={modelScanBusy||generating}>{modelScanBusy?"Поиск…":"Ollama / Hugging Face / LM Studio"}</button>
    <select style={{gridColumn:"1 / -1",width:"100%"}} aria-label="Найденные модели GGUF" value={modelCandidates.some(item=>item.path===modelPath)?modelPath:""} disabled={modelScanBusy||modelBusy||generating||!modelCandidates.length}
      onChange={event=>{const path=event.target.value;if(!path){setModelPath("");setLocalModel(null);setSelectedModelPath("");return;}setModelPath(path);setLocalModel(null);setSelectedModelPath("");void connectModel(path);}}>
      <option value="">{modelCandidates.length?"Выберите модель из списка":"Модели пока не найдены"}</option>
      {modelCandidates.map(item=><option key={item.path} value={item.path}>{item.name} · {gib(item.sizeBytes)}{hardware?.ramAvailableBytes&&Number(item.sizeBytes)>Number(hardware.ramAvailableBytes)?" · RAM: требуется проверка":hardware?.gpus?.some(g=>!g.software&&g.dedicatedBytes&&Number(item.sizeBytes)<=Number(g.dedicatedBytes))?" · веса помещаются в VRAM по объёму":" · VRAM: проверить"}</option>)}
    </select>
-   <small className="muted" style={{gridColumn:"1 / -1"}}>Поиск GGUF и Ollama во вложенных каталогах. Выбор из списка сразу подключает файл, без ручного ввода полного пути.</small>
+   <small className="muted" style={{gridColumn:"1 / -1"}}>Read-only scan без network: выбранный каталог или известные локальные каталоги Ollama/HF/LM Studio. GGUF проверяется по magic; symlinks пропускаются. Выбор файла вычисляет его SHA-256.</small>
  </div>
  <div className="model-picker" style={{display:"flex",flexWrap:"wrap",alignItems:"end",gap:8,margin:"10px 0"}}>
    <label style={{flex:"1 1 270px"}}>Локальный файл GGUF
@@ -65,8 +66,8 @@ export function StudioApp({services}:{services:ChatServices}){
    <button style={{height:36,minHeight:36,paddingBlock:0}} onClick={()=>void connectModel()} disabled={modelBusy||generating||!isModelPath(modelPath.trim())}>
      {modelBusy?"Проверка…":"Подключить GGUF"}
    </button>
-   <span className="muted" style={{flexBasis:"100%"}}>{localModel?localModel.name+" · "+gib(localModel.sizeBytes)+" · "+(localModel.architecture??"Архитектура неизвестна"):"Укажите абсолютный путь к локальной модели"}</span>
-
+   <span className="muted" style={{flexBasis:"100%"}}>{localModel?<>{localModel.name+" · "+gib(localModel.sizeBytes)+" · "+(localModel.architecture??"Архитектура неизвестна")}<br/>SHA-256: <code style={{overflowWrap:"anywhere"}}>{localModel.sha256}</code></>:"Укажите абсолютный путь к локальной модели"}</span>
+   <small className="muted" style={{flexBasis:"100%"}}>SHA-256 вычислен при выборе и повторно проверяется перед генерацией; повторный hash не входит в worker TTFT. Это identity check, не protected trust/AppContainer gate.</small>
  </div>
  {localModel&&<div className="history-list"><strong>Adaptive Inference · оценка</strong>{adaptivePlan?<><p>Контекст: {adaptivePlan.context} · GPU-слои: {adaptivePlan.gpuLayers} · KV-cache: {adaptivePlan.kv===null?"Неизвестно":gib(String(adaptivePlan.kv))}</p><p>RAM: {gib(String(adaptivePlan.ram))} · VRAM: {gib(String(adaptivePlan.vram))}</p><small>{adaptivePlan.uncertain?"Гибридная или неизвестная геометрия: показан только размер весов, без оценки полной памяти.":"Оценка FP16 KV и пропорционального размещения весов; VRAM по паспортной ёмкости, не по свободной памяти. Буферы и распределение слоёв могут отличаться."}</small><button disabled={generating||updateBusy||adaptivePlan.uncertain||(inferenceSettings.backend==="vulkan"&&adaptivePlan.gpuLayers===0)} onClick={()=>setInferenceSettings(old=>({...old,context:adaptivePlan.context,gpuLayers:adaptivePlan.gpuLayers,maxNewTokens:Math.min(old.maxNewTokens,adaptivePlan.context/2)}))}>Применить рекомендованные настройки</button></>:<p className="muted">Недостаточно данных или бюджета памяти. Обновите аппаратный паспорт либо настройте вручную.</p>}</div>}
  <div className="history-controls" aria-label="Настройки локальной генерации">

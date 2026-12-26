@@ -12,7 +12,7 @@ const { inferencePlan, isModelPath } = await import(
 );
 const GiB = 2 ** 30;
 const model = {
-  name: 'fixture.gguf', sizeBytes: String(4 * GiB), mode: 'local',
+  name: 'fixture.gguf', sizeBytes: String(4 * GiB), sha256: 'a'.repeat(64), mode: 'local',
   architecture: 'llama', contextLength: 4096, layers: 32,
   embeddingLength: 4096, attentionHeads: 32, kvHeads: 8,
 };

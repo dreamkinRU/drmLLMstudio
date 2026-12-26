@@ -1,6 +1,6 @@
 import type { HardwarePassport as Hardware } from "../../../../packages/contracts/enums.generated";
 
-export type LocalModel = {name:string;sizeBytes:string;mode:string;architecture?:string|null;contextLength?:number|null;layers?:number|null;embeddingLength?:number|null;attentionHeads?:number|null;kvHeads?:number|null;keyLength?:number|null;valueLength?:number|null;fileType?:number|null;parameterCount?:number|null;visionCandidates?:string[]};
+export type LocalModel = {name:string;sizeBytes:string;sha256:string;mode:string;architecture?:string|null;contextLength?:number|null;layers?:number|null;embeddingLength?:number|null;attentionHeads?:number|null;kvHeads?:number|null;keyLength?:number|null;valueLength?:number|null;fileType?:number|null;parameterCount?:number|null;visionCandidates?:string[]};
 export type ModelCandidate = {name:string;path:string;sizeBytes:string};
 export type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTokens:number;threads:number;gpuLayers:number;responseMode:"model_default"|"fast"};
 // Conservative planning only: file size is a weight proxy, not a measured allocation.

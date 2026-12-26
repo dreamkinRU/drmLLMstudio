@@ -26,7 +26,7 @@ FIXTURE = """window.__TAURI_INTERNALS__ = {
   if (cmd === 'read_status') return {state:'ready', modelRequired:false, inferenceAvailable:true};
   if (cmd === 'read_hardware') return {cpu:'Fixture',logicalCpus:8,ramTotalBytes:'17179869184',ramAvailableBytes:'8589934592',gpus:[],os:'Fixture',architecture:'x86_64'};
   if (cmd === 'list_local_models') return [];
-  if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
+  if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',sha256:'a'.repeat(64),mode:'cpu'};
   if (cmd === 'list_sessions') return ['skin-session'];
   if (cmd === 'read_history') return [{generationId:'persisted-skin',state:'completed',persistedSeq:'1'}];
   if (cmd === 'read_dialogue_page') return {entries:[{generationId:'skin-dialogue',sessionId:args.sessionId,prompt:'Fixture prompt',text:'Fixture reply',state:'completed'}],nextCursor:null};

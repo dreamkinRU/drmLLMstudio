@@ -103,14 +103,14 @@ export function useChat(services: ChatServices){
      void selectLocalModel(previous).then(info=>{
        if(!open||!mounted.current)return;
        setModelPath(previous);setSelectedModelPath(previous);setLocalModel(info);setModelSettingsOpen(false);
-       notify("info","GGUF","Восстановлен выбранный файл "+info.name+" (загрузка при генерации).");
+       notify("info","GGUF","Восстановлен выбранный файл "+info.name+"; SHA-256 зарегистрирован. Загрузка при генерации.");
      }).catch(error=>{
        if(!open||!mounted.current)return;
        setLocalModel(null);setSelectedModelPath("");
        notify("warning","GGUF","Предыдущий файл модели недоступен: "+String(error));
      });
    }
-   void listLocalModels(readLocalPreference("modelDirectory","E:\\_AI\\_LLM\\")).then(found=>{
+   void listLocalModels("").then(found=>{
      if(open&&mounted.current)setModelCandidates(found);
    }).catch(()=>{/* Manual scan reports actionable folder errors. */});
    return ()=>{open=false;};
@@ -125,13 +125,17 @@ export function useChat(services: ChatServices){
  },[isNativeHost,readPerformance]);
  const {sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,nextHistory,setNextHistory,selectedSessionRef,historyRequest,sessionRequest,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,createSession,refreshSessions,openDialogue,loadDialoguePage,selectSession,loadHistory}=useSessions({adapter:coreAdapter,services,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,setNativeMetrics,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating});
  useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false;sessionRequest.current++;historyRequest.current++}},[refreshStatus]);
- async function scanLocalModels(){
-   if(modelScanBusy||generating||!modelDirectory.trim())return;
+ async function scanLocalModels(known=false){
+   if(modelScanBusy||generating||(!known&&!modelDirectory.trim()))return;
    setModelScanBusy(true);
    try{
-     const found=await listLocalModels(modelDirectory.trim());
-     if(mounted.current){setModelCandidates(found);setGenerationError(found.length?null:"В выбранном каталоге файлы GGUF не найдены.");notify("info","GGUF","Найдено моделей: "+found.length);}
-   }catch(error){if(mounted.current){setModelCandidates([]);setGenerationError("Не удалось прочитать каталог моделей: "+String(error));}}
+     const found=await listLocalModels(known?"":modelDirectory.trim());
+     if(mounted.current){
+       setModelCandidates(found);
+       setGenerationError(found.length?null:known?"В доступных каталогах Ollama/HF/LM Studio файлы GGUF не найдены.":"В выбранном каталоге файлы GGUF не найдены.");
+       notify("info","GGUF",(known?"В доступных известных каталогах найдено моделей: ":"Найдено моделей: ")+found.length);
+     }
+   }catch(error){if(mounted.current){setModelCandidates([]);setGenerationError((known?"Не удалось прочитать известные каталоги моделей: ":"Не удалось прочитать каталог моделей: ")+String(error));}}
    finally{if(mounted.current)setModelScanBusy(false);}
  }
  async function connectModel(selectedPath?:string){
@@ -156,7 +160,7 @@ export function useChat(services: ChatServices){
        setNativeMetrics(null);setPerformanceSnapshot(null);setLiveTerminal(null);
        if(page==="chat")setModelSettingsOpen(false);
        setGenerationError(null);
-       notify("info","GGUF","Выбран "+info.name+". Загрузка произойдёт при запуске генерации.");
+       notify("info","GGUF","Выбран "+info.name+"; SHA-256 зарегистрирован. Перед генерацией identity будет проверен повторно.");
        await refreshStatus();
      }
    }catch(error){

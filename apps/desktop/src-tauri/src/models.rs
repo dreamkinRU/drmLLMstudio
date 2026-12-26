@@ -10,6 +10,58 @@ pub(crate) struct ModelCandidate {
     pub(crate) size_bytes: String,
 }
 
+fn push_known_root(roots: &mut Vec<PathBuf>, path: PathBuf) {
+    if path.is_absolute() && !roots.contains(&path) && roots.len() < 16 {
+        roots.push(path);
+    }
+}
+
+fn known_model_roots_from(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for key in ["OLLAMA_MODELS", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"] {
+        if let Some(path) = get(key) {
+            push_known_root(&mut roots, PathBuf::from(path));
+        }
+    }
+    if let Some(path) = get("HF_HOME") {
+        push_known_root(&mut roots, PathBuf::from(path).join("hub"));
+    }
+    if let Some(path) = get("XDG_CACHE_HOME") {
+        push_known_root(&mut roots, PathBuf::from(path).join("huggingface/hub"));
+    }
+    if let Some(home) = get("USERPROFILE").or_else(|| get("HOME")) {
+        let home = PathBuf::from(home);
+        for suffix in [".ollama", ".cache/huggingface/hub", ".lmstudio/models", "LM Studio/Models"] {
+            push_known_root(&mut roots, home.join(suffix));
+        }
+    }
+    roots
+}
+
+fn known_model_roots() -> Vec<PathBuf> {
+    known_model_roots_from(|key| std::env::var_os(key))
+}
+
+fn discover_known_model_files_in(roots: Vec<PathBuf>) -> Result<Vec<ModelCandidate>, String> {
+    let mut files = Vec::new();
+    let mut errors = Vec::new();
+    for root in roots {
+        let Ok(metadata) = std::fs::symlink_metadata(&root) else { continue; };
+        if !metadata.file_type().is_dir() { continue; }
+        match discover_model_files(root.to_string_lossy().to_string()) {
+            Ok(mut found) => files.append(&mut found),
+            Err(error) => errors.push(format!("{}: {error}", root.display())),
+        }
+    }
+    files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.path.cmp(&b.path)));
+    files.dedup_by(|a, b| a.path == b.path);
+    files.truncate(256);
+    if files.is_empty() && !errors.is_empty() {
+        return Err(errors.join("; "));
+    }
+    Ok(files)
+}
+
 /// List only local regular GGUF files without following symlinks.
 /// Read-only, bounded enumeration; no model is loaded during discovery.
 fn ollama_candidates(root: &std::path::Path, files: &mut Vec<ModelCandidate>) {
@@ -48,6 +100,9 @@ fn ollama_candidates(root: &std::path::Path, files: &mut Vec<ModelCandidate>) {
 }
 
 pub(crate) fn discover_model_files(directory: String) -> Result<Vec<ModelCandidate>, String> {
+    if directory.trim().is_empty() {
+        return discover_known_model_files_in(known_model_roots());
+    }
     let root = PathBuf::from(directory.trim());
     if !root.is_absolute() {
         return Err("Укажите абсолютный путь к каталогу GGUF".into());

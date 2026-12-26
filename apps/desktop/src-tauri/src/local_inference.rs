@@ -36,6 +36,7 @@ const CPU_WORKER: &str = "drm-worker-cpu.exe";
 pub struct ModelInfo {
     pub name: String,
     pub size_bytes: String,
+    pub sha256: String,
     pub architecture: Option<String>,
     pub context_length: Option<u64>,
     pub layers: Option<u64>,
@@ -165,6 +166,7 @@ impl InferenceSettings {
 #[derive(Default)]
 struct State {
     model: Option<PathBuf>,
+    model_identity: Option<drm_llm::registry::ModelEvidence>,
     job: Option<Job>,
     settings: InferenceSettings,
     stopping: bool,
@@ -306,8 +308,21 @@ impl LocalInference {
 
     pub fn select_model(&self, path: String) -> Result<ModelInfo, String> {
         let selected = PathBuf::from(path);
-        let info = valid_model(&selected)?;
+        valid_model(&selected)?;
         validate_model_kind(&selected)?;
+        {
+            let state = self.state.lock().map_err(|_| "runtime unavailable")?;
+            worker_binary(state.settings.backend)?;
+            if state.job.is_some() {
+                return Err("Stop the active generation before changing models".into());
+            }
+            if state.stopping || state.updating { return Err("runtime is shutting down or updating".into()); }
+        }
+        let identity = {
+            let mut file = File::open(&selected).map_err(|e| e.to_string())?;
+            drm_llm::registry::inspect_file(&mut file, &AtomicBool::new(false))
+                .map_err(|error| format!("Не удалось вычислить SHA-256 GGUF: {error:?}"))?
+        };
         let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
         worker_binary(state.settings.backend)?;
         if state.job.is_some() {
@@ -317,10 +332,11 @@ impl LocalInference {
             .and_then(|v| v.to_str())
             .ok_or("Invalid model filename")?.to_owned();
         if state.stopping || state.updating { return Err("runtime is shutting down or updating".into()); }
-        if state.model.as_ref() != Some(&selected) {
+        if state.model.as_ref() != Some(&selected) || state.model_identity.as_ref() != Some(&identity) {
             self.resident.lock().map_err(|_| "resident runtime unavailable")?.take();
         }
         state.model = Some(selected.clone());
+        state.model_identity = Some(identity.clone());
         let name = fs::File::open(&selected).ok()
             .and_then(|file| drm_llm::gguf::inspect_name(&mut std::io::BufReader::new(file)).ok().flatten())
             .filter(|value| !value.trim().is_empty() && !value.chars().any(char::is_control))
@@ -337,7 +353,7 @@ impl LocalInference {
             let file = fs::File::open(&selected).ok()?;
             Some(drm_llm::gguf::inspect_model_parameters(&mut std::io::BufReader::new(file), arch))
         }).unwrap_or_default();
-        Ok(ModelInfo { context_length: parameters.context_length, layers: parameters.layers, embedding_length: parameters.embedding_length, attention_heads: parameters.attention_heads, kv_heads: parameters.kv_heads, key_length: parameters.key_length, value_length: parameters.value_length, file_type: parameters.file_type, parameter_count: parameters.parameter_count, name, size_bytes: info.len().to_string(), mode: "local-resident", architecture, vision_candidates })
+        Ok(ModelInfo { context_length: parameters.context_length, layers: parameters.layers, embedding_length: parameters.embedding_length, attention_heads: parameters.attention_heads, kv_heads: parameters.kv_heads, key_length: parameters.key_length, value_length: parameters.value_length, file_type: parameters.file_type, parameter_count: parameters.parameter_count, name, size_bytes: identity.bytes.to_string(), sha256: identity.id, mode: "local-resident", architecture, vision_candidates })
     }
 
     pub fn cancel(
@@ -378,11 +394,12 @@ impl LocalInference {
             stream_epoch: fresh_id("epoch"),
         };
         let cancelled = Arc::new(AtomicBool::new(false));
-        let (model, settings, worker, performance) = {
+        let (model, identity, settings, worker, performance) = {
             let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
             if state.stopping || state.updating { return Err("runtime is shutting down or updating".into()); }
             if state.job.is_some() { return Err("Another generation is active".into()); }
             let model = state.model.clone().ok_or("Select a GGUF first")?;
+            let identity = state.model_identity.clone().ok_or("Выберите GGUF заново для регистрации SHA-256")?;
             valid_model(&model)?;
             validate_model_kind(&model)?;
             let worker = worker_binary(state.settings.backend)?;
@@ -392,7 +409,7 @@ impl LocalInference {
                 session_id: Some(id.session_id.clone()),
                 ..PerformanceSnapshot::default()
             };
-            (model, state.settings.clone(), worker, state.performance.clone())
+            (model, identity, state.settings.clone(), worker, state.performance.clone())
         };
         let (chat, history) = match (|| -> Result<(LocalChat, Vec<Turn>), String> {
             let mut core = core.lock().map_err(|_| "core unavailable".to_owned())?;
@@ -419,38 +436,56 @@ impl LocalInference {
         let id_for_thread = id.clone();
         let launch = thread::Builder::new().name("drm-local-worker".into()).spawn(move || {
             let mut chat = chat;
-            let result = runtime.run_resident(&model, &worker, &prompt, history, settings, &cancelled, &mut chat, |fragment, seq| {
-                let _ = app.emit("local-generation-delta", DeltaEvent {
-                    generation_id: id_for_thread.generation_id.clone(),
-                    session_id: id_for_thread.session_id.clone(),
-                    stream_epoch: id_for_thread.stream_epoch.clone(),
-                    text: fragment.to_owned(),
-                    persisted_seq: seq.to_owned(),
-                });
-                Ok(())
-            }, |report| {
-                let snapshot = runtime.state.lock().ok().map(|mut state| {
-                    let snapshot = crate::performance::merge_report(
-                        &state.performance,
-                        &id_for_thread.generation_id,
-                        &id_for_thread.session_id,
-                        report,
-                    );
-                    state.performance = snapshot.clone();
-                    snapshot
-                });
-                if let Some(snapshot) = snapshot {
-                    if let Ok(mut core) = metrics_core.lock() {
-                        core.update_performance(snapshot);
-                    }
+            let result = (|| {
+                let mut file = File::open(&model).map_err(|e| e.to_string())?;
+                let current = drm_llm::registry::inspect_file(&mut file, &cancelled)
+                    .map_err(|error| format!("Повторная проверка SHA-256 не выполнена: {error:?}"))?;
+                if current != identity {
+                    return Err("GGUF изменился после регистрации SHA-256; выберите файл заново".into());
                 }
-                let _ = app.emit("local-generation-metrics", MetricsEvent {
-                    generation_id: id_for_thread.generation_id.clone(),
-                    session_id: id_for_thread.session_id.clone(),
-                    stream_epoch: id_for_thread.stream_epoch.clone(),
-                    report: report.to_owned(),
-                });
-            });
+                runtime.run_resident(
+                    &model,
+                    &worker,
+                    &prompt,
+                    history,
+                    settings,
+                    &cancelled,
+                    &mut chat,
+                    |fragment, seq| {
+                        let _ = app.emit("local-generation-delta", DeltaEvent {
+                            generation_id: id_for_thread.generation_id.clone(),
+                            session_id: id_for_thread.session_id.clone(),
+                            stream_epoch: id_for_thread.stream_epoch.clone(),
+                            text: fragment.to_owned(),
+                            persisted_seq: seq.to_owned(),
+                        });
+                        Ok(())
+                    },
+                    |report| {
+                        let snapshot = runtime.state.lock().ok().map(|mut state| {
+                            let snapshot = crate::performance::merge_report(
+                                &state.performance,
+                                &id_for_thread.generation_id,
+                                &id_for_thread.session_id,
+                                report,
+                            );
+                            state.performance = snapshot.clone();
+                            snapshot
+                        });
+                        if let Some(snapshot) = snapshot {
+                            if let Ok(mut core) = metrics_core.lock() {
+                                core.update_performance(snapshot);
+                            }
+                        }
+                        let _ = app.emit("local-generation-metrics", MetricsEvent {
+                            generation_id: id_for_thread.generation_id.clone(),
+                            session_id: id_for_thread.session_id.clone(),
+                            stream_epoch: id_for_thread.stream_epoch.clone(),
+                            report: report.to_owned(),
+                        });
+                    },
+                );
+            })();
             let state = if result.is_ok() {
                 GenerationState::Completed
             } else if cancelled.load(Ordering::Acquire) {
