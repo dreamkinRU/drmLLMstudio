@@ -63,8 +63,10 @@ try {
 
     # Regression: installed local manifest may list extra files (e.g. app.css
     # from a Skin Studio drop); tolerant read must skip them, strict must throw.
-    $localManifest = Join-Path $root 'SHA256SUMS.txt'
-    $extra = Join-Path $root 'app.css'
+    $localDir = Join-Path $root 'local-install'
+    New-Fixture $localDir 'installed'
+    $localManifest = Join-Path $localDir 'SHA256SUMS.txt'
+    $extra = Join-Path $localDir 'app.css'
     [IO.File]::WriteAllText($extra, 'body{}')
     $extraHash = (Get-FileHash -LiteralPath $extra).Hash.ToLowerInvariant()
     $lines = @(Get-Content -LiteralPath $localManifest)
