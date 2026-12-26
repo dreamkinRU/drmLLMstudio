@@ -29,22 +29,27 @@ function Assert-Hash([string]$Path, [string]$Expected) {
     }
 }
 
-function Read-PortableManifest([string]$Path, [switch]$RequireReadme) {
+function Read-PortableManifest([string]$Path, [switch]$RequireReadme, [switch]$Tolerant) {
     Assert-RegularFile $Path
     if ((Get-Item -LiteralPath $Path).Length -gt 1024) { throw 'Package manifest too large' }
     $hashes = @{}
     foreach ($line in @(Get-Content -LiteralPath $Path)) {
         if ($line -notmatch '^([0-9a-fA-F]{64})[ \t]+\*?([A-Za-z0-9_.-]+)$') { throw 'Invalid package checksum' }
         $hash = $Matches[1]; $name = $Matches[2]
-        if (($script:PortableNames[0..2] + $script:RuntimeNames) -cnotcontains $name -or $hashes.ContainsKey($name)) { throw "Unexpected or duplicate hash: $name" }
+        if (($script:PortableNames[0..2] + $script:RuntimeNames) -cnotcontains $name -or $hashes.ContainsKey($name)) {
+            if ($Tolerant) { continue }
+            throw "Unexpected or duplicate hash: $name"
+        }
         $hashes[$name] = $hash
     }
-    foreach ($name in $script:PortableNames[0..1]) {
-        if (!$hashes.ContainsKey($name)) { throw "Missing hash: $name" }
+    if (-not $Tolerant) {
+        foreach ($name in $script:PortableNames[0..1]) {
+            if (!$hashes.ContainsKey($name)) { throw "Missing hash: $name" }
+        }
+        if ($RequireReadme -and !$hashes.ContainsKey('README.md')) { throw 'README hash missing' }
+        $modules = @($script:RuntimeNames | Where-Object { $hashes.ContainsKey($_) })
+        if ($modules.Count -ne 0 -and $modules.Count -ne $script:RuntimeNames.Count) { throw 'Incomplete modular runtime manifest' }
     }
-    if ($RequireReadme -and !$hashes.ContainsKey('README.md')) { throw 'README hash missing' }
-    $modules = @($script:RuntimeNames | Where-Object { $hashes.ContainsKey($_) })
-    if ($modules.Count -ne 0 -and $modules.Count -ne $script:RuntimeNames.Count) { throw 'Incomplete modular runtime manifest' }
     return $hashes
 }
 
@@ -139,7 +144,7 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
     $installedRuntime = @{}
     $localManifest = Join-Path $Root 'SHA256SUMS.txt'
     if (Test-InstalledFile $localManifest) {
-        $installedHashes = Read-PortableManifest $localManifest
+        $installedHashes = Read-PortableManifest $localManifest -Tolerant
         foreach ($name in $script:RuntimeNames) {
             if ($installedHashes.ContainsKey($name)) { $installedRuntime[$name] = $true }
         }
