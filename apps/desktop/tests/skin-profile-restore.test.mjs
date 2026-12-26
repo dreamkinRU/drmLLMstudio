@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
 import { fresh, importConfig } from '../../../packages/visual/runtime.mjs';
 import { emptyOverrides } from '../../../packages/visual/foundation.mjs';
+import { skinProfiles } from '../../../packages/visual/skin/profiles.mjs';
 
 // Bundle the real component; the bundle re-exports its own React copy so the
 // hooks shim below can drive Settings directly. Elements are cross-instance
@@ -23,6 +24,7 @@ async function bundle(rel) {
     },
     bundle: true, platform: 'node', format: 'esm', write: false,
     loader: { '.drmskin': 'text', '.css': 'empty' },
+    nodePaths: [fileURLToPath(new URL('../node_modules/', import.meta.url))],
   });
   return import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 }
@@ -48,15 +50,15 @@ test('aria-pressed is true only for the fully matching skin profile', () => {
     const draft = { ...fresh(), skin: structuredClone(skin) };
     const html = RDS.renderToStaticMarkup(React.createElement(SkinProfiles, { draft, choose: () => {} }));
     const states = pressed(html);
-    assert.equal(states.length, 2);
-    assert.deepEqual(states, skin === themes[0] ? ['true', 'false'] : ['false', 'true']);
+    assert.equal(states.length, skinProfiles.length);
+    assert.deepEqual(states, skinProfiles.map(profile => String(sameSkin(profile.skin, skin))));
   }
 });
 
 test('every skin field participates in aria-pressed: font, fontSize, motion, density, name, scheme, palette', () => {
   const draft = { ...fresh(), skin: structuredClone(themes[0]) };
   const html = RDS.renderToStaticMarkup(React.createElement(SkinProfiles, { draft, choose: () => {} }));
-  assert.deepEqual(pressed(html), ['true', 'false']);
+  assert.deepEqual(pressed(html), skinProfiles.map(profile => String(sameSkin(profile.skin, draft.skin))));
   const changes = {
     font: themes[0].font === 'mono' ? 'system' : 'mono',
     fontSize: themes[0].fontSize + 1,
@@ -69,12 +71,12 @@ test('every skin field participates in aria-pressed: font, fontSize, motion, den
     const altered = { ...fresh(), skin: { ...structuredClone(themes[0]), [key]: value } };
     assert.equal(sameSkin(themes[0], altered.skin), false, key);
     const out = RDS.renderToStaticMarkup(React.createElement(SkinProfiles, { draft: altered, choose: () => {} }));
-    assert.deepEqual(pressed(out), ['false', 'false'], key);
+    assert.deepEqual(pressed(out), skinProfiles.map(profile => String(sameSkin(profile.skin, altered.skin))), key);
   }
   const paletteChange = structuredClone(themes[0]);
   paletteChange.palette.accent = '#000000';
   const out = RDS.renderToStaticMarkup(React.createElement(SkinProfiles, { draft: { ...fresh(), skin: paletteChange }, choose: () => {} }));
-  assert.deepEqual(pressed(out), ['false', 'false'], 'palette');
+  assert.deepEqual(pressed(out), skinProfiles.map(profile => String(sameSkin(profile.skin, paletteChange))), 'palette');
 });
 
 function findButtons(node, out = []) {
@@ -125,7 +127,7 @@ test('clicking Restore calls only restore, never reset', () => {
 
 test('markup smoke: skin cards render with aria-pressed, no WebView2 involved', () => {
   const html = renderToStaticMarkup(React.createElement(SkinProfiles, { draft: baseConfig(), choose: () => {} }));
-  assert.equal((html.match(/skin-card/g) || []).length, 2);
+  assert.equal((html.match(/skin-card/g) || []).length, skinProfiles.length);
   assert.match(html, /aria-pressed="true"/);
   const tree = renderSettingsTree(false, { restore: () => {}, reset: () => {} });
   const labels = findButtons(tree).map(b => JSON.stringify(b.props.children)).join(' ');

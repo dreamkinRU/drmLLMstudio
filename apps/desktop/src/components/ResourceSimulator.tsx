@@ -20,10 +20,17 @@ export function ResourceSimulator({ model, hardware, settings, snapshot, nowMs }
   nowMs?: number;
 }) {
   const simulation = simulateResources(model, hardware, settings, snapshot, nowMs);
+  const guidance = simulation.calibration.status === "unknown"
+    ? "Выберите и зарегистрируйте GGUF, обновите аппаратный паспорт и выполните генерацию с целевым контекстом, backend и GPU-слоями. До matching snapshot measured-значения недоступны."
+    : simulation.calibration.status === "stale"
+      ? "Snapshot старше 10 минут. Выполните новый замер в Performance Inspector; stale-значения не применяются автоматически."
+      : null;
   return <section className="resource-simulator" aria-label="Resource Simulator" data-testid="resource-simulator">
     <h4>Resource Simulator · <span data-calibration-status={simulation.calibration.status}>{simulation.calibration.status}</span></h4>
     <p>Цель: контекст {simulation.target.context} · GPU-слои {simulation.target.gpuLayers} · {simulation.target.source === "recommended" ? "рекомендованный профиль" : "текущая конфигурация"}.</p>
     <p className="muted">{simulation.calibration.reason}</p>
+    {guidance&&<p className="muted" data-testid="simulator-guidance" data-status={simulation.calibration.status}>{guidance}</p>}
+    <p><a href="#performance-inspector-measurement">Перейти к замеру Performance Inspector</a></p>
     {simulation.warnings.length > 0 && <div aria-live="polite">{simulation.warnings.map(warning =>
       <p className="warning" role="alert" key={warning.id} data-warning-id={warning.id}>{warning.message}</p>)}
     </div>}
