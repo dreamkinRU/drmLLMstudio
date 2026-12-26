@@ -49,11 +49,12 @@ try {
         @{tag_name='preview-v0.1.9-9'; draft=$false; prerelease=$true; published_at='2026-01-04T00:00:00Z'},
         @{tag_name='preview-v0.1.9-10'; draft=$false; prerelease=$true; published_at='2026-01-03T00:00:00Z'},
         @{tag_name='v0.1.9'; draft=$false; prerelease=$false; published_at='2026-01-05T00:00:00Z'},
+        @{tag_name='v0.1.20'; draft=$false; prerelease=$false; published_at='2026-01-08T00:00:00Z'},
         @{tag_name='v0.2.0'; draft=$true; prerelease=$false; published_at='2026-01-06T00:00:00Z'},
         @{tag_name='nightly'; draft=$false; prerelease=$true; published_at='2026-01-07T00:00:00Z'}
     )
     $sorted = @(Get-SortedPortableReleases $releases | ForEach-Object { $_.tag_name })
-    if (($sorted -join ',') -cne 'v0.1.9,preview-v0.1.9-10,preview-v0.1.9-9,v0.1.8') {
+    if (($sorted -join ',') -cne 'v0.1.20,v0.1.9,preview-v0.1.9-10,preview-v0.1.9-9,v0.1.8') {
         throw ('Incorrect mixed release ordering: ' + ($sorted -join ','))
     }
     $stableOnly = @(Get-SortedPortableReleases @($releases[0],$releases[3]))
