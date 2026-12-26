@@ -33,6 +33,15 @@ class Ps1EncodingTests(unittest.TestCase):
                 self.assertTrue(any(byte > 0x7F for byte in data))
                 self.assertTrue(data.startswith(BOM))
 
+    def test_benchmark_lab_powershell_has_bom(self):
+        for name in (
+            "tools/llama-native/bench/BenchmarkLab.psm1",
+            "tools/llama-native/bench/Invoke-BenchmarkLab.ps1",
+            "tools/llama-native/bench/Test-BenchmarkLab.ps1",
+        ):
+            with self.subTest(script=name):
+                self.assertTrue((REPO / name).read_bytes().startswith(BOM))
+
 
 if __name__ == "__main__":
     unittest.main()

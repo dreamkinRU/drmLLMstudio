@@ -32,7 +32,7 @@ const formatStats = (name: BenchmarkMetricName, stats: BenchmarkStats): string =
   return `${formatValue(name, stats.median)} / ${formatValue(name, stats.p95)} · n=${stats.sampleCount}/${stats.expectedCount}`;
 };
 
-export function BenchmarkLab() {
+export function BenchmarkLab({ onReportChange }: { onReportChange?: (report: BenchmarkReport | null) => void }) {
   const [report, setReport] = useState<BenchmarkReport | null>(null);
   const [fileName, setFileName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -42,10 +42,12 @@ export function BenchmarkLab() {
     setReport(null);
     setFileName("");
     setError(null);
+    onReportChange?.(null);
     try {
       if (file.size > 1024 * 1024) throw new Error("Файл больше 1 МиБ");
       const parsed = parseBenchmarkReport(await file.text());
       setReport(parsed);
+      onReportChange?.(parsed);
       setFileName(file.name);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -71,7 +73,7 @@ export function BenchmarkLab() {
         <dt>Environment</dt><dd>{report.environment.os} · {report.environment.cpu} · {report.environment.gpus.map(gpu => `${gpu.name} (${gpu.driverVersion})`).join(", ")}</dd>
         <dt>OS build / PowerShell</dt><dd>{report.environment.osBuild} · {report.environment.powerShell}</dd>
         <dt>WebView2</dt><dd>{report.environment.webView2}</dd>
-        <dt>Workload</dt><dd>seed={report.workload.seed} · temp={report.workload.sampling.temperature} · topK={report.workload.sampling.topK} · topP={report.workload.sampling.topP} · repeat={report.workload.sampling.repeatPenalty} · repetitions={report.workload.repetitions} · warmup={report.workload.warmupRepetitions}</dd>
+        <dt>Workload</dt><dd>seed={report.workload.seed} · temp={report.workload.sampling.temperature} · topK={report.workload.sampling.topK} · topP={report.workload.sampling.topP} · repeat={report.workload.sampling.repeatPenalty} · repetitions={report.workload.repetitions} · warmup={report.workload.warmupRepetitions} · turns={report.workload.plannedTurns ?? "NOT_CAPTURED"} · outputBudget={report.workload.outputTokenBudget ?? "NOT_CAPTURED"}</dd>
         <dt>Method</dt><dd>{report.workload.percentileMethod}</dd>
         <dt>Thermal</dt><dd>{report.environment.thermal}</dd>
       </dl>
@@ -80,6 +82,7 @@ export function BenchmarkLab() {
         <p className="muted">GGUF bytes={tier.model.bytes} · backend={tier.settings.backend} · context={tier.settings.context} · output={tier.settings.outputTokens} · threads={tier.settings.threads} · gpuLayers={tier.settings.gpuLayers}</p>
         {tier.runs.map(run => <section key={run.cache}>
           <h5>{run.cache} · {run.status} · turns={run.turnSamplesExpected} · processes={run.processSamplesExpected}</h5>
+          <p className="muted">Actual placement: {run.placements.length === 0 ? "NOT_CAPTURED" : run.placements.map(placement => `${placement.backend}/${placement.device || "—"} (n=${placement.processSamples})`).join("; ")}</p>
           <dl>{benchmarkMetricNames.map(name => <React.Fragment key={name}>
             <dt>{labels[name]} · {run.metrics[name].source}</dt>
             <dd>{formatStats(name, run.metrics[name])}</dd>

@@ -15,11 +15,13 @@ export type BenchmarkStats = {
   source: "measured" | "derived";
   status: "UNKNOWN" | "PARTIAL" | "MEASURED";
 };
+export type BenchmarkPlacement = { backend: "cpu" | "vulkan"; device: string; processSamples: number };
 export type BenchmarkRun = {
   cache: "cold" | "warm";
   turnSamplesExpected: number;
   processSamplesExpected: number;
   status: "MEASURED_COMPLETE" | "MEASURED_PARTIAL";
+  placements: BenchmarkPlacement[];
   metrics: Record<BenchmarkMetricName, BenchmarkStats>;
 };
 export type BenchmarkReport = {
@@ -47,6 +49,8 @@ export type BenchmarkReport = {
     repetitions: number;
     warmupRepetitions: number;
     cacheModes: string[];
+    plannedTurns: number | null;
+    outputTokenBudget: number | null;
     percentileMethod: string;
   };
   worker: { sha256: string; wireVersion: number };
@@ -69,6 +73,7 @@ const stringValue = (value: unknown, path: string, max = 256): string => {
   return value;
 };
 const optionalMetadataString = (value: unknown, path: string): string => value === undefined ? "NOT_CAPTURED" : stringValue(value, path, 128);
+const optionalBudgetNumber = (value: unknown, path: string, max: number): number | null => value === undefined ? null : numberValue(value, path, 1, max, true);
 const numberValue = (value: unknown, path: string, min: number, max: number, integer = false): number => {
   if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max || (integer && !Number.isSafeInteger(value))) throw new Error(`${path}: invalid number`);
   return value;
@@ -123,10 +128,29 @@ const parseRun = (value: unknown, path: string): BenchmarkRun => {
     const expectedSource = name === "deviceVramPeakUsedBytes" || name === "deviceVramSteadyUsedBytes" ? "derived" : "measured";
     if (metrics[name].source !== expectedSource) throw new Error(`${path}.metrics.${name}.source: expected ${expectedSource}`);
   }
+  const placements: BenchmarkPlacement[] = [];
+  if (run.placements !== undefined) {
+    if (!Array.isArray(run.placements) || run.placements.length < 1 || run.placements.length > 20) throw new Error(`${path}.placements: invalid inventory`);
+    const placementKeys = new Set<string>();
+    for (const [index, value] of run.placements.entries()) {
+      const placementPath = `${path}.placements[${index}]`;
+      const placement = objectValue(value, placementPath);
+      const backend = stringValue(placement.backend, `${placementPath}.backend`, 16);
+      if (backend !== "cpu" && backend !== "vulkan") throw new Error(`${placementPath}.backend: invalid backend`);
+      if (typeof placement.device !== "string" || placement.device.length > 128) throw new Error(`${placementPath}.device: invalid device`);
+      if (backend === "vulkan" && placement.device.length === 0) throw new Error(`${placementPath}.device: Vulkan device is required`);
+      const processSamples = numberValue(placement.processSamples, `${placementPath}.processSamples`, 1, 20, true);
+      const key = `${backend}/${placement.device}`;
+      if (placementKeys.has(key)) throw new Error(`${placementPath}: duplicate placement`);
+      placementKeys.add(key);
+      placements.push({ backend, device: placement.device, processSamples });
+    }
+    if (placements.reduce((sum, placement) => sum + placement.processSamples, 0) !== processSamplesExpected) throw new Error(`${path}.placements: process coverage mismatch`);
+  }
   const complete = benchmarkMetricNames.every(name => metrics[name].status === "MEASURED");
   const status = complete ? "MEASURED_COMPLETE" : "MEASURED_PARTIAL";
   if (run.status !== status) throw new Error(`${path}.status: inconsistent run coverage`);
-  return { cache, turnSamplesExpected, processSamplesExpected, status, metrics };
+  return { cache, turnSamplesExpected, processSamplesExpected, status, placements, metrics };
 };
 
 export function parseBenchmarkReport(text: string): BenchmarkReport {
@@ -187,12 +211,14 @@ export function parseBenchmarkReport(text: string): BenchmarkReport {
     repetitions,
     warmupRepetitions,
     cacheModes,
+    plannedTurns: optionalBudgetNumber(workloadValue.plannedTurns, "benchmark report.workload.plannedTurns", 64),
+    outputTokenBudget: optionalBudgetNumber(workloadValue.outputTokenBudget, "benchmark report.workload.outputTokenBudget", 131072),
     percentileMethod: stringValue(workloadValue.percentileMethod, "benchmark report.workload.percentileMethod", 128),
   };
   if (!workload.percentileMethod.includes("nearest-rank") || !workload.percentileMethod.includes("median=p50")) throw new Error("benchmark report.workload.percentileMethod: unsupported method");
   const workerValue = objectValue(report.worker, "benchmark report.worker");
   const worker = { sha256: hashValue(workerValue.sha256, "benchmark report.worker.sha256", 64), wireVersion: numberValue(workerValue.wireVersion, "benchmark report.worker.wireVersion", 2, 2, true) };
-  if (!Array.isArray(report.tiers) || report.tiers.length !== 3) throw new Error("benchmark report.tiers: expected small/medium/large");
+  if (!Array.isArray(report.tiers) || report.tiers.length < 1 || report.tiers.length > 3) throw new Error("benchmark report.tiers: expected one to three small/medium/large tiers");
   const tierNames = new Set<string>();
   const cacheNames = new Set<string>();
   const tiers = report.tiers.map((value, tierIndex) => {
@@ -200,6 +226,7 @@ export function parseBenchmarkReport(text: string): BenchmarkReport {
     const tier = objectValue(value, path);
     const name = stringValue(tier.tier, `${path}.tier`, 8);
     if (name !== "small" && name !== "medium" && name !== "large") throw new Error(`${path}.tier: invalid tier`);
+    if (tierNames.has(name)) throw new Error(`${path}.tier: duplicate tier`);
     tierNames.add(name);
     const modelValue = objectValue(tier.model, `${path}.model`);
     const model = { sha256: hashValue(modelValue.sha256, `${path}.model.sha256`, 64), bytes: numberValue(modelValue.bytes, `${path}.model.bytes`, 1, Number.MAX_SAFE_INTEGER, true) };
@@ -227,7 +254,11 @@ export function parseBenchmarkReport(text: string): BenchmarkReport {
     if (runs.length !== cacheModes.length || cacheModes.some(mode => !runs.some(run => run.cache === mode))) throw new Error(`${path}.runs: missing declared cache mode`);
     return { tier: name as "small" | "medium" | "large", model, settings, runs };
   });
-  if (["small", "medium", "large"].some(name => !tierNames.has(name))) throw new Error("benchmark report.tiers: missing tier");
+  if (tierNames.size !== tiers.length) throw new Error("benchmark report.tiers: duplicate tier");
+  const computedTurns = tiers.reduce((sum, tier) => sum + tier.runs.length * (repetitions + warmupRepetitions), 0);
+  const computedOutputTokens = tiers.reduce((sum, tier) => sum + tier.runs.length * (repetitions + warmupRepetitions) * tier.settings.outputTokens, 0);
+  if (workload.plannedTurns !== null && workload.plannedTurns !== computedTurns) throw new Error("benchmark report.workload.plannedTurns: budget mismatch");
+  if (workload.outputTokenBudget !== null && workload.outputTokenBudget !== computedOutputTokens) throw new Error("benchmark report.workload.outputTokenBudget: budget mismatch");
   const complete = tiers.every(tier => tier.runs.every(run => run.status === "MEASURED_COMPLETE"));
   const status = complete ? "MEASURED_COMPLETE" : "MEASURED_PARTIAL";
   if (report.status !== status) throw new Error("benchmark report.status: inconsistent total coverage");

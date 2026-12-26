@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useState } from "react";
 import type { HardwarePassport, PerformanceSnapshot } from "../../../../packages/contracts/enums.generated";
+import type { BenchmarkReport } from "../benchmark";
 import type { InferenceSettings, LocalModel } from "../models/plan";
 import { formatGib, measuredNumber, performanceRam, performanceVram, performanceWarnings } from "../performance";
 import { BenchmarkLab } from "./BenchmarkLab";
@@ -16,6 +17,7 @@ export function PerformanceInspector({ snapshot, model, hardware, settings }: {
   hardware: HardwarePassport | null;
   settings: InferenceSettings;
 }) {
+  const [benchmarkReport, setBenchmarkReport] = useState<BenchmarkReport | null>(null);
   const vram = performanceVram(snapshot);
   const ram = performanceRam(snapshot);
   const rate = measuredNumber(snapshot?.decodeTokensPerSecond ?? null);
@@ -34,7 +36,7 @@ export function PerformanceInspector({ snapshot, model, hardware, settings }: {
       <dt>Этап / генерация</dt><dd>{snapshot?.stage ?? "—"} / {snapshot?.generationId ?? "—"}</dd>
     </dl>
     <small>TTFT — first_token_ms/native worker, включая подготовку контекста, не end-to-end latency. Decode tokens/s и VRAM приходят из worker; VRAM относится ко всему устройству. RAM читается Core при запросе snapshot. После завершения показаны последние замеры, неизвестные значения не заменяются оценками.</small>
-    <ResourceSimulator model={model} hardware={hardware} settings={settings} snapshot={snapshot} />
-    <BenchmarkLab />
+    <ResourceSimulator model={model} hardware={hardware} settings={settings} snapshot={snapshot} benchmarkReport={benchmarkReport} />
+    <BenchmarkLab onReportChange={setBenchmarkReport} />
   </div>;
 }
