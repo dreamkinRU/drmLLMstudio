@@ -30,14 +30,15 @@ class LoopbackMonitorInvariants(unittest.TestCase):
         self.assertIn("401", self.src)
 
     def test_gmon03_command_allowlist(self):
-        for route in ("/api/status", "/api/hardware", "/api/sessions",
-                      "/api/history", "/api/cancel"):
+        for route in ("/api/status", "/api/hardware", "/api/performance",
+                      "/api/sessions", "/api/history", "/api/cancel"):
             self.assertIn(route, self.src)
         for forbidden in ("/api/generate", "/api/load", "/api/inference", "model_path"):
             self.assertNotIn(forbidden, self.src)
 
     def test_gmon04_cancel_through_policy_path(self):
         self.assertIn(".cancel_generation(", self.src)
+        self.assertIn(".performance()", self.src)
         self.assertNotIn("local_inference::", self.src)
 
     def test_gmon05_no_cors_allow_all(self):

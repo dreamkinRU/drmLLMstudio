@@ -6,7 +6,7 @@ Standalone-версия web-lite (браузерный LLM через transforme
 
 - Desktop отдаёт страницу и JSON API на `127.0.0.1` (порт по умолчанию `47823`, при занятости — эпемеральный; адрес печатается в консоль desktop при запуске).
 - Токен сессии вшит в отдаваемую страницу; все `/api`-запросы требуют заголовок `X-Monitor-Token`. Host/Origin allowlist защищает от DNS rebinding; CORS-заголовков нет.
-- Маршруты: `GET /api/status`, `/api/hardware`, `/api/sessions`, `/api/history?session&limit&after`, `POST /api/cancel`. Отмена идёт только через существующий policy-путь Core (`Host::cancel_generation`).
+- Маршруты: `GET /api/status`, `/api/hardware`, `/api/performance`, `/api/sessions`, `/api/history?session&limit&after`, `POST /api/cancel`. Отмена идёт только через существующий policy-путь Core (`Host::cancel_generation`).
 - Отображение использует desktop-палитру (industrial defaults из `packages/visual/runtime.mjs`); живое зеркалирование активного скина desktop — follow-up.
 
 Дизайн, threat model и gates G-MON-01..06: [docs/engineering/LOOPBACK_MONITOR_DESIGN.md](../../docs/engineering/LOOPBACK_MONITOR_DESIGN.md). Реализация канала: `apps/desktop/src-tauri/src/monitor.rs`.

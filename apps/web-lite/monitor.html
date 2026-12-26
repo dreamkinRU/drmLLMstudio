@@ -56,6 +56,8 @@
 <main>
   <section class="card"><h2>Статус ядра</h2><dl id="status"></dl></section>
   <section class="card"><h2>Оборудование</h2><dl id="hardware"></dl></section>
+  <section class="card"><h2>Performance Inspector</h2><dl id="performance"></dl>
+    <p class="muted">TTFT и decode — замеры worker; VRAM — последний снимок всего устройства; RAM — текущий снимок Core. Прочерк означает недоступные данные.</p></section>
   <section class="card"><h2>Сессии</h2><ul id="sessions"></ul>
     <p class="muted">Выберите сессию, чтобы загрузить историю.</p></section>
   <section class="card"><h2>История</h2>
@@ -105,13 +107,16 @@ function fill(id, obj, keys) {
 }
 async function refresh() {
   try {
-    const [status, hardware, sessions] = await Promise.all([
-      api("/api/status"), api("/api/hardware"), api("/api/sessions")]);
+    const [status, hardware, performance, sessions] = await Promise.all([
+      api("/api/status"), api("/api/hardware"), api("/api/performance"), api("/api/sessions")]);
     banner(""); dot("ok");
     fill("status", status, ["state", "modelRequired", "inferenceAvailable",
       "appVersion", "releaseTag", "updateResult"]);
     fill("hardware", hardware, ["cpu", "logicalCpus", "ramTotalBytes",
       "ramAvailableBytes", "os", "architecture"]);
+    fill("performance", performance, ["generationId", "stage", "backend", "device",
+      "firstTokenMs", "prefillMs", "decodeMs", "generatedTokens", "decodeTokensPerSecond",
+      "gpuTotalBytes", "gpuFreeBytes", "ramTotalBytes", "ramAvailableBytes"]);
     const gpuList = (hardware.gpus || []).map(g =>
       g.name + (g.dedicatedBytes ? " · " + g.dedicatedBytes : "") +
       (g.software ? " · software" : ""));

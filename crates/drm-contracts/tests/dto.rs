@@ -51,6 +51,8 @@ fn generated_projection_includes_dtos() {
     let output = typescript_dtos();
     assert!(output.contains("export type OperationRequest"));
     assert!(output.contains("export type Snapshot"));
+    assert!(output.contains("export type PerformanceSnapshot"));
+    assert!(output.contains("performance.get_snapshot"));
     assert!(output.contains("inference.generate"));
 }
 

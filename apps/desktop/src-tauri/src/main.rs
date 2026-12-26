@@ -19,6 +19,7 @@ mod host;
 mod local_inference;
 mod models;
 mod monitor;
+mod performance;
 mod resident_worker;
 mod portable_update;
 
@@ -30,7 +31,7 @@ impl Host {
         let mut core = Core::new(Budget { ram_bytes: 0, vram_bytes: BTreeMap::new() })
             .map_err(|e| format!("{e:?}"))?;
         core.start().map_err(|e| format!("{e:?}"))?;
-        for action in [Action::ReadStatus, Action::ReadHardware] {
+        for action in [Action::ReadStatus, Action::ReadHardware, Action::ReadPerformance] {
             core.configure_grant(CALLER, action, Scope::Global, Some(Grant::Allow))
                 .map_err(|e| format!("{e:?}"))?;
         }
@@ -91,7 +92,7 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![save_text_file, list_preview_releases, read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, check_portable_update, update_portable])
+        .invoke_handler(tauri::generate_handler![save_text_file, list_preview_releases, read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, read_performance, check_portable_update, update_portable])
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(move |app, event| {

@@ -29,6 +29,7 @@ impl Core {
             request.request,
             Command::GetStatus
                 | Command::HardwareSnapshot
+                | Command::PerformanceSnapshot
                 | Command::CreateSession(_)
                 | Command::ReadGeneration(_)
                 | Command::ReadHistory(_)
@@ -193,6 +194,13 @@ impl Core {
         let result = match request.request {
             Command::GetStatus => CoreResult::Status(self.status()),
             Command::HardwareSnapshot => CoreResult::Hardware(Box::new(self.hardware_snapshot()?)),
+            Command::PerformanceSnapshot => {
+                let mut snapshot = self.performance.clone();
+                let (ram_total, ram_available) = drm_platform::ram_snapshot();
+                snapshot.ram_total_bytes = ram_total.map(|value| value.to_string());
+                snapshot.ram_available_bytes = ram_available.map(|value| value.to_string());
+                CoreResult::Performance(Box::new(snapshot))
+            }
             Command::CreateSession(p) => {
                 let storage = self.storage.as_ref().ok_or(CoreError::Storage)?;
                 let receipt = storage

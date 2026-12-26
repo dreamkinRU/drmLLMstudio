@@ -1,6 +1,6 @@
 // Platform-neutral dependency contract for Desktop UI and Visual hooks.
 import type { CoreAdapter } from "../../../packages/visual/adapter";
-import type { CancelGenerationParams, CancelGenerationResult, HistoryEntry } from "../../../packages/contracts/enums.generated";
+import type { CancelGenerationParams, CancelGenerationResult, HistoryEntry, PerformanceSnapshot } from "../../../packages/contracts/enums.generated";
 import type { LocalModel, ModelCandidate, InferenceSettings } from "./models/plan";
 import type { UpdateResult, PreviewRelease } from "./platform/updates";
 import type { DisconnectStream, LocalDelta, LocalTerminal, NativeMetrics } from "./localStream";
@@ -16,6 +16,7 @@ export interface ChatServices {
   configureLocalInference(settings: InferenceSettings): Promise<InferenceSettings>;
   generateLocal(sessionId: string, prompt: string): Promise<CancelGenerationParams>;
   cancelGeneration(identity: CancelGenerationParams, operationId: string): Promise<CancelGenerationResult>;
+  readPerformance(): Promise<PerformanceSnapshot>;
   checkPortableUpdate(): Promise<UpdateResult>;
   listPreviewReleases(): Promise<PreviewRelease[]>;
   updatePortable(tag?: string): Promise<UpdateResult>;

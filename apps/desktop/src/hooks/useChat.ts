@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import type { CSSProperties, ReactNode } from "react";
 import { presentReply, replyCompletion, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage, continuationProjection, continuationQuestion, continuationPrefix } from "../chatPresentation";
 import type { DisconnectStream, LocalDelta, LocalTerminal, NativeMetrics } from "../localStream";
-import type { CancelGenerationParams, HistoryEntry, HistoryPage, HistoryRecord, StatusResult, HardwarePassport } from "../../../../packages/contracts/enums.generated";
+import type { CancelGenerationParams, HistoryEntry, HistoryPage, HistoryRecord, StatusResult, HardwarePassport, PerformanceSnapshot } from "../../../../packages/contracts/enums.generated";
 import { fresh, validateConfig, geometryAudit, filterEvents, percentile, evaluateCandidate } from "../../../../packages/visual/runtime.mjs";
 import type { Config, Finding, Level, PanelId } from "../../../../packages/visual/runtime.mjs";
 import { skinVariables } from "../../../../packages/visual/skin-view.mjs";
@@ -32,7 +32,7 @@ const turnStateLabel:Record<string,string>={completed:"Завершено",cance
 export function useChat(services: ChatServices){
  const { core: coreAdapter, isNativeHost, createSession: createNativeSession,
    selectLocalModel, listLocalModels, configureLocalInference, generateLocal,
-   cancelGeneration, checkPortableUpdate, listPreviewReleases,
+   cancelGeneration, readPerformance, checkPortableUpdate, listPreviewReleases,
    updatePortable: invokePortableUpdate, saveTextFile, connectLocalStream } = services;
  const [page,setPage]=useState<Page>("chat"),[tab,setTab]=useState("appearance"),[active,setActive]=useState<Config>(fresh),[draft,setDraft]=useState<Config>(fresh),[previous,setPrevious]=useState<Config|null>(null);
  const [overrides,setOverrides]=useState<Overrides>(emptyOverrides),[draftOverrides,setDraftOverrides]=useState<Overrides>(emptyOverrides),[previousOverrides,setPreviousOverrides]=useState<Overrides>(emptyOverrides);
@@ -46,6 +46,8 @@ export function useChat(services: ChatServices){
  const [modelDirectory,setModelDirectory]=useState(()=>readLocalPreference("modelDirectory","E:\\_AI\\_LLM\\")),[modelCandidates,setModelCandidates]=useState<ModelCandidate[]>([]),[modelScanBusy,setModelScanBusy]=useState(false);
  const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
  const [nativeMetrics,setNativeMetrics]=useState<string|null>(null);
+ const [performanceSnapshot,setPerformanceSnapshot]=useState<PerformanceSnapshot|null>(null);
+ const performanceRequest=useRef(false);
  const [liveTerminal,setLiveTerminal]=useState<string|null>(null);
  const [updateBusy,setUpdateBusy]=useState(false),[updateMessage,setUpdateMessage]=useState<string|null>(null);
  const updateBusyRef=useRef(false);
@@ -114,6 +116,13 @@ export function useChat(services: ChatServices){
    return ()=>{open=false;};
  },[notify]);
  const refreshStatus=useCallback(async()=>{try{const result=await coreAdapter.readStatus();if(mounted.current){setStatus(result);notify("info","Core","Состояние ядра: "+result.state)}}catch{notify("error","Core","Не удалось получить состояние ядра")}},[notify]);
+ const refreshPerformance=useCallback(async()=>{
+   if(performanceRequest.current||!isNativeHost())return;
+   performanceRequest.current=true;
+   try{const result=await readPerformance();if(mounted.current)setPerformanceSnapshot(result);}
+   catch{}
+   finally{performanceRequest.current=false;}
+ },[isNativeHost,readPerformance]);
  const {sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,nextHistory,setNextHistory,selectedSessionRef,historyRequest,sessionRequest,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,createSession,refreshSessions,openDialogue,loadDialoguePage,selectSession,loadHistory}=useSessions({adapter:coreAdapter,services,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,setNativeMetrics,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating});
  useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false;sessionRequest.current++;historyRequest.current++}},[refreshStatus]);
  async function scanLocalModels(){
@@ -144,7 +153,7 @@ export function useChat(services: ChatServices){
        setModelPath(path);
        setLocalModel(info);
        setSelectedModelPath(path);
-       setNativeMetrics(null);setLiveTerminal(null);
+       setNativeMetrics(null);setPerformanceSnapshot(null);setLiveTerminal(null);
        if(page==="chat")setModelSettingsOpen(false);
        setGenerationError(null);
        notify("info","GGUF","Выбран "+info.name+". Загрузка произойдёт при запуске генерации.");
@@ -191,6 +200,7 @@ export function useChat(services: ChatServices){
    const submittedPrompt=continuation??promptText;
    setLivePrompt(submittedPrompt);setLiveGenerationId("");
    setNativeMetrics(null);
+   setPerformanceSnapshot(null);
    setGenerationError(null);
    setDialogue(null);
    try {
@@ -278,12 +288,19 @@ export function useChat(services: ChatServices){
    activeLocalRef.current=null;
    setActiveGeneration(null);
    setGenerating(false);setStopBusy(false);setLiveTerminal(payload.state);
+   void refreshPerformance();
    if(payload.state!=="cancelled"&&(payload.error||lastDeltaSeq.current===0n)){
      const detail=payload.error||"Генерация завершилась без полученного текста. Повторите запрос; проверьте журнал GGUF.";
      setGenerationError(payload.state+": "+detail);
      notify("error","GGUF",payload.state+": "+detail);
    }else notify("info","GGUF","Генерация: "+payload.state);
- },[matchesLocal,notify]);
+ },[matchesLocal,notify,refreshPerformance]);
+ useEffect(()=>{
+   if(!telemetryOpen)return;
+   void refreshPerformance();
+   const timer=window.setInterval(()=>{if(!document.hidden)void refreshPerformance()},2000);
+   return()=>window.clearInterval(timer);
+ },[telemetryOpen,refreshPerformance]);
  useEffect(()=>{
    if(!isNativeHost())return;
    let closed=false;
@@ -398,5 +415,5 @@ export function useChat(services: ChatServices){
    const result=evaluateCandidate(direct,batched);setBenchmark({direct:percentile(direct,.5),batched:percentile(batched,.5),...result});notify("info","Visual","Лабораторный тест завершён; конфигурация не изменена");
   }catch(e){notify("warning","Visual",e instanceof Error?e.message:"Испытание не выполнено")}finally{if(mounted.current)setMeasuring(false)}
  }
- return {page,setPage,tab,setTab,active,setActive,draft,setDraft,previous,setPrevious,overrides,setOverrides,draftOverrides,setDraftOverrides,previousOverrides,setPreviousOverrides,preview,setPreview,applying,setApplying,findings,setFindings,message,setMessage,status,setStatus,hardware,setHardware,busy,setBusy,events,setEvents,drawer,setDrawer,consoleOpen,setConsoleOpen,paletteOpen,setPaletteOpen,query,setQuery,measuring,setMeasuring,benchmark,setBenchmark,sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,historyRequest,sessionRequest,nextHistory,setNextHistory,selectedSessionRef,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,activeGeneration,setActiveGeneration,stopBusy,setStopBusy,modelPath,setModelPath,selectedModelPath,setSelectedModelPath,localModel,setLocalModel,modelBusy,setModelBusy,modelDirectory,setModelDirectory,modelCandidates,setModelCandidates,modelScanBusy,setModelScanBusy,promptText,setPromptText,liveText,setLiveText,generating,setGenerating,nativeMetrics,setNativeMetrics,liveTerminal,setLiveTerminal,updateBusy,setUpdateBusy,updateBusyRef,updateMessage,setUpdateMessage,availableUpdate,setAvailableUpdate,previews,setPreviews,previewsOpen,setPreviewsOpen,previewsBusy,setPreviewsBusy,generationError,setGenerationError,modelSettingsOpen,setModelSettingsOpen,livePrompt,setLivePrompt,liveGenerationId,setLiveGenerationId,telemetryOpen,setTelemetryOpen,threadRef,followThread,lastDeltaSeq,inferenceSettings,setInferenceSettings,activeLocalRef,startingLocalRef,generationStartingRef,streamReadyRef,streamConnectRef,streamWaiting,setStreamWaiting,pendingLocalRef,shell,seq,inflight,mounted,paletteDialog,effective,effectiveOverrides,notify,refreshStatus,createSession,refreshSessions,openDialogue,loadDialoguePage,scanLocalModels,connectModel,startGeneration,deliverDelta,deliverMetrics,deliverTerminal,selectSession,loadHistory,stopGeneration,loadPreviews,togglePreviews,updatePortable,refresh,openSettings,saveFile,inspect,apply,restore,reset,measure};
+ return {page,setPage,tab,setTab,active,setActive,draft,setDraft,previous,setPrevious,overrides,setOverrides,draftOverrides,setDraftOverrides,previousOverrides,setPreviousOverrides,preview,setPreview,applying,setApplying,findings,setFindings,message,setMessage,status,setStatus,hardware,setHardware,busy,setBusy,events,setEvents,drawer,setDrawer,consoleOpen,setConsoleOpen,paletteOpen,setPaletteOpen,query,setQuery,measuring,setMeasuring,benchmark,setBenchmark,sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,historyRequest,sessionRequest,nextHistory,setNextHistory,selectedSessionRef,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,activeGeneration,setActiveGeneration,stopBusy,setStopBusy,modelPath,setModelPath,selectedModelPath,setSelectedModelPath,localModel,setLocalModel,modelBusy,setModelBusy,modelDirectory,setModelDirectory,modelCandidates,setModelCandidates,modelScanBusy,setModelScanBusy,promptText,setPromptText,liveText,setLiveText,generating,setGenerating,nativeMetrics,setNativeMetrics,performanceSnapshot,liveTerminal,setLiveTerminal,updateBusy,setUpdateBusy,updateBusyRef,updateMessage,setUpdateMessage,availableUpdate,setAvailableUpdate,previews,setPreviews,previewsOpen,setPreviewsOpen,previewsBusy,setPreviewsBusy,generationError,setGenerationError,modelSettingsOpen,setModelSettingsOpen,livePrompt,setLivePrompt,liveGenerationId,setLiveGenerationId,telemetryOpen,setTelemetryOpen,threadRef,followThread,lastDeltaSeq,inferenceSettings,setInferenceSettings,activeLocalRef,startingLocalRef,generationStartingRef,streamReadyRef,streamConnectRef,streamWaiting,setStreamWaiting,pendingLocalRef,shell,seq,inflight,mounted,paletteDialog,effective,effectiveOverrides,notify,refreshStatus,createSession,refreshSessions,openDialogue,loadDialoguePage,scanLocalModels,connectModel,startGeneration,deliverDelta,deliverMetrics,deliverTerminal,selectSession,loadHistory,stopGeneration,loadPreviews,togglePreviews,updatePortable,refresh,openSettings,saveFile,inspect,apply,restore,reset,measure};
 }
