@@ -408,7 +408,7 @@ impl LocalInference {
                 generation_id: Some(id.generation_id.clone()),
                 session_id: Some(id.session_id.clone()),
                 model_sha256: Some(identity.id.clone()),
-                context_length: Some(settings.context),
+                context_length: Some(state.settings.context),
                 ..PerformanceSnapshot::default()
             };
             (model, identity, state.settings.clone(), worker, state.performance.clone())
