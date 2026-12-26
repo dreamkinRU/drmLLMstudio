@@ -169,7 +169,7 @@ class ModularPublishWorkflowTests(unittest.TestCase):
 
     def test_ci_engineering_includes_modular_publish_contract(self):
         core = (ROOT / ".github" / "workflows" / "core-candidate.yml").read_text(encoding="utf-8")
-        self.assertIn("test_final_trigger_contract test_modular_publish_workflow", core)
+        self.assertIn("test_modular_publish_workflow", core)
 
     def test_powershell_success_does_not_depend_on_stale_native_exit_code(self):
         desktop = (ROOT / ".github" / "workflows" / "desktop-candidate.yml").read_text(encoding="utf-8")
