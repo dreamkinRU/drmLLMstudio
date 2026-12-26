@@ -1,9 +1,13 @@
 use super::*;
 use crate::host::{core_read_error, HostReadFailure};
-use crate::models::{discover_known_model_files_in, discover_model_files, known_model_roots_from};
+use crate::models::{
+    discover_known_model_files_in, discover_known_model_root_entries_in, discover_model_files,
+    known_model_root_entries_from, known_model_roots_from, KnownModelRoot,
+};
 use drm_composition::CoreError;
 use drm_contracts::dto::{Command, PerformanceSnapshot};
 use drm_contracts::RetryDisposition;
+use drm_llm::catalog::CatalogKind;
 use drm_storage::StorageError;
 
 #[test]
@@ -58,8 +62,73 @@ fn ollama_manifest_discovery_uses_original_blob() {
     assert_eq!(models.len(), 1);
     assert_eq!(models[0].path, blob.to_string_lossy().to_string());
     assert!(models[0].name.contains("demo/latest"));
+    let catalog = models[0].catalog.as_ref().unwrap();
+    assert_eq!(catalog.adapter, CatalogKind::Ollama);
+    assert_eq!(catalog.declared_sha256.as_deref(), Some(digest.as_str()));
+    assert_eq!(catalog.revision.as_deref(), Some("latest"));
     std::fs::remove_dir_all(root).unwrap();
 }
+#[test]
+fn huggingface_adapter_combines_config_revision_and_gguf_without_declared_hash() {
+    let root = std::env::temp_dir().join(format!("drm-hf-adapter-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let model_root = root.join("models--org--demo");
+    let snapshot = model_root.join("snapshots/abc123");
+    std::fs::create_dir_all(&snapshot).unwrap();
+    std::fs::create_dir_all(model_root.join("refs")).unwrap();
+    let mut fixture = b"GGUF".to_vec();
+    fixture.extend(3u32.to_le_bytes());
+    fixture.extend(1u64.to_le_bytes());
+    fixture.extend(0u64.to_le_bytes());
+    fixture.resize(128, 0);
+    std::fs::write(snapshot.join("model.gguf"), fixture).unwrap();
+    std::fs::write(
+        snapshot.join("config.json"),
+        serde_json::json!({
+            "model_type": "llama", "max_position_embeddings": 4096, "num_hidden_layers": 32
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(model_root.join("refs/main"), "abc123\n").unwrap();
+    let models = discover_model_files(root.to_string_lossy().to_string()).unwrap();
+    assert_eq!(models.len(), 1);
+    let catalog = models[0].catalog.as_ref().unwrap();
+    assert_eq!(catalog.adapter, CatalogKind::HuggingFace);
+    assert_eq!(catalog.name.as_deref(), Some("models--org--demo"));
+    assert_eq!(catalog.revision.as_deref(), Some("abc123"));
+    assert_eq!(catalog.architecture.as_deref(), Some("llama"));
+    assert_eq!(catalog.context_length, Some(4096));
+    assert_eq!(catalog.layers, Some(32));
+    assert_eq!(catalog.declared_sha256, None);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn lm_studio_known_root_uses_read_only_gguf_adapter() {
+    let root = std::env::temp_dir().join(format!("drm-lm-studio-adapter-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut fixture = b"GGUF".to_vec();
+    fixture.extend(3u32.to_le_bytes());
+    fixture.extend(1u64.to_le_bytes());
+    fixture.extend(0u64.to_le_bytes());
+    fixture.resize(128, 0);
+    std::fs::write(root.join("model.gguf"), fixture).unwrap();
+    let models = discover_known_model_root_entries_in(vec![KnownModelRoot {
+        path: root.clone(),
+        adapter: Some(CatalogKind::LmStudio),
+    }])
+    .unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(
+        models[0].catalog.as_ref().unwrap().adapter,
+        CatalogKind::LmStudio
+    );
+    assert_eq!(models[0].catalog.as_ref().unwrap().declared_sha256, None);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn gguf_scan_is_deduplicated_and_capped() {
     let root = std::env::temp_dir().join(format!("drm-scan-cap-{}", std::process::id()));
@@ -86,14 +155,52 @@ fn gguf_scan_is_deduplicated_and_capped() {
 #[test]
 fn known_catalog_roots_are_absolute_and_deduplicated() {
     let base = std::env::temp_dir().join("drm-known-catalog-roots");
-    let roots = known_model_roots_from(|key| match key {
+    let entries = known_model_root_entries_from(|key| match key {
         "HUGGINGFACE_HUB_CACHE" => Some(base.join("hub").into_os_string()),
         "HF_HOME" => Some(base.clone().into_os_string()),
         "USERPROFILE" => Some(base.clone().into_os_string()),
         _ => None,
     });
+    let roots: Vec<_> = entries.iter().map(|root| root.path.clone()).collect();
+    let compatible = known_model_roots_from(|key| match key {
+        "HUGGINGFACE_HUB_CACHE" => Some(base.join("hub").into_os_string()),
+        "HF_HOME" => Some(base.clone().into_os_string()),
+        "USERPROFILE" => Some(base.clone().into_os_string()),
+        _ => None,
+    });
+    assert_eq!(roots, compatible);
     assert!(roots.iter().all(|path| path.is_absolute()));
-    assert_eq!(roots.iter().filter(|path| *path == &base.join("hub")).count(), 1);
+    assert_eq!(
+        entries
+            .iter()
+            .find(|root| root.path == base.join(".ollama"))
+            .unwrap()
+            .adapter,
+        Some(CatalogKind::Ollama)
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .find(|root| root.path == base.join(".lmstudio/models"))
+            .unwrap()
+            .adapter,
+        Some(CatalogKind::LmStudio)
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .find(|root| root.path == base.join("hub"))
+            .unwrap()
+            .adapter,
+        Some(CatalogKind::HuggingFace)
+    );
+    assert_eq!(
+        roots
+            .iter()
+            .filter(|path| *path == &base.join("hub"))
+            .count(),
+        1
+    );
     assert!(roots.contains(&base.join(".ollama")));
     assert!(roots.contains(&base.join(".cache/huggingface/hub")));
     assert!(roots.contains(&base.join(".lmstudio/models")));

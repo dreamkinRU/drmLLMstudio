@@ -407,6 +407,8 @@ impl LocalInference {
             state.performance = PerformanceSnapshot {
                 generation_id: Some(id.generation_id.clone()),
                 session_id: Some(id.session_id.clone()),
+                model_sha256: Some(identity.id.clone()),
+                context_length: Some(settings.context),
                 ..PerformanceSnapshot::default()
             };
             (model, identity, state.settings.clone(), worker, state.performance.clone())
@@ -443,6 +445,8 @@ impl LocalInference {
                 if current != identity {
                     return Err("GGUF изменился после регистрации SHA-256; выберите файл заново".into());
                 }
+                let metric_model_sha256 = identity.id.clone();
+                let metric_context_length = settings.context;
                 runtime.run_resident(
                     &model,
                     &worker,
@@ -463,12 +467,14 @@ impl LocalInference {
                     },
                     |report| {
                         let snapshot = runtime.state.lock().ok().map(|mut state| {
-                            let snapshot = crate::performance::merge_report(
+                            let mut snapshot = crate::performance::merge_report(
                                 &state.performance,
                                 &id_for_thread.generation_id,
                                 &id_for_thread.session_id,
                                 report,
                             );
+                            snapshot.model_sha256 = Some(metric_model_sha256.clone());
+                            snapshot.context_length = Some(metric_context_length);
                             state.performance = snapshot.clone();
                             snapshot
                         });

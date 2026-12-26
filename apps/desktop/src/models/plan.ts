@@ -1,7 +1,8 @@
 import type { HardwarePassport as Hardware } from "../../../../packages/contracts/enums.generated";
 
 export type LocalModel = {name:string;sizeBytes:string;sha256:string;mode:string;architecture?:string|null;contextLength?:number|null;layers?:number|null;embeddingLength?:number|null;attentionHeads?:number|null;kvHeads?:number|null;keyLength?:number|null;valueLength?:number|null;fileType?:number|null;parameterCount?:number|null;visionCandidates?:string[]};
-export type ModelCandidate = {name:string;path:string;sizeBytes:string};
+export type CatalogMetadata = {adapter:"ollama"|"huggingFace"|"lmStudio";name:string|null;revision:string|null;architecture:string|null;contextLength:number|null;layers:number|null;parameterCount:string|null;fileType:number|null;quantization:string|null;declaredSha256:string|null;declaredSizeBytes:string|null};
+export type ModelCandidate = {name:string;path:string;sizeBytes:string;catalog?:CatalogMetadata|null};
 export type InferenceSettings = {backend:"cpu"|"auto"|"vulkan";context:number;maxNewTokens:number;threads:number;gpuLayers:number;responseMode:"model_default"|"fast"};
 // Conservative planning only: file size is a weight proxy, not a measured allocation.
 export function inferencePlan(model:LocalModel,hardware:Hardware,backend:InferenceSettings["backend"]){
@@ -67,3 +68,8 @@ export function inferencePlan(model:LocalModel,hardware:Hardware,backend:Inferen
  return null;
 }
 export const isModelPath = (path:string) => /\.gguf$/i.test(path) || /(?:^|[\\/])sha256-[a-f0-9]{64}$/i.test(path);
+const modelMutationMarkers = ["GGUF изменился после регистрации SHA-256", "Повторная проверка SHA-256 не выполнена: Changed"];
+export function isModelMutationError(error:unknown){
+ const message=error instanceof Error?error.message:String(error);
+ return modelMutationMarkers.some(marker=>message.includes(marker));
+}

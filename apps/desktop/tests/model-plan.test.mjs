@@ -7,7 +7,7 @@ const { outputFiles } = await build({
   entryPoints: [fileURLToPath(new URL('../src/models/plan.ts', import.meta.url))],
   bundle: true, platform: 'node', format: 'esm', write: false,
 });
-const { inferencePlan, isModelPath } = await import(
+const { inferencePlan, isModelPath, isModelMutationError } = await import(
   'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
 );
 const GiB = 2 ** 30;
@@ -132,6 +132,13 @@ test('unsafe geometry arithmetic cannot produce a precise plan', () => {
     gpus: [{ software: false, dedicatedBytes: String(max) }],
   }, 'auto');
   assert.equal(plan, null);
+});
+
+test('only confirmed GGUF mutation errors invalidate registered identity', () => {
+  assert.equal(isModelMutationError(new Error('GGUF изменился после регистрации SHA-256; выберите файл заново')), true);
+  assert.equal(isModelMutationError('Повторная проверка SHA-256 не выполнена: Changed'), true);
+  assert.equal(isModelMutationError(new Error('network unavailable')), false);
+  assert.equal(isModelMutationError(null), false);
 });
 
 test('large KV values fall back to a smaller safe context', () => {

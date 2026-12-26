@@ -14,7 +14,7 @@ import { runRules } from "../../../../packages/visual/rules.mjs";
 import { createRenderScheduler } from "../../../../packages/visual/plugins/drmrender/index.mjs";
 import { readLocalPreference, saveLocalPreference } from "../platform/preferences";
 import { updateLabel, previewPublishedLabel, installedBuildLabel, type UpdateResult, type PreviewRelease } from "../platform/updates";
-import { inferencePlan, isModelPath, type LocalModel, type ModelCandidate, type InferenceSettings } from "../models/plan";
+import { inferencePlan, isModelMutationError, isModelPath, type LocalModel, type ModelCandidate, type InferenceSettings } from "../models/plan";
 import { continuationPrompt } from "../chat/continuation";
 import { Reply } from "../chat/Reply";
 import { Panel, Metric } from "../visual/metrics";
@@ -172,6 +172,11 @@ export function useChat(services: ChatServices){
      }
    }finally{if(mounted.current)setModelBusy(false);}
  }
+ const invalidateModelMutation=useCallback((error:unknown)=>{
+   if(!isModelMutationError(error))return false;
+   setLocalModel(null);setSelectedModelPath("");setPerformanceSnapshot(null);setNativeMetrics(null);
+   return true;
+ },[]);
  async function startGeneration(continuation?:string){
    if(updateBusyRef.current||generationStartingRef.current||activeLocalRef.current||generating||sessionsBusy||modelBusy||!localModel||selectedModelPath!==modelPath.trim()||!(continuation??promptText).trim())return;
    generationStartingRef.current=true;
@@ -242,8 +247,10 @@ export function useChat(services: ChatServices){
        activeLocalRef.current=null;
        setActiveGeneration(null);
        setGenerating(false);setLivePrompt("");setLiveTerminal(null);
-       setGenerationError("Запуск отклонён: "+String(error));
-       notify("error","GGUF","Запуск отклонён: "+String(error));
+       const mutation=invalidateModelMutation(error);
+       const detail=mutation?"GGUF изменился после регистрации; старый SHA-256 сброшен. Нажмите «Подключить GGUF» для новой проверки.":"Запуск отклонён: "+String(error);
+       setGenerationError(detail);
+       notify(mutation?"warning":"error","GGUF",detail);
      }
    }finally{
      startingLocalRef.current=false;
@@ -294,11 +301,12 @@ export function useChat(services: ChatServices){
    setGenerating(false);setStopBusy(false);setLiveTerminal(payload.state);
    void refreshPerformance();
    if(payload.state!=="cancelled"&&(payload.error||lastDeltaSeq.current===0n)){
-     const detail=payload.error||"Генерация завершилась без полученного текста. Повторите запрос; проверьте журнал GGUF.";
-     setGenerationError(payload.state+": "+detail);
-     notify("error","GGUF",payload.state+": "+detail);
+     const mutation=invalidateModelMutation(payload.error);
+     const detail=mutation?"GGUF изменился после регистрации; старый SHA-256 сброшен. Нажмите «Подключить GGUF» для новой проверки.":payload.state+": "+(payload.error||"Генерация завершилась без полученного текста. Повторите запрос; проверьте журнал GGUF.");
+     setGenerationError(detail);
+     notify(mutation?"warning":"error","GGUF",detail);
    }else notify("info","GGUF","Генерация: "+payload.state);
- },[matchesLocal,notify,refreshPerformance]);
+ },[matchesLocal,notify,refreshPerformance,invalidateModelMutation]);
  useEffect(()=>{
    if(!telemetryOpen)return;
    void refreshPerformance();
