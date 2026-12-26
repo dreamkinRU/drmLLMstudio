@@ -63,9 +63,9 @@
 
 ### Приоритет 1: Следующий стабильный релиз
 
-- [ ] Решение по Stable `v0.1.20`: publish / hold — [#367](https://github.com/dreamkinRU/drmLLMstudio/issues/367), аргументы и blockers в [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.20.md); сейчас **HOLD**
-- [x] [Release Scope Manifest для v0.1.20](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.20.md) подготовлен по шаблону v0.1.13; applicable Strict evidence, publish route и owner decision остаются открытыми
-- [ ] Публикация Stable: owner должен подтвердить asset contract — текущий workflow публикует 6 assets, updater использует 4 файла включая SHA256SUMS.txt; notes в [v0.1.20](docs/releases/v0.1.20.md)
+- [ ] Решение по Stable `v0.1.20`: publish / hold — [#375](https://github.com/dreamkinRU/drmLLMstudio/issues/375), финальные аргументы и blockers в [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.20.md); сейчас **HOLD**
+- [x] [Release Scope Manifest для v0.1.20](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.20.md) дополнен: REQ/task IDs, known limitations, фактический `verify-release` и Stable publish-чеклист; applicable Strict evidence, verifier compatibility, publish route и owner decision остаются открытыми
+- [ ] Публикация Stable (не draft/prerelease): owner должен подтвердить asset contract и verification method — текущий workflow публикует 6 assets, updater использует 4 файла включая SHA256SUMS.txt и README; actual `verify-release` на preview 745 даёт compatibility FAIL; notes в [v0.1.20](docs/releases/v0.1.20.md)
 
 ### Приоритет 2: Native контракт и modular — контракт принят
 
