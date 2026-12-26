@@ -113,6 +113,13 @@ class ModularPublishWorkflowTests(unittest.TestCase):
         self.assertIn("foreach ($name in $rollbackRuntimeNames)", script)
         self.assertNotRegex(script, r"(?im)^\s*\$runtimeNames\s*=")
 
+    def test_rollback_download_uses_accept_source_root(self):
+        script = ACCEPT.read_text(encoding="utf-8")
+        self.assertIn("$acceptSourceRoot = $root", script)
+        rollback = script.split("$null = Stage-ChangedFiles $rollback $next {", 1)[1].split("}", 1)[0]
+        self.assertIn("Join-Path $acceptSourceRoot $name", rollback)
+        self.assertNotIn("Join-Path $root $name", rollback)
+
     def test_accept_existing_is_non_mutating_and_verifies_exact_release(self):
         condition = "github.event_name == 'workflow_dispatch' && inputs.confirm_accept == true && inputs.confirm_publish == false && github.ref == 'refs/heads/main'"
         self.assertEqual(self.text.count(condition), 1)
