@@ -4,6 +4,10 @@
 снимки headless Chromium, а не эталонные изображения; утверждение baseline —
 отдельное решение владельца. Не является native WebView2/Tauri-приёмкой.
 
+## Before/after PR #348
+
+[Набор before/after для этого evidence](pr-348/README.md): точные base/product SHA, восемь реальных PNG до/после и `55/55` browser checks, включая computed DnD animation, blur и reduced motion. Физическая Windows/WebView2/RX 7800 XT приёмка остаётся отдельной и не закрыта.
+
 ## Что проверялось
 
 Тестируемое дерево: `bd04a943` — head PR #305 «Integrate Preview pipeline and
