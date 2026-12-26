@@ -125,7 +125,11 @@ fn close_gracefully(mut stream: TcpStream) {
     let _ = stream.shutdown(std::net::Shutdown::Write);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     let mut sink = [0u8; 1024];
-    while stream.read(&mut sink).map(|count| count > 0).unwrap_or(false) {}
+    while stream
+        .read(&mut sink)
+        .map(|count| count > 0)
+        .unwrap_or(false)
+    {}
     let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 
