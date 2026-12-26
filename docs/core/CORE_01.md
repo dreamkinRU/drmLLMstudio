@@ -1,11 +1,15 @@
-# CORE-01 — bootstrap candidate
-Status: implementation candidate, NOT ACCEPTED. Prepared in [prepatch #1 / PR #3](https://github.com/dreamkinRU/drmLLMstudio/pull/3) after Owner directed continuation of CORE-01. G0 remains OPEN; no merge or release authorization. No dependent production task may claim this gate passed.
- 
-## Scope
-One Cargo workspace and one non-publishable crate `drm-runtime` (0.0.0 internal package identifier, not product version). Synchronous, std-only lifecycle Created → Ready → Stopped, explicit state/status/error, duplicate shutdown safe, invalid transitions rejected, independent instances. CLI smoke boot/status/shutdown; no model, engine, UI, storage, network listener, background tasks or unsafe code. No placeholder crates. No promise of actual inference, full lifecycle management, policy, cancellation or GPU compatibility. Shared DTOs remain CORE-02 scope.
+# CORE-01 — кандидат bootstrap
 
-## Reproduction
-Proposed minimum compiler 1.85, edition 2021, no external dependencies. Exact supported toolchain pin remains for build verification; lockfile is prepared by hand for the dependency-free workspace and has not been validated by Cargo. On a trusted machine with Rust and Cargo installed:
+Статус: кандидат реализации, **НЕ ПРИНЯТ**. Подготовлен в [prepatch #1 / PR #3](https://github.com/dreamkinRU/drmLLMstudio/pull/3) после указания Owner продолжить CORE-01. G0 остаётся **OPEN**; разрешения на merge или release нет. Ни одна зависимая production-задача не может считать этот gate пройденным.
+
+## Область
+
+Один Cargo workspace и один непубликуемый crate `drm-runtime` (внутренний идентификатор пакета 0.0.0, а не версия продукта). Синхронный std-only жизненный цикл Created → Ready → Stopped, явные state/status/error, безопасный повторный shutdown, отклонение недопустимых переходов и независимые экземпляры. CLI smoke для boot/status/shutdown; без model, engine, UI, storage, network listener, фоновых задач и unsafe-кода. Без placeholder-crates. Нет обещаний фактического inference, полного управления жизненным циклом, policy, cancellation или GPU-совместимости. Общие DTO остаются в области CORE-02.
+
+## Воспроизведение
+
+Предлагаемый минимальный компилятор — 1.85, edition 2021, без внешних зависимостей. Точный pin поддерживаемого toolchain остаётся за проверкой сборки; lockfile подготовлен вручную для workspace без зависимостей и не проверен Cargo. На доверенной машине с установленными Rust и Cargo:
+
 ```sh
 rustc -Vv
 cargo -V
@@ -15,12 +19,16 @@ cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo run --locked -p drm-runtime --bin drm-core-smoke -- self-check
 ```
-Expected smoke output (not observed):
+
+Ожидаемый smoke-вывод (не наблюдался):
+
 ```text
 core.state=ready model_required=false
 core.state=stopped
 ```
-8 unit tests and 4 CLI integration tests authored. All Rust compile, lint, test, smoke, Windows compatibility and resource measurements NOT RUN: current preparation environment has no Rust/Cargo and official Rust distribution hostname failed DNS resolution. No invented PASS. Record actual toolchain, target, commands, outputs and exit status; review formatting/lockfile against real toolchain. Independent G0 acceptance and branch protection remain open. No automatic CI or administrative changes.
 
-## Rollback
-Revert scoped candidate files in this PR; no persisted data or system state changes. Continue CORE-02 only after compatible workspace and accepted contract prerequisites.
+Авторы подготовили 8 unit-тестов и 4 CLI integration-теста. Все проверки компиляции, lint, тестов, smoke, совместимости с Windows и измерений ресурсов на Rust — **NOT RUN**: в текущей среде подготовки нет Rust/Cargo, а DNS official Rust distribution hostname не разрешилось. Выдуманных PASS нет. Следует записать фактические toolchain, target, команды, выводы и exit status; formatting/lockfile проверить реальным toolchain. Независимая приёмка G0 и branch protection остаются открытыми. Автоматических изменений CI или администраторских настроек нет.
+
+## Откат
+
+Откатить scoped candidate files этого PR; persisted data и системное состояние не изменяются. Продолжать CORE-02 только после совместимого workspace и принятых контрактных prerequisite.

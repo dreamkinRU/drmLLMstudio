@@ -1,9 +1,9 @@
-# Model pipeline core candidate
+# Кандидат model pipeline core
 
-Parallel source preparation while fixed isolated reference inference runs. Three bounded primitives, not new UI endpoints:
+Параллельная подготовка исходников пока выполняется fixed isolated reference inference. Три ограниченных primitive, а не новые UI endpoints:
 
-- LLM model registry: existing trusted read-only File, 24-byte header recognition, streaming SHA-256 up to 512 GiB, cooperative cancellation, 256 registered references, content deduplication and explicit revalidation. Synthetic tests only; does not establish full model validity, file path trust, immutable staging, durable catalog or actual load authorization. Caller must hold a protected broker handle; no arbitrary UI path is accepted.
-- Hybrid placement: uses explicit per-layer footprint and known available RAM/backend GPU budget, manual last-N layers, headroom and existing ResourceGovernor; never treats total DXGI dedicated VRAM as free, software adapter as compute, or silently changes requested layers. Conservatively reserves all host weights until measured staging evidence exists.
-- Generation transcript: bounded ordered UTF-8 frames, exact generation/sequence, terminal watermark and cancellation race. Current v1 terminal lacks final watermark; integration needs a versioned transport contract and SQLite checkpoint receipts. No synthetic chat exposed to user.
+- **LLM model registry:** существующий доверенный read-only File, распознавание 24-byte header, streaming SHA-256 до 512 GiB, cooperative cancellation, 256 зарегистрированных references, content deduplication и явная revalidation. Только synthetic tests; это не доказывает полную валидность модели, доверие file path, immutable staging, durable catalog или фактическое load authorization. Caller должен иметь protected broker handle; произвольный UI path не принимается.
+- **Hybrid placement:** использует явный per-layer footprint и известный доступный RAM/backend GPU budget, manual last-N layers, headroom и существующий ResourceGovernor; никогда не считает весь DXGI dedicated VRAM свободным, software adapter — compute и молча не меняет запрошенные layers. Консервативно резервируются все host weights, пока нет измеренных staging evidence.
+- **Generation transcript:** ограниченные упорядоченные UTF-8 frames, точные generation/sequence, terminal watermark и гонка cancellation. В текущем v1 terminal отсутствует final watermark; интеграции нужны versioned transport contract и SQLite checkpoint receipts. Синтетический chat пользователю не expose.
 
-No changes to Visual, trust permissions, or shared cache policy. Windows CI validates the existing Core plus new tests. Actual model, worker and native GPU tests tracked separately. The lock adds the already resolved sha2 0.10.9 to drm-llm; no dependency version change.
+Изменений Visual, trust permissions или shared cache policy нет. Windows CI проверяет существующий Core и новые тесты. Фактические model, worker и native GPU tests отслеживаются отдельно. Lock добавляет уже resolved `sha2 0.10.9` в `drm-llm`; версии зависимостей не меняются.

@@ -1,11 +1,11 @@
 # Execution recovery
 
-The local engineering orchestrator accepts `--resume <plan-directory>` with the original plan, repository revision, worker count and resource policy. The directory must be a direct child of the output directory.
+Локальный engineering orchestrator принимает `--resume <plan-directory>` с исходным plan, repository revision, worker count и resource policy. Каталог должен быть прямым потомком output directory.
 
-Recovery validates configuration, transaction records and SHA-256 artifact manifests. Only verified successful tasks are reused. An uncertain task directory, torn record or changed artifact causes recovery to fail closed. Do not delete these records to bypass validation.
+Recovery проверяет configuration, transaction records и SHA-256 artifact manifests. Повторно используются только проверенные успешные задачи. Неопределённый task directory, torn record или изменённый artifact заставляют recovery завершиться fail closed. Удалять эти записи для обхода проверки нельзя.
 
-A source is claimed once. If interrupted after claiming, inspect its `resume-claimed` file for the successor directory and resume that successor after the active process has exited. Keep the output directory private to trusted local operators.
+Источник заявляется один раз. Если процесс прерван после claiming, следует inspect его файл `resume-claimed`, найти successor directory и возобновить именно successor после завершения активного процесса. Output directory должен оставаться приватным для доверенных локальных операторов.
 
-The journal is flushed before dependent tasks are released. POSIX directory metadata is synchronized; equivalent Windows directory durability and physical power-loss guarantees are not established. Tool fingerprints cover executable paths and contents, not every transitive toolchain dependency.
+Journal сбрасывается перед release зависимых задач. POSIX directory metadata синхронизируются; эквивалентная Windows directory durability и гарантии при физическом power loss не установлены. Tool fingerprints покрывают executable paths и contents, но не каждую транзитивную toolchain dependency.
 
-Run engineering tests with `python -m unittest discover -s tools/engineering -p "test_*.py" -v`. The journal benchmark is `python tools/engineering/benchmark_journal.py`; its synthetic measurements are not end-to-end application benchmarks.
+Engineering tests запускаются командой `python -m unittest discover -s tools/engineering -p "test_*.py" -v`. Journal benchmark — `python tools/engineering/benchmark_journal.py`; его synthetic measurements не являются end-to-end application benchmarks.
