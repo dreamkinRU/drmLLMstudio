@@ -223,6 +223,20 @@ class ContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mismatch"):
             verify_release(self.assets, sums)
 
+    def test_verify_release_rejects_symlink_asset(self):
+        import hashlib, os
+        sums = self.root / "SHA256SUMS.txt"
+        target = self.assets / "ggml.dll"
+        link = self.assets / "evil.exe"
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        os.symlink(target, link)
+        sums.write_text(f"{digest}  evil.exe\n")
+        try:
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                verify_release(self.assets, sums)
+        finally:
+            os.unlink(link)
+
     def test_verify_release_allows_extra_files_and_rejects_missing(self):
         import hashlib
         sums = self.root / "SHA256SUMS.txt"
