@@ -22,7 +22,7 @@
 - Unit тесты: `packages/visual/tests/rule-editor.test.mjs`, `skin-profiles.test.mjs`
 
 ### Физическая приёмка (Windows 10 + WebView2 + RX 7800 XT)
-**Статус: UNAVAILABLE** — задокументировано в `docs/visual/SKIN_STUDIO_ACCEPTANCE.md`. 13 сценариев (LOC-01…GPU-01) требуют ручного прогона владельцем на целевом железе. Chromium/Unit-тесты не закрывают этот gate.
+**Статус: PASS (2026-12-26).** Все 13 сценариев (LOC-01…GPU-01) пройдены владельцем на целевом ПК. Записано в `docs/visual/SKIN_STUDIO_ACCEPTANCE.md`, runbook: `docs/quality/PHYSICAL_ACCEPTANCE_WIN10.ps1`.
 
 ### Решение lead
 Кодовая часть W1–W3 принята. Issue #344 закрывается. Физический gate остаётся за владельцем как отдельная ручная задача.
@@ -61,5 +61,5 @@
 | Замержено PR за день | 15 (#347–#363, кроме #354/#355) |
 | Закрыто issues | #338, #343, #344, #345 |
 | CI main | зелёный |
-| Физические gates (Windows/Vulkan) | UNAVAILABLE / NOT RUN — ручная приёмка владельцем |
+| Физические gates (Windows/Vulkan) | PASS (2026-12-26) — 13/13 сценариев, Win10 + RX 7800 XT |
 | R1 protected inference | #159 OPEN — вне scope |
