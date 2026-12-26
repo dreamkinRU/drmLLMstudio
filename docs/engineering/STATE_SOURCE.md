@@ -1,8 +1,8 @@
-# Authoritative development state
+# Авторитетное состояние разработки
 
-GitHub is the only authoritative source for current `main`, open PRs, issues, releases and Actions runs. Static handoffs and checkpoints are historical evidence, never current assignments.
+GitHub — единственный авторитетный источник для текущего `main`, открытых PR, issues, релизов и запусков Actions. Статические handoff'ы и checkpoint'ы — исторические доказательства, никогда текущие назначения.
 
-At the start of every session, query the actual state before choosing work:
+В начале каждой сессии запрашивайте фактическое состояние перед выбором работы:
 
 ```bash
 gh api repos/dreamkinRU/drmLLMstudio/commits/main --jq '.sha'
@@ -11,28 +11,28 @@ gh issue list --repo dreamkinRU/drmLLMstudio --state open --limit 100
 gh run list --repo dreamkinRU/drmLLMstudio --limit 30
 ```
 
-Do not copy these values into a new file marked as an eternal or actual checkpoint. Record evidence in the task PR or issue with direct links to the exact SHA and run. `docs/engineering/LEAD_MASTER_HANDOFF.md` and older checkpoint documents are history only.
+Не копируйте эти значения в новый файл, помеченный как вечный или актуальный checkpoint. Фиксируйте доказательства в task PR или issue с прямыми ссылками на точный SHA и run. `docs/engineering/LEAD_MASTER_HANDOFF.md` и более старые checkpoint-документы — только история.
 
-## Task classes
+## Классы задач
 
-- **Lightweight**: docs-only changes, or a PR labeled `small` whose changed paths are accepted by `tools/engineering/scope_gate.py`. Run `Scope / Route` and the applicable cheap checks. Do not run full Fast/Production and do not create a checkpoint for every commit.
-- **Standard**: ordinary code changes outside the lightweight route. Run the applicable Fast/targeted checks and review; existing full-route Production gates remain, but the Strict evidence packet is not required. A small edit that should avoid full CI must first qualify for the Lightweight route through the classifier and `small` label.
-- **Strict**: release or security changes. The complete Definition of Done, independent review, exact-head evidence, owner acceptance and applicable physical/native gates remain mandatory.
+- **Lightweight**: docs-only изменения, или PR с меткой `small`, чьи изменённые пути приняты `tools/engineering/scope_gate.py`. Запустите `Scope / Route` и применимые дешёвые проверки. Не запускайте полный Fast/Production и не создавайте checkpoint на каждый коммит.
+- **Standard**: обычные изменения кода вне lightweight-маршрута. Запустите применимые Fast/targeted проверки и ревью; существующие full-route Production gates сохраняются, но Strict evidence packet не требуется. Маленькая правка, которая должна избежать полного CI, должна сначала квалифицироваться для Lightweight-маршрута через классификатор и метку `small`.
+- **Strict**: release или security изменения. Полный Definition of Done, независимое ревью, exact-head evidence, принятие владельцем и применимые физические/native gates остаются обязательными.
 
-The classifier fails closed to full CI when the diff cannot be read. Workflows execute the classifier from the base SHA, not from the PR head; during the initial bootstrap, when the base does not contain it yet, the route is deliberately full. The `small` label never overrides sensitive paths, including native runtime, trust/security, release files, contracts, lockfiles, engineering automation and workflow definitions. Docs-only Strict tasks keep strict review/evidence but use the lightweight documentation checks rather than meaningless compilation.
+Классификатор завершается отказом (fail closed) к полному CI, когда diff невозможно прочитать. Workflow'ы выполняют классификатор из base SHA, а не из PR head; во время начального bootstrap, когда base ещё не содержит его, маршрут намеренно полный. Метка `small` никогда не переопределяет sensitive paths, включая native runtime, trust/security, release files, contracts, lockfiles, engineering automation и определения workflow'ов. Docs-only Strict задачи сохраняют строгое ревью/evidence, но используют lightweight-проверки документации вместо бессмысленной компиляции.
 
-Evidence reports carry `route=lightweight` or `route=full`. Lightweight full gates are `NOT_APPLICABLE`, and `finalize_ci_evidence.py` accepts only `route=full`; use the Scope run for lightweight acceptance instead of waiting for full gates.
+Отчёты доказательств несут `route=lightweight` или `route=full`. Lightweight full gates — `NOT_APPLICABLE`, и `finalize_ci_evidence.py` принимает только `route=full`; используйте Scope run для lightweight-приёмки вместо ожидания полных gates.
 
-After the classifier reaches `main`, validate the trusted-base route with a docs-only PR whose base contains `tools/engineering/scope_gate.py`. Record the exact base/head and Scope run in that PR; do not create a static checkpoint or treat the bootstrap full run as lightweight evidence.
+После того как классификатор достигнет `main`, валидируйте trusted-base маршрут docs-only PR, чей base содержит `tools/engineering/scope_gate.py`. Зафиксируйте точный base/head и Scope run в этом PR; не создавайте статический checkpoint и не считайте bootstrap full run lightweight-доказательством.
 
-CodeQL default setup and repository rulesets are GitHub settings, not files in this repository. Their path filters and required-check mapping must be reviewed separately by the owner when this routing is enabled; do not represent a skipped full check as a full PASS.
+CodeQL default setup и repository rulesets — это настройки GitHub, а не файлы в этом репозитории. Их path filters и mapping required-check должны быть отдельно пересмотрены владельцем при включении этой маршрутизации; не представляайте пропущенную полную проверку как полный PASS.
 
-## Owner one-time setup
+## Одноразовая настройка владельца
 
-Create the optional label used by the classifier:
+Создайте опциональную метку, используемую классификатором:
 
 ```bash
 gh label create small --repo dreamkinRU/drmLLMstudio --color 0e8a16 --description "Lightweight route; sensitive paths still require full CI"
 ```
 
-Map `Scope / Route` as the lightweight required gate while preserving the existing full gates for Standard/Strict work. Do not remove full gates globally: use an aggregate or conditional required-check policy. Configure CodeQL path filters separately for documentation-only changes. Until these external settings are changed, a skipped or missing required full check remains a merge blocker, not a PASS.
+Сопоставьте `Scope / Route` как lightweight required gate, сохраняя существующие полные gates для Standard/Strict работы. Не удаляйте полные gates глобально: используйте aggregate или conditional required-check policy. Настройте CodeQL path filters отдельно для documentation-only изменений. Пока эти внешние настройки не изменены, пропущенная или отсутствующая обязательная полная проверка остаётся блокером merge, а не PASS.
