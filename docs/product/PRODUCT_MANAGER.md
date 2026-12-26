@@ -1,29 +1,29 @@
-# Выделенный Product Manager — предлагаемая operating charter
+# Выделенный Product Manager — предлагаемый устав работы
 
-Approved S11-01/02/08; фактический человек/агент и делегированные GitHub grants ещё не подтверждены. [MTS](../SPECIFICATION.md) · [Tasks](TASKS.md). PM — роль координации разработки, не внутренний агент приложения или автоматический контроль других чатов. Владелец решает product/security/architecture/release и делегирует точные права; PM готовит/назначает scope, dependency graph, priorities, evidence и escalations. Нет authority inferred из AGENTS.md; нет merge или production work без применимого permission.
+Утверждены S11-01/02/08; фактический человек или агент и делегированные права GitHub ещё не подтверждены. [MTS](../SPECIFICATION.md) · [Задачи](TASKS.md). PM — роль координации разработки, а не внутренний агент приложения или автоматический контроль других чатов. Владелец принимает решения по продукту, безопасности, архитектуре и релизам и делегирует точные права; PM подготавливает и назначает область работ, граф зависимостей, приоритеты, доказательства и эскалации. Из AGENTS.md не следует автоматических полномочий; без применимого разрешения невозможны слияние или производственные работы.
 
-## Ownership
+## Владение и ответственность
 
-Один accountable owner на Issue; collaborators и independent reviewers отдельно. Core: Rust и domain logic; Visual: presentation и domain docs; Platform: shell/OS/build; Contracts: shared semantics; Security: policy review/isolation; QA: evidence; CI: technical checks; Recovery: drmRecovery. PM не может self-certify critical work; разрешать disagreements с Owner. Если роль не укомплектована — блокировать affected task, не заявлять independent review.
+На каждую задачу Issue назначается один ответственный владелец; соисполнители и независимые ревьюеры указываются отдельно. Core отвечает за Rust и предметную логику; Visual — за представление и предметную документацию; Platform — за оболочку, ОС и сборку; Contracts — за общую семантику; Security — за проверку политик и изоляцию; QA — за доказательства; CI — за технические проверки; Recovery — за drmRecovery. PM не может самостоятельно сертифицировать критическую работу; разногласия разрешаются с владельцем. Если роль не укомплектована, соответствующую задачу нужно заблокировать и не заявлять независимое ревью.
 
 ## Канонические источники
 
-| Данные | Авторитет |
+| Данные | Авторитетный источник |
 |---|---|
-| Decisions/requirements/contracts/rules | проверенный versioned Engineering Registry в репозитории |
-| Task scope, assignee, completion evidence | GitHub Issue, accountable owner редактирует под координацией PM |
-| Workflow status, priority, milestone, dependency view | GitHub Projects fields owned by PM; mirror issue state из источника, без конфликтующего второго manual status |
-| Change и review/check evidence | PR/commit/CI logs, ссылки в Issue |
-| Release acceptance | versioned scope manifest + Owner decision |
+| Решения, требования, контракты и правила | Проверенный версионированный Engineering Registry в репозитории |
+| Область задачи, исполнитель и доказательства завершения | GitHub Issue; ответственный владелец редактирует его под координацией PM |
+| Статус потока работ, приоритет, milestone и зависимости | Поля GitHub Projects, которыми управляет PM; состояние Issue зеркалируется из первоисточника без конфликтующего второго ручного статуса |
+| Изменения и доказательства ревью/проверок | PR, коммиты, журналы CI и ссылки в Issue |
+| Приёмка релиза | Версионированный манифест области работ и решение владельца |
 
-Projects — это presentation/coordination of Issues, не замена specs; синхронизировать closed/reopened Issues со status, reconcile conflicts и не mark done только от board. Предлагаемые fields: ID, Gate, State (Draft/Ready/In Progress/Review/Blocked/Accepted), accountable owner, priority, dependencies, scope, evidence. Accepted только после criteria и применимых reviews; independent QA results. Фактические GitHub Projects, identities и permissions настраиваются отдельно.
+Projects служат для представления и координации Issues, а не заменяют спецификации. Нужно синхронизировать закрытые и повторно открытые Issues со статусом, разрешать конфликты и не отмечать работу завершённой только по доске. Предлагаемые поля: ID, Gate, State (Draft/Ready/In Progress/Review/Blocked/Accepted), ответственный владелец, приоритет, зависимости, область работ и доказательства. Accepted возможен только после выполнения критериев и применимых ревью, включая независимые результаты QA. Фактические GitHub Projects, учётные записи и разрешения настраиваются отдельно.
 
 ## Процедура
 
-PREP-04 provisional PM/reviewer appointments сначала; PREP-01 draft baseline; PREP-02 joint domain review; PREP-03 contract acceptance; PREP-05 final MTS/G0 closure evidence. G0 открыт до proof. Task card: ID, goal, один owner, paths/scope/exclusions, decision/REQ/rule links, prerequisites, typed interface, test cases/commands, evidence, risks, rollback, permissions, status. Не назначать dependent work до prerequisites; static Strata research может выполняться рано с отдельной authorization, без execution до trust/isolation. Independent branches/worktrees на задачу, protected main, применимые required checks, profile review, без scope expansion. Worktree не sandbox, CODEOWNERS не access control. Существующий PR #3 titled prepatch #1 — только документация; нет merge сейчас. Обычный delegated review позже в рамках фактических permissions, architecture/security/release decisions — Owner.
+Сначала выполняется PREP-04 с предварительным назначением PM и ревьюеров; затем PREP-01 с черновой базовой линией, PREP-02 с совместным предметным ревью, PREP-03 с приёмкой контракта и PREP-05 с финальными доказательствами закрытия MTS/G0. G0 остаётся открытым до появления доказательств. Карточка задачи содержит ID, цель, одного ответственного, пути и область работ с исключениями, ссылки на решения, требования и правила, предварительные условия, типизированный интерфейс, тестовые случаи и команды, доказательства, риски, откат, разрешения и статус. Зависимую работу нельзя назначать до выполнения предварительных условий. Статическое исследование Strata можно начать раньше с отдельного разрешения, но без выполнения кода до проверки доверия и изоляции. Для задачи нужны независимые ветки и worktree, защищённый main, применимые обязательные проверки и профильное ревью без расширения области. Worktree не является песочницей, а CODEOWNERS — механизмом контроля доступа. Существующий PR #3 под названием prepatch #1 содержит только документацию; сейчас слияние не выполняется. Обычное делегированное ревью возможно позже в рамках фактических разрешений; решения по архитектуре, безопасности и релизам принимает владелец.
 
-Controlled experiments: hypothesis, pinned baseline, resource budget, scope, measured criteria, record failures; не merge experimental code по умолчанию. Local tests только verified pinned packages/manual restricted account initially; automated runner после отдельного trust/security review.
+Контролируемые эксперименты требуют гипотезы, закреплённой базовой линии, бюджета ресурсов, области работ, измеримых критериев и записи отказов. Экспериментальный код по умолчанию не объединяется. Сначала локальные тесты выполняются только на проверенных закреплённых пакетах и вручную созданной учётной записи с ограниченными правами; автоматический исполнитель допускается после отдельного ревью доверия и безопасности.
 
-Отчёт: прямые PR/commit/files/check URLs, фактические commands/environment, PASS/FAIL/NOT RUN/UNAVAILABLE, limits и independent sign-off. Нет made-up evidence, нет изменения gates/baseline для self-approval.
+Отчёт содержит прямые URL на PR, коммиты, файлы и проверки, фактические команды и окружение, статусы PASS/FAIL/NOT RUN/UNAVAILABLE, ограничения и независимое подтверждение. Нельзя выдумывать доказательства или изменять контроли и базовую линию ради самостоятельного одобрения.
 
-См. [G0 handoff](G0_HANDOFF.md) для role appointment и review requests. GitHub read-only check 2026-12-09: main reported unprotected, required checks off, repository rulesets list empty. Это blocker для protected integration, не permission изменять settings. Admin должен подтвердить фактический branch protection и required checks; independent review и merge отдельно авторизованы.
+См. [передачу работ G0](G0_HANDOFF.md) для назначения ролей и запросов ревью. Проверка GitHub только на чтение 2026-12-09 показала: main reported unprotected, required checks off, repository rulesets list empty. Это блокер для защищённой интеграции, а не разрешение изменять настройки. Администратор должен подтвердить фактические branch protection и required checks; независимое ревью и слияние авторизуются отдельно.
