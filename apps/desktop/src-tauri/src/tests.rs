@@ -61,6 +61,29 @@ fn ollama_manifest_discovery_uses_original_blob() {
     std::fs::remove_dir_all(root).unwrap();
 }
 #[test]
+fn gguf_scan_is_deduplicated_and_capped() {
+    let root = std::env::temp_dir().join(format!("drm-scan-cap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut fixture = b"GGUF".to_vec();
+    fixture.extend(3u32.to_le_bytes());
+    fixture.extend(1u64.to_le_bytes());
+    fixture.extend(0u64.to_le_bytes());
+    fixture.resize(128, 0);
+    for i in 0..300 {
+        std::fs::write(root.join(format!("m{i:03}.gguf")), &fixture).unwrap();
+    }
+    let models = discover_model_files(root.to_string_lossy().to_string()).unwrap();
+    assert!(models.len() <= 256, "scan must be capped at 256, got {}", models.len());
+    let mut paths: Vec<&str> = models.iter().map(|m| m.path.as_str()).collect();
+    let before = paths.len();
+    paths.sort_unstable();
+    paths.dedup();
+    assert_eq!(paths.len(), before, "duplicate model paths in scan output");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn known_catalog_roots_are_absolute_and_deduplicated() {
     let base = std::env::temp_dir().join("drm-known-catalog-roots");
     let roots = known_model_roots_from(|key| match key {
