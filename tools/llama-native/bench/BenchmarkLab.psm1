@@ -237,8 +237,8 @@ function New-BenchmarkRunReport {
     $metrics[$name] = Get-BenchmarkStats -Values $values -Source $turnSources[$name] -ExpectedCount $ExpectedTurns
   }
   foreach ($name in $processSources.Keys) {
-    $values = @($Processes | ForEach-Object { $_.process.PSObject.Properties[$name].Value })
     if ($name -in @('modelLoadMs', 'loadWallMs')) { $values = @($Processes | ForEach-Object { $_.load.PSObject.Properties[$name].Value }) }
+    else { $values = @($Processes | ForEach-Object { $_.process.PSObject.Properties[$name].Value }) }
     $metrics[$name] = Get-BenchmarkStats -Values $values -Source $processSources[$name] -ExpectedCount $ExpectedProcesses
   }
   $status = 'MEASURED_COMPLETE'
