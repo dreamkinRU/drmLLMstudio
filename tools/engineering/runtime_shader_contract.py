@@ -516,11 +516,18 @@ def verify_release(assets: Path, sums: Path) -> dict[str, str]:
         expected[name] = parts[0]
     if not expected:
         raise ValueError("SHA256SUMS manifest is empty")
-    actual = _exact_files(assets)
-    if set(actual) != set(expected):
-        raise ValueError("Runtime inventory does not match SHA256SUMS manifest entries")
+    if assets.is_symlink() or not assets.is_dir():
+        raise ValueError("Assets directory must be a non-symlink directory")
+    present = {x.name for x in assets.iterdir()}
     for name, digest in expected.items():
-        if actual[name]["sha256"] != digest:
+        path = assets / name
+        if name not in present:
+            raise ValueError(f"Manifest entry missing from assets folder: {name}")
+        data = _regular_file(path)
+        if not data:
+            raise ValueError(f"Empty asset: {name}")
+        actual = _hash(data)
+        if actual != digest:
             raise ValueError(f"SHA-256 mismatch vs release manifest: {name}")
     return expected
 

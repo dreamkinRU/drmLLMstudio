@@ -223,6 +223,22 @@ class ContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mismatch"):
             verify_release(self.assets, sums)
 
+    def test_verify_release_allows_extra_files_and_rejects_missing(self):
+        import hashlib
+        sums = self.root / "SHA256SUMS.txt"
+        entry = self.assets / "drmLLMstudio.exe"
+        digest = hashlib.sha256(entry.read_bytes() if entry.exists() else b"x").hexdigest()
+        if not entry.exists():
+            entry.write_bytes(b"x")
+            digest = hashlib.sha256(b"x").hexdigest()
+        sums.write_text(f"{digest}  drmLLMstudio.exe\n")
+        (self.assets / "drmSkinStudio.zip").write_bytes(b"optional skin asset")
+        matched = verify_release(self.assets, sums)
+        self.assertEqual(set(matched), {"drmLLMstudio.exe"})
+        (self.assets / "drmLLMstudio.exe").unlink()
+        with self.assertRaisesRegex(ValueError, "missing"):
+            verify_release(self.assets, sums)
+
     def test_verify_release_cli_dispatch(self):
         sums = self.root / "SHA256SUMS.txt"
         sums.write_text("".join(
