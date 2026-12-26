@@ -1,0 +1,69 @@
+{
+  "schema": "drm.benchmark-lab.suite.v1",
+  "suiteVersion": 1,
+  "sourceSha": "0000000000000000000000000000000000000000",
+  "workerSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "prompts": [
+    "Explain the difference between TTL and TTI in caching in three sentences.",
+    "Summarize a generic story about a lighthouse keeper in two sentences.",
+    "Explain insertion sort for an array of integers in four sentences."
+  ],
+  "seed": 0,
+  "sampling": {
+    "temperature": 0.7,
+    "topK": 0,
+    "topP": 1.0,
+    "repeatPenalty": 1.0
+  },
+  "responseMode": "model_default",
+  "repetitions": 5,
+  "warmupRepetitions": 1,
+  "cacheModes": ["cold", "warm"],
+  "tiers": [
+    {
+      "tier": "small",
+      "model": {
+        "path": "C:\\models\\small.gguf",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+        "bytes": 1
+      },
+      "settings": {
+        "backend": "vulkan",
+        "context": 4096,
+        "outputTokens": 256,
+        "threads": 8,
+        "gpuLayers": 1024
+      }
+    },
+    {
+      "tier": "medium",
+      "model": {
+        "path": "C:\\models\\medium.gguf",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+        "bytes": 2
+      },
+      "settings": {
+        "backend": "vulkan",
+        "context": 4096,
+        "outputTokens": 256,
+        "threads": 8,
+        "gpuLayers": 1024
+      }
+    },
+    {
+      "tier": "large",
+      "model": {
+        "path": "C:\\models\\large.gguf",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+        "bytes": 3
+      },
+      "settings": {
+        "backend": "vulkan",
+        "context": 4096,
+        "outputTokens": 256,
+        "threads": 8,
+        "gpuLayers": 1024
+      }
+    }
+  ]
+}

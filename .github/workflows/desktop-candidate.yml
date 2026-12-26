@@ -184,6 +184,12 @@ jobs:
           npm ci --offline || npm ci --prefer-offline
           npm run build
           python scripts/make_icon.py
+      - name: Test Benchmark Lab report parser
+        shell: bash
+        run: node --test apps/desktop/tests/benchmark.test.mjs apps/desktop/tests/performance.test.mjs
+      - name: Test Benchmark Lab PowerShell harness
+        shell: powershell
+        run: ./tools/llama-native/bench/Test-BenchmarkLab.ps1
       - name: Test Skin Studio release package and loopback launcher
         shell: powershell
         run: ./apps/desktop/scripts/test_skin_studio_package.ps1

@@ -2,6 +2,7 @@
 Build apps/desktop first. Requires Python Playwright and installed Chromium.
 Screenshots are candidates, never overwrite approved reference images.
 """
+import json
 import os
 import re
 import threading
@@ -15,6 +16,52 @@ OUT = Path(os.environ.get("DRM_VISUAL_EVIDENCE", str(ROOT / "docs" / "visual" / 
 assert (DIST / "render-worker.js").is_file(), "Missing bundled worker entry"
 assert (DIST / "app.js").is_file(), "Build frontend: cd apps/desktop && npm ci && npm run build"
 OUT.mkdir(parents=True, exist_ok=True)
+
+
+def benchmark_stats(expected, source="measured"):
+    return {"sampleCount": expected, "expectedCount": expected, "median": 100, "p50": 100,
+            "p95": 100, "min": 100, "max": 100, "source": source, "status": "MEASURED"}
+
+
+def benchmark_report():
+    def metrics(turns, processes):
+        return {
+            "ttftMs": benchmark_stats(turns), "prefillMs": benchmark_stats(turns),
+            "decodeMs": benchmark_stats(turns), "decodeTokensPerSecond": benchmark_stats(turns),
+            "prefillTokensPerSecond": benchmark_stats(turns, "derived"),
+            "peakRamBytes": benchmark_stats(processes), "steadyRamBytes": benchmark_stats(processes),
+            "deviceVramPeakUsedBytes": benchmark_stats(processes, "derived"),
+            "deviceVramSteadyUsedBytes": benchmark_stats(processes, "derived"),
+            "modelLoadMs": benchmark_stats(processes), "loadWallMs": benchmark_stats(processes),
+            "unloadProcessMs": benchmark_stats(processes),
+        }
+    return {
+        "schema": "drm.benchmark-lab.report.v1", "suiteVersion": 1,
+        "status": "MEASURED_COMPLETE", "sourceSha": "a" * 40,
+        "createdUtc": "2026-01-01T00:00:00.000Z",
+        "environment": {"os": "Windows 10 19045", "cpu": "Fixture CPU", "ramBytes": 17179869184,
+                        "gpus": [{"name": "Radeon RX 7800 XT", "driverVersion": "1.0"}],
+                        "thermal": "NOT_CAPTURED"},
+        "workload": {"promptSha256": ["c" * 64], "promptBytes": [32], "seed": 0,
+                     "sampling": {"temperature": 0.7, "topK": 0, "topP": 1, "repeatPenalty": 1},
+                     "responseMode": "model_default", "repetitions": 2, "warmupRepetitions": 1,
+                     "cacheModes": ["cold", "warm"],
+                     "percentileMethod": "nearest-rank; median=p50; all repetitions included"},
+        "worker": {"sha256": "b" * 64, "wireVersion": 2},
+        "tiers": [{
+            "tier": tier, "model": {"sha256": "d" * 64, "bytes": 1024},
+            "settings": {"backend": "vulkan", "context": 4096, "outputTokens": 256,
+                         "threads": 8, "gpuLayers": 1024},
+            "runs": [
+                {"cache": "cold", "turnSamplesExpected": 2, "processSamplesExpected": 2,
+                 "status": "MEASURED_COMPLETE", "metrics": metrics(2, 2)},
+                {"cache": "warm", "turnSamplesExpected": 2, "processSamplesExpected": 1,
+                 "status": "MEASURED_COMPLETE", "metrics": metrics(2, 1)},
+            ],
+        } for tier in ("small", "medium", "large")],
+    }
+
+
 server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(DIST)))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 try:
@@ -521,6 +568,19 @@ try:
         runtime = stream_page.locator('[data-audit="chat-metrics"]')
         runtime.get_by_role("button", name="Показать", exact=True).click()
         expect(runtime.get_by_text("512",exact=True)).to_be_visible()
+        benchmark_input = runtime.get_by_label("Импорт Benchmark Lab report", exact=True)
+        benchmark_input.set_input_files({"name": "measured.json", "mimeType": "application/json", "buffer": json.dumps(benchmark_report()).encode("utf-8")})
+        expect(runtime.get_by_text("measured.json · suite v1 · полное покрытие", exact=False)).to_be_visible()
+        benchmark = runtime.locator("[data-testid=benchmark-lab]")
+        expect(benchmark.get_by_text("TTFT worker · measured", exact=True)).to_have_count(6)
+        expect(benchmark.get_by_text("TTFT worker · measured", exact=True).first).to_be_visible()
+        expect(benchmark.get_by_text("100 мс / 100 мс · n=2/2", exact=True).first).to_be_visible()
+        expect(benchmark.locator("article h4").filter(has_text="small")).to_have_count(1)
+        runtime.screenshot(path=str(OUT/"benchmark-lab-import.png"), animations="disabled")
+        rejected_report = benchmark_report()
+        rejected_report["status"] = "ESTIMATED"
+        benchmark_input.set_input_files({"name": "estimated.json", "mimeType": "application/json", "buffer": json.dumps(rejected_report).encode("utf-8")})
+        expect(runtime.get_by_role("alert").filter(has_text="Не удалось импортировать отчёт")).to_be_visible()
         expect(stream_page.get_by_role("button",name="Копировать размышления",exact=True)).to_be_visible()
         expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
         expect(stream_page.get_by_label("Ввод сообщения",exact=True)).to_be_enabled()
