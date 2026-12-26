@@ -59,13 +59,13 @@
 
 - [#159](https://github.com/dreamkinRU/drmLLMstudio/issues/159) — R1 protected inference (AppContainer, DACL, TRUST-01). BLOCKED: Windows DACL inheritance flags необратимо меняются при grant/restore. Возврат при расширении scope beyond local-only.
 
-## Новая очередь (актуально на 2026-12-26, main `30e86c3`)
+## Новая очередь (актуально на 2026-12-26)
 
 ### Приоритет 1: Следующий стабильный релиз
 
-- [ ] Решение по Stable `v0.1.20`: publish / hold — [#324](https://github.com/dreamkinRU/drmLLMstudio/issues/324), notes в [v0.1.20](docs/releases/v0.1.20.md)
-- [ ] Release Scope Manifest для v0.1.20 по шаблону `docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md`
-- [ ] Публикация Stable с 4 Portable-файлами + SHA256SUMS.txt (решение владельца)
+- [ ] Решение по Stable `v0.1.20`: publish / hold — [#367](https://github.com/dreamkinRU/drmLLMstudio/issues/367), аргументы и blockers в [Release Scope Manifest](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.20.md); сейчас **HOLD**
+- [x] [Release Scope Manifest для v0.1.20](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.20.md) подготовлен по шаблону v0.1.13; applicable Strict evidence, publish route и owner decision остаются открытыми
+- [ ] Публикация Stable: owner должен подтвердить asset contract — текущий workflow публикует 6 assets, updater использует 4 файла включая SHA256SUMS.txt; notes в [v0.1.20](docs/releases/v0.1.20.md)
 
 ### Приоритет 2: Native контракт и modular
 
