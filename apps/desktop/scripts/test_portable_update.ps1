@@ -61,6 +61,22 @@ try {
     if ($stableOnly.Count -ne 2 -or $stableOnly[0].tag_name -cne 'v0.1.9') { throw 'Stable-only release ordering failed' }
     Write-Host 'PASS mixed stable and Preview release ordering, numeric suffixes and draft filtering'
 
+    # Regression: installed local manifest may list extra files (e.g. app.css
+    # from a Skin Studio drop); tolerant read must skip them, strict must throw.
+    $localManifest = Join-Path $root 'SHA256SUMS.txt'
+    $extra = Join-Path $root 'app.css'
+    [IO.File]::WriteAllText($extra, 'body{}')
+    $extraHash = (Get-FileHash -LiteralPath $extra).Hash.ToLowerInvariant()
+    $lines = @(Get-Content -LiteralPath $localManifest)
+    $lines += "$extraHash  app.css"
+    [IO.File]::WriteAllText($localManifest, ($lines -join "`r`n"))
+    $tolerant = Read-PortableManifest $localManifest -Tolerant
+    if ($tolerant.ContainsKey('app.css')) { throw 'Tolerant read must skip unexpected entries' }
+    $threw = $false
+    try { Read-PortableManifest $localManifest | Out-Null } catch { $threw = $true }
+    if (-not $threw) { throw 'Strict read must still reject unexpected entries' }
+    Write-Host 'PASS tolerant local manifest read skips unexpected entries, strict still rejects'
+
     $installed = Join-Path $root 'old installation'
     $source = Join-Path $root 'release payload'
     $next = Join-Path $root 'next'
