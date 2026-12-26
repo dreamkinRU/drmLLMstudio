@@ -121,6 +121,14 @@ fn spawn_server(handlers: Vec<Handler>) -> TestServer {
     }
 }
 
+fn close_gracefully(mut stream: TcpStream) {
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let mut sink = [0u8; 1024];
+    while stream.read(&mut sink).map(|count| count > 0).unwrap_or(false) {}
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+}
+
 fn reply(status: u16, body: Vec<u8>, sent: usize, headers: Vec<(&str, String)>) -> Handler {
     let headers: Vec<(String, String)> = headers
         .into_iter()
@@ -146,6 +154,7 @@ fn reply(status: u16, body: Vec<u8>, sent: usize, headers: Vec<(&str, String)>) 
         stream.write_all(b"\r\n").unwrap();
         stream.write_all(&body[..sent]).unwrap();
         stream.flush().unwrap();
+        close_gracefully(stream);
     })
 }
 
@@ -380,6 +389,8 @@ fn cancellation_preserves_only_staging() {
         sent_tx.send(()).unwrap();
         release_rx.recv().unwrap();
         let _ = stream.write_all(&response_body[32..]);
+        let _ = stream.flush();
+        close_gracefully(stream);
     });
     let server = spawn_server(vec![handler]);
     let directory = TempDir::new();
