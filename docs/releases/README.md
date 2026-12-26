@@ -23,3 +23,7 @@ Changelog опубликованных релизов живёт в git рядо
 ## История релизов
 
 https://github.com/dreamkinRU/drmLLMstudio/releases
+
+<!-- cache-validation-pr2: trivial change for issue #338 пункт 1 -->
+<!-- This PR tests that unchanged cache inputs produce cache HITs -->
+<!-- and that private ref-scoped keys remain isolated between PRs -->
