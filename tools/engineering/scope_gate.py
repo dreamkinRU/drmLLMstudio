@@ -27,7 +27,6 @@ SENSITIVE_PREFIXES = SECURITY_PREFIXES + RELEASE_PREFIXES + (
     "apps/desktop/src-tauri/",
     "crates/",
     "packages/contracts/",
-    "tools/dispatch/",
     "tools/engineering/",
     "tools/llama-native/",
 )
