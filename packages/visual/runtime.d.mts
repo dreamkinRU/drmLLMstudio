@@ -4,12 +4,14 @@ export type Level="info"|"warning"|"error";
 export type Profile="standard"|"diagnostics"|"compact";
 export type Palette=Record<"bg"|"panel"|"text"|"muted"|"accent"|"ok"|"warn"|"error",string>;
 export interface Skin {name:string;scheme:Scheme;palette:Palette;font:"system"|"sans"|"mono";fontSize:number;density:"compact"|"comfortable"|"spacious";motion:boolean}
-export interface Config {schema:1;skin:Skin;workspace:{order:PanelId[];hidden:PanelId[];mergeResources:boolean;profile:Profile};notifications:{minimum:Level;enabled:boolean};behavior:{autoRefresh:boolean;interval:number};render:{profile:"quality"|"adaptive"|"economy"};rules:{minContrast:number};component:{cardPadding:number;cardRadius:number}}
+export interface CustomRule {version:1;id:string;enabled:boolean;severity:Finding["severity"];condition:{type:"contrast";foreground:Exclude<keyof Palette,"bg"|"panel">;background:"bg"|"panel";minContrast:number};message:string;fix:string}
+export interface Config {schema:1;skin:Skin;workspace:{order:PanelId[];hidden:PanelId[];mergeResources:boolean;profile:Profile};notifications:{minimum:Level;enabled:boolean};behavior:{autoRefresh:boolean;interval:number};render:{profile:"quality"|"adaptive"|"economy"};rules:{minContrast:number;custom?:CustomRule[]};component:{cardPadding:number;cardRadius:number}}
 export interface Finding {id:string;severity:"INFO"|"SUGGESTION"|"WARNING"|"ERROR"|"CRITICAL";message:string}
 export function contrast(a:string,b:string):number;
 export function fresh():Config;
 export function validateSkin(s:unknown):Skin;
 export function validateConfig(c:unknown):Config;
+export function validateCustomRules(rules:unknown):CustomRule[];
 export function auditConfig(c:Config):Finding[];
 export function applyPreset(c:Config,id:Exclude<Scheme,"custom">):Config;
 export function movePanel(c:Config,id:PanelId,delta:-1|1):Config;

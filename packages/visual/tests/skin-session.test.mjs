@@ -39,6 +39,32 @@ test("invalid skin and critical contrast never replace last known good", () => {
   assert.equal(session.current().active.skin.palette.bg, fresh().skin.palette.bg);
 });
 
+test("custom ERROR findings and invalid Custom Rule schemas never replace last known good", () => {
+  const session = createSkinSession();
+  session.edit(d => {
+    d.skin.palette.bg = "#000000";
+    d.skin.palette.text = "#777777";
+    d.rules.custom = [{
+      version: 1, id: "CUSTOM-TEST", enabled: true, severity: "ERROR",
+      condition: { type: "contrast", foreground: "text", background: "bg", minContrast: 6 },
+      message: "Контраст ниже пользовательского порога", fix: "Настроить цвета",
+    }];
+    return d;
+  });
+  const blocked = session.apply();
+  assert.equal(blocked.applied, false);
+  assert.equal(blocked.findings.some(f => f.id === "CUSTOM-TEST" && f.severity === "ERROR"), true);
+  assert.equal(session.current().active.skin.palette.bg, fresh().skin.palette.bg);
+  session.edit(d => {
+    d.rules.custom = [{ version: 1, id: "CORE-CONTRAST" }];
+    return d;
+  });
+  const invalid = session.apply();
+  assert.equal(invalid.applied, false);
+  assert.equal(invalid.findings.some(f => f.id === "SKIN-SCHEMA" && f.severity === "CRITICAL"), true);
+  assert.deepEqual(session.current().active.rules.custom, []);
+});
+
 test("declarative .drmskin import preserves unrelated workspace", () => {
   const current = fresh(); current.workspace.profile = "diagnostics";
   const session = createSkinSession(current);
