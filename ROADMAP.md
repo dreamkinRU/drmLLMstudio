@@ -37,14 +37,14 @@
   - [Fast](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51964415851) — `full=true`; engineering, browser и Core / Windows `success`
   - [Production](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51963958123) — `full=true`; desktop 141s, 8 cache hits, native integration 25/25 и GGUF acceptance PASS
 - [x] Решение по `preview-modular-v0.1.20-745` / Stable `v0.1.20` — **HOLD подтверждён владельцем** ([#324](https://github.com/dreamkinRU/drmLLMstudio/issues/324#issuecomment-8085698381)); preview остаётся published prerelease, Stable не публикуется
-- [ ] Физическая приёмка Skin Studio на Windows/WebView2
+- [x] Физическая приёмка Skin Studio на Windows 10 + WebView2 + RX 7800 XT — **13/13 PASS** ([#365](https://github.com/dreamkinRU/drmLLMstudio/pull/365), runbook `docs/quality/PHYSICAL_ACCEPTANCE_WIN10.ps1`)
 
-### Приоритет 2: Развитие local-only scope
+### Приоритет 2: Развитие local-only scope — выполнено в спринте 2026-12-26
 
-- [ ] Skin Studio: DnD, больше профилей, Rule Editor
-- [ ] Performance Inspector: реальные замеры, предупреждения
-- [ ] Loopback Monitor: расширение функций (сейчас read + stop/cancel)
-- [ ] One-click differential update: завершение приёмки
+- [x] Skin Studio: DnD, профили, Rule Editor — [#348](https://github.com/dreamkinRU/drmLLMstudio/pull/348), [#351](https://github.com/dreamkinRU/drmLLMstudio/pull/351), [#353](https://github.com/dreamkinRU/drmLLMstudio/pull/353)
+- [x] Performance Inspector: реальные замеры + предупреждения — [#349](https://github.com/dreamkinRU/drmLLMstudio/pull/349), [#352](https://github.com/dreamkinRU/drmLLMstudio/pull/352)
+- [x] Loopback Monitor: расширенный read-only API — [#349](https://github.com/dreamkinRU/drmLLMstudio/pull/349), тесты 7/7 PASS
+- [x] One-click differential update: evidence приёмки — [#352](https://github.com/dreamkinRU/drmLLMstudio/pull/352)
 
 ### Приоритет 3: Инфраструктура и документация
 
@@ -58,6 +58,30 @@
 ### Вне scope (tracking)
 
 - [#159](https://github.com/dreamkinRU/drmLLMstudio/issues/159) — R1 protected inference (AppContainer, DACL, TRUST-01). BLOCKED: Windows DACL inheritance flags необратимо меняются при grant/restore. Возврат при расширении scope beyond local-only.
+
+## Новая очередь (актуально на 2026-12-26, main `30e86c3`)
+
+### Приоритет 1: Следующий стабильный релиз
+
+- [ ] Решение по Stable `v0.1.20`: publish / hold — [#324](https://github.com/dreamkinRU/drmLLMstudio/issues/324), notes в [v0.1.20](docs/releases/v0.1.20.md)
+- [ ] Release Scope Manifest для v0.1.20 по шаблону `docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.13.md`
+- [ ] Публикация Stable с 4 Portable-файлами + SHA256SUMS.txt (решение владельца)
+
+### Приоритет 2: Native контракт и modular
+
+- [ ] [#354](https://github.com/dreamkinRU/drmLLMstudio/issues/354) / [PR #355](https://github.com/dreamkinRU/drmLLMstudio/pull/355) — integrity-only Runtime/Shader contract (draft, `verify-release` добавлен); owner review, затем решить merge
+- [ ] Hermetic Windows native compile + shader decode как следующий gate #354 (после owner approval)
+
+### Приоритет 3: Дальнейшее развитие local-only
+
+- [ ] G4-lite: model discovery (offline-first Ollama/HF/LM Studio каталоги), manual GGUF registration improvements
+- [ ] Benchmark Lab: measured baseline suite (TTFT/decode/VRAM) на RX 7800 XT
+- [ ] Resource Simulator: калибровка на реальных замерах
+- [ ] Skin Studio: расширенный Rule Editor (редактирование правил, не только просмотр)
+
+### Вне scope (tracking)
+
+- [#159](https://github.com/dreamkinRU/drmLLMstudio/issues/159) — R1 protected inference, BLOCKED
 
 ## Репозиторий после чистки (2026-12-26)
 
