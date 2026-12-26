@@ -7,6 +7,7 @@
 
 **Latest Stable:** `v0.1.19` (2026-12-24)
 **Held Candidate:** `preview-modular-v0.1.20-745` (pre-release, ожидает решения владельца)
+**Next Stable Notes:** [v0.1.20](docs/releases/v0.1.20.md) — подготовлены; `stable-publish: hold` сохранён
 **Scope:** local-only Windows Portable, GGUF inference (CPU/Vulkan)
 
 ### Гейт-матрица (partial 0.x scope)
@@ -24,13 +25,13 @@
 
 ### Приоритет 1: Стабилизация текущего scope
 
-- [ ] [#338](https://github.com/dreamkinRU/drmLLMstudio/issues/338) — валидация shared CI cache
-  - [x] Пункт 2: cache miss при изменении inputs (PR #340)
-  - [x] Пункт 5: security аудит cache keys
-  - [ ] Пункт 1: два независимых тестовых PR (PR #340 + #341)
-  - [ ] Пункт 3: cold run без кэша
-  - [ ] Пункт 4: формальный разбор cold/warm (данные: 10m44s miss vs ~3m hit)
-  - [ ] Пункт 6: rollback проверка
+- [x] [#338](https://github.com/dreamkinRU/drmLLMstudio/issues/338) — валидация shared CI cache; [финальный разбор](https://github.com/dreamkinRU/drmLLMstudio/issues/338#issuecomment-8095235417)
+  - [x] Пункт 1: два full-route PR (#340 + #350); lightweight #341 не засчитан
+  - [x] Пункт 2: cache miss при изменении inputs ([PR #340](https://github.com/dreamkinRU/drmLLMstudio/pull/340))
+  - [x] Пункт 3: [cold run](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51957879849/job/160644386735) — 15m16s, required tests PASS
+  - [x] Пункт 4: same-SHA cold/warm — [15m16s](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51957879849/job/160644386735) vs [3m29s](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51959901518/job/160650629325)
+  - [x] Пункт 5: [security аудит cache keys](https://github.com/dreamkinRU/drmLLMstudio/issues/338#issuecomment-8092389803)
+  - [x] Пункт 6: rollback disable/enable cache — required checks PASS
 - [ ] Решение по `preview-modular-v0.1.20-745` (publish / hold / abort) — требуется явное решение владельца
 - [ ] Физическая приёмка Skin Studio на Windows/WebView2
 
@@ -43,9 +44,12 @@
 
 ### Приоритет 3: Инфраструктура и документация
 
-- [ ] Доперевод документации на русский (~40 EN/MIX файлов осталось, batch 1 merged в #339)
-- [ ] Сжатие PNG в `docs/visual/` (4 MB → ~1 MB)
-- [ ] Обновление MIX-файлов (ARCHITECTURE.md, DECISIONS.md, TASKS.md — EN секции)
+- [x] Русская документация, batches 1–2: [#339](https://github.com/dreamkinRU/drmLLMstudio/pull/339) и [#347](https://github.com/dreamkinRU/drmLLMstudio/pull/347) merged
+- [x] Batch 3 general: [#357](https://github.com/dreamkinRU/drmLLMstudio/pull/357) merged
+- [ ] Batch 3 R1 Strict: [#358](https://github.com/dreamkinRU/drmLLMstudio/pull/358) — ready for review, Scope PASS; owner acceptance записан, перед merge нужен independent Strict review
+- [x] Сжатие PNG в `docs/visual/` (4 MB → ~1 MB): [#356](https://github.com/dreamkinRU/drmLLMstudio/pull/356) merged
+- [x] MIX-файлы (ARCHITECTURE.md, DECISIONS.md, TASKS.md): [#359](https://github.com/dreamkinRU/drmLLMstudio/pull/359) merged
+- [ ] Финальный аудит ссылок в `docs/` после merge открытых documentation PR
 
 ### Вне scope (tracking)
 
