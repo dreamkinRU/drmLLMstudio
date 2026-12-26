@@ -50,7 +50,8 @@ const report = () => {
     sourceSha: 'a'.repeat(40),
     createdUtc: '2026-01-01T00:00:00.000Z',
     environment: {
-      os: 'Windows 10 19045', cpu: 'Fixture CPU', ramBytes: 17179869184,
+      os: 'Windows 10 19045', osBuild: '19045', powerShell: 'WindowsPowerShell 5.1.19045.1', webView2: '131.0.0.0',
+      cpu: 'Fixture CPU', ramBytes: 17179869184,
       gpus: [{ name: 'Radeon RX 7800 XT', driverVersion: '1.0' }], thermal: 'NOT_CAPTURED',
     },
     workload: {
@@ -81,6 +82,22 @@ test('versioned measured report imports all tiers and twelve metrics', () => {
   assert.equal(parsed.tiers[0].runs[0].metrics.ttftMs.median, 100);
   assert.equal(parsed.tiers[0].runs[1].metrics.peakRamBytes.expectedCount, 1);
   assert.equal(parsed.workload.seed, 0);
+  assert.equal(parsed.environment.osBuild, '19045');
+  assert.equal(parsed.environment.webView2, '131.0.0.0');
+});
+
+test('legacy v1 reports keep unknown environment metadata explicit', () => {
+  const value = report();
+  delete value.environment.osBuild;
+  delete value.environment.powerShell;
+  delete value.environment.webView2;
+  const parsed = parseBenchmarkReport(encode(value));
+  assert.equal(parsed.environment.osBuild, 'NOT_CAPTURED');
+  assert.equal(parsed.environment.powerShell, 'NOT_CAPTURED');
+  assert.equal(parsed.environment.webView2, 'NOT_CAPTURED');
+  const invalid = report();
+  invalid.environment.webView2 = '';
+  assert.throws(() => parseBenchmarkReport(encode(invalid)), /environment.webView2: invalid string/);
 });
 
 test('partial report keeps unknown values null and visible coverage', () => {
