@@ -16,6 +16,11 @@ function Assert-Throws([scriptblock]$Action, [string]$Reason) {
     try { & $Action } catch { $rejected = $true }
     if (-not $rejected) { throw "Expected rejection: $Reason" }
 }
+function Invoke-SqliteAcceptance([string[]]$Arguments) {
+    $output = & python (Join-Path $PSScriptRoot 'update_sqlite_acceptance.py') @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "SQLite acceptance helper failed: $output" }
+    return $output
+}
 function Test-AcceptRollbackScope([string]$TestRoot) {
     $root = Join-Path $TestRoot 'accept-source'
     $rollback = Join-Path $TestRoot 'accept-rollback'
@@ -118,6 +123,10 @@ try {
     Assert-Throws { Expand-VerifiedPortable $zip $sha $next } 'altered outer hash'
     "$((Get-FileHash -LiteralPath $zip).Hash)  $script:ZipName" | Set-Content -Encoding ascii $sha
     Expand-VerifiedPortable $zip $sha $next
+    $historyDir = Join-Path $root 'appdata/drmLLMstudio'
+    New-Item -ItemType Directory -Path $historyDir | Out-Null
+    $historyDb = Join-Path $historyDir 'history.sqlite3'
+    $historyBefore = Invoke-SqliteAcceptance @('create', $historyDb) | ConvertFrom-Json
     $before = (Get-FileHash -LiteralPath (Join-Path $installed 'drmLLMstudio.exe')).Hash
     $after = (Get-FileHash -LiteralPath (Join-Path $source 'drmLLMstudio.exe')).Hash
     # Deny replacement of README after the two executable replacements.
@@ -131,12 +140,15 @@ try {
     Restore-PortableFiles $installed $backup
     if ((Get-FileHash -LiteralPath (Join-Path $installed 'drmLLMstudio.exe')).Hash -ne $before) { throw 'Rollback failed' }
     Assert-PortableFiles $installed
+    $null = Invoke-SqliteAcceptance @('verify', $historyDb, $historyBefore.sha256)
     Remove-Item -LiteralPath $next,$backup -Recurse -Force
     New-Item -ItemType Directory -Path $next,$backup | Out-Null
     Expand-VerifiedPortable $zip $sha $next
     Replace-PortableFiles $installed $next $backup
     if ((Get-FileHash -LiteralPath (Join-Path $installed 'drmLLMstudio.exe')).Hash -ne $after) { throw 'New EXE missing' }
     if ([IO.File]::ReadAllText((Join-Path $installed 'user-data.txt')) -ne 'preserve me') { throw 'User data changed' }
+    $null = Invoke-SqliteAcceptance @('verify', $historyDb, $historyBefore.sha256)
+    Write-Host 'PASS schema-v3 SQLite history and exact bytes survive replacement and rollback'
 
     # A new release changes Desktop only; worker and README are read locally.
     $delta = Join-Path $root 'delta'
@@ -155,7 +167,10 @@ try {
         if ($name -ne 'drmLLMstudio.exe') { throw "Unchanged file downloaded: $name" }
         Copy-Item -LiteralPath (Join-Path $delta $name) -Destination $target
     }
-    if ($stats.downloaded -ne 1 -or $stats.reused -ne 2 -or $stats.bytes -le 0) { throw 'Incorrect differential download counts' }
+    $expectedDeltaBytes = (Get-Item (Join-Path $delta 'drmLLMstudio.exe')).Length
+    if ($stats.downloaded -ne 1 -or $stats.reused -ne 2 -or $stats.bytes -ne $expectedDeltaBytes -or (@($stats.files) -join ',') -cne 'drmLLMstudio.exe') {
+        throw "Incorrect differential download evidence: $($stats | ConvertTo-Json -Compress); expected bytes=$expectedDeltaBytes"
+    }
     $workerBefore = (Get-Item (Join-Path $installed 'drm-stdio-local-worker.exe')).LastWriteTimeUtc
     Replace-PortableFiles $installed $deltaNext $deltaBackup
     if (Test-Path (Join-Path $deltaBackup 'drm-stdio-local-worker.exe')) { throw 'Unchanged worker was replaced' }
@@ -233,9 +248,11 @@ try {
         }
         $sentinel = Join-Path $channelInstalled 'user-data.txt'
         [IO.File]::WriteAllText($sentinel, 'preserve modular channel')
+        [long]$expectedChannelBytes = (Get-Item (Join-Path $channelTarget 'drmLLMstudio.exe')).Length + (Get-Item (Join-Path $channelTarget 'SHA256SUMS.txt')).Length
+        $expectedChannelNames = 'drmLLMstudio.exe,SHA256SUMS.txt'
         $channelCheck = Prepare-Portable $channelInstalled $root '0.1.19' -CheckOnly
-        if ($channelCheck.status -ne 'available' -or $channelCheck.version -cne $channelTag -or $channelCheck.removedFiles -ne 0 -or $channelCheck.downloadBytes -le 0) {
-            throw ("Modular channel selected wrong release: " + ($channelCheck | ConvertTo-Json -Compress))
+        if ($channelCheck.status -ne 'available' -or $channelCheck.version -cne $channelTag -or $channelCheck.removedFiles -ne 0 -or $channelCheck.downloadBytes -ne $expectedChannelBytes -or (@($channelCheck.downloadedFileNames) -join ',') -cne $expectedChannelNames) {
+            throw ("Modular channel selected wrong release or network evidence: " + ($channelCheck | ConvertTo-Json -Compress) + "; expected bytes=$expectedChannelBytes names=$expectedChannelNames")
         }
         $channelReleases = @($stableChannelRelease)
         $noModular = Prepare-Portable $channelInstalled $root '0.1.19' -CheckOnly
@@ -256,8 +273,8 @@ try {
         $channelBackup = Join-Path $root 'channel-backup'
         New-Item -ItemType Directory -Path $channelStage,$channelBackup -Force | Out-Null
         $channelResult = Prepare-Portable $channelInstalled $channelStage '0.1.19'
-        if ($channelResult.status -ne 'staged' -or $channelResult.version -cne $channelTag -or $channelResult.downloadedFiles -ne 1 -or $channelResult.reusedFiles -ne 9) {
-            throw ("Modular differential staging failed: " + ($channelResult | ConvertTo-Json -Compress))
+        if ($channelResult.status -ne 'staged' -or $channelResult.version -cne $channelTag -or $channelResult.downloadedFiles -ne 1 -or $channelResult.reusedFiles -ne 9 -or $channelResult.downloadedBytes -ne $expectedChannelBytes -or $channelResult.downloadBytes -ne $expectedChannelBytes -or (@($channelResult.downloadedFileNames) -join ',') -cne $expectedChannelNames) {
+            throw ("Modular differential staging failed: " + ($channelResult | ConvertTo-Json -Compress) + "; expected bytes=$expectedChannelBytes names=$expectedChannelNames")
         }
         Replace-PortableFiles $channelInstalled (Join-Path $channelStage 'next') $channelBackup
         Assert-PortableFiles $channelInstalled

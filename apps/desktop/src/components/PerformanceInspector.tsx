@@ -1,6 +1,6 @@
 import React from "react";
 import type { PerformanceSnapshot } from "../../../../packages/contracts/enums.generated";
-import { formatGib, measuredNumber, performanceRam, performanceVram } from "../performance";
+import { formatGib, measuredNumber, performanceRam, performanceVram, performanceWarnings } from "../performance";
 
 const milliseconds = (value: number | null) => {
   const measured = measuredNumber(value);
@@ -12,7 +12,9 @@ export function PerformanceInspector({ snapshot }: { snapshot: PerformanceSnapsh
   const ram = performanceRam(snapshot);
   const rate = measuredNumber(snapshot?.decodeTokensPerSecond ?? null);
   const tokens = measuredNumber(snapshot?.generatedTokens ?? null);
+  const warnings = performanceWarnings(snapshot);
   return <div className="hardware-detail" data-testid="performance-inspector">
+    {warnings.length > 0 && <div aria-live="polite">{warnings.map(warning => <p className="warning" role="alert" key={warning.id}>{warning.message}</p>)}</div>}
     <dl>
       <dt>TTFT worker</dt><dd>{milliseconds(snapshot?.firstTokenMs ?? null)}</dd>
       <dt>Prefill / decode</dt><dd>{milliseconds(snapshot?.prefillMs ?? null)} / {milliseconds(snapshot?.decodeMs ?? null)}</dd>

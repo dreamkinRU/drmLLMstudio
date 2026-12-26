@@ -14,7 +14,7 @@ const compiled = await build({
   logLevel: 'silent',
 });
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`;
-const { byteUsage, formatGib, performanceVram, performanceRam, measuredNumber } = await import(moduleUrl);
+const { byteUsage, formatGib, performanceVram, performanceRam, measuredNumber, performanceWarnings, VRAM_WARNING_RATIO, TTFT_WARNING_MS } = await import(moduleUrl);
 
 const snapshot = (fields = {}) => ({
   generationId: null, sessionId: null, stage: null, backend: 'vulkan', device: null,
@@ -50,4 +50,18 @@ test('missing samples stay unknown instead of becoming zero', () => {
   assert.equal(measuredNumber(12.5), 12.5);
   assert.equal(formatGib('1073741824'), '1.00 GiB');
   assert.equal(formatGib('invalid'), 'Неизвестно');
+});
+
+test('approved warning thresholds fire only on measured boundary crossings', () => {
+  assert.equal(VRAM_WARNING_RATIO, 0.9);
+  assert.equal(TTFT_WARNING_MS, 5000);
+  assert.deepEqual(performanceWarnings(snapshot({ gpuFreeBytes: '101', firstTokenMs: 5000 })), []);
+  assert.deepEqual(performanceWarnings(snapshot({ gpuFreeBytes: '100', firstTokenMs: 5001 })).map(w => w.id), ['vram', 'ttft']);
+  assert.deepEqual(performanceWarnings(snapshot({ backend: 'cpu', gpuFreeBytes: '0', firstTokenMs: null })), []);
+  assert.deepEqual(performanceWarnings(snapshot({ gpuFreeBytes: 'invalid', firstTokenMs: Number.NaN })), []);
+  assert.deepEqual(performanceWarnings(snapshot({ gpuFreeBytes: '-1', firstTokenMs: -1 })), []);
+  assert.deepEqual(performanceWarnings(null), []);
+  const warnings = performanceWarnings(snapshot({ gpuFreeBytes: '0', firstTokenMs: 6000 }));
+  assert.match(warnings[0].message, /100\.0%/);
+  assert.match(warnings[1].message, /6000 мс/);
 });

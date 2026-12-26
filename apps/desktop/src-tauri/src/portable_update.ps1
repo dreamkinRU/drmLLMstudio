@@ -103,7 +103,7 @@ function Save-ReleaseAsset($Asset, [string]$Tag, [string]$Destination, [long]$Li
 # Stage a complete verified inventory, but download only changed files.
 function Stage-ChangedFiles([string]$Root, [string]$Next, [scriptblock]$Download) {
     $hashes = Read-PortableManifest (Join-Path $Next 'SHA256SUMS.txt') -RequireReadme
-    $downloaded = 0; $reused = 0; [long]$bytes = 0
+    $downloaded = 0; $reused = 0; [long]$bytes = 0; $files = @()
     foreach ($name in @($hashes.Keys | Sort-Object)) {
         $old = Join-Path $Root $name; $target = Join-Path $Next $name
         if ((Test-InstalledFile $old) -and (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ieq $hashes[$name]) {
@@ -112,12 +112,13 @@ function Stage-ChangedFiles([string]$Root, [string]$Next, [scriptblock]$Download
         } else {
             & $Download $name $target
             $downloaded++
+            $files += $name
             $bytes += (Get-Item -LiteralPath $target).Length
         }
         Assert-Hash $target $hashes[$name]
     }
     Assert-PortableFiles $Next
-    return @{downloaded=$downloaded;reused=$reused;bytes=$bytes}
+    return @{downloaded=$downloaded;reused=$reused;bytes=$bytes;files=$files}
 }
 
 # Shared ordering for automatic update and the Preview picker.
@@ -182,6 +183,7 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
     $assets = @{}
     [long]$total = 0
     [long]$bytes = 0
+    $changedNames = @()
     $modules = @($script:RuntimeNames | Where-Object { $release.assets.name -ccontains $_ })
     if ($modules.Count -ne 0 -and $modules.Count -ne $script:RuntimeNames.Count) { throw 'Incomplete modular release' }
     $inventory = $script:PortableNames + $modules
@@ -195,12 +197,15 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
         $assets[$name] = $asset
         $total += [long]$asset.size
         $local = Join-Path $Root $name
-        if (!(Test-InstalledFile $local) -or (Get-FileHash -LiteralPath $local -Algorithm SHA256).Hash -ine $hash) { $bytes += [long]$asset.size }
+        if (!(Test-InstalledFile $local) -or (Get-FileHash -LiteralPath $local -Algorithm SHA256).Hash -ine $hash) {
+            $bytes += [long]$asset.size
+            $changedNames += $name
+        }
     }
     if ($total -gt $script:Limit -or $assets['SHA256SUMS.txt'].size -gt 1024) { throw 'Preview inventory too large' }
     $removed = @($script:RuntimeNames | Where-Object { $modules -cnotcontains $_ -and (Test-InstalledFile (Join-Path $Root $_)) }).Count
     if ($bytes -eq 0 -and $removed -eq 0) { return @{status='current';version=$tag;message='Preview already installed.';downloadBytes=0} }
-    if ($CheckOnly) { return @{status='available';version=$tag;message="Update available: $tag";downloadBytes=$bytes;removedFiles=$removed} }
+    if ($CheckOnly) { return @{status='available';version=$tag;message="Update available: $tag";downloadBytes=$bytes;downloadedFileNames=$changedNames;removedFiles=$removed} }
     $next = Join-Path $Stage 'next'
     New-Item -ItemType Directory -Path $next | Out-Null
     $manifest = $assets['SHA256SUMS.txt']
@@ -226,7 +231,9 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
         param($name,$destination)
         Save-ReleaseAsset $assets[$name] $tag $destination $script:Limit
     }
-    return @{status='staged';version=$tag;message="Preview staged: $tag";downloadedFiles=$stats.downloaded;reusedFiles=$stats.reused;downloadedBytes=($stats.bytes + $manifestBytes);downloadBytes=$bytes}
+    $downloadedNames = @($stats.files)
+    if ($manifestBytes -gt 0) { $downloadedNames += 'SHA256SUMS.txt' }
+    return @{status='staged';version=$tag;message="Preview staged: $tag";downloadedFiles=$stats.downloaded;downloadedFileNames=$downloadedNames;reusedFiles=$stats.reused;downloadedBytes=($stats.bytes + $manifestBytes);downloadBytes=$bytes}
 }
 
 # DRM_APPLY_SECTION
