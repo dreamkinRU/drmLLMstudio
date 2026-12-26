@@ -74,13 +74,13 @@
 - [x] [PR #355](https://github.com/dreamkinRU/drmLLMstudio/pull/355) merged — integrity-only контракт + `verify-release` + hermetic plan + static inspection
 - [ ] Hermetic Windows native compile + full shader decode — следующий gate [#354](https://github.com/dreamkinRU/drmLLMstudio/issues/354), только после owner approval
 
-### Приоритет 3: Дальнейшее развитие local-only — discovery начат
+### Приоритет 3: Дальнейшее развитие local-only — спринт 4 (2026-12-26) закрыт
 
 - [x] G4-lite model discovery: offline-first скан Ollama/HF/LM Studio + GGUF identity — [#372](https://github.com/dreamkinRU/drmLLMstudio/pull/372)
-- [ ] Benchmark Lab: measured baseline suite (TTFT/decode/VRAM) на RX 7800 XT — следующий спринт
-- [ ] Resource Simulator: калибровка на реальных замерах Performance Inspector
-- [ ] Skin Studio Rule Editor 2.0: редактирование правил, Core Rules защищены
-- [ ] Catalog adapters + resumable downloads (reqwest+rustls, verify hash/size)
+- [x] Benchmark Lab harness + evidence на RX 7800 XT — [#396](https://github.com/dreamkinRU/drmLLMstudio/pull/396), [BENCHMARK_BASELINE_v0.1.21](docs/quality/BENCHMARK_BASELINE_v0.1.21.md)
+- [x] Updater post-publish приёмка (harness + runbook Win10) — [#397](https://github.com/dreamkinRU/drmLLMstudio/pull/397), [UPDATER_ACCEPTANCE_v0.1.21](docs/quality/UPDATER_ACCEPTANCE_v0.1.21.md)
+- [x] Resource Simulator (калибровка measured/estimated/unknown/stale) + catalog adapters + resumable downloads + Rule Editor 2.0 — [#398](https://github.com/dreamkinRU/drmLLMstudio/pull/398)
+- [x] Lead-аудит спринта 4: dedup/cap в models.rs [#394](https://github.com/dreamkinRU/drmLLMstudio/pull/394), verify-release symlink rejection [#395](https://github.com/dreamkinRU/drmLLMstudio/pull/395)
 
 ### Вне scope (tracking)
 
@@ -108,11 +108,11 @@ Merged cleanup PRs: [#335](https://github.com/dreamkinRU/drmLLMstudio/pull/335),
 **Документация:** [SPECIFICATION](docs/SPECIFICATION.md) · [ACCEPTANCE](docs/quality/ACCEPTANCE.md) · [TASKS](docs/product/TASKS.md) · [DECISIONS](docs/DECISIONS.md) · [DEVELOPMENT_REGULATION](docs/engineering/DEVELOPMENT_REGULATION.md)
 
 
-## Следующий спринт (предлагается)
+## Следующий спринт — спринт 5 (запущен, main `dd62d40`)
 
-| Приоритет | Задача | База |
-|---|---|---|
-| P1 | Owner decision + публикация Stable v0.1.20 | #324, manifest #371 |
-| P2 | Benchmark Lab: pinned model, measured TTFT/decode/VRAM на RX 7800 XT | физ. приёмка пройдена #365 |
-| P3 | Rule Editor 2.0 + Resource Simulator калибровка + catalog adapters | #372 discovery |
-| track | #159 R1 (BLOCKED), #354 hermetic compile (owner gate) | — |
+| Приоритет | Задача | Issue | База |
+|---|---|---|---|
+| P1 | Updater hardening: edge-case тесты, rollback, self-check, idempotence | [#399](https://github.com/dreamkinRU/drmLLMstudio/issues/399) | #397 harness |
+| P2 | Benchmark Lab v2: p50/p95, cold/warm, JSON для калибровки Resource Simulator | [#400](https://github.com/dreamkinRU/drmLLMstudio/issues/400) | #396, BENCHMARK_BASELINE_v0.1.21 |
+| P3 | Discovery UX: SHA-256/mutation detection, catalog adapters polish, история диалогов | [#401](https://github.com/dreamkinRU/drmLLMstudio/issues/401) | #372, #398 |
+| track | #159 R1 (BLOCKED), #354 hermetic compile (owner gate) | — | дашборд [#402](https://github.com/dreamkinRU/drmLLMstudio/issues/402) |
