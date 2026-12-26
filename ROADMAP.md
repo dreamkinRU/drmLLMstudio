@@ -67,17 +67,18 @@
 - [x] [Release Scope Manifest для v0.1.20](docs/quality/RELEASE_SCOPE_MANIFEST_v0.1.20.md) подготовлен по шаблону v0.1.13; applicable Strict evidence, publish route и owner decision остаются открытыми
 - [ ] Публикация Stable: owner должен подтвердить asset contract — текущий workflow публикует 6 assets, updater использует 4 файла включая SHA256SUMS.txt; notes в [v0.1.20](docs/releases/v0.1.20.md)
 
-### Приоритет 2: Native контракт и modular
+### Приоритет 2: Native контракт и modular — контракт принят
 
-- [ ] [#354](https://github.com/dreamkinRU/drmLLMstudio/issues/354) / [PR #355](https://github.com/dreamkinRU/drmLLMstudio/pull/355) — integrity-only Runtime/Shader contract (draft, `verify-release` добавлен); owner review, затем решить merge
-- [ ] Hermetic Windows native compile + shader decode как следующий gate #354 (после owner approval)
+- [x] [PR #355](https://github.com/dreamkinRU/drmLLMstudio/pull/355) merged — integrity-only контракт + `verify-release` + hermetic plan + static inspection
+- [ ] Hermetic Windows native compile + full shader decode — следующий gate [#354](https://github.com/dreamkinRU/drmLLMstudio/issues/354), только после owner approval
 
-### Приоритет 3: Дальнейшее развитие local-only
+### Приоритет 3: Дальнейшее развитие local-only — discovery начат
 
-- [ ] G4-lite: model discovery (offline-first Ollama/HF/LM Studio каталоги), manual GGUF registration improvements
-- [ ] Benchmark Lab: measured baseline suite (TTFT/decode/VRAM) на RX 7800 XT
-- [ ] Resource Simulator: калибровка на реальных замерах
-- [ ] Skin Studio: расширенный Rule Editor (редактирование правил, не только просмотр)
+- [x] G4-lite model discovery: offline-first скан Ollama/HF/LM Studio + GGUF identity — [#372](https://github.com/dreamkinRU/drmLLMstudio/pull/372)
+- [ ] Benchmark Lab: measured baseline suite (TTFT/decode/VRAM) на RX 7800 XT — следующий спринт
+- [ ] Resource Simulator: калибровка на реальных замерах Performance Inspector
+- [ ] Skin Studio Rule Editor 2.0: редактирование правил, Core Rules защищены
+- [ ] Catalog adapters + resumable downloads (reqwest+rustls, verify hash/size)
 
 ### Вне scope (tracking)
 
@@ -103,3 +104,13 @@ Merged cleanup PRs: [#335](https://github.com/dreamkinRU/drmLLMstudio/pull/335),
 ---
 
 **Документация:** [SPECIFICATION](docs/SPECIFICATION.md) · [ACCEPTANCE](docs/quality/ACCEPTANCE.md) · [TASKS](docs/product/TASKS.md) · [DECISIONS](docs/DECISIONS.md) · [DEVELOPMENT_REGULATION](docs/engineering/DEVELOPMENT_REGULATION.md)
+
+
+## Следующий спринт (предлагается)
+
+| Приоритет | Задача | База |
+|---|---|---|
+| P1 | Owner decision + публикация Stable v0.1.20 | #324, manifest #371 |
+| P2 | Benchmark Lab: pinned model, measured TTFT/decode/VRAM на RX 7800 XT | физ. приёмка пройдена #365 |
+| P3 | Rule Editor 2.0 + Resource Simulator калибровка + catalog adapters | #372 discovery |
+| track | #159 R1 (BLOCKED), #354 hermetic compile (owner gate) | — |
