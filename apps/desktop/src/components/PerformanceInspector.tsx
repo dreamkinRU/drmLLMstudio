@@ -1,6 +1,7 @@
 import React from "react";
 import type { PerformanceSnapshot } from "../../../../packages/contracts/enums.generated";
 import { formatGib, measuredNumber, performanceRam, performanceVram, performanceWarnings } from "../performance";
+import { BenchmarkLab } from "./BenchmarkLab";
 
 const milliseconds = (value: number | null) => {
   const measured = measuredNumber(value);
@@ -26,5 +27,6 @@ export function PerformanceInspector({ snapshot }: { snapshot: PerformanceSnapsh
       <dt>Этап / генерация</dt><dd>{snapshot?.stage ?? "—"} / {snapshot?.generationId ?? "—"}</dd>
     </dl>
     <small>TTFT — first_token_ms/native worker, включая подготовку контекста, не end-to-end latency. Decode tokens/s и VRAM приходят из worker; VRAM относится ко всему устройству. RAM читается Core при запросе snapshot. После завершения показаны последние замеры, неизвестные значения не заменяются оценками.</small>
+    <BenchmarkLab />
   </div>;
 }

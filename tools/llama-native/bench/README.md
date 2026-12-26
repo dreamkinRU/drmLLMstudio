@@ -1,4 +1,18 @@
-# Qwen3.6 vs Qwen3.8 — reproducible local comparison (AGENT-01 / A04)
+# Local benchmark harnesses
+
+## Benchmark Lab v1 — current versioned three-tier suite
+
+Для #374 используйте PowerShell 5.1 harness: [owner runbook Windows 10 + RX 7800 XT](RUNBOOK_RX7800XT.md), [suite template](suite.v1.example.json), [runner](Invoke-BenchmarkLab.ps1) и [synthetic self-test](Test-BenchmarkLab.ps1). Он фиксирует small/medium/large GGUF identity, cold/warm repetitions, 12 measured/derived metrics, raw JSONL и report для Performance Inspector. Физический baseline: [NOT RUN](../../../docs/quality/BENCHMARK_BASELINE_v0.1.20.md).
+
+```powershell
+& './tools/llama-native/bench/Test-BenchmarkLab.ps1'
+```
+
+Этот self-test не запускает inference и не измеряет GPU. Не используйте `-ExecutionPolicy Bypass`; execution policy изменять не требуется в уже одобренном acceptance host.
+
+## Legacy Qwen3.6 vs Qwen3.8 comparison (AGENT-01 / A04 / #259)
+
+Ниже сохранён исторический Python harness для paired comparison. Он требует Python и **не является** owner runbook для целевого Windows 10; новые three-tier measured reports создавайте через Benchmark Lab v1.
 
 Scenario for Issue #259 acceptance step 3: identical model/settings/hardware,
 separate prefill / decode / RAM / VRAM / token counts, measured values only.
