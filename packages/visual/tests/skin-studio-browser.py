@@ -7,7 +7,8 @@ or set CHROMIUM_PATH to a system Chrome). Serves apps/desktop/dist-skin on
 
 Covers: Apply (incl. audit gate), Cancel, Restore, reload persistence,
 named profiles, host state synchronization, panel/profile DnD and cancellation,
-Rule Editor severity filters, invalid storage fallback. Screenshots are evidence candidates, never
+Rule Editor severity filters, computed DnD animation, blur/reduced-motion handling,
+invalid storage fallback. Screenshots are evidence candidates, never
 approved baselines. Exit code 0 only when every check passes.
 """
 import json
@@ -61,7 +62,7 @@ def click_button(page, text):
     page.locator(".skin-studio button", has_text=text).first.click()
 
 
-def synthetic_drag(page, source_selector, target_selector, kind):
+def begin_synthetic_drag(page, source_selector, kind):
     page.evaluate("""sourceSelector => {
       const source = document.querySelector(sourceSelector);
       const data = new DataTransfer();
@@ -69,19 +70,39 @@ def synthetic_drag(page, source_selector, target_selector, kind):
       source.dispatchEvent(new DragEvent('dragstart', {bubbles:true, dataTransfer:data}));
     }""", source_selector)
     expect(page.locator(".skin-studio")).to_have_attribute("data-dragging", kind)
+
+
+def synthetic_drag_over(page, target_selector):
     page.evaluate("""targetSelector => {
-      const {source, data} = window.__syntheticDnd;
+      const {data} = window.__syntheticDnd;
       const target = document.querySelector(targetSelector);
       target.dispatchEvent(new DragEvent('dragover', {bubbles:true, cancelable:true, dataTransfer:data}));
-      target.dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer:data}));
+    }""", target_selector)
+    page.wait_for_function("() => document.querySelectorAll('.is-drop-target').length > 0")
+
+
+def end_synthetic_drag(page, target_selector=None):
+    page.evaluate("""targetSelector => {
+      const {source, data} = window.__syntheticDnd;
+      if (targetSelector) {
+        const target = document.querySelector(targetSelector);
+        target.dispatchEvent(new DragEvent('dragover', {bubbles:true, cancelable:true, dataTransfer:data}));
+        target.dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer:data}));
+      }
       source.dispatchEvent(new DragEvent('dragend', {bubbles:true, dataTransfer:data}));
       delete window.__syntheticDnd;
     }""", target_selector)
     expect(page.locator(".skin-studio")).to_have_attribute("data-dragging", "none")
 
 
-def new_page(browser, base, errors, init_script=None):
-    context = browser.new_context(viewport={"width": 1440, "height": 1400})
+def synthetic_drag(page, source_selector, target_selector, kind):
+    begin_synthetic_drag(page, source_selector, kind)
+    end_synthetic_drag(page, target_selector)
+
+
+def new_page(browser, base, errors, init_script=None, reduced_motion="no-preference"):
+    context = browser.new_context(viewport={"width": 1440, "height": 1400},
+                                  reduced_motion=reduced_motion)
     if init_script:
         context.add_init_script(init_script)
     page = context.new_page()
@@ -340,7 +361,39 @@ def main():
                   active_name(page) == "Terminal Classic")
             page.get_by_label("Плавные переходы").check()
             expect(page.locator(".skin-studio")).to_have_attribute("data-motion", "true")
+            panel_source = '.skin-studio-panel-row[data-panel-id="hardware"]'
+            panel_target = '.skin-studio-panel-row[data-panel-id="status"]'
+            begin_synthetic_drag(page, panel_source, "panel")
+            synthetic_drag_over(page, panel_target)
+            target_row = page.locator(panel_target)
+            animation_name = target_row.evaluate("node => getComputedStyle(node).animationName")
+            check("layout: drop-target animation is enabled", animation_name == "skin-studio-drop-pulse",
+                  animation_name)
+            page.locator(".skin-studio-editor fieldset", has_text="Панели рабочего пространства").screenshot(
+                path=str(OUT / "08-dnd-drop-target.png"), animations="disabled")
+            end_synthetic_drag(page)
+            order_before_blur = page.locator(".skin-studio-preview-panels article small").all_inner_texts()
+            begin_synthetic_drag(page, panel_source, "panel")
+            page.evaluate("window.dispatchEvent(new Event('blur'))")
+            expect(page.locator(".skin-studio")).to_have_attribute("data-dragging", "none")
+            end_synthetic_drag(page, panel_target)
+            check("layout: blur cancels without reordering",
+                  page.locator(".skin-studio-preview-panels article small").all_inner_texts() == order_before_blur)
             context.close()
+
+            reduced_context, reduced_page = new_page(browser, base, errors, reduced_motion="reduce")
+            reduced_page.get_by_label("Плавные переходы").check()
+            begin_synthetic_drag(reduced_page, panel_source, "panel")
+            synthetic_drag_over(reduced_page, panel_target)
+            reduced_style = reduced_page.locator(panel_target).evaluate("""node => {
+              const style = getComputedStyle(node);
+              return {animation:style.animationName,
+                      zeroDuration:style.transitionDuration.split(',').every(value => parseFloat(value) === 0)};
+            }""")
+            check("layout: reduced motion disables animation and transitions",
+                  reduced_style["animation"] == "none" and reduced_style["zeroDuration"], str(reduced_style))
+            end_synthetic_drag(reduced_page)
+            reduced_context.close()
 
             # 9. Invalid storage fallback: corrupt, foreign, schema-invalid and
             # audit-failing payloads all fall back to factory defaults safely.

@@ -2,7 +2,7 @@
 
 **Текущий результат физической приёмки: UNAVAILABLE.** Среда разработки не является ПК с Windows 10, WebView2 и RX 7800 XT. Unit-тесты, TypeScript build и Chromium не закрывают этот gate и не должны записываться как native PASS.
 
-База изменений: `fe4852bc89dc00c4fbc6fb9a6e8c07b1c45f2b68`. Точный Head SHA, PR и CI runs указываются в описании PR; этот документ не является актуальным checkpoint.
+Evidence base PR #348: `fe4852bc89dc00c4fbc6fb9a6e8c07b1c45f2b68`; product after для снимков: `e91441f1d787b6a3db8fb89ec3f6319b939682c4`. Точный Head evidence PR и его CI runs указываются в описании PR; это историческое evidence, не актуальный checkpoint. [Скриншоты до/после и 55 browser checks](prototypes/skin-studio-standalone/pr-348/README.md) не закрывают физический gate.
 
 ## Целевое окружение и запуск
 
