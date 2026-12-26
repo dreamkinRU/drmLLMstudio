@@ -209,13 +209,13 @@ jobs:
         run: test "$(cat .worker-test-evidence/result)" = PASS
       - name: Restore compact compiler tools
         id: compact_cache
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.runner_image.outputs.image != ''
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true') && steps.runner_image.outputs.image != ''
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: portable-dist/dependencies
           key: drm-compact-v2-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.compact }}-${{ hashFiles('.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Install pinned Vulkan SDK for Windows native worker
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.compact_cache.outputs.cache-hit != 'true'
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true') && steps.compact_cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -240,7 +240,7 @@ jobs:
           "$sdk\Bin" >> $env:GITHUB_PATH
           Write-Host "Vulkan SDK $version verified: GPU execution remains untested on hosted runner"
       - name: Prepare compact compiler tools
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223')))
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true')
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force portable-dist/dependencies | Out-Null
@@ -251,7 +251,7 @@ jobs:
           }
           ./.github/ci/compact-vulkan.ps1
       - name: Save compact compiler tools
-        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true' || (github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223'))) && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        if: (steps.worker_cache.outputs.cache-hit != 'true' || steps.worker_tests.outputs.cache-hit != 'true') && steps.compact_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: portable-dist/dependencies
@@ -511,156 +511,6 @@ jobs:
         shell: pwsh
         run: |
           "Desktop exact cache hit=${{ steps.desktop_exe.outputs.cache-hit }} v2 migration=${{ steps.desktop_v2.outputs.cache-hit }} SHA256=$((Get-FileHash apps/desktop/src-tauri/target/release/drmLLMstudio.exe).Hash)" >> $env:GITHUB_STEP_SUMMARY
-      - name: Restore exact shared runtime binaries
-        id: shared_binary
-        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223') && steps.runner_image.outputs.image != ''
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: runtime-candidate
-          key: drm-shared-v1-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
-      - name: Build shared native runtime candidate
-        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223') && steps.shared_binary.outputs.cache-hit != 'true'
-        shell: pwsh
-        env:
-          LLAMA_BUILD_SHARED_LIBS: "1"
-          GGML_CCACHE: "OFF"
-          GGML_NATIVE: "OFF"
-          CMAKE_GENERATOR: "Ninja"
-          CMAKE_BUILD_PARALLEL_LEVEL: "1"
-          CARGO_TARGET_DIR: 'C:\drm-shared-target'
-        run: |
-          $ErrorActionPreference = 'Stop'
-          rustfmt +1.100.1 --version
-          if ($LASTEXITCODE -ne 0) { throw 'rustfmt validation failed' }
-          cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw 'Shared dependencies unavailable' }
-          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
-          if ($LASTEXITCODE -ne 0) { throw 'Shared runtime build failed' }
-          New-Item -ItemType Directory -Force runtime-candidate | Out-Null
-          Copy-Item C:/drm-shared-target/release/drm-stdio-local-worker.exe runtime-candidate/
-          $dlls = @(Get-ChildItem C:/drm-shared-target/release/build -Recurse -File -Filter '*.dll' | Where-Object { $_.Name -match '^(llama|ggml)([-_].*)?\.dll$' })
-          if ($dlls.Count -eq 0) { throw 'Shared build produced no native runtime DLLs' }
-          foreach ($group in ($dlls | Group-Object Name)) {
-            $hashes = @($group.Group | ForEach-Object { (Get-FileHash $_.FullName).Hash } | Select-Object -Unique)
-            if ($hashes.Count -ne 1) { throw "Ambiguous DLL: $($group.Name)" }
-            Copy-Item $group.Group[0].FullName runtime-candidate/
-          }
-      - name: Save exact shared runtime binaries
-        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223') && steps.shared_binary.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: runtime-candidate
-          key: drm-shared-v1-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
-      - name: Analyze and stage shared runtime without compilation
-        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223')
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Write-Host "Shared binary cache hit=${{ steps.shared_binary.outputs.cache-hit }}"
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-          if (!(Test-Path $vswhere)) { throw 'Visual Studio locator missing' }
-          $dumpbin = & $vswhere -latest -prerelease -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' | Select-Object -First 1
-          if (!$dumpbin -or !(Test-Path $dumpbin)) { throw 'MSVC dumpbin not found' }
-          Write-Host "Dependency inspector: $dumpbin"
-          cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned source fetch failed' }
-          New-Item -ItemType Directory -Force runtime-evidence | Out-Null
-          foreach ($binary in (Get-ChildItem runtime-candidate -File)) {
-            & $dumpbin /DEPENDENTS $binary.FullName | Out-File "runtime-evidence/$($binary.Name).imports.txt"
-            if ($LASTEXITCODE -ne 0) { throw 'Dependency inspection failed' }
-            python tools/engineering/pe_observation.py $binary.FullName "runtime-evidence/$($binary.Name).pe.json"
-            if ($LASTEXITCODE -ne 0) { throw 'PE inspection failed' }
-          }
-          python tools/engineering/spirv_observation.py runtime-candidate/ggml-vulkan.dll runtime-evidence/vulkan-spirv.json
-          if ($LASTEXITCODE -ne 0) { throw 'Shader inspection failed' }
-          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
-          $crate = @(Get-ChildItem (Join-Path $cargoHome 'registry/src') -Directory | ForEach-Object { Get-ChildItem $_.FullName -Directory -Filter 'llama-cpp-sys-2-0.1.161' })
-          if ($crate.Count -ne 1) { throw 'Pinned crate source not uniquely resolved' }
-          Copy-Item (Join-Path $crate[0].FullName 'build.rs') runtime-evidence/
-          Get-ChildItem $crate[0].FullName -Recurse -File | Where-Object { $_.Name -match 'vulkan-shaders-gen|^ggml-vulkan\.cpp$|^ggml-vulkan\.h$' } | ForEach-Object {
-            Copy-Item $_.FullName runtime-evidence/
-          }
-          python -m unittest discover -s tools/engineering -p test_runtime_closure.py
-          if ($LASTEXITCODE -ne 0) { throw 'Closure tests failed' }
-          python tools/engineering/runtime_closure.py runtime-candidate runtime-evidence runtime-minimal drm-stdio-local-worker.exe ggml-cpu.dll ggml-vulkan.dll | Tee-Object -FilePath runtime-evidence/closure.json
-          if ($LASTEXITCODE -ne 0) { throw 'Closure staging failed' }
-          $baseline = (Get-Item desktop-artifact/drm-stdio-local-worker.exe).Length
-          $total = (Get-ChildItem runtime-candidate -File | Measure-Object Length -Sum).Sum
-          Write-Host "Shared runtime total: baseline=$baseline candidate=$total delta=$($total-$baseline)"
-          Get-ChildItem runtime-candidate -File | ForEach-Object {
-            Write-Host "Runtime candidate: $($_.Name) bytes=$($_.Length) SHA256=$((Get-FileHash $_.FullName).Hash)"
-          }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: github.event_name == 'pull_request' && (github.head_ref == 'engineering/binary-anatomy-20261223' || github.head_ref == 'engineering/runtime-closure-20261223')
-        with:
-          name: shared-runtime-candidate
-          path: |
-            runtime-candidate/
-            runtime-evidence/
-            runtime-minimal/
-          if-no-files-found: error
-          retention-days: 14
-      - name: Restore exact shader runtime
-        id: shader_binary
-        if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: shader-candidate
-          key: drm-shader-v1-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', 'tools/engineering/shader_pack.py', 'tools/engineering/drm-shader-loader.h', '.github/workflows/desktop-candidate.yml', '.github/ci/**') }}
-      - name: Build isolated shader pack experiment
-        if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223' && steps.shader_binary.outputs.cache-hit != 'true'
-        shell: pwsh
-        env:
-          LLAMA_BUILD_SHARED_LIBS: "1"
-          GGML_CCACHE: "OFF"
-          GGML_NATIVE: "OFF"
-          CMAKE_GENERATOR: "Ninja"
-          CMAKE_BUILD_PARALLEL_LEVEL: "1"
-          CARGO_TARGET_DIR: 'C:\drm-shader-target'
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $original = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
-          $env:CARGO_HOME = 'C:\drm-shader-cargo'
-          New-Item -ItemType Directory -Force $env:CARGO_HOME | Out-Null
-          robocopy (Join-Path $original 'registry') (Join-Path $env:CARGO_HOME 'registry') /E /NFL /NDL /NJH /NJS /NP
-          if ($LASTEXITCODE -ge 8) { throw 'Isolated registry copy failed' }
-          $crate = @(Get-ChildItem (Join-Path $env:CARGO_HOME 'registry/src') -Directory | ForEach-Object { Get-ChildItem $_.FullName -Directory -Filter 'llama-cpp-sys-2-0.1.161' })
-          if ($crate.Count -ne 1) { throw 'Pinned source missing' }
-          python tools/engineering/shader_pack.py patch $crate[0].FullName
-          if ($LASTEXITCODE -ne 0) { throw 'Shader source transformation failed' }
-          $header = Get-ChildItem $crate[0].FullName -Recurse -File -Filter drm-shader-loader.h | Select-Object -First 1
-          $env:INCLUDE = "$($header.DirectoryName);$env:INCLUDE"
-          $env:CL = "/I$($header.DirectoryName) $env:CL"
-          $env:DRM_SHADER_RAW_DIR = 'C:\drm-shader-raw'
-          New-Item -ItemType Directory -Force $env:DRM_SHADER_RAW_DIR | Out-Null
-          cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
-          if ($LASTEXITCODE -ne 0) { throw 'Shader runtime compilation failed' }
-          New-Item -ItemType Directory -Force shader-candidate | Out-Null
-          Copy-Item C:/drm-shader-target/release/drm-stdio-local-worker.exe shader-candidate/
-          $dlls = @(Get-ChildItem C:/drm-shader-target/release/build -Recurse -File -Filter '*.dll' | Where-Object { $_.Name -match '^(llama|ggml)([-_].*)?\.dll$' })
-          foreach ($group in ($dlls | Group-Object Name)) {
-            if (@($group.Group | ForEach-Object { (Get-FileHash $_.FullName).Hash } | Select-Object -Unique).Count -ne 1) { throw "Ambiguous DLL: $($group.Name)" }
-            Copy-Item $group.Group[0].FullName shader-candidate/
-          }
-          python tools/engineering/shader_pack.py pack $env:DRM_SHADER_RAW_DIR shader-candidate/drm-shaders.pack
-          if ($LASTEXITCODE -ne 0) { throw 'Shader pack generation failed' }
-          Get-ChildItem shader-candidate -File | ForEach-Object { Write-Host "Shader candidate: $($_.Name) bytes=$($_.Length) SHA256=$((Get-FileHash $_.FullName).Hash)" }
-          $total = (Get-ChildItem shader-candidate -File | Measure-Object Length -Sum).Sum
-          Write-Host "Shader candidate full bytes=$total limit=49901568"
-          if ($total -gt 49901568) { throw 'Shader candidate exceeds size limit' }
-      - name: Save exact shader runtime
-        if: github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223' && steps.shader_binary.outputs.cache-hit != 'true'
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: shader-candidate
-          key: drm-shader-v1-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', 'tools/engineering/shader_pack.py', 'tools/engineering/drm-shader-loader.h', '.github/workflows/desktop-candidate.yml', '.github/ci/**') }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always() && github.event_name == 'pull_request' && github.head_ref == 'engineering/binary-anatomy-20261223'
-        with:
-          name: shader-runtime-experiment
-          path: shader-candidate/
-          if-no-files-found: warn
-          retention-days: 14
       - name: Observe executable PE metadata
         shell: pwsh
         run: |
