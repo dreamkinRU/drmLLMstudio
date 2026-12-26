@@ -23,6 +23,8 @@ The classifier fails closed to full CI when the diff cannot be read. Workflows e
 
 Evidence reports carry `route=lightweight` or `route=full`. Lightweight full gates are `NOT_APPLICABLE`, and `finalize_ci_evidence.py` accepts only `route=full`; use the Scope run for lightweight acceptance instead of waiting for full gates.
 
+After the classifier reaches `main`, validate the trusted-base route with a docs-only PR whose base contains `tools/engineering/scope_gate.py`. Record the exact base/head and Scope run in that PR; do not create a static checkpoint or treat the bootstrap full run as lightweight evidence.
+
 CodeQL default setup and repository rulesets are GitHub settings, not files in this repository. Their path filters and required-check mapping must be reviewed separately by the owner when this routing is enabled; do not represent a skipped full check as a full PASS.
 
 ## Owner one-time setup
