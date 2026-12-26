@@ -26,10 +26,35 @@ pub struct UpdateResult {
     message: String,
     version: Option<String>,
     downloaded_files: Option<u32>,
+    downloaded_file_names: Option<Vec<String>>,
     reused_files: Option<u32>,
     downloaded_bytes: Option<u64>,
     download_bytes: Option<u64>,
     removed_files: Option<u32>,
+}
+
+#[cfg(any(windows, test))]
+fn downloaded_file_count(result: &UpdateResult) -> usize {
+    result
+        .downloaded_file_names
+        .as_ref()
+        .map_or_else(|| result.downloaded_files.unwrap_or(0) as usize, Vec::len)
+}
+
+#[cfg(any(windows, test))]
+fn download_report(result: &UpdateResult) -> Option<String> {
+    let reused = result.reused_files?;
+    let bytes = result.downloaded_bytes?;
+    let names = result.downloaded_file_names.as_deref().unwrap_or(&[]);
+    let files = downloaded_file_count(result);
+    let list = if names.is_empty() {
+        String::new()
+    } else {
+        format!(" Files: {}.", names.join(", "))
+    };
+    Some(format!(
+        "Downloaded files={files}; reused files={reused}; downloaded bytes={bytes}.{list}"
+    ))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -196,8 +221,8 @@ try {
 [IO.File]::WriteAllText((Join-Path $env:DRM_UPDATE_STAGE 'helper-ready'), 'ready')
 Apply-Portable $env:DRM_UPDATE_ROOT $env:DRM_UPDATE_STAGE ([int]$env:DRM_UPDATE_PID) $env:DRM_UPDATE_VERSION
 "#, "")?;
-                if let (Some(files), Some(reused), Some(bytes)) = (result.downloaded_files, result.reused_files, result.downloaded_bytes) {
-                    helper_command.env("DRM_UPDATE_REPORT", format!("Downloaded files={files}; reused files={reused}; downloaded bytes={bytes}."));
+                if let Some(report) = download_report(&result) {
+                    helper_command.env("DRM_UPDATE_REPORT", report);
                 }
                 let mut helper = helper_command.spawn().map_err(|e| format!("Не удалось запустить замену файлов: {e}"))?;
                 // Do not close the working UI if PowerShell could not parse/start.
@@ -215,11 +240,20 @@ Apply-Portable $env:DRM_UPDATE_ROOT $env:DRM_UPDATE_STAGE ([int]$env:DRM_UPDATE_
                     }
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
-                result.message = match (result.downloaded_files, result.reused_files, result.downloaded_bytes) {
-                    (Some(files), Some(reused), Some(bytes)) => format!(
-                        "Версия {latest}: загружено файлов {files} ({:.2} МиБ), повторно использовано {reused}. Перезапуск…",
-                        bytes as f64 / 1048576.0
-                    ),
+                result.message = match (result.reused_files, result.downloaded_bytes) {
+                    (Some(reused), Some(bytes)) => {
+                        let names = result.downloaded_file_names.as_deref().unwrap_or(&[]);
+                        let files = downloaded_file_count(&result);
+                        let list = if names.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" Файлы: {}.", names.join(", "))
+                        };
+                        format!(
+                            "Версия {latest}: загружено файлов {files} ({:.2} МиБ), повторно использовано {reused}.{list} Перезапуск…",
+                            bytes as f64 / 1048576.0
+                        )
+                    }
                     _ => format!("Версия {latest} проверена. Перезапуск приложения…"),
                 };
             }
@@ -239,6 +273,32 @@ pub fn update(_: &tauri::AppHandle, _tag: Option<String>) -> Result<UpdateResult
     Err("Portable update is Windows-only".into())
 }
 
+#[cfg(test)]
+mod result_tests {
+    use super::*;
+
+    #[test]
+    fn downloaded_count_prefers_present_file_list() {
+        let listed: UpdateResult = serde_json::from_str(r#"{"status":"staged","message":"","version":null,"downloadedFiles":7,"downloadedFileNames":["a.exe","SHA256SUMS.txt"],"reusedFiles":9,"downloadedBytes":123}"#).unwrap();
+        let empty: UpdateResult = serde_json::from_str(r#"{"status":"staged","message":"","version":null,"downloadedFiles":7,"downloadedFileNames":[],"reusedFiles":9,"downloadedBytes":123}"#).unwrap();
+        let legacy: UpdateResult = serde_json::from_str(r#"{"status":"staged","message":"","version":null,"downloadedFiles":7,"reusedFiles":9,"downloadedBytes":123}"#).unwrap();
+        assert_eq!(downloaded_file_count(&listed), 2);
+        assert_eq!(downloaded_file_count(&empty), 0);
+        assert_eq!(downloaded_file_count(&legacy), 7);
+        assert_eq!(
+            download_report(&listed).as_deref(),
+            Some("Downloaded files=2; reused files=9; downloaded bytes=123. Files: a.exe, SHA256SUMS.txt.")
+        );
+        assert_eq!(
+            download_report(&empty).as_deref(),
+            Some("Downloaded files=0; reused files=9; downloaded bytes=123.")
+        );
+        assert_eq!(
+            download_report(&legacy).as_deref(),
+            Some("Downloaded files=7; reused files=9; downloaded bytes=123.")
+        );
+    }
+}
 
 #[cfg(all(test, windows))]
 mod tests {

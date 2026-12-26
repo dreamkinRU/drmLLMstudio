@@ -31,3 +31,21 @@ export function performanceRam(snapshot: PerformanceSnapshot | null): ByteUsage 
 export function measuredNumber(value: number | null): number | null {
   return value !== null && Number.isFinite(value) && value >= 0 ? value : null;
 }
+
+export const VRAM_WARNING_RATIO = 0.9;
+export const TTFT_WARNING_MS = 5000;
+export type PerformanceWarning = { id: "vram" | "ttft"; message: string };
+
+export function performanceWarnings(snapshot: PerformanceSnapshot | null): PerformanceWarning[] {
+  const warnings: PerformanceWarning[] = [];
+  const vram = performanceVram(snapshot);
+  if (vram && vram.used / vram.total >= VRAM_WARNING_RATIO) {
+    const percent = (vram.used / vram.total * 100).toFixed(1);
+    warnings.push({ id: "vram", message: `VRAM устройства занята на ${percent}% (порог ${VRAM_WARNING_RATIO * 100}%). Снизьте контекст или число GPU-слоёв и повторите замер.` });
+  }
+  const ttft = measuredNumber(snapshot?.firstTokenMs ?? null);
+  if (ttft !== null && ttft > TTFT_WARNING_MS) {
+    warnings.push({ id: "ttft", message: `TTFT worker ${ttft} мс превышает порог ${TTFT_WARNING_MS} мс. Проверьте модель, контекст и загруженность устройства.` });
+  }
+  return warnings;
+}

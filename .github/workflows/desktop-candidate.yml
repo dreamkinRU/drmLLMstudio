@@ -108,6 +108,14 @@ jobs:
       - name: Validate desktop Tauri IPC permissions and command manifest
         shell: bash
         run: python tools/engineering/test_desktop_ipc_contract.py
+      - name: Parse Portable update and acceptance scripts
+        shell: powershell
+        run: |
+          foreach ($path in @('./apps/desktop/src-tauri/src/portable_update.ps1', './apps/desktop/scripts/test_portable_update.ps1', './apps/desktop/scripts/accept_modular_release.ps1')) {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path), [ref]$tokens, [ref]$errors) > $null
+            if ($errors.Count) { throw ("{0}: {1}" -f $path, ($errors | Out-String)) }
+          }
       - name: Validate Portable update and rollback on Windows PowerShell 5.1
         shell: powershell
         run: ./apps/desktop/scripts/test_portable_update.ps1
@@ -691,6 +699,9 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'drm-preview-installed'
           $stage = Join-Path $root '.drm-portable-update'
           New-Item -ItemType Directory -Path $root,$stage | Out-Null
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'drm-preview-appdata'
+          $historyDir = Join-Path $env:APPDATA 'drmLLMstudio'
+          New-Item -ItemType Directory -Path $historyDir | Out-Null
           $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
           $old = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/latest' -Headers $headers
           if ($old.draft -or $old.prerelease -or $old.tag_name -cnotmatch '^v([0-9]+\.[0-9]+\.[0-9]+)$') { throw 'Invalid Stable baseline' }
@@ -703,6 +714,10 @@ jobs:
           Assert-PortableFiles $root
           $sentinel = Join-Path $root 'user-data.txt'
           [IO.File]::WriteAllText($sentinel,'preserve')
+          $historyDb = Join-Path $historyDir 'history.sqlite3'
+          $historyCreate = & python ./apps/desktop/scripts/update_sqlite_acceptance.py create $historyDb
+          if ($LASTEXITCODE -ne 0) { throw "SQLite fixture creation failed: $historyCreate" }
+          $historyHash = ($historyCreate | ConvertFrom-Json).sha256
           $version = (Get-Content ./apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           if ([version]$version -lt [version]$current) { throw 'Preview older than Stable baseline' }
           $tag = 'preview-v' + $version + '-' + $env:GITHUB_RUN_NUMBER
@@ -713,21 +728,23 @@ jobs:
           if (!$target.prerelease -or $target.draft) { throw 'Expected published Preview' }
           $latest = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases/latest' -Headers $headers
           if ($latest.tag_name -ne $old.tag_name) { throw 'Stable changed during Preview acceptance' }
-          $expectedDownloaded = 0; $expectedReused = 0; [long]$expectedBytes = 0
+          $expectedDownloaded = 0; $expectedReused = 0; $expectedNames = @(); [long]$expectedBytes = 0
           foreach ($name in $script:PortableNames) {
             $asset = $target.assets | Where-Object { $_.name -ceq $name }
             if ((Get-FileHash (Join-Path $root $name)).Hash -ieq $asset.digest.Substring(7)) {
               if ($name -ne 'SHA256SUMS.txt') { $expectedReused++ }
             } else {
               $expectedBytes += [long]$asset.size
+              $expectedNames += $name
               if ($name -ne 'SHA256SUMS.txt') { $expectedDownloaded++ }
             }
           }
+          $expectedNameList = @($expectedNames | Sort-Object) -join ','
           $check = Prepare-Portable $root $stage $current -CheckOnly -Tag $tag
-          if ($check.status -ne 'available' -or $check.downloadBytes -ne $expectedBytes -or $expectedBytes -le 0) { throw ('Expected changed Preview: ' + ($check | ConvertTo-Json -Compress)) }
+          if ($check.status -ne 'available' -or $check.downloadBytes -ne $expectedBytes -or $expectedBytes -le 0 -or (@($check.downloadedFileNames | Sort-Object) -join ',') -cne $expectedNameList) { throw ('Expected changed Preview: ' + ($check | ConvertTo-Json -Compress) + "; expected bytes=$expectedBytes names=$expectedNameList") }
           $result = Prepare-Portable $root $stage $current -Tag $tag
-          if ($result.status -ne 'staged' -or $result.downloadedFiles -ne $expectedDownloaded -or $result.reusedFiles -ne $expectedReused -or $result.downloadedBytes -ne $expectedBytes) { throw ('Differential network update failed: ' + ($result | ConvertTo-Json -Compress)) }
-          $env:DRM_UPDATE_REPORT = "Downloaded files=$($result.downloadedFiles); reused files=$($result.reusedFiles); downloaded bytes=$($result.downloadedBytes)."
+          if ($result.status -ne 'staged' -or $result.downloadedFiles -ne $expectedDownloaded -or $result.reusedFiles -ne $expectedReused -or $result.downloadedBytes -ne $expectedBytes -or $result.downloadBytes -ne $expectedBytes -or (@($result.downloadedFileNames | Sort-Object) -join ',') -cne $expectedNameList) { throw ('Differential network update failed: ' + ($result | ConvertTo-Json -Compress) + "; expected bytes=$expectedBytes names=$expectedNameList") }
+          $env:DRM_UPDATE_REPORT = "Downloaded files=$(@($result.downloadedFileNames).Count); reused files=$($result.reusedFiles); downloaded bytes=$($result.downloadedBytes). Files: $($result.downloadedFileNames -join ', ')."
           $parent = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList '/c exit 0' -PassThru
           $parent.WaitForExit()
           Apply-Portable $root $stage $parent.Id $result.version
@@ -739,11 +756,13 @@ jobs:
             if ((Get-FileHash (Join-Path $root $name)).Hash -ine $asset.digest.Substring(7)) { throw "Installed digest mismatch: $name" }
           }
           if ([IO.File]::ReadAllText($sentinel) -ne 'preserve') { throw 'User data changed' }
+          $historyVerify = & python ./apps/desktop/scripts/update_sqlite_acceptance.py verify $historyDb $historyHash
+          if ($LASTEXITCODE -ne 0) { throw "SQLite history changed: $historyVerify" }
           $after = Prepare-Portable $root $root $version -CheckOnly -Tag $tag
           if ($after.status -ne 'current' -or $after.version -ne $tag -or $after.downloadBytes -ne 0) { throw 'Update is not idempotent for exact tag' }
           $identity = Start-Process -FilePath (Join-Path $root 'drmLLMstudio.exe') -ArgumentList @('--verify-build-tag', $embeddedTag) -WorkingDirectory $root -Wait -PassThru
           if ($identity.ExitCode -ne 0) { throw 'Updated binary reports wrong build tag' }
-          Write-Host "PASS real network differential update, restart and preserved data: $report"
+          Write-Host "PASS real network differential update, exact files/bytes, restart, SQLite history and preserved data: $report"
           Get-Process drmLLMstudio -ErrorAction SilentlyContinue | Stop-Process -Force
 
   publish_modular_preview:
