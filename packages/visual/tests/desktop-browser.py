@@ -213,7 +213,7 @@ try:
         page.keyboard.press("Control+k")
         expect(page.get_by_role("dialog")).to_be_visible()
         page.keyboard.press("Escape")
-        page.get_by_role("button",name="Чат",exact=True).click()
+        page.get_by_label("Навигация").get_by_role("button",name="▣ Чат",exact=True).click()
         performance_panel = page.locator("section.panel").filter(has_text="Performance Inspector")
         performance_panel.get_by_role("button",name="Показать",exact=True).click()
         simulator = page.get_by_test_id("resource-simulator")
