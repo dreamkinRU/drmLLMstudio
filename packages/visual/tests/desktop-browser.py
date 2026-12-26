@@ -183,6 +183,19 @@ try:
         studio.get_by_role("button", name="Откатить").click()
         expect(studio.locator(".skin-studio-status")).not_to_contain_text("Custom")
         expect(interval).to_have_value("90")
+        expect(studio.locator(".skin-studio-profile-card")).to_have_count(4)
+        severity_filter = studio.get_by_label("Фильтр критичности")
+        severity_filter.select_option("CRITICAL")
+        assert studio.locator(".rule-editor-list li").count() > 0
+        assert studio.locator(".rule-editor-list li").evaluate_all("nodes => nodes.every(node => node.dataset.severity === 'CRITICAL')")
+        severity_filter.select_option("ALL")
+        panel_order = studio.locator(".skin-studio-preview-panels article small")
+        order_before_dnd = panel_order.all_inner_texts()
+        studio.locator('.skin-studio-panel-row[data-panel-id="hardware"]').drag_to(
+            studio.locator('.skin-studio-panel-row[data-panel-id="status"]'))
+        assert panel_order.all_inner_texts() != order_before_dnd
+        studio.get_by_role("button", name="Отменить", exact=True).click()
+        expect(interval).to_have_value("90")
         summary.click()
         page.get_by_role("button", name="Внешний вид", exact=True).click()
         for profile, accent in (("Cyber Grid", "#bf9fff"), ("Terminal Classic", "#79ef8e")):

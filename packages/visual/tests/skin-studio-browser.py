@@ -6,8 +6,8 @@ or set CHROMIUM_PATH to a system Chrome). Serves apps/desktop/dist-skin on
 127.0.0.1 only; never launches Tauri, Core, or a model.
 
 Covers: Apply (incl. audit gate), Cancel, Restore, reload persistence,
-named versions, host state synchronization, panel reorder persistence,
-invalid storage fallback. Screenshots are evidence candidates, never
+named profiles, host state synchronization, panel/profile DnD and cancellation,
+Rule Editor severity filters, invalid storage fallback. Screenshots are evidence candidates, never
 approved baselines. Exit code 0 only when every check passes.
 """
 import json
@@ -61,6 +61,25 @@ def click_button(page, text):
     page.locator(".skin-studio button", has_text=text).first.click()
 
 
+def synthetic_drag(page, source_selector, target_selector, kind):
+    page.evaluate("""sourceSelector => {
+      const source = document.querySelector(sourceSelector);
+      const data = new DataTransfer();
+      window.__syntheticDnd = {source, data};
+      source.dispatchEvent(new DragEvent('dragstart', {bubbles:true, dataTransfer:data}));
+    }""", source_selector)
+    expect(page.locator(".skin-studio")).to_have_attribute("data-dragging", kind)
+    page.evaluate("""targetSelector => {
+      const {source, data} = window.__syntheticDnd;
+      const target = document.querySelector(targetSelector);
+      target.dispatchEvent(new DragEvent('dragover', {bubbles:true, cancelable:true, dataTransfer:data}));
+      target.dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer:data}));
+      source.dispatchEvent(new DragEvent('dragend', {bubbles:true, dataTransfer:data}));
+      delete window.__syntheticDnd;
+    }""", target_selector)
+    expect(page.locator(".skin-studio")).to_have_attribute("data-dragging", "none")
+
+
 def new_page(browser, base, errors, init_script=None):
     context = browser.new_context(viewport={"width": 1440, "height": 1400})
     if init_script:
@@ -107,6 +126,20 @@ def main():
             check("boot: host label synchronized",
                   host_label(page) == "Применённая тема: Industrial Glass", host_label(page))
             check("boot: no persisted payload yet", stored_payload(page) is None)
+            check("profiles: four built-in presets", page.locator(".skin-studio-profile-card").count() == 4)
+            severity_filter = page.locator('.rule-editor select[aria-label="Фильтр критичности"]')
+            check("rules: all approved severity filters",
+                  severity_filter.locator("option").all_inner_texts() ==
+                  ["Все критичности", "INFO", "SUGGESTION", "WARNING", "ERROR", "CRITICAL"])
+            severity_filter.select_option("CRITICAL")
+            critical_rules = page.locator(".rule-editor-list li")
+            check("rules: CRITICAL filter",
+                  critical_rules.count() > 0 and critical_rules.evaluate_all(
+                      "nodes => nodes.every(node => node.dataset.severity === 'CRITICAL')"))
+            severity_filter.select_option("INFO")
+            check("rules: empty INFO state", page.locator(".rule-editor-list li").count() == 0
+                  and "Нет правил" in page.locator(".rule-editor").inner_text())
+            severity_filter.select_option("ALL")
             page.screenshot(path=str(OUT / "01-boot.png"), full_page=True)
 
             # 2. Apply updates active config, host label and storage.
@@ -151,6 +184,12 @@ def main():
             check("audit gate: active unchanged", active_name(page) == "Acceptance Theme", status_text(page))
             check("audit gate: host label unchanged",
                   host_label(page) == "Применённая тема: Acceptance Theme")
+            severity_filter.select_option("CRITICAL")
+            check("rules: live audit findings use the same filter",
+                  page.locator(".rule-editor-findings li").count() > 0 and
+                  page.locator(".rule-editor-findings li").evaluate_all(
+                      "nodes => nodes.every(node => node.dataset.severity === 'CRITICAL')"))
+            severity_filter.select_option("ALL")
             page.screenshot(path=str(OUT / "03-audit-gate.png"), full_page=True)
             click_button(page, "Отменить")
 
@@ -195,12 +234,42 @@ def main():
                   [v["name"] for v in stored_payload(page)["versions"]] == ["v1"])
             page.screenshot(path=str(OUT / "05-versions.png"), full_page=True)
 
-            # 7. Panel reorder is a draft edit; Apply persists it across reload.
-            order_before = page.locator(".skin-studio-preview-panels article small").all_inner_texts()
+            # 7. Panel DnD is a draft edit; cancellation and outside drops are inert.
+            panel_order = page.locator(".skin-studio-preview-panels article small")
+            order_before = panel_order.all_inner_texts()
+            hardware_row = page.locator('.skin-studio-panel-row[data-panel-id="hardware"]')
+            status_row = page.locator('.skin-studio-panel-row[data-panel-id="status"]')
+            synthetic_drag(page, '.skin-studio-panel-row[data-panel-id="hardware"]',
+                           ".skin-studio-preview-head", "panel")
+            check("layout: drop outside a panel target is inert",
+                  panel_order.all_inner_texts() == order_before and
+                  theme_name_input(page).input_value() == "Version Base")
+            page.evaluate("""() => {
+              const source = document.querySelector('.skin-studio-panel-row[data-panel-id="hardware"]');
+              const target = document.querySelector('.skin-studio-panel-row[data-panel-id="status"]');
+              const data = new DataTransfer();
+              window.__skinDnd = {source, target, data};
+              source.dispatchEvent(new DragEvent('dragstart', {bubbles:true, dataTransfer:data}));
+              target.dispatchEvent(new DragEvent('dragover', {bubbles:true, cancelable:true, dataTransfer:data}));
+            }""")
+            expect(page.locator(".skin-studio")).to_have_attribute("data-dragging", "panel")
+            page.keyboard.press("Escape")
+            expect(page.locator(".skin-studio")).to_have_attribute("data-dragging", "none")
+            page.evaluate("""() => {
+              const {source, target, data} = window.__skinDnd;
+              target.dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer:data}));
+              source.dispatchEvent(new DragEvent('dragend', {bubbles:true, dataTransfer:data}));
+              delete window.__skinDnd;
+            }""")
+            check("layout: Escape cancels a pending drag", panel_order.all_inner_texts() == order_before)
+            hardware_row.drag_to(status_row)
+            order_dnd = panel_order.all_inner_texts()
+            check("layout: DnD reorders preview panels", order_before != order_dnd,
+                  f"{order_before} -> {order_dnd}")
             page.locator('button[aria-label="Переместить ниже: Ресурсы"]').click()
-            order_after = page.locator(".skin-studio-preview-panels article small").all_inner_texts()
-            check("layout: reorder changes preview order", order_before != order_after,
-                  f"{order_before} -> {order_after}")
+            order_after = panel_order.all_inner_texts()
+            check("layout: keyboard buttons still reorder after DnD", order_after != order_dnd,
+                  f"{order_dnd} -> {order_after}")
             click_button(page, "Применить")
             page.wait_for_selector(".skin-studio-status:has-text('Version Base')", timeout=5000)
 
@@ -239,6 +308,38 @@ def main():
             download = download_info.value
             check("export: downloads theme.drmskin", download.suggested_filename == "theme.drmskin",
                   download.suggested_filename)
+
+            page.get_by_role("button", name="Переключить сохранённый профиль v1", exact=True).click()
+            page.wait_for_selector(".skin-studio-status:has-text('Version Base')", timeout=5000)
+            check("profiles: saved profile switches without reload",
+                  active_name(page) == "Version Base" and
+                  host_label(page) == "Применённая тема: Version Base")
+            page.get_by_role("button", name="Предпросмотр профиля Cyber Grid", exact=True).click()
+            check("profiles: preview leaves active theme unchanged",
+                  theme_name_input(page).input_value() == "Cyber Grid" and
+                  active_name(page) == "Version Base")
+            click_button(page, "Отменить")
+            page.evaluate("window.__profileSwitchMarker = 'alive'")
+            page.get_by_role("button", name="Переключить профиль Terminal Classic", exact=True).click()
+            page.wait_for_selector(".skin-studio-status:has-text('Terminal Classic')", timeout=5000)
+            check("profiles: built-in switch applies without reload",
+                  active_name(page) == "Terminal Classic" and
+                  host_label(page) == "Применённая тема: Terminal Classic" and
+                  page.evaluate("window.__profileSwitchMarker") == "alive")
+            synthetic_drag(page, '.skin-studio-profile-card[data-profile-id="cyber"]',
+                           ".skin-studio-preview-head", "profile")
+            check("profiles: DnD previews without applying",
+                  theme_name_input(page).input_value() == "Cyber Grid" and
+                  active_name(page) == "Terminal Classic")
+            expect(page.locator(".skin-studio")).to_have_attribute("data-dragging", "none")
+            click_button(page, "Отменить")
+            synthetic_drag(page, '.skin-studio-profile-card[data-profile-id="cyber"]',
+                           ".skin-studio-head", "profile")
+            check("profiles: drop outside preview is inert",
+                  theme_name_input(page).input_value() == "Terminal Classic" and
+                  active_name(page) == "Terminal Classic")
+            page.get_by_label("Плавные переходы").check()
+            expect(page.locator(".skin-studio")).to_have_attribute("data-motion", "true")
             context.close()
 
             # 9. Invalid storage fallback: corrupt, foreign, schema-invalid and
