@@ -14,6 +14,21 @@ function Get-BenchmarkReportSchema {
   return $script:BenchmarkReportSchema
 }
 
+function Get-BenchmarkWebView2Version {
+  $clientId = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+  $paths = @(
+    "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$clientId",
+    "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$clientId",
+    "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$clientId",
+    "HKCU:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$clientId"
+  )
+  foreach ($path in $paths) {
+    $property = Get-ItemProperty -LiteralPath $path -Name 'pv' -ErrorAction SilentlyContinue
+    if ($null -ne $property -and -not [string]::IsNullOrWhiteSpace([string]$property.pv)) { return [string]$property.pv }
+  }
+  return 'NOT_CAPTURED'
+}
+
 function Test-BenchmarkProperty {
   param([object]$InputObject, [string]$Name)
   if ($null -eq $InputObject) { return $false }
@@ -262,17 +277,21 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Threading;
 
 namespace BenchmarkLab
 {
     public sealed class ProcessMemorySampler : IDisposable
     {
+        private const int MaxSamples = 100000;
         private readonly int pid;
         private readonly object sync = new object();
         private readonly List<long> samples = new List<long>();
+        private readonly List<long> osPeakSamples = new List<long>();
         private readonly Timer timer;
-        private long peak;
+        private bool overflow;
+        private int disposed;
 
         public ProcessMemorySampler(int pid)
         {
@@ -291,9 +310,13 @@ namespace BenchmarkLab
                     long osPeak = process.PeakWorkingSet64;
                     lock (sync)
                     {
+                        if (samples.Count >= MaxSamples)
+                        {
+                            overflow = true;
+                            return;
+                        }
                         samples.Add(current);
-                        if (samples.Count > 10) samples.RemoveAt(0);
-                        peak = Math.Max(peak, Math.Max(current, osPeak));
+                        osPeakSamples.Add(osPeak);
                     }
                 }
             }
@@ -304,10 +327,18 @@ namespace BenchmarkLab
         {
             lock (sync)
             {
-                long steady = 0;
-                if (samples.Count > 0)
+                if (overflow) throw new InvalidOperationException("RAM sample capacity exceeded");
+                long peak = 0;
+                for (int index = 0; index < samples.Count; index++)
                 {
-                    long[] ordered = samples.OrderBy(value => value).ToArray();
+                    peak = Math.Max(peak, Math.Max(samples[index], osPeakSamples[index]));
+                }
+                long steady = 0;
+                int start = Math.Max(0, samples.Count - 10);
+                int count = samples.Count - start;
+                if (count > 0)
+                {
+                    long[] ordered = samples.GetRange(start, count).OrderBy(value => value).ToArray();
                     int index = (int)Math.Ceiling(0.5 * ordered.Length) - 1;
                     steady = ordered[Math.Max(0, index)];
                 }
@@ -315,9 +346,34 @@ namespace BenchmarkLab
             }
         }
 
+        public string Csv()
+        {
+            lock (sync)
+            {
+                if (overflow) throw new InvalidOperationException("RAM sample capacity exceeded");
+                StringBuilder csv = new StringBuilder();
+                csv.AppendLine("sample_index,working_set_bytes,os_peak_working_set_bytes");
+                for (int index = 0; index < samples.Count; index++)
+                {
+                    csv.Append(index.ToString(CultureInfo.InvariantCulture));
+                    csv.Append(',');
+                    csv.Append(samples[index].ToString(CultureInfo.InvariantCulture));
+                    csv.Append(',');
+                    csv.Append(osPeakSamples[index].ToString(CultureInfo.InvariantCulture));
+                    csv.AppendLine();
+                }
+                return csv.ToString();
+            }
+        }
+
         public void Dispose()
         {
-            timer.Dispose();
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            using (ManualResetEvent stopped = new ManualResetEvent(false))
+            {
+                timer.Dispose(stopped);
+                stopped.WaitOne();
+            }
         }
     }
 }

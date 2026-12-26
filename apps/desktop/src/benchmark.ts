@@ -30,6 +30,9 @@ export type BenchmarkReport = {
   createdUtc: string;
   environment: {
     os: string;
+    osBuild: string;
+    powerShell: string;
+    webView2: string;
     cpu: string;
     ramBytes: number;
     gpus: { name: string; driverVersion: string }[];
@@ -65,6 +68,7 @@ const stringValue = (value: unknown, path: string, max = 256): string => {
   if (typeof value !== "string" || value.length === 0 || value.length > max) throw new Error(`${path}: invalid string`);
   return value;
 };
+const optionalMetadataString = (value: unknown, path: string): string => value === undefined ? "NOT_CAPTURED" : stringValue(value, path, 128);
 const numberValue = (value: unknown, path: string, min: number, max: number, integer = false): number => {
   if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max || (integer && !Number.isSafeInteger(value))) throw new Error(`${path}: invalid number`);
   return value;
@@ -147,6 +151,9 @@ export function parseBenchmarkReport(text: string): BenchmarkReport {
   });
   const environment = {
     os: stringValue(environmentValue.os, "benchmark report.environment.os"),
+    osBuild: optionalMetadataString(environmentValue.osBuild, "benchmark report.environment.osBuild"),
+    powerShell: optionalMetadataString(environmentValue.powerShell, "benchmark report.environment.powerShell"),
+    webView2: optionalMetadataString(environmentValue.webView2, "benchmark report.environment.webView2"),
     cpu: stringValue(environmentValue.cpu, "benchmark report.environment.cpu"),
     ramBytes: numberValue(environmentValue.ramBytes, "benchmark report.environment.ramBytes", 1, Number.MAX_SAFE_INTEGER, true),
     gpus,

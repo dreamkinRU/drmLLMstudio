@@ -2,7 +2,7 @@
 
 ## Benchmark Lab v1 — current versioned three-tier suite
 
-Для #374 используйте PowerShell 5.1 harness: [owner runbook Windows 10 + RX 7800 XT](RUNBOOK_RX7800XT.md), [suite template](suite.v1.example.json), [runner](Invoke-BenchmarkLab.ps1) и [synthetic self-test](Test-BenchmarkLab.ps1). Он фиксирует small/medium/large GGUF identity, cold/warm repetitions, 12 measured/derived metrics, raw JSONL и report для Performance Inspector. Физический baseline: [NOT RUN](../../../docs/quality/BENCHMARK_BASELINE_v0.1.20.md).
+Для #392 используйте PowerShell 5.1 harness: [owner runbook Windows 10 + RX 7800 XT](RUNBOOK_RX7800XT.md), [suite template](suite.v1.example.json), [runner](Invoke-BenchmarkLab.ps1) и [synthetic self-test](Test-BenchmarkLab.ps1). Он фиксирует small/medium/large GGUF identity, cold/warm repetitions, 12 measured/derived metrics, raw JSONL и report для Performance Inspector. Физический baseline: [NOT RUN](../../../docs/quality/BENCHMARK_BASELINE_v0.1.21.md). В v0.1.21 добавлены OS build/PowerShell/WebView2 metadata, per-process raw RAM CSV и post-run revalidation pinned worker/GGUF; старые v1 reports импортируются с `NOT_CAPTURED` для отсутствующих metadata.
 
 ```powershell
 & './tools/llama-native/bench/Test-BenchmarkLab.ps1'

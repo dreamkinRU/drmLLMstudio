@@ -2,7 +2,7 @@
 
 Этот runbook предназначен для владельца и физического железа. CI и synthetic self-test не выполняют inference и не создают performance baseline. Текущий физический статус: **NOT RUN**.
 
-Связанные материалы: [versioned suite](suite.v1.example.json) · [runner](Invoke-BenchmarkLab.ps1) · [self-test](Test-BenchmarkLab.ps1) · [baseline v0.1.20](../../../docs/quality/BENCHMARK_BASELINE_v0.1.20.md).
+Связанные материалы: [versioned suite](suite.v1.example.json) · [runner](Invoke-BenchmarkLab.ps1) · [self-test](Test-BenchmarkLab.ps1) · [baseline v0.1.21](../../../docs/quality/BENCHMARK_BASELINE_v0.1.21.md).
 
 ## 1. Границы и необходимое окружение
 
@@ -18,7 +18,7 @@
 $PSVersionTable.PSVersion
 ```
 
-Ожидается `Major=5`, `Minor=1`. Команда только сообщает версию; несоответствие означает **NOT RUN**, а не причину устанавливать другой runtime.
+Ожидается `Major=5`, `Minor=1`, `PSEdition=Desktop`. Runner повторно проверяет это и останавливается при несоответствии; это не причина устанавливать другой runtime. В report также сохраняются OS build, PowerShell version, GPU driver и WebView2 `pv` из штатного Windows Registry. `NOT_CAPTURED` для WebView2 не закрывает environment acceptance для v0.1.21.
 
 ## 2. Synthetic self-test без GPU и GGUF
 
@@ -34,7 +34,7 @@ $PSVersionTable.PSVersion
 BENCHMARK_LAB_SELF_TEST_PASS synthetic only; no inference, GGUF model or GPU benchmark executed
 ```
 
-Self-test проверяет parse, suite validation, file identity tamper rejection, wire roundtrip/truncation, VRAM bounds, cold/warm/partial aggregation и sampler текущего процесса. Он **не** проверяет физический worker, модель, Vulkan или RX 7800 XT.
+Self-test проверяет parse, suite validation, file identity tamper rejection, wire roundtrip/truncation, VRAM bounds, cold/warm/partial aggregation, WebView2 registry query и sampler текущего процесса включая RAM CSV. Он **не** проверяет физический worker, модель, Vulkan или RX 7800 XT.
 
 ## 3. Зафиксировать source, worker и модели до замеров
 
@@ -75,7 +75,7 @@ Get-Content -LiteralPath $suitePath -Raw
 - `sourceSha` совпадает с проверяемым commit, worker собран именно из него;
 - у всех tiers одинаковые `backend`, `context`, `outputTokens`, `threads`, `gpuLayers`, если результаты будут сравниваться между tiers;
 - fixed prompts, `seed=0`, sampling, `repetitions`, `warmupRepetitions` и `cacheModes` не менялись после начала серии;
-- model hash и byte length соответствуют именно выбранным GGUF. Runner повторно проверяет worker/model identity и останавливается при mismatch.
+- model hash и byte length соответствуют именно выбранным GGUF. Runner проверяет worker/model identity до запуска и повторно после всех repetitions; mismatch или замена файла во время run останавливает report.
 
 Сохраните отдельно модель, quant, revision, license и источник каждого GGUF: локальный path и hash не заменяют model card/provenance.
 
@@ -102,7 +102,7 @@ Methodology, зафиксированная runner:
 - **warm:** warmup turns и все measured repetitions проходят в одном resident worker process; process-level metrics поэтому имеют `n=1`, а turn-level — `n=repetitions`.
 - Одинаковая sequence fixed prompts используется для всех tiers. Все repetitions входят в nearest-rank `median=p50` и `p95`; outliers не удаляются.
 - TTFT — native worker `first_token_ms`, не end-to-end latency. Prefill tokens/s и device VRAM used помечены `derived`; native decode tokens/s и timings — `measured`.
-- RAM — WorkingSet64/PeakWorkingSet64 worker process, не private/commit/system RAM. Steady RAM — median последних до 10 samples с интервалом 100 ms перед close stdin.
+- RAM — WorkingSet64/PeakWorkingSet64 worker process, не private/commit/system RAM. Steady RAM — median последних до 10 samples с интервалом 100 ms перед close stdin. Все samples сохраняются в per-process `raw/*-ram.csv`; буфер ограничен 100000 samples, переполнение явно останавливает run.
 - VRAM — device-wide `gpu_total_bytes - gpu_free_bytes` из native metrics на loading/ready/metrics events. Peak — maximum всех samples; steady — nearest-rank median последних до 10 samples. Это не process-attributed VRAM.
 - Unload — интервал от close worker stdin до process exit, включая process teardown, не только model free.
 - Ready event должен подтвердить `backend=vulkan` и device name с `RX 7800 XT`; terminal error, nonzero exit code или mismatch устройства завершают run как FAIL, а не `MEASURED_COMPLETE`.
@@ -114,7 +114,8 @@ Methodology, зафиксированная runner:
 ```text
 benchmark-report.json       aggregated report for Performance Inspector
 suite.used.json             exact versioned suite, включая prompts и pinned identity
-raw/raw.jsonl               config/load/turn/vram/process records
+raw/raw.jsonl               config/load/turn/vram/process/identity records
+raw/*-ram.csv               per-process WorkingSet64/PeakWorkingSet64 samples
 stderr/*.log                per-process native stderr
 work/                       per-process rw working directories
 ```
@@ -127,11 +128,11 @@ work/                       per-process rw working directories
 
 1. Откройте Desktop → Performance Inspector → live metrics → **Показать**.
 2. В **Benchmark Lab** выберите `benchmark-report.json` через **Импорт Benchmark Lab report**.
-3. Проверьте source/worker SHA, environment, workload, три tiers, cold/warm runs, `median / p95`, `n=sampleCount/expectedCount`, подписи `measured/derived` и «—» для unknown.
+3. Проверьте source/worker SHA, OS build, PowerShell, WebView2, GPU/driver, workload, три tiers, cold/warm runs, `median / p95`, `n=sampleCount/expectedCount`, подписи `measured/derived` и «—» для unknown.
 4. Импорт локальный: component не использует network, не запускает inference и не подменяет live telemetry.
 
 Chromium fixture/screenshot доказывает только UI import synthetic report; это не physical Windows/WebView2 или GPU evidence.
 
 ## 7. Публикация результата
 
-Приложите к issue/PR или другому одобренному владельцем evidence store exact `benchmark-report.json`, `suite.used.json`, `raw/raw.jsonl` и `stderr/*.log`, затем обновите [BENCHMARK_BASELINE_v0.1.20.md](../../../docs/quality/BENCHMARK_BASELINE_v0.1.20.md) прямыми ссылками. Запишите OS build, CPU/RAM, GPU/driver, power/thermal/background load, source/worker/model hashes, repetitions, failures и outliers. Каждый новый прогон получает новый directory и новую запись; исторические raw logs не перезаписываются.
+Приложите к issue/PR или другому одобренному владельцем evidence store exact `benchmark-report.json`, `suite.used.json`, `raw/raw.jsonl`, все `raw/*-ram.csv` и `stderr/*.log`, затем обновите [BENCHMARK_BASELINE_v0.1.21.md](../../../docs/quality/BENCHMARK_BASELINE_v0.1.21.md) прямыми ссылками. Запишите OS build, PowerShell 5.1, WebView2, CPU/RAM, GPU/driver, power/thermal/background load, source/worker/model hashes, repetitions, failures и outliers. Каждый новый прогон получает новый directory и новую запись; исторические raw logs не перезаписываются.

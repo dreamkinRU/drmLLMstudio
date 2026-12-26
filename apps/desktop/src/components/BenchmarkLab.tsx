@@ -69,6 +69,8 @@ export function BenchmarkLab() {
         <dt>Source SHA</dt><dd><code>{report.sourceSha}</code></dd>
         <dt>Worker SHA-256 / wire</dt><dd><code>{report.worker.sha256}</code> / v{report.worker.wireVersion}</dd>
         <dt>Environment</dt><dd>{report.environment.os} · {report.environment.cpu} · {report.environment.gpus.map(gpu => `${gpu.name} (${gpu.driverVersion})`).join(", ")}</dd>
+        <dt>OS build / PowerShell</dt><dd>{report.environment.osBuild} · {report.environment.powerShell}</dd>
+        <dt>WebView2</dt><dd>{report.environment.webView2}</dd>
         <dt>Workload</dt><dd>seed={report.workload.seed} · temp={report.workload.sampling.temperature} · topK={report.workload.sampling.topK} · topP={report.workload.sampling.topP} · repeat={report.workload.sampling.repeatPenalty} · repetitions={report.workload.repetitions} · warmup={report.workload.warmupRepetitions}</dd>
         <dt>Method</dt><dd>{report.workload.percentileMethod}</dd>
         <dt>Thermal</dt><dd>{report.environment.thermal}</dd>

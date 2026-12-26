@@ -29,9 +29,12 @@ function Get-BenchmarkEnvironment {
   if ($processors.Count -eq 0) { throw 'CPU identity unavailable' }
   $processor = $processors[0]
   $osName = [string]$os.Caption + ' ' + [string]$os.Version
+  $osBuild = [string]$os.BuildNumber
   $cpuName = [string]$processor.Name
   $ramBytes = [long]$os.TotalVisibleMemorySize * 1024
-  if ([string]::IsNullOrWhiteSpace($osName) -or [string]::IsNullOrWhiteSpace($cpuName) -or $ramBytes -le 0) { throw 'OS, CPU or RAM identity unavailable' }
+  if ([string]::IsNullOrWhiteSpace($osName) -or [string]::IsNullOrWhiteSpace($osBuild) -or [string]::IsNullOrWhiteSpace($cpuName) -or $ramBytes -le 0) { throw 'OS, CPU or RAM identity unavailable' }
+  $webView2 = Get-BenchmarkWebView2Version
+  $powerShell = 'WindowsPowerShell ' + $PSVersionTable.PSVersion.ToString()
   $gpus = @(Get-CimInstance Win32_VideoController)
   if ($ExpectedGpuName -and @($gpus | Where-Object { $_.Name -like "*$ExpectedGpuName*" }).Count -eq 0) {
     throw "Expected GPU not found: $ExpectedGpuName"
@@ -46,6 +49,9 @@ function Get-BenchmarkEnvironment {
   if ($gpuReports.Count -eq 0) { throw 'GPU inventory unavailable' }
   return [pscustomobject]@{
     os = $osName
+    osBuild = $osBuild
+    powerShell = $powerShell
+    webView2 = $webView2
     cpu = $cpuName
     ramBytes = $ramBytes
     ramAvailableBytes = [long]$os.FreePhysicalMemory * 1024
@@ -153,6 +159,8 @@ function Invoke-BenchmarkProcess {
   if (@($Prompts).Count -ne $WarmupTurns + $MeasuredTurns -or $MeasuredTurns -lt 1 -or $WarmupTurns -lt 0) { throw 'Prompt count does not match warmup/measured turns' }
   $rw = Join-Path $WorkDirectory 'rw'
   New-Item -ItemType Directory -Path $rw -Force | Out-Null
+  $ramRawName = '{0}-{1}-{2}-ram.csv' -f $Tier, $Cache, [string]$RunIndex
+  $ramRawPath = Join-Path (Split-Path -Parent $RawPath) $ramRawName
   $startInfo = [Diagnostics.ProcessStartInfo]::new()
   $startInfo.FileName = $WorkerPath
   $startInfo.WorkingDirectory = $rw
@@ -331,9 +339,12 @@ function Invoke-BenchmarkProcess {
     $exited = $process.WaitForExit($TimeoutMs)
     $unloadWatch.Stop()
     if (-not $exited) { throw 'Worker unload timeout' }
+    $sampler.Dispose()
     $memoryAfter = ConvertTo-BenchmarkMemoryReport -Report $sampler.Report()
     $peakRam = $memoryBefore.peak
     if ($null -ne $memoryAfter.peak -and ($null -eq $peakRam -or $memoryAfter.peak -gt $peakRam)) { $peakRam = $memoryAfter.peak }
+    [IO.File]::WriteAllText($ramRawPath, [string]($sampler.Csv()), [Text.UTF8Encoding]::new($false))
+    $steadyRamSampleCount = [Math]::Min(10, $memoryBefore.count)
     $vramPeak = $null
     $vramSteady = $null
     if (@($vramSamples).Count -gt 0) {
@@ -362,6 +373,9 @@ function Invoke-BenchmarkProcess {
       measured = [pscustomobject]@{
         worker_peak_ram_bytes = $peakRam
         worker_steady_ram_bytes = $memoryBefore.steady
+        ram_sample_count = $memoryAfter.count
+        ram_steady_sample_count = $steadyRamSampleCount
+        ram_raw_file = $ramRawName
         device_vram_peak_used_bytes = $vramPeak
         device_vram_steady_used_bytes = $vramSteady
         unload_process_ms = $unloadWatch.ElapsedMilliseconds
@@ -385,9 +399,13 @@ function Invoke-BenchmarkProcess {
       }
       $process.Dispose()
     }
+    if ($null -ne $sampler -and -not ([IO.File]::Exists($ramRawPath))) {
+      try { [IO.File]::WriteAllText($ramRawPath, [string]($sampler.Csv()), [Text.UTF8Encoding]::new($false)) } catch { }
+    }
   }
 }
 
+if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'Benchmark Lab requires native Windows PowerShell 5.1' }
 if ($TimeoutMs -lt 1000) { throw 'TimeoutMs must be at least 1000' }
 $suite = Read-BenchmarkSuite -Path $SuitePath
 $worker = Get-BenchmarkFileIdentity -Path $WorkerPath
@@ -456,6 +474,18 @@ foreach ($tier in @($suite.tiers)) {
     runs = $runReports
   }
 }
+$workerAfter = Get-BenchmarkFileIdentity -Path $WorkerPath
+if ($workerAfter.sha256 -cne $worker.sha256 -or $workerAfter.bytes -ne $worker.bytes) { throw 'Pinned worker changed during benchmark run' }
+$verifiedModels = @()
+foreach ($tier in @($suite.tiers)) {
+  $actual = Test-BenchmarkModelIdentity -Tier $tier
+  $verifiedModels += [pscustomobject]@{ tier = [string]$tier.tier; sha256 = $actual.sha256; bytes = $actual.bytes }
+}
+Write-BenchmarkRecord -Path $rawPath -Record ([pscustomobject]@{
+  record = 'identity_verification'
+  phase = 'after'
+  measured = [pscustomobject]@{ worker_sha256 = $workerAfter.sha256; worker_bytes = $workerAfter.bytes; models = $verifiedModels }
+})
 $status = 'MEASURED_COMPLETE'
 foreach ($tier in $tierReports) {
   foreach ($run in $tier.runs) {

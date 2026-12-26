@@ -39,7 +39,9 @@ def benchmark_report():
         "schema": "drm.benchmark-lab.report.v1", "suiteVersion": 1,
         "status": "MEASURED_COMPLETE", "sourceSha": "a" * 40,
         "createdUtc": "2026-01-01T00:00:00.000Z",
-        "environment": {"os": "Windows 10 19045", "cpu": "Fixture CPU", "ramBytes": 17179869184,
+        "environment": {"os": "Windows 10 19045", "osBuild": "19045",
+                        "powerShell": "WindowsPowerShell 5.1.19045.1", "webView2": "131.0.0.0",
+                        "cpu": "Fixture CPU", "ramBytes": 17179869184,
                         "gpus": [{"name": "Radeon RX 7800 XT", "driverVersion": "1.0"}],
                         "thermal": "NOT_CAPTURED"},
         "workload": {"promptSha256": ["c" * 64], "promptBytes": [32], "seed": 0,
@@ -576,6 +578,8 @@ try:
         expect(benchmark.get_by_text("TTFT worker · measured", exact=True).first).to_be_visible()
         expect(benchmark.get_by_text("100 мс / 100 мс · n=2/2", exact=True).first).to_be_visible()
         expect(benchmark.locator("article h4").filter(has_text="small")).to_have_count(1)
+        expect(benchmark.get_by_text("131.0.0.0", exact=True)).to_be_visible()
+        expect(benchmark.get_by_text("19045 · WindowsPowerShell 5.1.19045.1", exact=True)).to_be_visible()
         runtime.screenshot(path=str(OUT/"benchmark-lab-import.png"), animations="disabled")
         rejected_report = benchmark_report()
         rejected_report["status"] = "ESTIMATED"
