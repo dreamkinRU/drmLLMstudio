@@ -90,10 +90,10 @@ Assert-Throws { Read-BenchmarkFrame -Stream $truncated -TimeoutMs 1000 } 'trunca
 $stream.Dispose()
 $truncated.Dispose()
 
-$metrics = ConvertTo-BenchmarkMetrics -Report "stage=decoding`gngpu_total_bytes=1000`gngpu_free_bytes=250"
+$metrics = ConvertTo-BenchmarkMetrics -Report "stage=decoding`gpu_total_bytes=1000`gpu_free_bytes=250"
 $usage = Get-BenchmarkVramUsage -Metrics $metrics
 Assert-Equal 750 $usage.usedBytes 'derived device VRAM used'
-$badMetrics = ConvertTo-BenchmarkMetrics -Report "gpu_total_bytes=1000`gngpu_free_bytes=1001"
+$badMetrics = ConvertTo-BenchmarkMetrics -Report "gpu_total_bytes=1000`gpu_free_bytes=1001"
 Assert-Throws { Get-BenchmarkVramUsage -Metrics $badMetrics } 'free VRAM above total must be rejected'
 
 $cold = @(New-TestProcess -Run 1 -Ttft 100 -Rate 10 -Vram 8000; New-TestProcess -Run 2 -Ttft 200 -Rate 20 -Vram 9000)
