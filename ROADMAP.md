@@ -6,7 +6,7 @@
 ## Текущий статус
 
 **Latest Stable:** `v0.1.19` (2026-12-24)
-**Held Candidate:** `preview-modular-v0.1.20-745` (pre-release, ожидает решения владельца)
+**Modular Preview:** [`preview-modular-v0.1.20-745`](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/preview-modular-v0.1.20-745) — опубликован как prerelease; **Stable `v0.1.20`: HOLD**
 **Next Stable Notes:** [v0.1.20](docs/releases/v0.1.20.md) — подготовлены; `stable-publish: hold` сохранён
 **Scope:** local-only Windows Portable, GGUF inference (CPU/Vulkan)
 
@@ -36,7 +36,7 @@
   - [Scope / Route](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51964412422) — `full=true`, `success`
   - [Fast](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51964415851) — `full=true`; engineering, browser и Core / Windows `success`
   - [Production](https://github.com/dreamkinRU/drmLLMstudio/actions/runs/51963958123) — `full=true`; desktop 141s, 8 cache hits, native integration 25/25 и GGUF acceptance PASS
-- [ ] Решение по `preview-modular-v0.1.20-745` (publish / hold / abort) — требуется явное решение владельца
+- [x] Решение по `preview-modular-v0.1.20-745` / Stable `v0.1.20` — **HOLD подтверждён владельцем** ([#324](https://github.com/dreamkinRU/drmLLMstudio/issues/324#issuecomment-8085698381)); preview остаётся published prerelease, Stable не публикуется
 - [ ] Физическая приёмка Skin Studio на Windows/WebView2
 
 ### Приоритет 2: Развитие local-only scope
