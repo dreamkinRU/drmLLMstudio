@@ -484,7 +484,7 @@ impl LocalInference {
                             report: report.to_owned(),
                         });
                     },
-                );
+                )
             })();
             let state = if result.is_ok() {
                 GenerationState::Completed
