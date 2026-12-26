@@ -395,7 +395,7 @@ try {
         }
     }
     function Start-Process {
-        param($FilePath,$ArgumentList,$WorkingDirectory,$PassThru,$Wait)
+        param($FilePath,$ArgumentList,$WorkingDirectory,[switch]$PassThru,[switch]$Wait)
         $arguments = @($ArgumentList) -join ' '
         $script:acceptStartCalls += @{file=$FilePath;arguments=$arguments;workingDirectory=$WorkingDirectory}
         $isCheck = $arguments -ceq '--self-check'
