@@ -306,6 +306,27 @@ try {
     $rollbackEvidence = Assert-RollbackResult 'corrupted-staged-hash-rollback-restart' $faultRoot $faultStage $faultReport $baselineHashes $historyDb $sqliteBefore
     $evidence.scenarios += $rollbackEvidence
 
+    $leftoverRoot = Join-Path $work 'leftover-installed'
+    $leftoverStage = Join-Path $leftoverRoot '.drm-portable-update'
+    Copy-Inventory $baselineCopy $leftoverRoot
+    Copy-Inventory $root (Join-Path $leftoverStage 'next')
+    Copy-Inventory $baselineCopy (Join-Path $leftoverStage 'backup')
+    $leftoverMarker = Join-Path $leftoverStage 'backup/INTERRUPTED.marker'
+    [IO.File]::WriteAllText($leftoverMarker, 'preserve interrupted apply evidence')
+    $env:DRM_INSTALLED_TAG = $BaselineTag
+    $leftoverFailure = $null
+    try { Prepare-Portable $leftoverRoot $leftoverStage $CurrentVersion | Out-Null } catch { $leftoverFailure = $_.Exception.Message }
+    if ($null -eq $leftoverFailure) { throw 'Existing interrupted stage was overwritten instead of rejected.' }
+    if (!(Test-Path -LiteralPath $leftoverMarker)) { throw 'Interrupted stage backup was removed.' }
+    Assert-InventoryHashes $leftoverRoot $baselineHashes
+    Restore-PortableFiles $leftoverRoot (Join-Path $leftoverStage 'backup')
+    Assert-InventoryHashes $leftoverRoot $baselineHashes
+    Assert-PortableFiles $leftoverRoot
+    if ((Get-FileHash -LiteralPath $historyDb -Algorithm SHA256).Hash -cne $sqliteBefore) { throw 'Stage leftover recovery changed SQLite bytes.' }
+    if (!(Test-Path -LiteralPath $leftoverMarker)) { throw 'Recovery removed interrupted stage evidence.' }
+    Remove-Item -LiteralPath $leftoverStage -Recurse -Force
+    $evidence.scenarios += @{ scenario = 'interrupted-apply-stage-leftovers-recovery'; status = 'PASS'; rejectedError = $leftoverFailure }
+
     if ((Get-FileHash -LiteralPath $sourceSqlitePath -Algorithm SHA256).Hash -cne $sourceHashBefore) { throw 'Source SQLite was modified.' }
     $evidence.sqlite = @{
         sourceSha256 = $sourceHashBefore.ToLowerInvariant()

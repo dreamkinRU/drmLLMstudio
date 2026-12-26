@@ -33,7 +33,7 @@ Harness вычисляет ожидание из actual asset sizes/digests пе
 
 ## Компоненты
 
-- [Automated Stable harness](../../apps/desktop/scripts/accept_stable_release.ps1): real public download, check, differential stage, apply, actual EXE `--self-check`, restart, build-tag identity, idempotence, explicit rollback и corrupted-staged-hash recovery. Работает на Windows PowerShell 5.1 без Python и без новых packages.
+- [Automated Stable harness](../../apps/desktop/scripts/accept_stable_release.ps1): real public download, check, differential stage, apply, actual EXE `--self-check`, restart, build-tag identity, idempotence, explicit rollback, corrupted-staged-hash recovery и interrupted stage-leftover recovery. Работает на Windows PowerShell 5.1 без Python и без новых packages.
 - [Win10 manual runbook](UPDATER_ACCEPTANCE_WIN10.ps1): native PS 5.1 wrapper с pinned SHA и ручным UI/SQLite/independent-review checklist.
 - [Portable update tests](../../apps/desktop/scripts/test_portable_update.ps1): локальные filesystem/network/process-facade fixtures, включая corrupted download, self-check failure, interrupted apply и SQLite schema-v3 content verification через существующий [helper](../../apps/desktop/scripts/update_sqlite_acceptance.py).
 - [Desktop CI](../../.github/workflows/desktop-candidate.yml): parse всех изменённых PS scripts через Windows PowerShell 5.1 и запуск расширенного `test_portable_update.ps1`. Live network/UI acceptance не запускается неявно на каждом PR.
@@ -77,7 +77,7 @@ $db = "$env:APPDATA\drmLLMstudio\history.sqlite3"
 | Idempotence | Repeated check после apply | Repeated automatic check | `status=current`, `downloadBytes=0` |
 | Corrupted download | Same-length tamper → SHA-256 mismatch до apply | Same-length corrupted staged EXE → Apply recovery | Baseline files/SQLite сохранены; corrupted self-check не запускается; rollback restart |
 | Self-check failure | Exit 23 после replacement | Не injectируется в published EXE | Automatic restore и restart baseline |
-| Interrupted apply | Exclusive lock на `SHA256SUMS.txt` после partial replacement | Не injectируется в live published package | Automatic restore всех changed files, stage cleanup и restart |
+| Interrupted apply | Exclusive lock на `SHA256SUMS.txt` после partial replacement | Leftover `next` + `backup`: repeat stage rejected, `Restore-PortableFiles` readback | Handled error делает restore/restart/cleanup; hard-leftover fixture сохраняет backup до явного recovery и только потом удаляет stage |
 | Explicit rollback | Replace → Restore | Target → baseline copy | Exact baseline hashes и user sentinel |
 | SQLite preservation | Schema v3, `quick_check`, rows/migrations и bytes | Owner-supplied DB byte hash до/после | Нет изменения DB; source DB также unchanged |
 
@@ -96,6 +96,6 @@ Simulated process facade в локальном fixture **не является r
 
 При hash/self-check/interruption FAIL updater должен восстановить baseline и перезапустить его. При recovery error остановиться, сохранить stage/backup и передать exact path владельцу; release не удалять и не перезаписывать. Ручной rollback выполняется на отдельной baseline copy через `Replace-PortableFiles` → `Restore-PortableFiles` с readback hashes.
 
-Не доказываются: транзакция при отключении питания, цифровая подпись/SBOM, protected AppContainer/DRMF, физический GPU/Vulkan и полное G6. SHA-256 detects corruption, но не заменяет signature/trust proof. См. [acceptance rules](ACCEPTANCE.md) и [R1 native acceptance plan](../engineering/R1_NATIVE_ACCEPTANCE_PLAN.md).
+Leftover-stage case — deterministic fixture прерванного apply, не доказательство транзакции при реальном отключении питания. Не доказываются: power-loss atomicity, цифровая подпись/SBOM, protected AppContainer/DRMF, физический GPU/Vulkan и полное G6. SHA-256 detects corruption, но не заменяет signature/trust proof. См. [acceptance rules](ACCEPTANCE.md) и [R1 native acceptance plan](../engineering/R1_NATIVE_ACCEPTANCE_PLAN.md).
 
 Итоговый physical acceptance остаётся **PARTIAL**, пока manual UI/SQLite checklist, raw evidence и независимое review не отмечены PASS на exact release artifact.
