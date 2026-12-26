@@ -9,6 +9,7 @@ import { createSkinSession } from "./session.mjs";
 import type { SkinStorage } from "./session.mjs";
 import { applySkinProfile, skinProfiles } from "./profiles.mjs";
 import { RuleEditor } from "./RuleEditor";
+import { FilePicker } from "./FilePicker";
 
 type DragState = { kind: "panel"; id: PanelId } | { kind: "profile"; id: string };
 
@@ -188,8 +189,8 @@ export function SkinStudio({ initial, onApply, storage }: {
         </fieldset>
         <fieldset><legend>Типографика и плотность</legend>
           <label>Шрифт<select value={d.skin.font} onChange={e => changeSkin({font:e.target.value as Config["skin"]["font"]})}>
-            <option value="system">System / Segoe UI</option><option value="sans">Sans</option>
-            <option value="mono">Monospace</option></select></label>
+            <option value="system">Системный / Segoe UI</option><option value="sans">Без засечек</option>
+            <option value="mono">Моноширинный</option></select></label>
           <label>Размер: {d.skin.fontSize}px<input type="range" min={12} max={22}
             value={d.skin.fontSize} onChange={e => changeSkin({fontSize:Number(e.target.value)})}/></label>
           <label>Плотность<select value={d.skin.density} onChange={e => changeSkin({density:e.target.value as Config["skin"]["density"]})}>
@@ -233,7 +234,7 @@ export function SkinStudio({ initial, onApply, storage }: {
                 disabled={i===d.workspace.order.length-1} onClick={()=>movePanelBy(id,1)}>↓</button>
             </span>
           </div>)}
-          <p className="skin-studio-note">Перетаскивайте панели между строками или карточками предпросмотра. Escape и завершение drag вне drop-зоны отменяют операцию; стрелки сохраняют клавиатурное управление.</p>
+          <p className="skin-studio-note">Перетаскивайте панели между строками или карточками предпросмотра. Escape и завершение перетаскивания вне зоны вставки отменяют операцию; стрелки сохраняют клавиатурное управление.</p>
         </fieldset>
         <fieldset><legend>Версии оформления / сохранённые профили</legend>
           <label>Название версии<input value={versionName} maxLength={80}
@@ -263,13 +264,13 @@ export function SkinStudio({ initial, onApply, storage }: {
             onClick={()=>{if(session.restore(initialRef.current)){refresh();onApply?.(session.current().active);setError("");}else setError("Проверьте настройки перед откатом.");}}>Откатить</button>
           <button type="button" onClick={()=>{session.resetDraft();refresh();setError("");}}>Заводская тема</button>
           <button type="button" onClick={download}>Экспорт .drmskin</button>
-          <label>Импорт .drmskin<input type="file" accept=".drmskin,.json,application/json" onChange={e=>void importTheme(e)}/></label>
+          <FilePicker label="Импорт .drmskin" accept=".drmskin,.json,application/json" onChange={e=>void importTheme(e)}/>
         </div>
         {error && <p role="alert" className="skin-studio-error">{error}</p>}
       </div>
       <div className={"skin-studio-preview" + (dropTarget === "profile-preview" ? " is-drop-target" : "")} style={theme}
         onDragOver={profileDragOver} onDragLeave={() => setDropTarget(null)} onDrop={dropProfile}>
-        <header className="skin-studio-preview-head">drmLLMstudio <span>● Ready</span></header>
+        <header className="skin-studio-preview-head">drmLLMstudio <span>● Готово</span></header>
         <div className="skin-studio-preview-panels">
           {d.workspace.order.filter(id=>!d.workspace.hidden.includes(id)).map(id=>
             <article key={id} data-preview-panel-id={id} draggable
@@ -277,7 +278,7 @@ export function SkinStudio({ initial, onApply, storage }: {
               onDragStart={e => startPanelDrag(e, id)} onDragEnd={cancelDrag}
               onDragOver={e => panelDragOver(e, id)} onDragLeave={() => setDropTarget(null)}
               onDrop={e => dropPanel(e, id)}><small>{panelNames[id]}</small>
-              <strong>{id==="console"?"Чем могу помочь?":id==="hardware"?"GPU · VRAM":id==="status"?"Система готова":"Visual Plugins"}</strong>
+              <strong>{id==="console"?"Чем могу помочь?":id==="hardware"?"GPU · VRAM":id==="status"?"Система готова":"Визуальные плагины"}</strong>
               <p>Пример компонента · <em>не реальные показатели</em></p></article>)}
         </div>
         <p>Предпросмотр использует черновик. Рабочее оформление остаётся прежним до применения.</p>
