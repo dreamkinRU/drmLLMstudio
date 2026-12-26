@@ -45,9 +45,10 @@
 ### Приоритет 3: Инфраструктура и документация
 
 - [x] Русская документация, batches 1–2: [#339](https://github.com/dreamkinRU/drmLLMstudio/pull/339) и [#347](https://github.com/dreamkinRU/drmLLMstudio/pull/347) merged
-- [ ] Batch 3: [#357](https://github.com/dreamkinRU/drmLLMstudio/pull/357) и [#358](https://github.com/dreamkinRU/drmLLMstudio/pull/358) — draft, Scope PASS; ожидают ревью/merge, для R1 нужен independent Strict review
+- [x] Batch 3 general: [#357](https://github.com/dreamkinRU/drmLLMstudio/pull/357) merged
+- [ ] Batch 3 R1 Strict: [#358](https://github.com/dreamkinRU/drmLLMstudio/pull/358) — ready for review, Scope PASS; owner acceptance записан, перед merge нужен independent Strict review
 - [x] Сжатие PNG в `docs/visual/` (4 MB → ~1 MB): [#356](https://github.com/dreamkinRU/drmLLMstudio/pull/356) merged
-- [ ] MIX-файлы (ARCHITECTURE.md, DECISIONS.md, TASKS.md): [#359](https://github.com/dreamkinRU/drmLLMstudio/pull/359) — draft, Scope PASS, ожидает ревью/merge
+- [x] MIX-файлы (ARCHITECTURE.md, DECISIONS.md, TASKS.md): [#359](https://github.com/dreamkinRU/drmLLMstudio/pull/359) merged
 - [ ] Финальный аудит ссылок в `docs/` после merge открытых documentation PR
 
 ### Вне scope (tracking)
