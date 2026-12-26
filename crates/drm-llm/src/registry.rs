@@ -30,7 +30,7 @@ pub enum RegistryError {
     Missing,
 }
 
-fn inspect(file: &mut File, cancel: &AtomicBool) -> Result<ModelEvidence, RegistryError> {
+pub fn inspect_file(file: &mut File, cancel: &AtomicBool) -> Result<ModelEvidence, RegistryError> {
     let before = file.metadata().map_err(|_| RegistryError::Io)?;
     if !before.is_file() || before.len() < HEADER_BYTES as u64 {
         return Err(RegistryError::InvalidFile);
@@ -109,7 +109,7 @@ impl ModelRegistry {
         mut file: File,
         cancel: &AtomicBool,
     ) -> Result<ModelEvidence, RegistryError> {
-        let evidence = inspect(&mut file, cancel)?;
+        let evidence = inspect_file(&mut file, cancel)?;
         if let Some(entry) = self.entries.get(&evidence.id) {
             return Ok(entry.evidence.clone());
         }
@@ -143,7 +143,7 @@ impl ModelRegistry {
         cancel: &AtomicBool,
     ) -> Result<ModelEvidence, RegistryError> {
         let entry = self.entries.get_mut(id).ok_or(RegistryError::Missing)?;
-        let current = inspect(&mut entry.file, cancel)?;
+        let current = inspect_file(&mut entry.file, cancel)?;
         if current != entry.evidence {
             return Err(RegistryError::Changed);
         }

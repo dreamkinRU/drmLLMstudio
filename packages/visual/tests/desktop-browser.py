@@ -280,7 +280,7 @@ try:
           if (cmd === 'plugin:event|listen') return 1;
           if (cmd === 'plugin:event|unlisten') return null;
           if (cmd === 'read_status') return {state:'ready', modelRequired:false, inferenceAvailable:window.fixtureInference!==false};
-          if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
+          if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',sha256:'a'.repeat(64),mode:'cpu'};
           if (cmd === 'create_session') return 'ipc-session';
           if (cmd === 'configure_local_inference') {
             if (window.fixtureRejectConfigure) throw Error('Fixture IPC denied');
@@ -355,7 +355,7 @@ try:
               }
               if (cmd === 'cancel_generation') return {generationId:args.generationId,outcome:'requested'};
               if (cmd === 'read_hardware') return {cpu:null,logicalCpus:null,ramTotalBytes:null,ramAvailableBytes:null,gpus:null,os:null,architecture:'x86_64'};
-              if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
+              if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',sha256:'a'.repeat(64),mode:'cpu'};
               if (cmd === 'create_session') return 'stream-session';
               if (cmd === 'configure_local_inference') return args.settings;
               if (cmd === 'generate_local') {
@@ -556,7 +556,7 @@ try:
               if (cmd === 'plugin:event|unlisten') return null;
               if (cmd === 'read_status') return {state:'ready',modelRequired:false,inferenceAvailable:true};
               if (cmd === 'read_dialogue_page') return {entries:[],nextCursor:null};
-              if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',mode:'cpu'};
+              if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',sha256:'a'.repeat(64),mode:'cpu'};
               if (cmd === 'create_session') return 'denied-session';
               if (cmd === 'configure_local_inference') return args.settings;
               if (cmd === 'generate_local') {

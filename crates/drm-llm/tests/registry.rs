@@ -1,4 +1,5 @@
 use drm_llm::registry::{ModelRegistry, RegistryError};
+use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -43,6 +44,8 @@ fn register_and_revalidate_exact_content() {
     let cancel = AtomicBool::new(false);
     let mut registry = ModelRegistry::default();
     let first = registry.register(fixture.open(), &cancel).unwrap();
+    let expected: [u8; 32] = Sha256::digest(fs::read(&fixture.0).unwrap()).into();
+    assert_eq!(first.sha256, expected);
     assert_eq!(first.header.version, 3);
     assert_eq!(first.id.len(), 64);
     assert_eq!(registry.register(fixture.open(), &cancel).unwrap(), first);

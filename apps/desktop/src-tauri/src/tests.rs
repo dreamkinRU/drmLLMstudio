@@ -1,6 +1,6 @@
 use super::*;
 use crate::host::{core_read_error, HostReadFailure};
-use crate::models::discover_model_files;
+use crate::models::{discover_known_model_files_in, discover_model_files, known_model_roots_from};
 use drm_composition::CoreError;
 use drm_contracts::dto::{Command, PerformanceSnapshot};
 use drm_contracts::RetryDisposition;
@@ -58,6 +58,44 @@ fn ollama_manifest_discovery_uses_original_blob() {
     assert_eq!(models.len(), 1);
     assert_eq!(models[0].path, blob.to_string_lossy().to_string());
     assert!(models[0].name.contains("demo/latest"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+#[test]
+fn known_catalog_roots_are_absolute_and_deduplicated() {
+    let base = std::env::temp_dir().join("drm-known-catalog-roots");
+    let roots = known_model_roots_from(|key| match key {
+        "HUGGINGFACE_HUB_CACHE" => Some(base.join("hub").into_os_string()),
+        "HF_HOME" => Some(base.clone().into_os_string()),
+        "USERPROFILE" => Some(base.clone().into_os_string()),
+        _ => None,
+    });
+    assert!(roots.iter().all(|path| path.is_absolute()));
+    assert_eq!(roots.iter().filter(|path| *path == &base.join("hub")).count(), 1);
+    assert!(roots.contains(&base.join(".ollama")));
+    assert!(roots.contains(&base.join(".cache/huggingface/hub")));
+    assert!(roots.contains(&base.join(".lmstudio/models")));
+    assert!(roots.contains(&base.join("LM Studio/Models")));
+}
+#[test]
+fn known_catalog_scan_combines_hf_and_lm_studio_without_missing_root_errors() {
+    let root = std::env::temp_dir().join(format!("drm-known-catalog-scan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let hf = root.join("hf");
+    let lm = root.join("lm-studio");
+    std::fs::create_dir_all(&hf).unwrap();
+    std::fs::create_dir_all(&lm).unwrap();
+    let mut fixture = b"GGUF".to_vec();
+    fixture.extend(3u32.to_le_bytes());
+    fixture.extend(1u64.to_le_bytes());
+    fixture.extend(0u64.to_le_bytes());
+    fixture.resize(128, 0);
+    std::fs::write(hf.join("hf.gguf"), &fixture).unwrap();
+    std::fs::write(lm.join("lm.GGUF"), &fixture).unwrap();
+    std::fs::write(lm.join("broken.gguf"), vec![0u8; 128]).unwrap();
+    let models = discover_known_model_files_in(vec![hf.clone(), root.join("missing"), lm, hf]).unwrap();
+    assert_eq!(models.len(), 2);
+    assert!(models.iter().any(|model| model.name == "hf.gguf"));
+    assert!(models.iter().any(|model| model.name == "lm.GGUF"));
     std::fs::remove_dir_all(root).unwrap();
 }
 #[test]
