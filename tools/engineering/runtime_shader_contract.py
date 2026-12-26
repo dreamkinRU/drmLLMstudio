@@ -181,12 +181,45 @@ def _head(source: Path) -> str:
     return sha
 
 
+def verify_release(assets: Path, sums: Path) -> dict[str, str]:
+    """Cross-check a runtime folder against the one-click updater SHA256SUMS.txt manifest.
+
+    Pure drmLLMstudio check: the updater downloads only changed files by comparing
+    local SHA-256 with this manifest. This command verifies local assets match it.
+    """
+    text = _regular_file(sums).decode("utf-8")
+    expected: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2 or not HEX64.fullmatch(parts[0]):
+            raise ValueError(f"Malformed SHA256SUMS line: {line!r}")
+        name = parts[1].strip().lstrip("*")
+        if name in expected:
+            raise ValueError(f"Duplicate entry in SHA256SUMS: {name}")
+        expected[name] = parts[0]
+    if not expected:
+        raise ValueError("SHA256SUMS manifest is empty")
+    actual = _exact_files(assets)
+    if set(actual) != set(expected):
+        raise ValueError("Runtime inventory does not match SHA256SUMS manifest entries")
+    for name, digest in expected.items():
+        if actual[name]["sha256"] != digest:
+            raise ValueError(f"SHA-256 mismatch vs release manifest: {name}")
+    return expected
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     p = sub.add_parser("plan", help="Read-only Windows native recipe inspection; DOES NOT execute")
     s = sub.add_parser("seal-candidate", help="Integrity-only receipt; NEVER authorizes launch")
     v = sub.add_parser("verify-candidate", help="Compare receipt hashes; DOES NOT prove native compatibility")
+    r = sub.add_parser("verify-release", help="Cross-check assets against one-click updater SHA256SUMS.txt")
+    r.add_argument("--assets", required=True, type=Path)
+    r.add_argument("--sums", required=True, type=Path, help="Path to release SHA256SUMS.txt")
     for item in (p, s):
         item.add_argument("--source", required=True, type=Path)
     s.add_argument("--assets", required=True, type=Path)
@@ -207,6 +240,9 @@ def main(argv: list[str] | None = None) -> int:
             receipt = json.loads(_regular_file(args.receipt))
             verify_candidate(receipt, args.assets, args.source)
             print("PASS integrity-only SHA receipt; native build and shader compatibility NOT VERIFIED")
+        if args.action == "verify-release":
+            matched = verify_release(args.assets, args.sums)
+            print(f"PASS release manifest: {len(matched)} assets match SHA256SUMS.txt")
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
         parser.exit(1, f"Runtime/Shader contract FAIL: {error}\n")

@@ -10,8 +10,11 @@ Run from a **clean** Studio checkout:
 python tools/engineering/runtime_shader_contract.py plan --source .
 python tools/engineering/runtime_shader_contract.py seal-candidate --source . --assets C:\\isolated\\runtime --output C:\\isolated\\evidence\\candidate.json
 python tools/engineering/runtime_shader_contract.py verify-candidate --assets C:\\isolated\\runtime --receipt C:\\isolated\\evidence\\candidate.json --source .
+python tools/engineering/runtime_shader_contract.py verify-release --assets C:\\portable --sums C:\\release\\SHA256SUMS.txt
 python -m unittest discover -s tools/engineering -p test_runtime_shader_contract.py -v
 ```
+
+`verify-release` cross-checks a local Portable folder against the one-click updater `SHA256SUMS.txt` manifest — the same file the in-app updater downloads and compares before replacing changed files.
 
 `plan` does **not** execute compilation, download anything or patch sources. `seal-candidate` and `verify-candidate` only check exact eight filenames, non-symlink files, SHA-256, source fingerprints, stable toolchain declaration, size budget (49,901,568 bytes) and minimal shader pack header. The receipt is explicitly `CANDIDATE_UNVERIFIED`; a hash is not an authenticity certificate. There is **no** trusted build status or launch permit, nor a claim that the shader pack was decoded or that its loader matched. Native build, full Windows shader decoding, PE dependency closure, Vulkan proof and owner acceptance require separate evidence and gates.
 

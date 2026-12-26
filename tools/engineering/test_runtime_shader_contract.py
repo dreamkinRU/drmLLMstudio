@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from runtime_shader_contract import (
     RUNTIME, SOURCE_FILES, TOOLCHAIN, make_candidate, plan, source_identity,
-    verify_candidate, _atomic_json,
+    verify_candidate, verify_release, _atomic_json,
 )
 
 
@@ -114,6 +114,20 @@ class ContractTests(unittest.TestCase):
         out.symlink_to(self.source / SOURCE_FILES[0])
         with self.assertRaisesRegex(ValueError, "symlink"):
             _atomic_json(out, self.receipt())
+
+    def test_verify_release_manifest(self):
+        import hashlib
+        sums = self.root / "SHA256SUMS.txt"
+        lines = []
+        for name in RUNTIME:
+            digest = hashlib.sha256((self.assets / name).read_bytes()).hexdigest()
+            lines.append(f"{digest}  {name}")
+        sums.write_text("\n".join(lines) + "\n")
+        matched = verify_release(self.assets, sums)
+        self.assertEqual(set(matched), set(RUNTIME))
+        (self.assets / "ggml.dll").write_bytes(b"tampered")
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            verify_release(self.assets, sums)
 
 
 if __name__ == "__main__":
