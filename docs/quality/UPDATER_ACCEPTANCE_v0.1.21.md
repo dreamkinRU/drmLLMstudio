@@ -37,6 +37,7 @@ Harness вычисляет ожидание из actual asset sizes/digests пе
 - [Win10 manual runbook](UPDATER_ACCEPTANCE_WIN10.ps1): native PS 5.1 wrapper с pinned SHA и ручным UI/SQLite/independent-review checklist.
 - [Portable update tests](../../apps/desktop/scripts/test_portable_update.ps1): локальные filesystem/network/process-facade fixtures, включая corrupted download, self-check failure, interrupted apply и SQLite schema-v3 content verification через существующий [helper](../../apps/desktop/scripts/update_sqlite_acceptance.py).
 - [Desktop CI](../../.github/workflows/desktop-candidate.yml): parse всех изменённых PS scripts через Windows PowerShell 5.1 и запуск расширенного `test_portable_update.ps1`. Live network/UI acceptance не запускается неявно на каждом PR.
+- [Шаблон следующего релиза](UPDATER_ACCEPTANCE_vX.Y.Z.md): placeholders для tags/SHA/metrics, mandatory fault matrix и WinPS 5.1 encoding/mock/tag rules.
 
 ## Запуск на Windows 10 x64
 
@@ -73,19 +74,19 @@ $db = "$env:APPDATA\drmLLMstudio\history.sqlite3"
 | Stable tag sort #386 | `v0.1.21`, `v0.1.20`, Preview numeric ordering | Automatic latest Stable pinned to target | Нет Int64 conversion; выбран exact target |
 | Tolerant local manifest #387 | Extra `app.css` skipped; strict read rejects | Extra entry перед update | Update продолжается; staged strict manifest не ослаблен |
 | Download → check → stage | Mock release/download, actual hashes/files | Real baseline/target assets | Exact bytes и file names; unchanged worker/README reused |
-| Apply → self-check → restart | Filesystem real; process facade **simulated** | Actual released EXE | Target hashes, `--self-check`, running restarted process и `--verify-build-tag` |
-| Idempotence | Repeated check после apply | Repeated automatic check | `status=current`, `downloadBytes=0` |
-| Corrupted download | Same-length tamper → SHA-256 mismatch до apply | Same-length corrupted staged EXE → Apply recovery | Baseline files/SQLite сохранены; corrupted self-check не запускается; rollback restart |
+| Apply → self-check → restart | Filesystem real; process facade **simulated**; `tauri.conf.json` и strict manifest readback | Actual released EXE + post-apply version/manifest evidence | Target hashes, `--self-check`, running restarted process и `--verify-build-tag` |
+| Idempotence | Repeated `Prepare-Portable -CheckOnly` payload после apply; actual Tauri IPC — manual gate | Repeated automatic check; `tauriIpc=NOT RUN` в JSON | `status=current`, `downloadBytes=0`; UI `check_portable_update` подтверждается отдельно |
+| Corrupted download | Same-length tamper → SHA-256 mismatch и partial stage; Rust helper test доказывает failed-stage cleanup | Same-length corrupted staged EXE → Apply recovery | Baseline files/SQLite сохранены; corrupted self-check не запускается; rollback restart |
 | Self-check failure | Exit 23 после replacement | Не injectируется в published EXE | Automatic restore и restart baseline |
-| Interrupted apply | Exclusive lock на `SHA256SUMS.txt` после partial replacement | Leftover `next` + `backup`: repeat stage rejected, `Restore-PortableFiles` readback | Handled error делает restore/restart/cleanup; hard-leftover fixture сохраняет backup до явного recovery и только потом удаляет stage |
+| Interrupted apply | Exclusive lock после partial replacement и отдельный leftover `next/backup` recovery | Leftover `next` + `backup`: repeat stage rejected, `Restore-PortableFiles` readback | Handled error делает restore/restart/cleanup; leftover fixture сохраняет backup до явного recovery и только потом удаляет stage |
 | Explicit rollback | Replace → Restore | Target → baseline copy | Exact baseline hashes и user sentinel |
 | SQLite preservation | Schema v3, `quick_check`, rows/migrations и bytes | Owner-supplied DB byte hash до/после | Нет изменения DB; source DB также unchanged |
 
-Simulated process facade в локальном fixture **не является real EXE E2E**. Real self-check/restart доказывается только live harness на Windows; физический UI checklist и independent review остаются отдельными gates.
+Simulated process facade в локальном fixture **не является real EXE E2E**. Real self-check/restart доказывается только live harness на Windows. Прямой `Prepare-Portable -CheckOnly` тестирует payload, используемый `check_portable_update`, но не заменяет actual Tauri IPC: повторный UI check=`current` остаётся обязательным manual gate вместе с физическим UI checklist и independent review.
 
 ## Evidence JSON и cleanup
 
-Отчёт `UPDATER_ACCEPTANCE_v0.1.21_<UTC>.json` содержит baseline/target SHA, `targetTotalBytes`, `downloadBytes`, downloaded/reused file names и counts, restart process IDs, scenario results, SQLite hashes, UTC completion и ошибку при FAIL. Секреты, tokens и содержимое history в отчёт не включаются.
+Отчёт `UPDATER_ACCEPTANCE_v0.1.21_<UTC>.json` содержит baseline/target SHA, `targetTotalBytes`, `downloadBytes`, downloaded/reused file names и counts, restart process IDs, scenario results, SQLite hashes, UTC completion и ошибку при FAIL. Блок `postApply` фиксирует `tauriConfigVersion`, `manifestEntries` и `manifestSha256`; `tauriIpc=NOT RUN` сохраняет границу до manual UI evidence. Секреты, tokens и содержимое history в отчёт не включаются.
 
 - WorkDir — уникальный disposable catalog; на PASS payload удаляется, если не задан `-KeepPayload`.
 - EvidenceDir должен быть вне WorkDir; JSON сохраняется после cleanup.

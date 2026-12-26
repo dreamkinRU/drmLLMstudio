@@ -35,7 +35,7 @@ Write-Host @"
 Automated harness завершился PASS. Он не закрывает ручные пункты:
   [ ] В перезапущенном окне Visible version = 0.1.21, WebView2 открылся без ошибки.
   [ ] Existing session и сообщения из copied SQLite открываются; prompt/response/chunks читаются.
-  [ ] Повторный Ctrl+K / «Обновить приложение» сообщает, что сборка уже установлена; повторной загрузки нет.
+  [ ] Повторный Ctrl+K / «Обновить приложение»: actual check_portable_update возвращает status=current и downloadBytes=0; raw result сохранён, повторной загрузки нет.
   [ ] Worker и GGUF не загружались повторно; downloaded files/bytes совпали с JSON evidence.
   [ ] Зафиксированы Windows build, WebView2, GPU/driver, DPI, exact SourceSqlite SHA256 и evidence JSON.
   [ ] Независимый reviewer сверил raw log/JSON и exact release SHA; owner acceptance записан отдельно.
