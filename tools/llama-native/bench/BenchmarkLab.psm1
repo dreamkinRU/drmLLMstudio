@@ -233,7 +233,7 @@ function New-BenchmarkRunReport {
   }
   $metrics = [ordered]@{}
   foreach ($name in $turnSources.Keys) {
-    $values = @($Processes | ForEach-Object { $_.turns } | ForEach-Object { $_.PSObject.Properties[$name].Value })
+    $values = @($Processes | ForEach-Object { $_.turns } | ForEach-Object { $_ } | ForEach-Object { $_.PSObject.Properties[$name].Value })
     $metrics[$name] = Get-BenchmarkStats -Values $values -Source $turnSources[$name] -ExpectedCount $ExpectedTurns
   }
   foreach ($name in $processSources.Keys) {
