@@ -4,6 +4,7 @@ import type { Config, Finding } from "../runtime.mjs";
 import "./RuleEditor.css";
 
 type SeverityFilter = "ALL" | Finding["severity"];
+const tierNames: Record<string, string> = { core: "системные", default: "базовые", custom: "пользовательские" };
 
 export function RuleEditor({ config, findings }: {
   config: Config;
@@ -14,7 +15,7 @@ export function RuleEditor({ config, findings }: {
   const visibleRules = filterBySeverity(registry, severity);
   const visibleFindings = filterBySeverity(audited, severity);
   return <fieldset className="rule-editor">
-    <legend>Rule Editor · Visual Auditor</legend>
+    <legend>Редактор правил · визуальный аудитор</legend>
     <label className="rule-editor-control">Критичность
       <select aria-label="Фильтр критичности" value={severity}
         onChange={event => setSeverity(event.target.value as SeverityFilter)}>
@@ -30,7 +31,7 @@ export function RuleEditor({ config, findings }: {
       : <ul className="rule-editor-list">{visibleRules.map(rule =>
           <li key={rule.id} data-rule-id={rule.id} data-severity={rule.severity}>
             <div><b>{rule.id}</b><span className={"rule-severity " + rule.severity.toLowerCase()}>{rule.severity}</span></div>
-            <small>{rule.tier}{rule.tier === "core" ? " · защищено" : ""}</small>
+            <small>{tierNames[rule.tier] ?? rule.tier}{rule.tier === "core" ? " · защищено" : ""}</small>
             <p>{rule.fix}</p>
           </li>)}</ul>}
     <h4>Результаты аудита</h4>
@@ -41,6 +42,6 @@ export function RuleEditor({ config, findings }: {
             <div><b>{finding.id}</b><span className={"rule-severity " + finding.severity.toLowerCase()}>{finding.severity}</span></div>
             <p>{finding.message}</p>
           </li>)}</ul>}
-    <p className="rule-editor-note">Базовый режим: просмотр реестра и результатов аудита. Core Rules защищены; редактирование Custom Rules не включено.</p>
+    <p className="rule-editor-note">Базовый режим: просмотр реестра и результатов аудита. Системные правила защищены; редактирование пользовательских правил не включено.</p>
   </fieldset>;
 }

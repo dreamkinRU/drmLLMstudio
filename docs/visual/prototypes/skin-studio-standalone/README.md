@@ -8,6 +8,10 @@
 
 [Набор before/after для этого evidence](pr-348/README.md): точные base/product SHA, восемь реальных PNG до/после и `55/55` browser checks, включая computed DnD animation, blur и reduced motion. Физическая Windows/WebView2/RX 7800 XT приёмка остаётся отдельной и не закрыта.
 
+## W2 localization и DnD revalidation
+
+[Набор W2](w2-localization/README.md): 20 реальных screenshot до/после для standalone и затронутых вкладок Desktop, `60/60` standalone checks, доступный русскоязычный FilePicker и повторная проверка DnD. Физическая приёмка остаётся открытой.
+
 ## Что проверялось
 
 Тестируемое дерево: `bd04a943` — head PR #305 «Integrate Preview pipeline and
