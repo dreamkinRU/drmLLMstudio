@@ -140,5 +140,7 @@ pub(crate) fn discover_model_files(directory: String) -> Result<Vec<ModelCandida
     }
     ollama_candidates(&root, &mut files);
     files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.path.cmp(&b.path)));
+    files.dedup_by(|a, b| a.path == b.path);
+    files.truncate(256);
     Ok(files)
 }
