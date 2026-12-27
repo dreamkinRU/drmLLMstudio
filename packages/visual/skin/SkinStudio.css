@@ -31,6 +31,8 @@
 .skin-studio-preview { background:var(--bg); color:var(--text); border-radius:12px; padding:var(--padding); font-family:var(--font); font-size:var(--font-size); min-height:340px; border:1px solid var(--accent); }
 .skin-studio-preview-head { display:flex; justify-content:space-between; gap:8px; padding:12px; border-bottom:1px solid var(--accent); color:var(--accent); font-weight:700; letter-spacing:.04em; }
 .skin-studio-preview-head span { color:var(--ok); }
+.skin-studio-metrics { display:inline-flex; gap:8px; margin-left:auto; }
+.skin-studio-metrics i { font-style:normal; color:var(--muted); font-weight:500; letter-spacing:0; }
 .skin-studio-preview-panels { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin:16px 0; }
 .skin-studio-preview-panels article { background:var(--panel); padding:var(--padding); border-radius:var(--radius); display:grid; gap:8px; }
 .skin-studio-preview-panels small { color:var(--muted); }

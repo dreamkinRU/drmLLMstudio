@@ -21,10 +21,13 @@ type DragState = { kind: "panel"; id: PanelId } | { kind: "profile"; id: string 
  * createBrowserStorage() in a browser entry) to persist the active config and
  * named versions across reloads.
  */
-export function SkinStudio({ initial, onApply, storage }: {
+export type StudioMetrics = { ram?: string | null; vram?: string | null };
+
+export function SkinStudio({ initial, onApply, storage, metrics }: {
   initial?: Config;
   onApply?: (config: Config) => void;
   storage?: SkinStorage;
+  metrics?: StudioMetrics;
 }) {
   const [session] = useState(() => createSkinSession(initial ?? fresh(), { storage }));
   const [snapshot, setSnapshot] = useState(() => session.current());
@@ -270,7 +273,11 @@ export function SkinStudio({ initial, onApply, storage }: {
       </div>
       <div className={"skin-studio-preview" + (dropTarget === "profile-preview" ? " is-drop-target" : "")} style={theme}
         onDragOver={profileDragOver} onDragLeave={() => setDropTarget(null)} onDrop={dropProfile}>
-        <header className="skin-studio-preview-head">drmLLMstudio <span>● Готово</span></header>
+        <header className="skin-studio-preview-head">drmLLMstudio <span>● Готово</span>
+          {(metrics?.ram||metrics?.vram)&&<span className="skin-studio-metrics" data-testid="preview-metrics">
+            {metrics?.ram&&<i>RAM {metrics.ram}</i>}{metrics?.vram&&<i>GPU {metrics.vram}</i>}
+          </span>}
+        </header>
         <div className="skin-studio-preview-panels">
           {d.workspace.order.filter(id=>!d.workspace.hidden.includes(id)).map(id=>
             <article key={id} data-preview-panel-id={id} draggable
