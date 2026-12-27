@@ -115,6 +115,6 @@ Merged cleanup PRs: [#335](https://github.com/dreamkinRU/drmLLMstudio/pull/335),
 | Приоритет | Задача | База |
 |---|---|---|
 | P1 | Stable v0.1.22: сборка релиза после спринтов 4–5, owner approval на публикацию | v0.1.21 Latest, #388 route |
-| P2 | Физический прогон Benchmark Lab v2 на Win10 + RX 7800 XT (ручной, владелец) + калибровка Resource Simulator по реальным замерам | #407, RUNBOOK_RX7800XT |
+| P2 | ~~Физпрогон Benchmark Lab v2~~ **DONE** 2026-12-27 — MEASURED_COMPLETE, [BENCHMARK_BASELINE_v0.1.23](docs/quality/BENCHMARK_BASELINE_v0.1.23.md) (#415) | #407, RUNBOOK_RX7800XT |
 | P3 | Physical acceptance нового UI (discovery UX, simulator, benchmark cache) на Win10 — runbook по образцу PHYSICAL_ACCEPTANCE_WIN10.ps1 | #406 |
 | track | #159 R1 (BLOCKED), #354 hermetic compile (owner gate) | — |
