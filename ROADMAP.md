@@ -108,11 +108,13 @@ Merged cleanup PRs: [#335](https://github.com/dreamkinRU/drmLLMstudio/pull/335),
 **Документация:** [SPECIFICATION](docs/SPECIFICATION.md) · [ACCEPTANCE](docs/quality/ACCEPTANCE.md) · [TASKS](docs/product/TASKS.md) · [DECISIONS](docs/DECISIONS.md) · [DEVELOPMENT_REGULATION](docs/engineering/DEVELOPMENT_REGULATION.md)
 
 
-## Следующий спринт — спринт 5 (запущен, main `dd62d40`)
+## Следующий спринт — спринт 6 (предлагается, main `31c3d1e`)
 
-| Приоритет | Задача | Issue | База |
-|---|---|---|---|
-| P1 | Updater hardening: edge-case тесты, rollback, self-check, idempotence | [#399](https://github.com/dreamkinRU/drmLLMstudio/issues/399) | #397 harness |
-| P2 | Benchmark Lab v2: p50/p95, cold/warm, JSON для калибровки Resource Simulator | [#400](https://github.com/dreamkinRU/drmLLMstudio/issues/400) | #396, BENCHMARK_BASELINE_v0.1.21 |
-| P3 | Discovery UX: SHA-256/mutation detection, catalog adapters polish, история диалогов | [#401](https://github.com/dreamkinRU/drmLLMstudio/issues/401) | #372, #398 |
-| track | #159 R1 (BLOCKED), #354 hermetic compile (owner gate) | — | дашборд [#402](https://github.com/dreamkinRU/drmLLMstudio/issues/402) |
+Спринт 5 закрыт: [#405](https://github.com/dreamkinRU/drmLLMstudio/pull/405) updater hardening, [#406](https://github.com/dreamkinRU/drmLLMstudio/pull/406) discovery UX, [#407](https://github.com/dreamkinRU/drmLLMstudio/pull/407) Benchmark Lab v2 — все merged, CI green; дашборд [#402](https://github.com/dreamkinRU/drmLLMstudio/issues/402) закрыт.
+
+| Приоритет | Задача | База |
+|---|---|---|
+| P1 | Stable v0.1.22: сборка релиза после спринтов 4–5, owner approval на публикацию | v0.1.21 Latest, #388 route |
+| P2 | Физический прогон Benchmark Lab v2 на Win10 + RX 7800 XT (ручной, владелец) + калибровка Resource Simulator по реальным замерам | #407, RUNBOOK_RX7800XT |
+| P3 | Physical acceptance нового UI (discovery UX, simulator, benchmark cache) на Win10 — runbook по образцу PHYSICAL_ACCEPTANCE_WIN10.ps1 | #406 |
+| track | #159 R1 (BLOCKED), #354 hermetic compile (owner gate) | — |
