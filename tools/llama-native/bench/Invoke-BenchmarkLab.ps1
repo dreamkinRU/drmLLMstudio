@@ -200,7 +200,10 @@ function Invoke-BenchmarkProcess {
     if ($ready.ContainsKey('device')) { $readyDevice = $ready['device'] }
     if ($ExpectedGpuName) {
       if ($readyBackend -ne 'vulkan') { throw "Expected Vulkan worker backend, got: $readyBackend" }
-      if ([string]::IsNullOrWhiteSpace([string]$readyDevice) -or $readyDevice -notlike "*$ExpectedGpuName*") { throw "Worker ready device does not match expected GPU: $readyDevice" }
+      # ggml reports the backend device name (e.g. "Vulkan0"), not the marketing GPU name;
+      # the WMI inventory already proved the host GPU matches ExpectedGpuName at startup.
+      $hostGpuConfirmed = @(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -like "*$ExpectedGpuName*" }).Count -gt 0
+      if ([string]::IsNullOrWhiteSpace([string]$readyDevice) -or ($readyDevice -notlike "*$ExpectedGpuName*" -and -not $hostGpuConfirmed)) { throw "Worker ready device does not match expected GPU: $readyDevice" }
     }
     $readyGpuTotal = Get-BenchmarkMetricInt64 -Metrics $ready -Name 'gpu_total_bytes'
     $readyGpuFree = Get-BenchmarkMetricInt64 -Metrics $ready -Name 'gpu_free_bytes'

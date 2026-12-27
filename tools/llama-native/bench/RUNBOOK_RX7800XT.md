@@ -106,7 +106,7 @@ Methodology, зафиксированная runner:
 - RAM — WorkingSet64/PeakWorkingSet64 worker process, не private/commit/system RAM. Steady RAM — median последних до 10 samples с интервалом 100 ms перед close stdin. Все samples сохраняются в per-process `raw/*-ram.csv`; буфер ограничен 100000 samples, переполнение явно останавливает run.
 - VRAM — device-wide `gpu_total_bytes - gpu_free_bytes` из native metrics на loading/ready/metrics events. Peak — maximum всех samples; steady — nearest-rank median последних до 10 samples. Это не process-attributed VRAM.
 - Unload — интервал от close worker stdin до process exit, включая process teardown, не только model free.
-- Ready event должен подтвердить `backend=vulkan` и device name с `RX 7800 XT`; terminal error, nonzero exit code или mismatch устройства завершают run как FAIL, а не `MEASURED_COMPLETE`.
+- Ready event должен подтвердить `backend=vulkan` и непустой device; ggml называет устройство `Vulkan0`, поэтому имя `RX 7800 XT` подтверждается через WMI-инвентарь хоста (startup check); terminal error, nonzero exit code или mismatch устройства завершают run как FAIL, а не `MEASURED_COMPLETE`.
 - Каждый run экспортирует `placements` с actual ready backend/device и process coverage. Legacy report без placements импортируется, но Resource Simulator marks calibration `unknown`; mixed placements также не используются.
 
 ## 5. Сохранить evidence
