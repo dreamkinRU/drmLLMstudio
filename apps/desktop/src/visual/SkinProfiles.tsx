@@ -10,13 +10,13 @@ export function sameSkin(a: Config["skin"], b: Config["skin"]): boolean {
     keys.every(key => Object.hasOwn(b.palette, key) && a.palette[key] === b.palette[key]);
 }
 
-export function SkinProfiles({ draft, choose }: { draft: Config, choose: (raw: string) => void }) {
+export function SkinProfiles({ draft, choose }: { draft: Config, choose: (profileId: string) => void }) {
   return <>{skinProfiles.map(profile => {
     const skin = profile.skin;
     const p = skin.palette;
     const selected = sameSkin(skin, draft.skin);
     return <button type="button" className="skin-card" aria-pressed={selected}
-      key={profile.id} data-profile-id={profile.id} onClick={() => choose(profile.raw)}>
+      key={profile.id} data-profile-id={profile.id} onClick={() => choose(profile.id)}>
       <div className="mini-skin" style={{background: p.bg}}>
         {[p.panel, p.accent, p.text, p.ok].map((color, i) => <i key={i} style={{background: color}}/>)}
       </div>
