@@ -360,9 +360,11 @@ jobs:
           New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
           Copy-Item $worker apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe
           foreach ($dll in @('ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll','ggml.dll','llama-common.dll','llama.dll')) {
-            $src = "C:/drm-vk-modular-target/release/$dll"
-            if (!(Test-Path $src)) { throw "Modular runtime module missing: $dll" }
-            Copy-Item $src "apps/desktop/src-tauri/binaries/$dll"
+            # The cmake crate builds in OUT_DIR/build, so shared libs land in
+            # release/build/.../out/build/bin — search the whole target tree.
+            $src = Get-ChildItem -Path 'C:/drm-vk-modular-target' -Recurse -File -Filter $dll | Select-Object -First 1
+            if (!$src) { throw "Modular runtime module missing: $dll" }
+            Copy-Item $src.FullName "apps/desktop/src-tauri/binaries/$dll"
           }
           "Worker cache hit=${{ steps.worker_cache.outputs.cache-hit }} SHA256=$((Get-FileHash $worker).Hash)" >> $env:GITHUB_STEP_SUMMARY
       - name: Report build cache evidence
