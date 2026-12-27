@@ -5,7 +5,7 @@ import { applySkinProfile, skinProfiles } from "../skin/profiles.mjs";
 import { auditConfig, fresh, importConfig, validateConfig } from "../runtime.mjs";
 
 test("skin profile catalog has four unique, valid and audited presets", () => {
-  assert.equal(skinProfiles.length, 4);
+  assert.equal(skinProfiles.length, 7);
   assert.equal(new Set(skinProfiles.map(profile => profile.id)).size, skinProfiles.length);
   assert.equal(new Set(skinProfiles.map(profile => profile.name)).size, skinProfiles.length);
   for (const profile of skinProfiles) {

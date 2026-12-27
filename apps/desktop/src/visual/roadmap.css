@@ -9,3 +9,6 @@
 .roadmap .panel p { margin-top:8px }
 .roadmap-filters label { display:grid; gap:5px; min-width:0 }
 .roadmap-filters input, .roadmap-filters select { width:100%; min-width:0 }
+
+.preview-metrics { display:inline-flex; gap:8px; margin-left:auto; font-weight:500; }
+.preview-metrics i { font-style:normal; }
