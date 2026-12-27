@@ -237,7 +237,7 @@ jobs:
         if: env.DRM_CACHE_ENABLED == 'true' && (steps.runner_image.outputs.image != '')
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
-          path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
+          path: C:/drm-vk-modular-target/release/drm-stdio-local-worker.exe
           key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Restore independent worker test evidence
         id: worker_tests
@@ -324,7 +324,7 @@ jobs:
           # MSVC tool limits in the default deeply nested Cargo target dir.
           CMAKE_GENERATOR: "Ninja"
           CMAKE_BUILD_PARALLEL_LEVEL: "1"
-          CARGO_TARGET_DIR: 'C:\drm-vk-target'
+          CARGO_TARGET_DIR: 'C:\drm-vk-modular-target'
         run: |
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
@@ -355,12 +355,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $worker = 'C:/drm-vk-target/release/drm-stdio-local-worker.exe'
+          $worker = 'C:/drm-vk-modular-target/release/drm-stdio-local-worker.exe'
           if (!(Test-Path $worker)) { throw 'Native worker missing' }
           New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
           Copy-Item $worker apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe
           foreach ($dll in @('ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll','ggml.dll','llama-common.dll','llama.dll')) {
-            $src = "C:/drm-vk-target/release/$dll"
+            $src = "C:/drm-vk-modular-target/release/$dll"
             if (!(Test-Path $src)) { throw "Modular runtime module missing: $dll" }
             Copy-Item $src "apps/desktop/src-tauri/binaries/$dll"
           }
@@ -551,7 +551,7 @@ jobs:
         if: env.DRM_CACHE_ENABLED == 'true' && (steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
-          path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
+          path: C:/drm-vk-modular-target/release/drm-stdio-local-worker.exe
           key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Save exact accepted Desktop executable
         if: env.DRM_CACHE_ENABLED == 'true' && (steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
