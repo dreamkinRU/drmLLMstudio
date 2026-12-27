@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param()
 
 Set-StrictMode -Version Latest
@@ -27,7 +27,7 @@ function New-TestProcess {
     prefillTokensPerSecond = 20 + $Run
   }
   return [pscustomobject]@{
-    load = [pscustomobject]@{ modelLoadMs = 100 + $Run; loadWallMs = 200 + $Run }
+    load = [pscustomobject]@{ modelLoadMs = 100 + $Run; loadWallMs = 200 + $Run; backend = 'vulkan'; device = 'RX 7800 XT' }
     turns = @($turn)
     process = [pscustomobject]@{
       peakRamBytes = 1000 + $Run
@@ -42,6 +42,8 @@ function New-TestProcess {
 $tokens = $null
 $parseErrors = $null
 foreach ($path in @((Join-Path $PSScriptRoot 'BenchmarkLab.psm1'), (Join-Path $PSScriptRoot 'Invoke-BenchmarkLab.ps1'), (Join-Path $PSScriptRoot 'Test-BenchmarkLab.ps1'))) {
+  $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path).Path)
+  if ($bytes.Length -lt 3 -or $bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF) { throw "UTF-8 BOM is required for Windows PowerShell 5.1: $path" }
   [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $path).Path, [ref]$tokens, [ref]$parseErrors) | Out-Null
   if (@($parseErrors).Count -gt 0) { throw "PowerShell parse failed for $path`: $parseErrors" }
 }
@@ -51,12 +53,23 @@ if ([string]::IsNullOrWhiteSpace($webView2)) { throw 'WebView2 environment query
 
 $suite = Read-BenchmarkSuite -Path (Join-Path $PSScriptRoot 'suite.v1.example.json')
 $tierCount = @($suite.tiers).Count
-Assert-Equal 3 $tierCount 'three tiers'
+Assert-Equal 2 $tierCount 'two pinned GGUF tiers in the budgeted example'
+Assert-Equal 6 @($suite.prompts).Count 'six fixed prompts'
+Assert-Equal 6 ([int]$suite.repetitions) 'six repetitions cover every fixed prompt'
+$budget = Get-BenchmarkSuiteBudget -Suite $suite
+Assert-Equal 28 $budget.turns 'budgeted example turn count'
+Assert-Equal 3584 $budget.outputTokens 'budgeted example output token count'
 $suite.seed = 1
 Assert-Throws { Assert-BenchmarkSuite -Suite $suite } 'nonzero seed must be rejected'
 $suite.seed = 0
 $suite.tiers[1].tier = 'small'
 Assert-Throws { Assert-BenchmarkSuite -Suite $suite } 'duplicate tier must be rejected'
+$suite.tiers[1].tier = 'medium'
+$suite.repetitions = 20
+$suite.warmupRepetitions = 5
+Assert-Throws { Assert-BenchmarkSuite -Suite $suite } 'excessive turn budget must be rejected'
+$suite.repetitions = 6
+$suite.warmupRepetitions = 1
 
 Assert-Equal 2 (Get-BenchmarkPercentile -Values @(1, 2, 3, 4) -Probability 0.5) 'nearest-rank p50'
 Assert-Equal 4 (Get-BenchmarkPercentile -Values @(1, 2, 3, 4) -Probability 0.95) 'nearest-rank p95'
@@ -106,12 +119,16 @@ Assert-Equal 100 $coldReport.metrics.ttftMs.median 'cold nearest-rank median'
 Assert-Equal 200 $coldReport.metrics.ttftMs.p95 'cold p95'
 Assert-Equal 2 $coldReport.metrics.peakRamBytes.sampleCount 'cold process samples'
 Assert-Equal 'derived' $coldReport.metrics.deviceVramPeakUsedBytes.source 'VRAM remains derived'
+Assert-Equal 1 @($coldReport.placements).Count 'cold placement inventory'
+Assert-Equal 2 ($coldReport.placements[0].processSamples) 'cold placement process coverage'
 $warmProcess = New-TestProcess -Run 1 -Ttft 100 -Rate 10 -Vram 8000
 $secondTurn = [pscustomobject]@{ ttftMs = 200; prefillMs = 60; decodeMs = 600; decodeTokensPerSecond = 20; prefillTokensPerSecond = 30 }
 $warmProcess.turns = @($warmProcess.turns[0], $secondTurn)
 $warmReport = New-BenchmarkRunReport -Processes @($warmProcess) -Cache 'warm' -ExpectedTurns 2 -ExpectedProcesses 1
 Assert-Equal 2 $warmReport.metrics.ttftMs.sampleCount 'warm turn samples'
 Assert-Equal 1 $warmReport.metrics.peakRamBytes.sampleCount 'warm process samples'
+Assert-Equal 1 @($warmReport.placements).Count 'warm placement inventory'
+Assert-Equal 'RX 7800 XT' ($warmReport.placements[0].device) 'actual ready device is exported'
 $warmProcess.turns[0].ttftMs = $null
 $partialReport = New-BenchmarkRunReport -Processes @($warmProcess) -Cache 'warm' -ExpectedTurns 2 -ExpectedProcesses 1
 Assert-Equal 'MEASURED_PARTIAL' $partialReport.status 'missing metric makes report partial'

@@ -1,7 +1,8 @@
-import React from "react";
+import React, { useState } from "react";
 import type { HardwarePassport, PerformanceSnapshot } from "../../../../packages/contracts/enums.generated";
+import type { BenchmarkReport } from "../benchmark";
 import type { InferenceSettings, LocalModel } from "../models/plan";
-import { simulateResources, type SimulatorRow } from "../models/simulator";
+import { simulateResources, type BenchmarkCacheMode, type SimulatorRow } from "../models/simulator";
 import { formatGib } from "../performance";
 
 const displayValue = (row: SimulatorRow, value: number | null) => {
@@ -12,14 +13,16 @@ const displayValue = (row: SimulatorRow, value: number | null) => {
   return value.toFixed(2);
 };
 
-export function ResourceSimulator({ model, hardware, settings, snapshot, nowMs }: {
+export function ResourceSimulator({ model, hardware, settings, snapshot, nowMs, benchmarkReport }: {
   model: LocalModel | null;
   hardware: HardwarePassport | null;
   settings: InferenceSettings;
   snapshot: PerformanceSnapshot | null;
   nowMs?: number;
+  benchmarkReport?: BenchmarkReport | null;
 }) {
-  const simulation = simulateResources(model, hardware, settings, snapshot, nowMs);
+  const [cacheMode, setCacheMode] = useState<BenchmarkCacheMode>("warm");
+  const simulation = simulateResources(model, hardware, settings, snapshot, nowMs, benchmarkReport ? { report: benchmarkReport, cacheMode } : null);
   const guidance = simulation.calibration.status === "unknown"
     ? "Выберите и зарегистрируйте GGUF, обновите аппаратный паспорт и выполните генерацию с целевым контекстом, backend и GPU-слоями. До matching snapshot measured-значения недоступны."
     : simulation.calibration.status === "stale"
@@ -27,8 +30,12 @@ export function ResourceSimulator({ model, hardware, settings, snapshot, nowMs }
       : null;
   return <section className="resource-simulator" aria-label="Resource Simulator" data-testid="resource-simulator">
     <h4>Resource Simulator · <span data-calibration-status={simulation.calibration.status}>{simulation.calibration.status}</span></h4>
+    {benchmarkReport && <div className="benchmark-cache" aria-label="Benchmark cache">
+      <span>Benchmark cache:</span>
+      {(["cold", "warm"] as const).map(mode => <button type="button" key={mode} aria-pressed={cacheMode === mode} onClick={() => setCacheMode(mode)}>{mode}</button>)}
+    </div>}
     <p>Цель: контекст {simulation.target.context} · GPU-слои {simulation.target.gpuLayers} · {simulation.target.source === "recommended" ? "рекомендованный профиль" : "текущая конфигурация"}.</p>
-    <p className="muted">{simulation.calibration.reason}</p>
+    <p className="muted">{simulation.calibration.source === "benchmark" ? `Источник: validated Benchmark report · ${cacheMode}. ` : "Источник: live PerformanceSnapshot. "}{simulation.calibration.reason}</p>
     {guidance&&<p className="muted" data-testid="simulator-guidance" data-status={simulation.calibration.status}>{guidance}</p>}
     <p><a href="#performance-inspector-measurement">Перейти к замеру Performance Inspector</a></p>
     {simulation.warnings.length > 0 && <div aria-live="polite">{simulation.warnings.map(warning =>
@@ -41,6 +48,6 @@ export function ResourceSimulator({ model, hardware, settings, snapshot, nowMs }
         <td>{displayValue(row, row.measured)}</td><td>{displayValue(row, row.estimated)}</td>
       </tr>)}</tbody>
     </table>
-    <small>Measured — только matching native PerformanceSnapshot. Estimated — conservative inferencePlan, не измерение. GPU/Host model buffer исключают transient KV/compute; device-wide VRAM и RAM не атрибутируются процессу. Stale и unknown не используются для автоматического применения профиля.</small>
+    <small>Measured — fresh matching native PerformanceSnapshot или validated Benchmark report с actual placement и полным coverage. Estimated — conservative inferencePlan, не измерение. Benchmark derived values подписаны derived; worker RAM не подменяет system RAM. Live и Benchmark measured sources не смешиваются. Stale и unknown не используются для автоматического применения профиля.</small>
   </section>;
 }

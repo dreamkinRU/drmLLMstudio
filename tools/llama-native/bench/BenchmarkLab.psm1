@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $script:BenchmarkSuiteSchema = 'drm.benchmark-lab.suite.v1'
@@ -35,6 +35,21 @@ function Test-BenchmarkProperty {
   return [bool]($InputObject.PSObject.Properties[$Name])
 }
 
+function Get-BenchmarkSuiteBudget {
+  param([Parameter(Mandatory = $true)][object]$Suite)
+  $turns = 0
+  $outputTokens = 0
+  $turnsPerCache = [int]$Suite.warmupRepetitions + [int]$Suite.repetitions
+  foreach ($tier in @($Suite.tiers)) {
+    $tierTurns = 0
+    if (@($Suite.cacheModes) -contains 'cold') { $tierTurns += $turnsPerCache }
+    if (@($Suite.cacheModes) -contains 'warm') { $tierTurns += $turnsPerCache }
+    $turns += $tierTurns
+    $outputTokens += $tierTurns * [int]$tier.settings.outputTokens
+  }
+  return [pscustomobject]@{ turns = $turns; outputTokens = $outputTokens }
+}
+
 function Assert-BenchmarkSuite {
   param([Parameter(Mandatory = $true)][object]$Suite)
   if ((Test-BenchmarkProperty $Suite 'schema') -eq $false -or $Suite.schema -cne $script:BenchmarkSuiteSchema) { throw 'Unsupported benchmark suite schema' }
@@ -54,9 +69,10 @@ function Assert-BenchmarkSuite {
   if ([int]$Suite.repetitions -lt 1 -or [int]$Suite.repetitions -gt 20 -or [int]$Suite.warmupRepetitions -lt 0 -or [int]$Suite.warmupRepetitions -gt 5) { throw 'Invalid repetition counts' }
   $cacheModes = @($Suite.cacheModes | Sort-Object)
   if (($cacheModes -join ',') -notin @('cold', 'cold,warm', 'warm')) { throw 'Invalid cacheModes' }
-  if (@($Suite.tiers).Count -ne 3) { throw 'Expected small, medium and large tiers' }
-  $tierNames = @($Suite.tiers | ForEach-Object { [string]$_.tier } | Sort-Object)
-  if (($tierNames -join ',') -cne 'large,medium,small') { throw 'Tier names must be unique small/medium/large' }
+  if (@($Suite.tiers).Count -lt 1 -or @($Suite.tiers).Count -gt 3) { throw 'Expected one to three small/medium/large tiers' }
+  $tierNames = @($Suite.tiers | ForEach-Object { [string]$_.tier })
+  if (@($tierNames | Where-Object { $_ -cnotin @('small', 'medium', 'large') }).Count -gt 0) { throw 'Tier names must be small/medium/large' }
+  if (@($tierNames | Select-Object -Unique).Count -ne $tierNames.Count) { throw 'Tier names must be unique small/medium/large' }
   foreach ($tier in @($Suite.tiers)) {
     if ($tier.model.sha256 -cnotmatch '^[0-9a-f]{64}$' -or [long]$tier.model.bytes -le 0) { throw "Invalid model identity for $($tier.tier)" }
     if ([string]::IsNullOrWhiteSpace([string]$tier.model.path) -or -not [IO.Path]::IsPathRooted([string]$tier.model.path)) { throw "Model path must be absolute for $($tier.tier)" }
@@ -65,6 +81,8 @@ function Assert-BenchmarkSuite {
       throw "Invalid worker settings for $($tier.tier)"
     }
   }
+  $budget = Get-BenchmarkSuiteBudget -Suite $Suite
+  if ($budget.turns -gt 64 -or $budget.outputTokens -gt 131072) { throw "Benchmark budget exceeds 64 turns or 131072 output tokens: $($budget.turns) turns, $($budget.outputTokens) tokens" }
   return $true
 }
 
@@ -260,11 +278,26 @@ function New-BenchmarkRunReport {
   foreach ($metric in $metrics.Values) {
     if ($metric.status -ne 'MEASURED') { $status = 'MEASURED_PARTIAL'; break }
   }
+  $placements = @()
+  foreach ($process in $Processes) {
+    $backend = [string]$process.load.backend
+    $device = [string]$process.load.device
+    $matched = $null
+    foreach ($placement in $placements) {
+      if ($placement.backend -ceq $backend -and $placement.device -ceq $device) { $matched = $placement; break }
+    }
+    if ($null -eq $matched) {
+      $matched = [pscustomobject]@{ backend = $backend; device = $device; processSamples = 0 }
+      $placements += $matched
+    }
+    $matched.processSamples = [int]$matched.processSamples + 1
+  }
   return [pscustomobject]@{
     cache = $Cache
     turnSamplesExpected = $ExpectedTurns
     processSamplesExpected = $ExpectedProcesses
     status = $status
+    placements = $placements
     metrics = [pscustomobject]$metrics
   }
 }

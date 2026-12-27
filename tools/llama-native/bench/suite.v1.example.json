@@ -6,7 +6,10 @@
   "prompts": [
     "Explain the difference between TTL and TTI in caching in three sentences.",
     "Summarize a generic story about a lighthouse keeper in two sentences.",
-    "Explain insertion sort for an array of integers in four sentences."
+    "Explain insertion sort for an array of integers in four sentences.",
+    "Compare cold and warm process caches in two sentences.",
+    "List three risks of comparing GPU benchmarks under different background loads.",
+    "Explain median and p95 for repeated measurements in three sentences."
   ],
   "seed": 0,
   "sampling": {
@@ -16,9 +19,12 @@
     "repeatPenalty": 1.0
   },
   "responseMode": "model_default",
-  "repetitions": 5,
+  "repetitions": 6,
   "warmupRepetitions": 1,
-  "cacheModes": ["cold", "warm"],
+  "cacheModes": [
+    "cold",
+    "warm"
+  ],
   "tiers": [
     {
       "tier": "small",
@@ -30,7 +36,7 @@
       "settings": {
         "backend": "vulkan",
         "context": 4096,
-        "outputTokens": 256,
+        "outputTokens": 128,
         "threads": 8,
         "gpuLayers": 1024
       }
@@ -45,22 +51,7 @@
       "settings": {
         "backend": "vulkan",
         "context": 4096,
-        "outputTokens": 256,
-        "threads": 8,
-        "gpuLayers": 1024
-      }
-    },
-    {
-      "tier": "large",
-      "model": {
-        "path": "C:\\models\\large.gguf",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
-        "bytes": 3
-      },
-      "settings": {
-        "backend": "vulkan",
-        "context": 4096,
-        "outputTokens": 256,
+        "outputTokens": 128,
         "threads": 8,
         "gpuLayers": 1024
       }

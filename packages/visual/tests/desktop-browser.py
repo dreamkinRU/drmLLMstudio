@@ -47,7 +47,7 @@ def benchmark_report():
         "workload": {"promptSha256": ["c" * 64], "promptBytes": [32], "seed": 0,
                      "sampling": {"temperature": 0.7, "topK": 0, "topP": 1, "repeatPenalty": 1},
                      "responseMode": "model_default", "repetitions": 2, "warmupRepetitions": 1,
-                     "cacheModes": ["cold", "warm"],
+                     "cacheModes": ["cold", "warm"], "plannedTurns": 18, "outputTokenBudget": 4608,
                      "percentileMethod": "nearest-rank; median=p50; all repetitions included"},
         "worker": {"sha256": "b" * 64, "wireVersion": 2},
         "tiers": [{
@@ -56,8 +56,10 @@ def benchmark_report():
                          "threads": 8, "gpuLayers": 1024},
             "runs": [
                 {"cache": "cold", "turnSamplesExpected": 2, "processSamplesExpected": 2,
+                 "placements": [{"backend": "vulkan", "device": "Radeon RX 7800 XT", "processSamples": 2}],
                  "status": "MEASURED_COMPLETE", "metrics": metrics(2, 2)},
                 {"cache": "warm", "turnSamplesExpected": 2, "processSamplesExpected": 1,
+                 "placements": [{"backend": "vulkan", "device": "Radeon RX 7800 XT", "processSamples": 1}],
                  "status": "MEASURED_COMPLETE", "metrics": metrics(2, 1)},
             ],
         } for tier in ("small", "medium", "large")],
@@ -586,9 +588,15 @@ try:
         expect(benchmark.get_by_text("TTFT worker · measured", exact=True)).to_have_count(6)
         expect(benchmark.get_by_text("TTFT worker · measured", exact=True).first).to_be_visible()
         expect(benchmark.get_by_text("100 мс / 100 мс · n=2/2", exact=True).first).to_be_visible()
+        expect(benchmark.get_by_text("Actual placement: vulkan/Radeon RX 7800 XT (n=2)", exact=True).first).to_be_visible()
         expect(benchmark.locator("article h4").filter(has_text="small")).to_have_count(1)
         expect(benchmark.get_by_text("131.0.0.0", exact=True)).to_be_visible()
         expect(benchmark.get_by_text("19045 · WindowsPowerShell 5.1.19045.1", exact=True)).to_be_visible()
+        simulator = runtime.locator("[data-testid=resource-simulator]")
+        expect(simulator.get_by_label("Benchmark cache")).to_be_visible()
+        simulator.get_by_role("button", name="cold", exact=True).click()
+        expect(simulator.get_by_role("button", name="cold", exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(simulator.get_by_text("Источник: validated Benchmark report · cold.", exact=False)).to_be_visible()
         runtime.screenshot(path=str(OUT/"benchmark-lab-import.png"), animations="disabled")
         rejected_report = benchmark_report()
         rejected_report["status"] = "ESTIMATED"

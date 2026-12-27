@@ -1,8 +1,8 @@
 # Local benchmark harnesses
 
-## Benchmark Lab v1 — current versioned three-tier suite
+## Benchmark Lab v1 — budgeted 1–3 tier suite and calibration export
 
-Для #392 используйте PowerShell 5.1 harness: [owner runbook Windows 10 + RX 7800 XT](RUNBOOK_RX7800XT.md), [suite template](suite.v1.example.json), [runner](Invoke-BenchmarkLab.ps1) и [synthetic self-test](Test-BenchmarkLab.ps1). Он фиксирует small/medium/large GGUF identity, cold/warm repetitions, 12 measured/derived metrics, raw JSONL и report для Performance Inspector. Физический baseline: [NOT RUN](../../../docs/quality/BENCHMARK_BASELINE_v0.1.21.md). В v0.1.21 добавлены OS build/PowerShell/WebView2 metadata, per-process raw RAM CSV и post-run revalidation pinned worker/GGUF; старые v1 reports импортируются с `NOT_CAPTURED` для отсутствующих metadata.
+Для #400 используйте native PowerShell 5.1 harness: [owner runbook Windows 10 + RX 7800 XT](RUNBOOK_RX7800XT.md), [budgeted suite template](suite.v1.example.json), [runner](Invoke-BenchmarkLab.ps1) и [synthetic self-test](Test-BenchmarkLab.ps1). Example содержит 2 pinned GGUF, 6 fixed prompts, 6 repetitions и 28 turns/3584 output tokens; validator допускает 1–3 tiers и rejects budget выше 64 turns/131072 tokens. Schema v1 JSON валидируется одним strict parser и обновляет BenchmarkLab + Resource Simulator с actual placements, cold/warm выбором и `measured/estimated/unknown/stale`; Derived values остаются derived. [Baseline template](../../../docs/quality/BENCHMARK_BASELINE_vX.Y.Z.md) остаётся **NOT RUN** до owner measurements. PowerShell files имеют UTF-8 BOM; старые reports без новых metadata/placements импортируются, но не калибруют unknown fields.
 
 ```powershell
 & './tools/llama-native/bench/Test-BenchmarkLab.ps1'
@@ -12,7 +12,7 @@
 
 ## Legacy Qwen3.6 vs Qwen3.8 comparison (AGENT-01 / A04 / #259)
 
-Ниже сохранён исторический Python harness для paired comparison. Он требует Python и **не является** owner runbook для целевого Windows 10; новые three-tier measured reports создавайте через Benchmark Lab v1.
+Ниже сохранён исторический Python harness для paired comparison. Он требует Python и **не является** owner runbook для целевого Windows 10; новые budgeted measured reports создавайте через Benchmark Lab v1.
 
 Scenario for Issue #259 acceptance step 3: identical model/settings/hardware,
 separate prefill / decode / RAM / VRAM / token counts, measured values only.

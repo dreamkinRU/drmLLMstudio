@@ -109,6 +109,8 @@ fn spawn_server(handlers: Vec<Handler>) -> TestServer {
                     Err(error) => panic!("loopback accept failed: {error}"),
                 }
             };
+            // On Windows an accepted socket can inherit the listener's non-blocking mode.
+            stream.set_nonblocking(false).unwrap();
             let request = read_request(&stream);
             recorded.lock().unwrap().push(request.clone());
             handler(stream, request);

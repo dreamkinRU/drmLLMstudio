@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)][string]$SuitePath,
   [Parameter(Mandatory = $true)][string]$WorkerPath,
@@ -207,6 +207,8 @@ function Invoke-BenchmarkProcess {
     $load = [pscustomobject]@{
       modelLoadMs = $modelLoadMs
       loadWallMs = $loadWatch.ElapsedMilliseconds
+      backend = $readyBackend
+      device = $readyDevice
     }
     Write-BenchmarkRecord -Path $RawPath -Record ([pscustomobject]@{
       record = 'load'
@@ -423,6 +425,7 @@ foreach ($tier in @($suite.tiers)) { $identities[$tier.tier] = Test-BenchmarkMod
 $promptHashes = @($suite.prompts | ForEach-Object { Get-BenchmarkTextSha256 -Text ([string]$_) })
 $promptBytes = @($suite.prompts | ForEach-Object { [Text.Encoding]::UTF8.GetByteCount([string]$_) })
 $promptCount = @($suite.prompts).Count
+$budget = Get-BenchmarkSuiteBudget -Suite $suite
 $workload = [pscustomobject]@{
   promptSha256 = $promptHashes
   promptBytes = $promptBytes
@@ -432,10 +435,14 @@ $workload = [pscustomobject]@{
   repetitions = [int]$suite.repetitions
   warmupRepetitions = [int]$suite.warmupRepetitions
   cacheModes = @($suite.cacheModes)
+  plannedTurns = $budget.turns
+  outputTokenBudget = $budget.outputTokens
   percentileMethod = 'nearest-rank; median=p50; all repetitions included'
 }
+$startedUtc = [DateTime]::UtcNow.ToString('o')
 Write-BenchmarkRecord -Path $rawPath -Record ([pscustomobject]@{
   record = 'config'
+  startedUtc = $startedUtc
   schema = (Get-BenchmarkReportSchema)
   suiteVersion = [int]$suite.suiteVersion
   sourceSha = [string]$suite.sourceSha
@@ -443,7 +450,6 @@ Write-BenchmarkRecord -Path $rawPath -Record ([pscustomobject]@{
   environment = $environment
   workload = $workload
 })
-$createdUtc = [DateTime]::UtcNow.ToString('o')
 $tierReports = @()
 foreach ($tier in @($suite.tiers)) {
   $runReports = @()
@@ -492,6 +498,7 @@ foreach ($tier in $tierReports) {
     if ($run.status -ne 'MEASURED_COMPLETE') { $status = 'MEASURED_PARTIAL' }
   }
 }
+$createdUtc = [DateTime]::UtcNow.ToString('o')
 $report = [pscustomobject]@{
   schema = (Get-BenchmarkReportSchema)
   suiteVersion = [int]$suite.suiteVersion

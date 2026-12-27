@@ -2,14 +2,15 @@
 
 Этот runbook предназначен для владельца и физического железа. CI и synthetic self-test не выполняют inference и не создают performance baseline. Текущий физический статус: **NOT RUN**.
 
-Связанные материалы: [versioned suite](suite.v1.example.json) · [runner](Invoke-BenchmarkLab.ps1) · [self-test](Test-BenchmarkLab.ps1) · [baseline v0.1.21](../../../docs/quality/BENCHMARK_BASELINE_v0.1.21.md).
+Связанные материалы: [versioned suite](suite.v1.example.json) · [runner](Invoke-BenchmarkLab.ps1) · [self-test](Test-BenchmarkLab.ps1) · [baseline template vX.Y.Z](../../../docs/quality/BENCHMARK_BASELINE_vX.Y.Z.md).
 
 ## 1. Границы и необходимое окружение
 
 - Windows 10 x64, штатные Windows PowerShell 5.1 и .NET Framework; существующий pinned `drm-stdio-local-worker.exe`.
-- Три владельцем выбранных GGUF для tiers `small`, `medium`, `large`, исходный checkout точного commit и RX 7800 XT.
+- Один или два владельцем выбранных GGUF для budgeted suite (validator допускает 1–3 unique tiers `small`/`medium`/`large`), исходный checkout точного commit и RX 7800 XT.
 - Python, WSL, Cygwin, MSYS и установка дополнительных runtime **не требуются и не должны предлагаться**.
 - Запуск выполняется из корня source checkout в уже одобренном владельцем PowerShell 5.1 host, где разрешён запуск локальных acceptance-скриптов. Не используйте `-ExecutionPolicy Bypass` и не ослабляйте execution policy. Если хост блокирует скрипт, остановитесь: владельцу нужно штатно разрешить или подписать конкретный скрипт.
+- `BenchmarkLab.psm1`, `Invoke-BenchmarkLab.ps1` и `Test-BenchmarkLab.ps1` сохранены с UTF-8 BOM для корректного чтения кириллицы Windows PowerShell 5.1. Не пересохраняйте их без BOM; self-test проверяет сигнатуру `EF BB BF`.
 - Перед замерами закройте другие inference/GPU-задачи, игры и тяжёлые фоновые процессы. Зафиксируйте power/thermal conditions и оставшуюся фоновую нагрузку. Не запускайте параллельно другие benchmarks.
 
 Проверка версии:
@@ -18,7 +19,7 @@
 $PSVersionTable.PSVersion
 ```
 
-Ожидается `Major=5`, `Minor=1`, `PSEdition=Desktop`. Runner повторно проверяет это и останавливается при несоответствии; это не причина устанавливать другой runtime. В report также сохраняются OS build, PowerShell version, GPU driver и WebView2 `pv` из штатного Windows Registry. `NOT_CAPTURED` для WebView2 не закрывает environment acceptance для v0.1.21.
+Ожидается `Major=5`, `Minor=1`, `PSEdition=Desktop`. Runner повторно проверяет это и останавливается при несоответствии; это не причина устанавливать другой runtime. В report также сохраняются OS build, PowerShell version, GPU driver и WebView2 `pv` из штатного Windows Registry. `NOT_CAPTURED` для WebView2 не закрывает environment acceptance текущего baseline.
 
 ## 2. Synthetic self-test без GPU и GGUF
 
@@ -34,7 +35,7 @@ $PSVersionTable.PSVersion
 BENCHMARK_LAB_SELF_TEST_PASS synthetic only; no inference, GGUF model or GPU benchmark executed
 ```
 
-Self-test проверяет parse, suite validation, file identity tamper rejection, wire roundtrip/truncation, VRAM bounds, cold/warm/partial aggregation, WebView2 registry query и sampler текущего процесса включая RAM CSV. Он **не** проверяет физический worker, модель, Vulkan или RX 7800 XT.
+Self-test проверяет UTF-8 BOM, PowerShell parse, suite validation и budget limits, file identity tamper rejection, wire roundtrip/truncation, VRAM bounds, cold/warm/partial aggregation, actual placement inventory, WebView2 registry query и sampler текущего процесса включая RAM CSV. Он **не** проверяет физический worker, модель, Vulkan или RX 7800 XT и не скачивает GGUF.
 
 ## 3. Зафиксировать source, worker и модели до замеров
 
@@ -51,7 +52,6 @@ $workerPath = 'C:\tools\drm-stdio-local-worker.exe'
 $models = @{
   small  = 'C:\models\small.gguf'
   medium = 'C:\models\medium.gguf'
-  large  = 'C:\models\large.gguf'
 }
 $evidenceRoot = 'C:\drm-benchmark'
 $null = New-Item -ItemType Directory -Force -Path $evidenceRoot
@@ -74,7 +74,8 @@ Get-Content -LiteralPath $suitePath -Raw
 
 - `sourceSha` совпадает с проверяемым commit, worker собран именно из него;
 - у всех tiers одинаковые `backend`, `context`, `outputTokens`, `threads`, `gpuLayers`, если результаты будут сравниваться между tiers;
-- fixed prompts, `seed=0`, sampling, `repetitions`, `warmupRepetitions` и `cacheModes` не менялись после начала серии;
+- fixed prompts, `seed=0`, sampling, `repetitions`, `warmupRepetitions` и `cacheModes` не менялись после начала серии; для покрытия каждого prompt выбирайте `repetitions >= prompts.Count`;
+- example v2 содержит 2 GGUF, 6 prompts, 6 repetitions и `outputTokens=128`: 28 planned turns / 3584 output tokens. Validator rejects suite выше 64 turns или 131072 output tokens; `plannedTurns` и `outputTokenBudget` сохраняются в JSON;
 - model hash и byte length соответствуют именно выбранным GGUF. Runner проверяет worker/model identity до запуска и повторно после всех repetitions; mismatch или замена файла во время run останавливает report.
 
 Сохраните отдельно модель, quant, revision, license и источник каждого GGUF: локальный path и hash не заменяют model card/provenance.
@@ -106,13 +107,14 @@ Methodology, зафиксированная runner:
 - VRAM — device-wide `gpu_total_bytes - gpu_free_bytes` из native metrics на loading/ready/metrics events. Peak — maximum всех samples; steady — nearest-rank median последних до 10 samples. Это не process-attributed VRAM.
 - Unload — интервал от close worker stdin до process exit, включая process teardown, не только model free.
 - Ready event должен подтвердить `backend=vulkan` и device name с `RX 7800 XT`; terminal error, nonzero exit code или mismatch устройства завершают run как FAIL, а не `MEASURED_COMPLETE`.
+- Каждый run экспортирует `placements` с actual ready backend/device и process coverage. Legacy report без placements импортируется, но Resource Simulator marks calibration `unknown`; mixed placements также не используются.
 
 ## 5. Сохранить evidence
 
 Успешный или partial run должен содержать:
 
 ```text
-benchmark-report.json       aggregated report for Performance Inspector
+benchmark-report.json       validated schema v1 export for BenchmarkLab + Resource Simulator
 suite.used.json             exact versioned suite, включая prompts и pinned identity
 raw/raw.jsonl               config/load/turn/vram/process/identity records
 raw/*-ram.csv               per-process WorkingSet64/PeakWorkingSet64 samples
@@ -127,12 +129,13 @@ work/                       per-process rw working directories
 ## 6. Импорт в Performance Inspector
 
 1. Откройте Desktop → Performance Inspector → live metrics → **Показать**.
-2. В **Benchmark Lab** выберите `benchmark-report.json` через **Импорт Benchmark Lab report**.
-3. Проверьте source/worker SHA, OS build, PowerShell, WebView2, GPU/driver, workload, три tiers, cold/warm runs, `median / p95`, `n=sampleCount/expectedCount`, подписи `measured/derived` и «—» для unknown.
-4. Импорт локальный: component не использует network, не запускает inference и не подменяет live telemetry.
+2. В **Benchmark Lab** выберите `benchmark-report.json` через **Импорт Benchmark Lab report**. Один strict-validated schema v1 JSON обновляет и BenchmarkLab, и Resource Simulator; второго export format не требуется.
+3. Проверьте source/worker SHA, OS build, PowerShell, WebView2, GPU/driver, workload/budget, selected 1–3 tiers, actual `placements`, cold/warm runs, `median=p50 / p95`, `n=sampleCount/expectedCount`, подписи `measured/derived` и «—» для unknown.
+4. В Resource Simulator переключите **Benchmark cache = cold/warm**. `measured` требует fresh report, matching model SHA/context/GPU layers/threads/output/response/requested+actual backend/device и полного metric coverage. `estimated` остаётся inferencePlan; missing/mismatch/incomplete — `unknown`; report старше 10 минут — `stale`; `createdUtc` фиксирует completion, а `startedUtc` сохраняется в raw config. Live snapshot и Benchmark measured values не смешиваются, derived prefill/VRAM подписаны derived, worker RAM не подменяет system RAM.
+5. Импорт локальный: components не используют network, не запускают inference и не применяют профиль автоматически.
 
 Chromium fixture/screenshot доказывает только UI import synthetic report; это не physical Windows/WebView2 или GPU evidence.
 
-## 7. Публикация результата
+## 7. Передача evidence владельцу (без release publish)
 
-Приложите к issue/PR или другому одобренному владельцем evidence store exact `benchmark-report.json`, `suite.used.json`, `raw/raw.jsonl`, все `raw/*-ram.csv` и `stderr/*.log`, затем обновите [BENCHMARK_BASELINE_v0.1.21.md](../../../docs/quality/BENCHMARK_BASELINE_v0.1.21.md) прямыми ссылками. Запишите OS build, PowerShell 5.1, WebView2, CPU/RAM, GPU/driver, power/thermal/background load, source/worker/model hashes, repetitions, failures и outliers. Каждый новый прогон получает новый directory и новую запись; исторические raw logs не перезаписываются.
+Приложите к issue/PR или другому одобренному владельцем evidence store exact `benchmark-report.json`, `suite.used.json`, `raw/raw.jsonl`, все `raw/*-ram.csv` и `stderr/*.log`, затем скопируйте [BENCHMARK_BASELINE_vX.Y.Z.md](../../../docs/quality/BENCHMARK_BASELINE_vX.Y.Z.md) в versioned document и добавьте прямые ссылки. Запишите OS build, PowerShell 5.1, WebView2, CPU/RAM, GPU/driver, power/thermal/background load, source/worker/model hashes, repetitions, failures и outliers. Каждый новый прогон получает новый directory и новую запись; исторические raw logs не перезаписываются.

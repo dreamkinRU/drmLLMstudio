@@ -58,7 +58,8 @@ const report = () => {
       promptSha256: ['c'.repeat(64)], promptBytes: [32], seed: 0,
       sampling: { temperature: 0.7, topK: 0, topP: 1, repeatPenalty: 1 },
       responseMode: 'model_default', repetitions: 2, warmupRepetitions: 1,
-      cacheModes: ['cold', 'warm'], percentileMethod: 'nearest-rank; median=p50; all repetitions included',
+      cacheModes: ['cold', 'warm'], plannedTurns: 18, outputTokenBudget: 4608,
+      percentileMethod: 'nearest-rank; median=p50; all repetitions included',
     },
     worker: { sha256: 'b'.repeat(64), wireVersion: 2 },
     tiers: ['small', 'medium', 'large'].map(tier => ({
@@ -82,8 +83,11 @@ test('versioned measured report imports all tiers and twelve metrics', () => {
   assert.equal(parsed.tiers[0].runs[0].metrics.ttftMs.median, 100);
   assert.equal(parsed.tiers[0].runs[1].metrics.peakRamBytes.expectedCount, 1);
   assert.equal(parsed.workload.seed, 0);
+  assert.equal(parsed.workload.plannedTurns, 18);
+  assert.equal(parsed.workload.outputTokenBudget, 4608);
   assert.equal(parsed.environment.osBuild, '19045');
   assert.equal(parsed.environment.webView2, '131.0.0.0');
+  assert.deepEqual(parsed.tiers[0].runs[0].placements, []);
 });
 
 test('legacy v1 reports keep unknown environment metadata explicit', () => {
@@ -91,10 +95,14 @@ test('legacy v1 reports keep unknown environment metadata explicit', () => {
   delete value.environment.osBuild;
   delete value.environment.powerShell;
   delete value.environment.webView2;
+  delete value.workload.plannedTurns;
+  delete value.workload.outputTokenBudget;
   const parsed = parseBenchmarkReport(encode(value));
   assert.equal(parsed.environment.osBuild, 'NOT_CAPTURED');
   assert.equal(parsed.environment.powerShell, 'NOT_CAPTURED');
   assert.equal(parsed.environment.webView2, 'NOT_CAPTURED');
+  assert.equal(parsed.workload.plannedTurns, null);
+  assert.equal(parsed.workload.outputTokenBudget, null);
   const invalid = report();
   invalid.environment.webView2 = '';
   assert.throws(() => parseBenchmarkReport(encode(invalid)), /environment.webView2: invalid string/);
@@ -128,10 +136,46 @@ test('identity and tier inventory are fail closed', () => {
   assert.throws(() => parseBenchmarkReport(encode(uppercase)), /lowercase hash/);
   const duplicate = report();
   duplicate.tiers[1].tier = 'small';
-  assert.throws(() => parseBenchmarkReport(encode(duplicate)), /duplicate tier\/cache/);
+  assert.throws(() => parseBenchmarkReport(encode(duplicate)), /duplicate tier/);
   const wrongWorker = report();
   wrongWorker.worker.wireVersion = 1;
   assert.throws(() => parseBenchmarkReport(encode(wrongWorker)), /invalid number/);
+});
+
+test('budgeted tier subsets and actual placement inventory are validated', () => {
+  const subset = report();
+  subset.tiers = subset.tiers.slice(0, 2);
+  subset.workload.plannedTurns = 12;
+  subset.workload.outputTokenBudget = 3072;
+  assert.equal(parseBenchmarkReport(encode(subset)).tiers.length, 2);
+  const empty = report();
+  empty.tiers = [];
+  assert.throws(() => parseBenchmarkReport(encode(empty)), /one to three/);
+  const excessive = report();
+  excessive.tiers.push(excessive.tiers[2]);
+  assert.throws(() => parseBenchmarkReport(encode(excessive)), /one to three/);
+  const excessiveBudget = report();
+  excessiveBudget.workload.plannedTurns = 65;
+  assert.throws(() => parseBenchmarkReport(encode(excessiveBudget)), /plannedTurns: invalid number/);
+  const forgedBudget = report();
+  forgedBudget.workload.plannedTurns = 1;
+  assert.throws(() => parseBenchmarkReport(encode(forgedBudget)), /plannedTurns: budget mismatch/);
+  const forgedOutputBudget = report();
+  forgedOutputBudget.workload.outputTokenBudget = 1;
+  assert.throws(() => parseBenchmarkReport(encode(forgedOutputBudget)), /outputTokenBudget: budget mismatch/);
+
+  const placed = report();
+  for (const tier of placed.tiers) for (const run of tier.runs) {
+    run.placements = [{ backend: 'vulkan', device: 'RX 7800 XT', processSamples: run.processSamplesExpected }];
+  }
+  const parsed = parseBenchmarkReport(encode(placed));
+  assert.equal(parsed.tiers[0].runs[0].placements[0].device, 'RX 7800 XT');
+  const wrongCoverage = report();
+  wrongCoverage.tiers[0].runs[0].placements = [{ backend: 'vulkan', device: 'RX 7800 XT', processSamples: 1 }];
+  assert.throws(() => parseBenchmarkReport(encode(wrongCoverage)), /process coverage mismatch/);
+  const missingDevice = report();
+  missingDevice.tiers[0].runs[0].placements = [{ backend: 'vulkan', device: '', processSamples: 2 }];
+  assert.throws(() => parseBenchmarkReport(encode(missingDevice)), /Vulkan device is required/);
 });
 
 test('coverage and percentile invariants cannot be forged', () => {
