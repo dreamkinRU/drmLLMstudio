@@ -102,7 +102,7 @@ function Wait-BenchmarkReady {
     [ref]$VramSamples
   )
   while ($true) {
-    $event = Read-BenchmarkFrame -Stream $Process.StandardOutput.BaseStream -TimeoutMs $TimeoutMs
+    $event = Read-BenchmarkFrame -Stream $Process.StandardOutput.BaseStream -TimeoutMs ([int]$TimeoutMs)
     if ($null -eq $event) { throw 'Worker exited during startup' }
     if ($event.type -eq 'fatal') { throw "Worker fatal during startup: $($event.error)" }
     if ($event.type -eq 'loading') {
@@ -189,7 +189,7 @@ function Invoke-BenchmarkProcess {
     Add-BenchmarkMemorySamplerType
     $sampler = [BenchmarkLab.ProcessMemorySampler]::new($process.Id)
     $vramSamples = @()
-    $ready = Wait-BenchmarkReady -Process $process -TimeoutMs $TimeoutMs -RawPath $RawPath -RunIndex $RunIndex -Tier $Tier -Cache $Cache -IsWarmup $IsWarmup -VramSamples ([ref]$vramSamples)
+    $ready = Wait-BenchmarkReady -Process $process -TimeoutMs ([int]$TimeoutMs) -RawPath $RawPath -RunIndex $RunIndex -Tier $Tier -Cache $Cache -IsWarmup $IsWarmup -VramSamples ([ref]$vramSamples)
     $loadWatch.Stop()
     $modelLoadMs = Get-BenchmarkMetricInt64 -Metrics $ready -Name 'model_load_ms'
     $loadAttempt = Get-BenchmarkMetricInt64 -Metrics $ready -Name 'load_attempt'
@@ -250,12 +250,12 @@ function Invoke-BenchmarkProcess {
           repeat_penalty = [double]$Sampling.repeatPenalty
         }
       }
-      Send-BenchmarkFrame -Stream $process.StandardInput.BaseStream -Value $request -TimeoutMs $TimeoutMs
+      Send-BenchmarkFrame -Stream $process.StandardInput.BaseStream -Value $request -TimeoutMs ([int]$TimeoutMs)
       $reports = @()
       $terminal = $null
       $textBytes = 0
       while ($null -eq $terminal) {
-        $event = Read-BenchmarkFrame -Stream $process.StandardOutput.BaseStream -TimeoutMs $TimeoutMs
+        $event = Read-BenchmarkFrame -Stream $process.StandardOutput.BaseStream -TimeoutMs ([int]$TimeoutMs)
         if ($null -eq $event) { throw 'Worker closed stream before terminal' }
         if ($event.type -eq 'delta') {
           if ([long]$event.id -ne $generationId) { throw 'Delta owner mismatch' }
@@ -461,17 +461,17 @@ foreach ($tier in @($suite.tiers)) {
     if ($cache -eq 'cold') {
       for ($warmup = 1; $warmup -le [int]$suite.warmupRepetitions; $warmup++) {
         $warmupPrompts = @([string]($suite.prompts[0]))
-        $null = Invoke-BenchmarkProcess -WorkerPath $WorkerPath -ExpectedGpuName $ExpectedGpuName -ModelPath ([string]$tier.model.path) -Settings $tier.settings -Sampling $suite.sampling -ResponseMode ([string]$suite.responseMode) -Prompts $warmupPrompts -WarmupTurns 0 -MeasuredTurns 1 -Cache $cache -RunIndex "warmup-$warmup" -Tier ([string]$tier.tier) -RawPath $rawPath -StderrPath (Join-Path $stderrDirectory.FullName "$($tier.tier)-$cache-warmup-$warmup.log") -WorkDirectory (Join-Path $workDirectory.FullName "$($tier.tier)-$cache-warmup-$warmup") -TimeoutMs $TimeoutMs -IsWarmup $true
+        $null = Invoke-BenchmarkProcess -WorkerPath $WorkerPath -ExpectedGpuName $ExpectedGpuName -ModelPath ([string]$tier.model.path) -Settings $tier.settings -Sampling $suite.sampling -ResponseMode ([string]$suite.responseMode) -Prompts $warmupPrompts -WarmupTurns ([int]0) -MeasuredTurns ([int]1) -Cache $cache -RunIndex "warmup-$warmup" -Tier ([string]$tier.tier) -RawPath $rawPath -StderrPath (Join-Path $stderrDirectory.FullName "$($tier.tier)-$cache-warmup-$warmup.log") -WorkDirectory (Join-Path $workDirectory.FullName "$($tier.tier)-$cache-warmup-$warmup") -TimeoutMs ([int]$TimeoutMs) -IsWarmup $true
       }
       for ($run = 1; $run -le [int]$suite.repetitions; $run++) {
         $prompt = @([string]($suite.prompts[($run - 1) % $promptCount]))
-        $processes += Invoke-BenchmarkProcess -WorkerPath $WorkerPath -ExpectedGpuName $ExpectedGpuName -ModelPath ([string]$tier.model.path) -Settings $tier.settings -Sampling $suite.sampling -ResponseMode ([string]$suite.responseMode) -Prompts $prompt -WarmupTurns 0 -MeasuredTurns 1 -Cache $cache -RunIndex $run -Tier ([string]$tier.tier) -RawPath $rawPath -StderrPath (Join-Path $stderrDirectory.FullName "$($tier.tier)-$cache-$run.log") -WorkDirectory (Join-Path $workDirectory.FullName "$($tier.tier)-$cache-$run") -TimeoutMs $TimeoutMs
+        $processes += Invoke-BenchmarkProcess -WorkerPath $WorkerPath -ExpectedGpuName $ExpectedGpuName -ModelPath ([string]$tier.model.path) -Settings $tier.settings -Sampling $suite.sampling -ResponseMode ([string]$suite.responseMode) -Prompts $prompt -WarmupTurns ([int]0) -MeasuredTurns ([int]1) -Cache $cache -RunIndex $run -Tier ([string]$tier.tier) -RawPath $rawPath -StderrPath (Join-Path $stderrDirectory.FullName "$($tier.tier)-$cache-$run.log") -WorkDirectory (Join-Path $workDirectory.FullName "$($tier.tier)-$cache-$run") -TimeoutMs ([int]$TimeoutMs)
       }
       $expectedProcesses = [int]$suite.repetitions
     } else {
       $warmPrompts = @()
       for ($index = 0; $index -lt [int]$suite.warmupRepetitions + [int]$suite.repetitions; $index++) { $warmPrompts += [string]($suite.prompts[$index % $promptCount]) }
-      $processes += Invoke-BenchmarkProcess -WorkerPath $WorkerPath -ExpectedGpuName $ExpectedGpuName -ModelPath ([string]$tier.model.path) -Settings $tier.settings -Sampling $suite.sampling -ResponseMode ([string]$suite.responseMode) -Prompts $warmPrompts -WarmupTurns ([int]$suite.warmupRepetitions) -MeasuredTurns ([int]$suite.repetitions) -Cache $cache -RunIndex 1 -Tier ([string]$tier.tier) -RawPath $rawPath -StderrPath (Join-Path $stderrDirectory.FullName "$($tier.tier)-$cache-1.log") -WorkDirectory (Join-Path $workDirectory.FullName "$($tier.tier)-$cache-1") -TimeoutMs $TimeoutMs
+      $processes += Invoke-BenchmarkProcess -WorkerPath $WorkerPath -ExpectedGpuName $ExpectedGpuName -ModelPath ([string]$tier.model.path) -Settings $tier.settings -Sampling $suite.sampling -ResponseMode ([string]$suite.responseMode) -Prompts $warmPrompts -WarmupTurns ([int]$suite.warmupRepetitions) -MeasuredTurns ([int]$suite.repetitions) -Cache $cache -RunIndex 1 -Tier ([string]$tier.tier) -RawPath $rawPath -StderrPath (Join-Path $stderrDirectory.FullName "$($tier.tier)-$cache-1.log") -WorkDirectory (Join-Path $workDirectory.FullName "$($tier.tier)-$cache-1") -TimeoutMs ([int]$TimeoutMs)
       $expectedProcesses = 1
     }
     $runReports += New-BenchmarkRunReport -Processes $processes -Cache $cache -ExpectedTurns ([int]$suite.repetitions) -ExpectedProcesses $expectedProcesses
