@@ -97,7 +97,18 @@ function Save-ReleaseAsset($Asset, [string]$Tag, [string]$Destination, [long]$Li
     }
     $url = 'https://github.com/dreamkinRU/drmLLMstudio/releases/download/' + $Tag + '/' + $Asset.name
     if ($Asset.browser_download_url -cne $url) { throw 'Unexpected release asset URL' }
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Destination -TimeoutSec 180
+    $attempt = 0
+    while ($true) {
+        $attempt++
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Destination -TimeoutSec 900
+            break
+        } catch {
+            if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Force }
+            if ($attempt -ge 3) { throw }
+            Start-Sleep -Seconds (2 * $attempt)
+        }
+    }
     if ((Get-Item -LiteralPath $Destination).Length -ne $Asset.size) { throw 'Incomplete release download' }
     if ($Asset.digest) {
         if ($Asset.digest -notmatch '^sha256:([0-9a-fA-F]{64})$') { throw 'Unsupported release asset digest' }
@@ -160,7 +171,17 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
     }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{'User-Agent'='drmLLMstudio-Portable'; 'Accept'='application/vnd.github+json'}
-    $releases = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $headers -TimeoutSec 20
+    $attempt = 0
+    while ($true) {
+        $attempt++
+        try {
+            $releases = Invoke-RestMethod -Uri 'https://api.github.com/repos/dreamkinRU/drmLLMstudio/releases?per_page=100' -Headers $headers -TimeoutSec 60
+            break
+        } catch {
+            if ($attempt -ge 3) { throw }
+            Start-Sleep -Seconds (2 * $attempt)
+        }
+    }
     $candidates = @(Get-SortedPortableReleases $releases)
     if ($Tag) {
         $release = $candidates | Where-Object { [string]$_.tag_name -ceq $Tag -and $_.prerelease -and $_.tag_name -cmatch '^preview-(?:modular-)?v' } | Select-Object -First 1
