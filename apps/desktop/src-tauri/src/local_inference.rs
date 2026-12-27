@@ -280,6 +280,17 @@ impl LocalInference {
         if let Ok(mut state) = self.state.lock() { state.updating = false; }
     }
 
+    /// Re-open admission if the process is still alive after a shutdown or
+    /// update handoff that never completed. The resident runtime was already
+    /// dropped by stop_all(), so clearing the flags is safe: the next start
+    /// spawns a fresh worker.
+    pub fn recover(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.stopping = false;
+            state.updating = false;
+        }
+    }
+
     pub fn configure(&self, settings: InferenceSettings) -> Result<InferenceSettings, String> {
         let settings = settings.validated()?;
         let mut state = self.state.lock().map_err(|_| "runtime unavailable")?;
