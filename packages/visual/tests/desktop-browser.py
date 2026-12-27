@@ -267,9 +267,9 @@ try:
         for profile, accent in (("Cyber Grid", "#bf9fff"), ("Terminal Classic", "#79ef8e")):
             before = shell.evaluate("el => el.style.getPropertyValue('--accent')")
             page.get_by_role("button", name=re.compile(profile)).click()
-            assert shell.evaluate("el => el.style.getPropertyValue('--accent')") == before
-            page.get_by_role("button", name="Применить", exact=True).click()
+            # skin card applies the full preset immediately (skin + layout), no separate Apply needed
             expect(shell).to_have_css("--accent", accent)
+            assert shell.evaluate("el => el.style.getPropertyValue('--accent')") != before
             page.get_by_role("button", name="Экспорт / Импорт", exact=True).click()
             expect(page.get_by_text("Выберите файл", exact=True)).to_be_visible()
             page.get_by_role("button", name="Откат", exact=True).click()
