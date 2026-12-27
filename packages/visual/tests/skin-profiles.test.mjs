@@ -16,6 +16,23 @@ test("skin profile catalog has four unique, valid and audited presets", () => {
   }
 });
 
+test("full skin presets carry and apply layout (workspace profile, panels, component metrics)", () => {
+  const withLayout = skinProfiles.filter(p => p.layout);
+  assert.deepEqual(withLayout.map(p => p.id).sort(), ["aurora", "command-center", "minimal-studio"]);
+  const current = fresh();
+  const result = applySkinProfile(current, "command-center");
+  assert.equal(result.workspace.profile, "diagnostics");
+  assert.equal(result.component.cardPadding, 8);
+  assert.equal(result.component.cardRadius, 0);
+  const aurora = applySkinProfile(current, "aurora");
+  assert.equal(aurora.workspace.profile, "compact");
+  assert.deepEqual(aurora.workspace.hidden, ["status"]);
+  // skin-only presets keep caller layout untouched
+  const skinOnly = applySkinProfile(current, "cyber");
+  assert.equal(skinOnly.workspace.profile, current.workspace.profile);
+  assert.equal(skinOnly.component.cardPadding, current.component.cardPadding);
+});
+
 test("applying a built-in profile preserves unrelated draft settings", () => {
   const current = fresh();
   current.behavior.interval = 90;
