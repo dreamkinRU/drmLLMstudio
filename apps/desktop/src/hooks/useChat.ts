@@ -36,7 +36,7 @@ export function useChat(services: ChatServices){
  const { core: coreAdapter, isNativeHost, createSession: createNativeSession,
    selectLocalModel, listLocalModels, configureLocalInference, generateLocal,
    cancelGeneration, readPerformance, checkPortableUpdate, listPreviewReleases,
-   updatePortable: invokePortableUpdate, saveTextFile, connectLocalStream } = services;
+   updatePortable: invokePortableUpdate, onUpdateProgress, saveTextFile, connectLocalStream } = services;
  const [page,setPage]=useState<Page>("chat"),[tab,setTab]=useState("appearance"),[active,setActive]=useState<Config>(fresh),[draft,setDraft]=useState<Config>(fresh),[previous,setPrevious]=useState<Config|null>(null);
  const [overrides,setOverrides]=useState<Overrides>(emptyOverrides),[draftOverrides,setDraftOverrides]=useState<Overrides>(emptyOverrides),[previousOverrides,setPreviousOverrides]=useState<Overrides>(emptyOverrides);
  const [preview,setPreview]=useState(false),[applying,setApplying]=useState(false),[findings,setFindings]=useState<Finding[]>([]),[message,setMessage]=useState("Настройки действуют в текущем сеансе.");
@@ -440,7 +440,15 @@ export function useChat(services: ChatServices){
  async function updatePortable(tag?:string){
    if(updateBusyRef.current||generationStartingRef.current||generating)return;
    updateBusyRef.current=true;
-   setUpdateBusy(true);setUpdateMessage(tag?"Установка "+tag+"…":"Сравнение SHA-256, загрузка только изменённых файлов…");
+   const planned=availableUpdate?.downloadBytes;
+   const target=tag??availableUpdate?.version??null;
+   setUpdateBusy(true);setUpdateMessage((target?"Установка "+target+"…":"Сравнение SHA-256…")+(planned?" · загрузка "+(planned/1048576).toFixed(1)+" МиБ":""));
+   const stopProgress=await onUpdateProgress(payload=>{
+     if(!mounted.current)return;
+     const [name,done,total]=payload.split(" ");
+     const doneMib=(Number(done)/1048576).toFixed(1),totalMib=(Number(total)/1048576).toFixed(1);
+     setUpdateMessage(`Загрузка ${name}: ${doneMib} / ${totalMib} МиБ`);
+   }).catch(()=>()=>{});
    try{
      const result=await invokePortableUpdate(tag);
      if(!mounted.current)return;
@@ -450,7 +458,7 @@ export function useChat(services: ChatServices){
      if(!mounted.current)return;
      const message="Обновление не выполнено: "+String(error);
      setUpdateMessage(message);notify("warning","Portable",message);
-   }finally{updateBusyRef.current=false;if(mounted.current)setUpdateBusy(false);}
+   }finally{stopProgress();updateBusyRef.current=false;if(mounted.current)setUpdateBusy(false);}
  }
  const refresh=useCallback(async()=>{if(inflight.current)return;inflight.current=true;setBusy(true);try{const result=await coreAdapter.readHardware();if(mounted.current){setHardware(result);notify("info","Core","Аппаратный паспорт получен")}}catch{notify("error","Core","Аппаратный паспорт недоступен")}finally{inflight.current=false;if(mounted.current)setBusy(false)}},[notify]);
  useEffect(()=>{

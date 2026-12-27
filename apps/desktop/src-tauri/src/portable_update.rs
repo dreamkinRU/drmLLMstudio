@@ -2,9 +2,11 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
-use std::io::Write;
+use std::io::{BufRead, Write};
 #[cfg(windows)]
 use std::process::{Child, Command, Output, Stdio};
+#[cfg(windows)]
+use tauri::Emitter;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -144,6 +146,27 @@ impl EmbeddedPowerShell {
         self.command.stdout(Stdio::piped()).stderr(Stdio::piped());
         self.spawn()?.wait_with_output()
     }
+
+    /// Stream stdout line by line: DRMPROGRESS lines go to the callback, the
+    /// remaining output is collected and returned as the final JSON payload.
+    fn run_streaming(mut self, mut on_progress: impl FnMut(&str)) -> std::io::Result<Output> {
+        self.command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = self.spawn()?;
+        let mut collected = String::new();
+        if let Some(stdout) = child.stdout.take() {
+            for line in std::io::BufReader::new(stdout).lines() {
+                let line = line?;
+                if let Some(payload) = line.strip_prefix("DRMPROGRESS ") {
+                    on_progress(payload);
+                } else {
+                    collected.push_str(&line);
+                    collected.push('\n');
+                }
+            }
+        }
+        let output = child.wait_with_output()?;
+        Ok(Output { status: output.status, stdout: collected.into_bytes(), stderr: output.stderr })
+    }
 }
 
 #[cfg(windows)]
@@ -210,12 +233,15 @@ pub fn update(app: &tauri::AppHandle, tag: Option<String>) -> Result<UpdateResul
     let stage = create_update_stage(&root)?;
     let result = (|| {
         let version = app.package_info().version.to_string();
+        let progress_app = app.clone();
         let output = powershell(&root, &stage, &version, r#"
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 try {
     Prepare-Portable $env:DRM_UPDATE_ROOT $env:DRM_UPDATE_STAGE $env:DRM_UPDATE_VERSION | ConvertTo-Json -Compress
 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
-"#, tag.as_deref().unwrap_or(""))?.output().map_err(|e| format!("Не удалось запустить обновление: {e}"))?;
+"#, tag.as_deref().unwrap_or(""))?.run_streaming(|payload| {
+            let _ = progress_app.emit("portable-update-progress", payload);
+        }).map_err(|e| format!("Не удалось запустить обновление: {e}"))?;
         if !output.status.success() {
             return Err(format!("Portable не обновлён: {}", String::from_utf8_lossy(&output.stderr).trim()));
         }

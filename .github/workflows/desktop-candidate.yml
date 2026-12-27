@@ -237,7 +237,7 @@ jobs:
         if: env.DRM_CACHE_ENABLED == 'true' && (steps.runner_image.outputs.image != '')
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
-          path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
+          path: C:/drm-vk-modular-target/release/drm-stdio-local-worker.exe
           key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Restore independent worker test evidence
         id: worker_tests
@@ -315,7 +315,7 @@ jobs:
         if: steps.worker_cache.outputs.cache-hit != 'true'
         shell: bash
         env:
-          LLAMA_BUILD_SHARED_LIBS: "0"
+          LLAMA_BUILD_SHARED_LIBS: "1"
           GGML_CCACHE: "OFF"
           GGML_NATIVE: "OFF"
           # Ninja avoids VS2026-generated per-project PDBs, but upstream
@@ -324,7 +324,7 @@ jobs:
           # MSVC tool limits in the default deeply nested Cargo target dir.
           CMAKE_GENERATOR: "Ninja"
           CMAKE_BUILD_PARALLEL_LEVEL: "1"
-          CARGO_TARGET_DIR: 'C:\drm-vk-target'
+          CARGO_TARGET_DIR: 'C:\drm-vk-modular-target'
         run: |
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
@@ -355,10 +355,17 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $worker = 'C:/drm-vk-target/release/drm-stdio-local-worker.exe'
+          $worker = 'C:/drm-vk-modular-target/release/drm-stdio-local-worker.exe'
           if (!(Test-Path $worker)) { throw 'Native worker missing' }
           New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
           Copy-Item $worker apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe
+          foreach ($dll in @('ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll','ggml.dll','llama-common.dll','llama.dll')) {
+            # The cmake crate builds in OUT_DIR/build, so shared libs land in
+            # release/build/.../out/build/bin — search the whole target tree.
+            $src = Get-ChildItem -Path 'C:/drm-vk-modular-target' -Recurse -File -Filter $dll | Select-Object -First 1
+            if (!$src) { throw "Modular runtime module missing: $dll" }
+            Copy-Item $src.FullName "apps/desktop/src-tauri/binaries/$dll"
+          }
           "Worker cache hit=${{ steps.worker_cache.outputs.cache-hit }} SHA256=$((Get-FileHash $worker).Hash)" >> $env:GITHUB_STEP_SUMMARY
       - name: Report build cache evidence
         shell: pwsh
@@ -467,6 +474,9 @@ jobs:
           New-Item -ItemType Directory -Force $installDir | Out-Null
           Copy-Item apps/desktop/src-tauri/target/release/drmLLMstudio.exe $installDir/
           Copy-Item apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe (Join-Path $installDir 'drm-stdio-local-worker.exe')
+          foreach ($dll in @('ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll','ggml.dll','llama-common.dll','llama.dll')) {
+            Copy-Item "apps/desktop/src-tauri/binaries/$dll" (Join-Path $installDir $dll)
+          }
           $model = Join-Path $env:RUNNER_TEMP 'drm-reference-acceptance.gguf'
           $report = Join-Path $env:RUNNER_TEMP 'drm-product-acceptance.txt'
           $url = 'https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf'
@@ -502,7 +512,10 @@ jobs:
           Copy-Item apps/desktop/src-tauri/target/release/drmLLMstudio.exe desktop-artifact/
           Copy-Item apps/desktop/README.md desktop-artifact/README.md
           Copy-Item apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe desktop-artifact/drm-stdio-local-worker.exe
-          @('drmLLMstudio.exe','drm-stdio-local-worker.exe','README.md') | ForEach-Object {
+          foreach ($dll in @('ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll','ggml.dll','llama-common.dll','llama.dll')) {
+            Copy-Item "apps/desktop/src-tauri/binaries/$dll" "desktop-artifact/$dll"
+          }
+          @('drmLLMstudio.exe','drm-stdio-local-worker.exe','README.md','ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll','ggml.dll','llama-common.dll','llama.dll') | ForEach-Object {
             $hash = (Get-FileHash (Join-Path desktop-artifact $_) -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $_"
           } | Set-Content -Encoding ascii desktop-artifact/SHA256SUMS.txt
@@ -543,7 +556,7 @@ jobs:
         if: env.DRM_CACHE_ENABLED == 'true' && (steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
-          path: C:/drm-vk-target/release/drm-stdio-local-worker.exe
+          path: C:/drm-vk-modular-target/release/drm-stdio-local-worker.exe
           key: drm-worker-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Save exact accepted Desktop executable
         if: env.DRM_CACHE_ENABLED == 'true' && (steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
@@ -643,7 +656,7 @@ jobs:
             echo "No $notes_file; using default notes. Add it together with the version bump PR."
             notes_args=(--notes "Individual Portable files for in-app hash-based updates.")
           fi
-          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt drmSkinStudio.zip drmSkinStudio.zip.sha256 --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" "${notes_args[@]}"
+          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt ggml-base.dll ggml-cpu.dll ggml-vulkan.dll ggml.dll llama-common.dll llama.dll drmSkinStudio.zip drmSkinStudio.zip.sha256 --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" "${notes_args[@]}"
           gh release edit "$tag" --draft=false --latest
 
 
