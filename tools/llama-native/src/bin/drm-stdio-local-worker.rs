@@ -46,7 +46,12 @@ impl Read for InterruptibleStdin {
                     ptr::null_mut(), &mut available, ptr::null_mut(),
                 )
             };
-            if ok == 0 { return Err(io::Error::last_os_error()); }
+            if ok == 0 {
+                let error = io::Error::last_os_error();
+                // A closed write end is a normal EOF, not a read failure.
+                if error.kind() == io::ErrorKind::BrokenPipe { return Ok(0); }
+                return Err(error);
+            }
             if available != 0 {
                 // PeekNamedPipe observes this exact inherited pipe handle.
                 // Reading via std::io::stdin() instead can use a separate
@@ -63,7 +68,11 @@ impl Read for InterruptibleStdin {
                         ptr::null_mut(),
                     )
                 };
-                if read_ok == 0 { return Err(io::Error::last_os_error()); }
+                if read_ok == 0 {
+                    let error = io::Error::last_os_error();
+                    if error.kind() == io::ErrorKind::BrokenPipe { return Ok(0); }
+                    return Err(error);
+                }
                 return Ok(received as usize);
             }
             std::thread::sleep(Duration::from_millis(5));
