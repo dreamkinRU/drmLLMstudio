@@ -21,7 +21,7 @@ export function PerformanceInspector({ snapshot, model, hardware, settings }: {
   const rate = measuredNumber(snapshot?.decodeTokensPerSecond ?? null);
   const tokens = measuredNumber(snapshot?.generatedTokens ?? null);
   const warnings = performanceWarnings(snapshot);
-  return <div className="hardware-detail" data-testid="performance-inspector">
+  return <div id="performance-inspector-measurement" tabIndex={-1} className="hardware-detail" data-testid="performance-inspector">
     {warnings.length > 0 && <div aria-live="polite">{warnings.map(warning => <p className="warning" role="alert" key={warning.id}>{warning.message}</p>)}</div>}
     <dl>
       <dt>TTFT worker</dt><dd>{milliseconds(snapshot?.firstTokenMs ?? null)}</dd>

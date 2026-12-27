@@ -89,3 +89,4 @@
 .bottom-dock .console-toggle{padding:3px 10px;font-size:.85em}
 .status-bar{font-variant-numeric:tabular-nums;padding-block:4px}
 @media(min-width:981px){.chat-main>.panel:first-child>.panel-body{padding:8px;gap:6px}.chat-main>.panel:last-child>.panel-body{padding:8px}.chat-main .history-controls{gap:4px}.chat-main .history-controls button,.chat-main .history-controls select{padding:4px 7px;font-size:.85em}.chat-main .composer textarea{min-height:48px;max-height:25vh}.chat-resources .section-title{padding:4px 8px}.chat-resources .section-title button{padding:3px 6px;font-size:.85em}}
+.model-sha256{max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-all}

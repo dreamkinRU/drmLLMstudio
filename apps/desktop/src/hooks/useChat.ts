@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { presentReply, replyCompletion, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage, continuationProjection, continuationQuestion, continuationPrefix } from "../chatPresentation";
+import { presentReply, replyCompletion, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage, continuationProjection, continuationQuestion, continuationPrefix, sessionErrorMessage } from "../chatPresentation";
 import type { DisconnectStream, LocalDelta, LocalTerminal, NativeMetrics } from "../localStream";
 import type { CancelGenerationParams, HistoryEntry, HistoryPage, HistoryRecord, StatusResult, HardwarePassport, PerformanceSnapshot } from "../../../../packages/contracts/enums.generated";
 import { fresh, validateConfig, geometryAudit, filterEvents, percentile, evaluateCandidate } from "../../../../packages/visual/runtime.mjs";
@@ -15,6 +15,7 @@ import { createRenderScheduler } from "../../../../packages/visual/plugins/drmre
 import { readLocalPreference, saveLocalPreference } from "../platform/preferences";
 import { updateLabel, previewPublishedLabel, installedBuildLabel, type UpdateResult, type PreviewRelease } from "../platform/updates";
 import { inferencePlan, isModelMutationError, isModelPath, type LocalModel, type ModelCandidate, type InferenceSettings } from "../models/plan";
+import { readCatalogCache, writeCatalogCache } from "../models/catalogCache";
 import { continuationPrompt } from "../chat/continuation";
 import { Reply } from "../chat/Reply";
 import { Panel, Metric } from "../visual/metrics";
@@ -27,6 +28,8 @@ type SavedDialogue = HistoryRecord;
 type DialoguePage = HistoryPage;
 type ActiveGeneration = CancelGenerationParams;
 type Page = "chat" | "overview" | "settings";
+type CatalogNotice = { kind: "ready" | "cache" | "offline" | "error"; text: string };
+const MODEL_MUTATION_DETAIL = "GGUF изменился после регистрации; старый SHA-256 сброшен. Нажмите «Перерегистрировать GGUF», чтобы проверить файл заново.";
 const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
 const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
 export function useChat(services: ChatServices){
@@ -44,6 +47,9 @@ export function useChat(services: ChatServices){
  const [activeGeneration,setActiveGeneration]=useState<ActiveGeneration|null>(null),[stopBusy,setStopBusy]=useState(false);
  const [modelPath,setModelPath]=useState(()=>readLocalPreference("lastModel","")),[selectedModelPath,setSelectedModelPath]=useState(""),[localModel,setLocalModel]=useState<LocalModel|null>(null),[modelBusy,setModelBusy]=useState(false);
  const [modelDirectory,setModelDirectory]=useState(()=>readLocalPreference("modelDirectory","E:\\_AI\\_LLM\\")),[modelCandidates,setModelCandidates]=useState<ModelCandidate[]>([]),[modelScanBusy,setModelScanBusy]=useState(false);
+ const [catalogNotice,setCatalogNotice]=useState<CatalogNotice|null>(null);
+ const [modelMutationMessage,setModelMutationMessage]=useState<string|null>(null);
+ const catalogRequest=useRef(0);
  const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
  const [nativeMetrics,setNativeMetrics]=useState<string|null>(null);
  const [performanceSnapshot,setPerformanceSnapshot]=useState<PerformanceSnapshot|null>(null);
@@ -91,7 +97,7 @@ export function useChat(services: ChatServices){
  const effective=preview?draft:active;
  const effectiveOverrides=preview?draftOverrides:overrides;
  const notify=useCallback((level:Level,source:string,message:string)=>{if(!mounted.current)return;const item={id:++seq.current,time:new Date().toLocaleTimeString("ru-RU"),level,source,message};setEvents(old=>[item,...old].slice(0,200))},[]);
- useEffect(()=>{saveLocalPreference("modelDirectory",modelDirectory)},[modelDirectory]);
+ useEffect(()=>{saveLocalPreference("modelDirectory",modelDirectory);setCatalogNotice(null)},[modelDirectory]);
  useEffect(()=>{if(selectedModelPath)saveLocalPreference("lastModel",selectedModelPath)},[selectedModelPath]);
  // Restore only the user's previously chosen path. Browsers without native
  // Tauri IPC do not try to connect or show synthetic successful model loads.
@@ -110,10 +116,27 @@ export function useChat(services: ChatServices){
        notify("warning","GGUF","Предыдущий файл модели недоступен: "+String(error));
      });
    }
+   const request=++catalogRequest.current;
+   const cached=readCatalogCache("",readLocalPreference);
+   if(cached){
+     setModelCandidates(cached.candidates);
+     setCatalogNotice({kind:"cache",text:`Локальный кэш известных каталогов от ${new Date(cached.savedAtUnixMs).toLocaleString("ru-RU")} · моделей: ${cached.candidates.length}. Данные могут быть устаревшими.`});
+   }
    void listLocalModels("").then(found=>{
-     if(open&&mounted.current)setModelCandidates(found);
-   }).catch(()=>{/* Manual scan reports actionable folder errors. */});
-   return ()=>{open=false;};
+     if(open&&mounted.current&&catalogRequest.current===request){
+       setModelCandidates(found);
+       writeCatalogCache("",found,saveLocalPreference);
+       setCatalogNotice({kind:"ready",text:`Локальные каталоги доступны · моделей: ${found.length} · только чтение, без network`});
+     }
+   }).catch(error=>{
+     if(!open||!mounted.current||catalogRequest.current!==request)return;
+     const latest=readCatalogCache("",readLocalPreference);
+     if(latest){
+       setModelCandidates(latest.candidates);
+       setCatalogNotice({kind:"offline",text:`Offline: известные каталоги недоступны (${sessionErrorMessage(error)}). Показан локальный кэш от ${new Date(latest.savedAtUnixMs).toLocaleString("ru-RU")} · моделей: ${latest.candidates.length}.`});
+     }else setCatalogNotice({kind:"offline",text:`Offline: известные каталоги недоступны (${sessionErrorMessage(error)}). Локального кэша нет; повторите чтение позже.`});
+   });
+   return ()=>{open=false;catalogRequest.current++};
  },[notify]);
  const refreshStatus=useCallback(async()=>{try{const result=await coreAdapter.readStatus();if(mounted.current){setStatus(result);notify("info","Core","Состояние ядра: "+result.state)}}catch{notify("error","Core","Не удалось получить состояние ядра")}},[notify]);
  const refreshPerformance=useCallback(async()=>{
@@ -127,16 +150,32 @@ export function useChat(services: ChatServices){
  useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false;sessionRequest.current++;historyRequest.current++}},[refreshStatus]);
  async function scanLocalModels(known=false){
    if(modelScanBusy||generating||(!known&&!modelDirectory.trim()))return;
+   const scope=known?"":modelDirectory.trim();
+   const request=++catalogRequest.current;
    setModelScanBusy(true);
    try{
-     const found=await listLocalModels(known?"":modelDirectory.trim());
-     if(mounted.current){
+     const found=await listLocalModels(scope);
+     if(mounted.current&&catalogRequest.current===request){
        setModelCandidates(found);
+       writeCatalogCache(scope,found,saveLocalPreference);
+       setCatalogNotice({kind:"ready",text:`${known?"Известные локальные каталоги":"Каталог"} доступен · моделей: ${found.length} · только чтение, без network`});
        setGenerationError(found.length?null:known?"В доступных каталогах Ollama/HF/LM Studio файлы GGUF не найдены.":"В выбранном каталоге файлы GGUF не найдены.");
        notify("info","GGUF",(known?"В доступных известных каталогах найдено моделей: ":"Найдено моделей: ")+found.length);
      }
-   }catch(error){if(mounted.current){setModelCandidates([]);setGenerationError((known?"Не удалось прочитать известные каталоги моделей: ":"Не удалось прочитать каталог моделей: ")+String(error));}}
-   finally{if(mounted.current)setModelScanBusy(false);}
+   }catch(error){
+     if(mounted.current&&catalogRequest.current===request){
+       const cached=readCatalogCache(scope,readLocalPreference);
+       const detail=sessionErrorMessage(error);
+       if(cached){
+         setModelCandidates(cached.candidates);
+         setCatalogNotice({kind:"offline",text:`Offline: каталог недоступен (${detail}). Показан локальный кэш от ${new Date(cached.savedAtUnixMs).toLocaleString("ru-RU")} · моделей: ${cached.candidates.length}. Данные могут быть устаревшими.`});
+       }else{
+         setModelCandidates([]);
+         setCatalogNotice({kind:"error",text:`Каталог недоступен: ${detail}. Локального кэша для этого каталога нет.`});
+       }
+       setGenerationError((known?"Не удалось прочитать известные каталоги моделей: ":"Не удалось прочитать каталог моделей: ")+detail+(cached?"; показан локальный кэш.":""));
+     }
+   }finally{if(mounted.current&&catalogRequest.current===request)setModelScanBusy(false);}
  }
  async function connectModel(selectedPath?:string){
    if(modelBusy||generating||streamWaiting||!(selectedPath??modelPath).trim())return;
@@ -144,9 +183,11 @@ export function useChat(services: ChatServices){
    if(!isModelPath(path)){
      setLocalModel(null);
      setSelectedModelPath("");
+     setModelMutationMessage(null);
      setGenerationError("Укажите путь к GGUF или файлу модели Ollama sha256.");
      return;
    }
+   setModelMutationMessage(null);
    setModelBusy(true);
    try {
      const info=await selectLocalModel(path);
@@ -167,14 +208,25 @@ export function useChat(services: ChatServices){
      if(mounted.current){
        setLocalModel(null);
        setSelectedModelPath("");
-       setGenerationError("Не удалось выбрать модель: "+String(error));
-       notify("error","GGUF","Не удалось выбрать модель: "+String(error));
+       if(isModelMutationError(error)){
+         invalidateModelMutation(error);
+         const detail="Не удалось перерегистрировать GGUF: "+sessionErrorMessage(error)+". Проверьте файл и повторите попытку.";
+         setModelMutationMessage(detail);
+         notify("warning","GGUF",detail);
+       }else{
+         setModelMutationMessage(null);
+         const detail="Не удалось выбрать модель: "+sessionErrorMessage(error);
+         setGenerationError(detail);
+         notify("error","GGUF",detail);
+       }
      }
    }finally{if(mounted.current)setModelBusy(false);}
  }
  const invalidateModelMutation=useCallback((error:unknown)=>{
    if(!isModelMutationError(error))return false;
    setLocalModel(null);setSelectedModelPath("");setPerformanceSnapshot(null);setNativeMetrics(null);
+   setModelMutationMessage(MODEL_MUTATION_DETAIL);
+   setGenerationError(null);
    return true;
  },[]);
  async function startGeneration(continuation?:string){
@@ -248,8 +300,8 @@ export function useChat(services: ChatServices){
        setActiveGeneration(null);
        setGenerating(false);setLivePrompt("");setLiveTerminal(null);
        const mutation=invalidateModelMutation(error);
-       const detail=mutation?"GGUF изменился после регистрации; старый SHA-256 сброшен. Нажмите «Подключить GGUF» для новой проверки.":"Запуск отклонён: "+String(error);
-       setGenerationError(detail);
+       const detail=mutation?MODEL_MUTATION_DETAIL:"Запуск отклонён: "+sessionErrorMessage(error);
+       if(!mutation)setGenerationError(detail);
        notify(mutation?"warning":"error","GGUF",detail);
      }
    }finally{
@@ -302,8 +354,8 @@ export function useChat(services: ChatServices){
    void refreshPerformance();
    if(payload.state!=="cancelled"&&(payload.error||lastDeltaSeq.current===0n)){
      const mutation=invalidateModelMutation(payload.error);
-     const detail=mutation?"GGUF изменился после регистрации; старый SHA-256 сброшен. Нажмите «Подключить GGUF» для новой проверки.":payload.state+": "+(payload.error||"Генерация завершилась без полученного текста. Повторите запрос; проверьте журнал GGUF.");
-     setGenerationError(detail);
+     const detail=mutation?MODEL_MUTATION_DETAIL:payload.state+": "+(payload.error||"Генерация завершилась без полученного текста. Повторите запрос; проверьте журнал GGUF.");
+     if(!mutation)setGenerationError(detail);
      notify(mutation?"warning":"error","GGUF",detail);
    }else notify("info","GGUF","Генерация: "+payload.state);
  },[matchesLocal,notify,refreshPerformance,invalidateModelMutation]);
@@ -427,5 +479,5 @@ export function useChat(services: ChatServices){
    const result=evaluateCandidate(direct,batched);setBenchmark({direct:percentile(direct,.5),batched:percentile(batched,.5),...result});notify("info","Visual","Лабораторный тест завершён; конфигурация не изменена");
   }catch(e){notify("warning","Visual",e instanceof Error?e.message:"Испытание не выполнено")}finally{if(mounted.current)setMeasuring(false)}
  }
- return {page,setPage,tab,setTab,active,setActive,draft,setDraft,previous,setPrevious,overrides,setOverrides,draftOverrides,setDraftOverrides,previousOverrides,setPreviousOverrides,preview,setPreview,applying,setApplying,findings,setFindings,message,setMessage,status,setStatus,hardware,setHardware,busy,setBusy,events,setEvents,drawer,setDrawer,consoleOpen,setConsoleOpen,paletteOpen,setPaletteOpen,query,setQuery,measuring,setMeasuring,benchmark,setBenchmark,sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,historyRequest,sessionRequest,nextHistory,setNextHistory,selectedSessionRef,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,activeGeneration,setActiveGeneration,stopBusy,setStopBusy,modelPath,setModelPath,selectedModelPath,setSelectedModelPath,localModel,setLocalModel,modelBusy,setModelBusy,modelDirectory,setModelDirectory,modelCandidates,setModelCandidates,modelScanBusy,setModelScanBusy,promptText,setPromptText,liveText,setLiveText,generating,setGenerating,nativeMetrics,setNativeMetrics,performanceSnapshot,liveTerminal,setLiveTerminal,updateBusy,setUpdateBusy,updateBusyRef,updateMessage,setUpdateMessage,availableUpdate,setAvailableUpdate,previews,setPreviews,previewsOpen,setPreviewsOpen,previewsBusy,setPreviewsBusy,generationError,setGenerationError,modelSettingsOpen,setModelSettingsOpen,livePrompt,setLivePrompt,liveGenerationId,setLiveGenerationId,telemetryOpen,setTelemetryOpen,threadRef,followThread,lastDeltaSeq,inferenceSettings,setInferenceSettings,activeLocalRef,startingLocalRef,generationStartingRef,streamReadyRef,streamConnectRef,streamWaiting,setStreamWaiting,pendingLocalRef,shell,seq,inflight,mounted,paletteDialog,effective,effectiveOverrides,notify,refreshStatus,createSession,refreshSessions,openDialogue,loadDialoguePage,scanLocalModels,connectModel,startGeneration,deliverDelta,deliverMetrics,deliverTerminal,selectSession,loadHistory,stopGeneration,loadPreviews,togglePreviews,updatePortable,refresh,openSettings,saveFile,inspect,apply,restore,reset,measure};
+ return {page,setPage,tab,setTab,active,setActive,draft,setDraft,previous,setPrevious,overrides,setOverrides,draftOverrides,setDraftOverrides,previousOverrides,setPreviousOverrides,preview,setPreview,applying,setApplying,findings,setFindings,message,setMessage,status,setStatus,hardware,setHardware,busy,setBusy,events,setEvents,drawer,setDrawer,consoleOpen,setConsoleOpen,paletteOpen,setPaletteOpen,query,setQuery,measuring,setMeasuring,benchmark,setBenchmark,sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,historyRequest,sessionRequest,nextHistory,setNextHistory,selectedSessionRef,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,activeGeneration,setActiveGeneration,stopBusy,setStopBusy,modelPath,setModelPath,selectedModelPath,setSelectedModelPath,localModel,setLocalModel,modelBusy,setModelBusy,modelDirectory,setModelDirectory,modelCandidates,setModelCandidates,modelScanBusy,setModelScanBusy,catalogNotice,modelMutationMessage,setModelMutationMessage,promptText,setPromptText,liveText,setLiveText,generating,setGenerating,nativeMetrics,setNativeMetrics,performanceSnapshot,liveTerminal,setLiveTerminal,updateBusy,setUpdateBusy,updateBusyRef,updateMessage,setUpdateMessage,availableUpdate,setAvailableUpdate,previews,setPreviews,previewsOpen,setPreviewsOpen,previewsBusy,setPreviewsBusy,generationError,setGenerationError,modelSettingsOpen,setModelSettingsOpen,livePrompt,setLivePrompt,liveGenerationId,setLiveGenerationId,telemetryOpen,setTelemetryOpen,threadRef,followThread,lastDeltaSeq,inferenceSettings,setInferenceSettings,activeLocalRef,startingLocalRef,generationStartingRef,streamReadyRef,streamConnectRef,streamWaiting,setStreamWaiting,pendingLocalRef,shell,seq,inflight,mounted,paletteDialog,effective,effectiveOverrides,notify,refreshStatus,createSession,refreshSessions,openDialogue,loadDialoguePage,scanLocalModels,connectModel,startGeneration,deliverDelta,deliverMetrics,deliverTerminal,selectSession,loadHistory,stopGeneration,loadPreviews,togglePreviews,updatePortable,refresh,openSettings,saveFile,inspect,apply,restore,reset,measure};
 }
