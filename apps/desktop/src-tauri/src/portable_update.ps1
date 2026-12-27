@@ -3,6 +3,8 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $script:PortableNames = @('drmLLMstudio.exe','drm-stdio-local-worker.exe','README.md','SHA256SUMS.txt')
 $script:RuntimeNames = @('ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll','ggml.dll','llama-common.dll','llama.dll','drm-shaders.pack')
+# The shader pack is optional; the six dlls are the modules whose completeness is enforced.
+$script:RuntimeDlls = @('ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll','ggml.dll','llama-common.dll','llama.dll')
 $script:ZipName = 'drmLLMstudio-Portable.zip'
 $script:Limit = 512MB
 
@@ -47,8 +49,8 @@ function Read-PortableManifest([string]$Path, [switch]$RequireReadme, [switch]$T
             if (!$hashes.ContainsKey($name)) { throw "Missing hash: $name" }
         }
         if ($RequireReadme -and !$hashes.ContainsKey('README.md')) { throw 'README hash missing' }
-        $modules = @($script:RuntimeNames | Where-Object { $hashes.ContainsKey($_) })
-        if ($modules.Count -ne 0 -and $modules.Count -ne $script:RuntimeNames.Count) { throw 'Incomplete modular runtime manifest' }
+        $modules = @($script:RuntimeDlls | Where-Object { $hashes.ContainsKey($_) })
+        if ($modules.Count -ne 0 -and $modules.Count -ne $script:RuntimeDlls.Count) { throw 'Incomplete modular runtime manifest' }
     }
     return $hashes
 }
@@ -157,18 +159,18 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
     $localManifest = Join-Path $Root 'SHA256SUMS.txt'
     if (Test-InstalledFile $localManifest) {
         $installedHashes = Read-PortableManifest $localManifest -Tolerant
-        foreach ($name in $script:RuntimeNames) {
+        foreach ($name in $script:RuntimeDlls) {
             if ($installedHashes.ContainsKey($name)) { $installedRuntime[$name] = $true }
         }
     }
-    foreach ($name in $script:RuntimeNames) {
+    foreach ($name in $script:RuntimeDlls) {
         if (Test-InstalledFile (Join-Path $Root $name)) { $installedRuntime[$name] = $true }
     }
     $modularChannel = $installedTag -cmatch '^preview-modular-'
     # Legacy installs without an embedded tag are classified by files on disk;
     # a tagged Stable install keeps the Stable channel even with runtime modules present.
-    if (-not $modularChannel -and -not $installedTag -and $installedRuntime.Count -eq $script:RuntimeNames.Count) { $modularChannel = $true }
-    if ($installedRuntime.Count -gt 0 -and $installedRuntime.Count -ne $script:RuntimeNames.Count -and $modularChannel -and -not $explicitTag) {
+    if (-not $modularChannel -and -not $installedTag -and $installedRuntime.Count -eq $script:RuntimeDlls.Count) { $modularChannel = $true }
+    if ($installedRuntime.Count -gt 0 -and $installedRuntime.Count -ne $script:RuntimeDlls.Count -and $modularChannel -and -not $explicitTag) {
         throw 'Incomplete installed modular runtime; refusing automatic channel migration'
     }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
