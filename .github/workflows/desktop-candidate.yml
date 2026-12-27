@@ -474,6 +474,9 @@ jobs:
           New-Item -ItemType Directory -Force $installDir | Out-Null
           Copy-Item apps/desktop/src-tauri/target/release/drmLLMstudio.exe $installDir/
           Copy-Item apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe (Join-Path $installDir 'drm-stdio-local-worker.exe')
+          foreach ($dll in @('ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll','ggml.dll','llama-common.dll','llama.dll')) {
+            Copy-Item "apps/desktop/src-tauri/binaries/$dll" (Join-Path $installDir $dll)
+          }
           $model = Join-Path $env:RUNNER_TEMP 'drm-reference-acceptance.gguf'
           $report = Join-Path $env:RUNNER_TEMP 'drm-product-acceptance.txt'
           $url = 'https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf'
