@@ -607,6 +607,12 @@ jobs:
             desktop-artifact/drm-stdio-local-worker.exe
             desktop-artifact/README.md
             desktop-artifact/SHA256SUMS.txt
+            desktop-artifact/ggml-base.dll
+            desktop-artifact/ggml-cpu.dll
+            desktop-artifact/ggml-vulkan.dll
+            desktop-artifact/ggml.dll
+            desktop-artifact/llama-common.dll
+            desktop-artifact/llama.dll
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
