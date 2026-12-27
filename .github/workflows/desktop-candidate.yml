@@ -315,7 +315,7 @@ jobs:
         if: steps.worker_cache.outputs.cache-hit != 'true'
         shell: bash
         env:
-          LLAMA_BUILD_SHARED_LIBS: "0"
+          LLAMA_BUILD_SHARED_LIBS: "1"
           GGML_CCACHE: "OFF"
           GGML_NATIVE: "OFF"
           # Ninja avoids VS2026-generated per-project PDBs, but upstream
@@ -359,6 +359,11 @@ jobs:
           if (!(Test-Path $worker)) { throw 'Native worker missing' }
           New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
           Copy-Item $worker apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe
+          foreach ($dll in @('ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll','ggml.dll','llama-common.dll','llama.dll')) {
+            $src = "C:/drm-vk-target/release/$dll"
+            if (!(Test-Path $src)) { throw "Modular runtime module missing: $dll" }
+            Copy-Item $src "apps/desktop/src-tauri/binaries/$dll"
+          }
           "Worker cache hit=${{ steps.worker_cache.outputs.cache-hit }} SHA256=$((Get-FileHash $worker).Hash)" >> $env:GITHUB_STEP_SUMMARY
       - name: Report build cache evidence
         shell: pwsh
@@ -502,7 +507,10 @@ jobs:
           Copy-Item apps/desktop/src-tauri/target/release/drmLLMstudio.exe desktop-artifact/
           Copy-Item apps/desktop/README.md desktop-artifact/README.md
           Copy-Item apps/desktop/src-tauri/binaries/drm-stdio-local-worker-x86_64-pc-windows-msvc.exe desktop-artifact/drm-stdio-local-worker.exe
-          @('drmLLMstudio.exe','drm-stdio-local-worker.exe','README.md') | ForEach-Object {
+          foreach ($dll in @('ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll','ggml.dll','llama-common.dll','llama.dll')) {
+            Copy-Item "apps/desktop/src-tauri/binaries/$dll" "desktop-artifact/$dll"
+          }
+          @('drmLLMstudio.exe','drm-stdio-local-worker.exe','README.md','ggml-base.dll','ggml-cpu.dll','ggml-vulkan.dll','ggml.dll','llama-common.dll','llama.dll') | ForEach-Object {
             $hash = (Get-FileHash (Join-Path desktop-artifact $_) -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $_"
           } | Set-Content -Encoding ascii desktop-artifact/SHA256SUMS.txt
@@ -643,7 +651,7 @@ jobs:
             echo "No $notes_file; using default notes. Add it together with the version bump PR."
             notes_args=(--notes "Individual Portable files for in-app hash-based updates.")
           fi
-          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt drmSkinStudio.zip drmSkinStudio.zip.sha256 --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" "${notes_args[@]}"
+          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt ggml-base.dll ggml-cpu.dll ggml-vulkan.dll ggml.dll llama-common.dll llama.dll drmSkinStudio.zip drmSkinStudio.zip.sha256 --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" "${notes_args[@]}"
           gh release edit "$tag" --draft=false --latest
 
 

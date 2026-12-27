@@ -117,7 +117,7 @@ function Save-ReleaseAsset($Asset, [string]$Tag, [string]$Destination, [long]$Li
 }
 
 # Stage a complete verified inventory, but download only changed files.
-function Stage-ChangedFiles([string]$Root, [string]$Next, [scriptblock]$Download) {
+function Stage-ChangedFiles([string]$Root, [string]$Next, [scriptblock]$Download, [long]$PlannedTotal) {
     $hashes = Read-PortableManifest (Join-Path $Next 'SHA256SUMS.txt') -RequireReadme
     $downloaded = 0; $reused = 0; [long]$bytes = 0; $files = @()
     foreach ($name in @($hashes.Keys | Sort-Object)) {
@@ -130,6 +130,7 @@ function Stage-ChangedFiles([string]$Root, [string]$Next, [scriptblock]$Download
             $downloaded++
             $files += $name
             $bytes += (Get-Item -LiteralPath $target).Length
+            Write-Host ("DRMPROGRESS " + $name + " " + $bytes + " " + $PlannedTotal)
         }
         Assert-Hash $target $hashes[$name]
     }
@@ -164,9 +165,10 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
         if (Test-InstalledFile (Join-Path $Root $name)) { $installedRuntime[$name] = $true }
     }
     $modularChannel = $installedTag -cmatch '^preview-modular-'
-    if ($installedRuntime.Count -eq $script:RuntimeNames.Count) {
-        $modularChannel = $true
-    } elseif ($installedRuntime.Count -gt 0 -and $modularChannel -and -not $explicitTag) {
+    # Legacy installs without an embedded tag are classified by files on disk;
+    # a tagged Stable install keeps the Stable channel even with runtime modules present.
+    if (-not $modularChannel -and -not $installedTag -and $installedRuntime.Count -eq $script:RuntimeNames.Count) { $modularChannel = $true }
+    if ($installedRuntime.Count -gt 0 -and $installedRuntime.Count -ne $script:RuntimeNames.Count -and $modularChannel -and -not $explicitTag) {
         throw 'Incomplete installed modular runtime; refusing automatic channel migration'
     }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -256,7 +258,7 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
     $stats = Stage-ChangedFiles $Root $next {
         param($name,$destination)
         Save-ReleaseAsset $assets[$name] $tag $destination $script:Limit
-    }
+    } $bytes
     $downloadedNames = @($stats.files)
     if ($manifestBytes -gt 0) { $downloadedNames += 'SHA256SUMS.txt' }
     return @{status='staged';version=$tag;message="Preview staged: $tag";downloadedFiles=$stats.downloaded;downloadedFileNames=$downloadedNames;reusedFiles=$stats.reused;downloadedBytes=($stats.bytes + $manifestBytes);downloadBytes=$bytes}

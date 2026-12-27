@@ -20,6 +20,7 @@ export interface ChatServices {
   checkPortableUpdate(): Promise<UpdateResult>;
   listPreviewReleases(): Promise<PreviewRelease[]>;
   updatePortable(tag?: string): Promise<UpdateResult>;
+  onUpdateProgress(callback: (payload: string) => void): Promise<() => void>;
   saveTextFile(name: string, content: string): Promise<string>;
   connectLocalStream(callbacks: {
     delta(payload: LocalDelta): void;
