@@ -2,13 +2,13 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+$')]
-    [string]$BaselineTag = 'v0.1.20',
+    [string]$BaselineTag = 'v0.1.21',
     [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+$')]
-    [string]$TargetTag = 'v0.1.21',
+    [string]$TargetTag = 'v0.1.22',
     [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')]
-    [string]$CurrentVersion = '0.1.20',
+    [string]$CurrentVersion = '0.1.21',
     [ValidatePattern('^[0-9a-f]{40}$')]
-    [string]$ExpectedBaselineSha = '2104fac1224b9ac48cad085d59ca7e29906c9447',
+    [string]$ExpectedBaselineSha = 'b1ef83cc9d08fee3c98575e79679a398014cceee',
     [ValidatePattern('^[0-9a-f]{40}$')]
     [string]$ExpectedSourceSha = 'b1ef83cc9d08fee3c98575e79679a398014cceee',
     [Parameter(Mandatory = $true)]

@@ -372,7 +372,8 @@ try {
     } | Set-Content -Encoding ascii (Join-Path $acceptTarget 'SHA256SUMS.txt')
     New-Item -ItemType Directory -Path $acceptBaseline, $acceptStage | Out-Null
     Copy-Item -Path (Join-Path $acceptInstalled '*') -Destination $acceptBaseline
-    $acceptTag = 'v0.1.21'
+    $appliedVersion = (Get-Content (Join-Path $PSScriptRoot '../src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
+    $acceptTag = "v$appliedVersion"
     $acceptAssets = @($script:PortableNames | ForEach-Object {
         $path = Join-Path $acceptTarget $_
         @{
@@ -464,7 +465,6 @@ try {
         $acceptReport = [IO.File]::ReadAllText((Join-Path $acceptInstalled '.drm-portable-update-result.txt'))
         if (-not $acceptReport.StartsWith("Updated to $acceptTag.")) { throw $acceptReport }
         Assert-AcceptHashes $acceptInstalled $acceptTargetHashes
-        $appliedVersion = (Get-Content (Join-Path $PSScriptRoot '../src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
         if ($acceptTag -cne "v$appliedVersion") { throw "Applied tag $acceptTag does not match tauri.conf.json version $appliedVersion" }
         $appliedManifest = Read-PortableManifest (Join-Path $acceptInstalled 'SHA256SUMS.txt') -RequireReadme
         if ($appliedManifest.Count -ne ($script:PortableNames.Count - 1)) { throw 'Applied manifest inventory mismatch' }
@@ -478,7 +478,7 @@ try {
         if ($checkPortableUpdateSource -notmatch [regex]::Escape('Prepare-Portable $env:DRM_UPDATE_ROOT $env:DRM_UPDATE_STAGE $env:DRM_UPDATE_VERSION -CheckOnly')) {
             throw 'check_portable_update no longer uses the tested CheckOnly payload'
         }
-        $idle = Prepare-Portable $acceptInstalled $acceptInstalled '0.1.21' -CheckOnly
+        $idle = Prepare-Portable $acceptInstalled $acceptInstalled $appliedVersion -CheckOnly
         if ($idle.status -ne 'current' -or $idle.downloadBytes -ne 0) { throw 'Stable acceptance is not idempotent.' }
         $null = Invoke-SqliteAcceptance @('verify', $historyDb, $historyBefore.sha256)
 
@@ -545,7 +545,7 @@ try {
         $null = Invoke-SqliteAcceptance @('verify', $historyDb, $historyBefore.sha256)
         Remove-Item -LiteralPath $leftoverStage -Recurse -Force
         if (Test-Path $leftoverStage) { throw 'Explicit leftover recovery did not clean stage' }
-        Write-Host 'PASS stable v0.1.21 post-apply version/manifest, CheckOnly payload current, corrupted/interrupted recovery and SQLite schema v3; process facade simulated'
+        Write-Host "PASS stable $acceptTag post-apply version/manifest, CheckOnly payload current, corrupted/interrupted recovery and SQLite schema v3; process facade simulated"
     } finally {
         Remove-Item Function:\Invoke-RestMethod -ErrorAction SilentlyContinue
         Remove-Item Function:\Invoke-WebRequest -ErrorAction SilentlyContinue
