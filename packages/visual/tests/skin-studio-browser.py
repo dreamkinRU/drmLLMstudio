@@ -147,7 +147,7 @@ def main():
             check("boot: host label synchronized",
                   host_label(page) == "Применённая тема: Industrial Glass", host_label(page))
             check("boot: no persisted payload yet", stored_payload(page) is None)
-            check("profiles: four built-in presets", page.locator(".skin-studio-profile-card").count() == 4)
+            check("profiles: seven built-in presets", page.locator(".skin-studio-profile-card").count() == 7)
             check("localization: studio chrome",
                   page.locator(".rule-editor legend").inner_text() == "Редактор правил 2.0 · визуальный аудитор"
                   and "Готово" in page.locator(".skin-studio-preview-head").inner_text()
