@@ -33,6 +33,16 @@ class Ps1EncodingTests(unittest.TestCase):
                 self.assertTrue(any(byte > 0x7F for byte in data))
                 self.assertTrue(data.startswith(BOM))
 
+    def test_updater_acceptance_scripts_have_bom(self):
+        for name in (
+            "apps/desktop/src-tauri/src/portable_update.ps1",
+            "apps/desktop/scripts/test_portable_update.ps1",
+            "apps/desktop/scripts/accept_stable_release.ps1",
+            "docs/quality/UPDATER_ACCEPTANCE_WIN10.ps1",
+        ):
+            with self.subTest(script=name):
+                self.assertTrue((REPO / name).read_bytes().startswith(BOM))
+
 
 if __name__ == "__main__":
     unittest.main()
