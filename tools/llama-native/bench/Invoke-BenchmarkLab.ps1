@@ -3,7 +3,7 @@ param(
   [Parameter(Mandatory = $true)][string]$SuitePath,
   [Parameter(Mandatory = $true)][string]$WorkerPath,
   [Parameter(Mandatory = $true)][string]$OutputDirectory,
-  [int]$TimeoutMs = 300000,
+  [object]$TimeoutMs = 300000,
   [string]$ExpectedGpuName = 'RX 7800 XT'
 )
 
@@ -144,18 +144,21 @@ function Invoke-BenchmarkProcess {
     [Parameter(Mandatory = $true)][object]$Sampling,
     [Parameter(Mandatory = $true)][string]$ResponseMode,
     [Parameter(Mandatory = $true)][string[]]$Prompts,
-    [Parameter(Mandatory = $true)][int]$WarmupTurns,
-    [Parameter(Mandatory = $true)][int]$MeasuredTurns,
+    [Parameter(Mandatory = $true)][object]$WarmupTurns,
+    [Parameter(Mandatory = $true)][object]$MeasuredTurns,
     [Parameter(Mandatory = $true)][string]$Cache,
     [Parameter(Mandatory = $true)][object]$RunIndex,
     [Parameter(Mandatory = $true)][string]$Tier,
     [Parameter(Mandatory = $true)][string]$RawPath,
     [Parameter(Mandatory = $true)][string]$StderrPath,
     [Parameter(Mandatory = $true)][string]$WorkDirectory,
-    [Parameter(Mandatory = $true)][int]$TimeoutMs,
+    [Parameter(Mandatory = $true)][object]$TimeoutMs,
     [Parameter(Mandatory = $true)][AllowEmptyString()][string]$ExpectedGpuName,
     [bool]$IsWarmup = $false
   )
+  $WarmupTurns = [int](@($WarmupTurns)[0])
+  $MeasuredTurns = [int](@($MeasuredTurns)[0])
+  $TimeoutMs = [int](@($TimeoutMs)[0])
   if (@($Prompts).Count -ne $WarmupTurns + $MeasuredTurns -or $MeasuredTurns -lt 1 -or $WarmupTurns -lt 0) { throw 'Prompt count does not match warmup/measured turns' }
   $rw = Join-Path $WorkDirectory 'rw'
   New-Item -ItemType Directory -Path $rw -Force | Out-Null
@@ -411,6 +414,7 @@ function Invoke-BenchmarkProcess {
 }
 
 if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'Benchmark Lab requires native Windows PowerShell 5.1' }
+$TimeoutMs = [int](@($TimeoutMs)[0])
 if ($TimeoutMs -lt 1000) { throw 'TimeoutMs must be at least 1000' }
 $suite = Read-BenchmarkSuite -Path $SuitePath
 $worker = Get-BenchmarkFileIdentity -Path $WorkerPath
