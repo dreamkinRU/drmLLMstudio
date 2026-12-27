@@ -214,8 +214,8 @@ pub(crate) async fn update_portable(state: State<'_, Host>, app: tauri::AppHandl
         // admission closed forever: re-open it after a grace period so model
         // selection keeps working in the still-running process.
         let watchdog = Arc::clone(&runtime);
-        tauri::async_runtime::spawn(async move {
-            tauri::async_runtime::sleep(std::time::Duration::from_secs(15)).await;
+        tauri::async_runtime::spawn_blocking(move || {
+            std::thread::sleep(std::time::Duration::from_secs(15));
             watchdog.recover();
         });
     } else {
