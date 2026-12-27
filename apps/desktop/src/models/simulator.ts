@@ -1,5 +1,5 @@
 import type { HardwarePassport, PerformanceSnapshot } from "../../../../packages/contracts/enums.generated";
-import type { BenchmarkMetricName, BenchmarkReport, BenchmarkRun, BenchmarkStats } from "../benchmark";
+import type { BenchmarkMetricName, BenchmarkReport, BenchmarkRun, BenchmarkStats } from "./benchmark";
 import { inferencePlan, type InferenceSettings, type LocalModel } from "./plan";
 
 export const SIMULATOR_STALE_MS = 10 * 60 * 1000;
