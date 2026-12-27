@@ -5,7 +5,7 @@
 
 ## Текущий статус
 
-**Latest Stable:** `v0.1.21` (2026-12-26, tag `b1ef83c`)
+**Latest Stable:** `v0.1.22` (2026-12-27, tag `bc2e0f8a`, 6 assets, publish job sha256 verify PASS)
 **Modular Preview:** [`preview-modular-v0.1.20-745`](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/preview-modular-v0.1.20-745) — опубликован как prerelease; **Stable `v0.1.20`: HOLD**
 **Next Stable Notes:** [v0.1.20](docs/releases/v0.1.20.md) — подготовлены; `stable-publish: hold` сохранён
 **Scope:** local-only Windows Portable, GGUF inference (CPU/Vulkan)
@@ -114,7 +114,7 @@ Merged cleanup PRs: [#335](https://github.com/dreamkinRU/drmLLMstudio/pull/335),
 
 | Приоритет | Задача | База |
 |---|---|---|
-| P1 | Stable v0.1.22: сборка релиза после спринтов 4–5, owner approval на публикацию | v0.1.21 Latest, #388 route |
+| P1 | ~~Stable v0.1.22~~ **PUBLISHED** 2026-12-27 (tag `bc2e0f8a`) — owner approval получен, #409 merged | v0.1.21 Latest, #388 route |
 | P2 | Физический прогон Benchmark Lab v2 на Win10 + RX 7800 XT (ручной, владелец) + калибровка Resource Simulator по реальным замерам | #407, RUNBOOK_RX7800XT |
 | P3 | Physical acceptance нового UI (discovery UX, simulator, benchmark cache) на Win10 — runbook по образцу PHYSICAL_ACCEPTANCE_WIN10.ps1 | #406 |
 | track | #159 R1 (BLOCKED), #354 hermetic compile (owner gate) | — |
