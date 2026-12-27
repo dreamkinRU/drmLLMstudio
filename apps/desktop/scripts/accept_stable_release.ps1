@@ -258,6 +258,18 @@ try {
     if (-not $report.StartsWith("Updated to $TargetTag.")) { throw $report }
     Assert-InventoryHashes $root $targetHashes
     Assert-PortableFiles $root
+    $appliedVersion = (Get-Content (Join-Path $repo 'apps/desktop/src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
+    if ($TargetTag -cne "v$appliedVersion") { throw "Applied tag $TargetTag does not match tauri.conf.json version $appliedVersion" }
+    $appliedManifest = Read-PortableManifest (Join-Path $root 'SHA256SUMS.txt') -RequireReadme
+    if ($appliedManifest.Count -ne ($script:PortableNames.Count - 1)) { throw 'Applied manifest inventory mismatch' }
+    foreach ($name in $script:PortableNames[0..2]) {
+        if ($appliedManifest[$name] -ine $targetHashes[$name]) { throw "Applied manifest hash mismatch: $name" }
+    }
+    $evidence.postApply = @{
+        tauriConfigVersion = $appliedVersion
+        manifestEntries = $appliedManifest.Count
+        manifestSha256 = (Get-FileHash -LiteralPath (Join-Path $root 'SHA256SUMS.txt') -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
     $restarted = @(Wait-OwnedProcess $root)
     $identity = Start-Process -FilePath (Join-Path $root 'drmLLMstudio.exe') -ArgumentList @('--verify-build-tag', $TargetTag) -WorkingDirectory $root -Wait -PassThru
     if ($identity.ExitCode -ne 0) { throw 'Updated binary reports wrong build tag.' }
@@ -266,11 +278,11 @@ try {
     $evidence.scenarios += @{ scenario = 'download-check-stage-apply-self-check-restart'; status = 'PASS'; restartProcessIds = @($restarted | ForEach-Object { $_.Id }); report = $report }
 
     $env:DRM_INSTALLED_TAG = $TargetTag
-    $targetVersion = $TargetTag.Substring(1)
+    $targetVersion = $appliedVersion
     $after = Prepare-Portable $root $root $targetVersion -CheckOnly
     if ($after.status -ne 'current' -or $after.version -cne $TargetTag -or $after.downloadBytes -ne 0) { throw 'Stable update is not idempotent.' }
     Assert-LatestStable $TargetTag
-    $evidence.scenarios += @{ scenario = 'idempotence'; status = 'PASS'; downloadBytes = 0 }
+    $evidence.scenarios += @{ scenario = 'idempotence'; status = 'PASS'; downloadBytes = 0; checkPayload = 'Prepare-Portable -CheckOnly'; tauriIpc = 'NOT RUN - manual UI checklist required' }
     Stop-OwnedProcess $root
 
     $rollback = Join-Path $work 'rollback'

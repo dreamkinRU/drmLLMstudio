@@ -602,7 +602,7 @@ try:
         rejected_report["status"] = "ESTIMATED"
         benchmark_input.set_input_files({"name": "estimated.json", "mimeType": "application/json", "buffer": json.dumps(rejected_report).encode("utf-8")})
         expect(runtime.get_by_role("alert").filter(has_text="Не удалось импортировать отчёт")).to_be_visible()
-        expect(stream_page.get_by_role("button",name="Копировать размышления",exact=True)).to_be_visible()
+        expect(stream_page.get_by_role("button",name="Скопировать размышления",exact=True)).to_be_visible()
         expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
         expect(stream_page.get_by_label("Ввод сообщения",exact=True)).to_be_enabled()
         stream_page.get_by_role("button", name="Подготовить быстрый повтор", exact=True).click()
@@ -667,6 +667,144 @@ try:
         assert len(call)==1 and call[0]["args"]["prompt"]=="Retry the same prompt", call
         expect(denied_page.get_by_role("alert")).to_have_count(0)
         denied_page.close()
+
+        ux_page = browser.new_page(viewport={"width": 1280, "height": 900})
+        ux_page.on("pageerror", lambda e: errors.append(str(e)))
+        ux_page.add_init_script("""(() => {
+          let nextId = 0;
+          const callbacks = new Map();
+          const candidate = (name, path, adapter) => ({
+            name, path, sizeBytes:'1048576',
+            catalog:{adapter,name,revision:'latest',architecture:'llama',contextLength:2048,layers:1,
+              parameterCount:'1000000',fileType:2,quantization:'Q4_K_M',
+              declaredSha256:'a'.repeat(64),declaredSizeBytes:'1048576'}
+          });
+          const cached = candidate('Cached GGUF','C:/models/cached.gguf','ollama');
+          try {
+            localStorage.setItem('drmLLMstudio.modelCatalogCache', JSON.stringify({
+              version:1,scope:'',savedAtUnixMs:1700000000000,candidates:[cached]
+            }));
+          } catch {}
+          window.fixtureSha = 'a'.repeat(64);
+          window.catalogMode = 'offline';
+          window.fixtureCatalog = [candidate('Fixture GGUF','C:/models/fixture.gguf','huggingFace')];
+          window.historyMode = 'empty';
+          window.mutateOnGenerate = false;
+          window.rejectClipboard = false;
+          window.fixturePerformance = null;
+          window.__TAURI_INTERNALS__ = {
+            transformCallback: fn => { const id = ++nextId; callbacks.set(id, fn); return id; },
+            unregisterCallback: id => callbacks.delete(id),
+            invoke: async (cmd, args = {}) => {
+              (window.uxCalls ||= []).push({cmd,args});
+              if (cmd === 'plugin:event|listen') return ++nextId;
+              if (cmd === 'plugin:event|unlisten') return null;
+              if (cmd === 'read_status') return {state:'ready',modelRequired:false,inferenceAvailable:true,appVersion:'0.1.9',releaseTag:'fixture'};
+              if (cmd === 'read_hardware') return {cpu:'Fixture CPU',logicalCpus:8,ramTotalBytes:'17179869184',ramAvailableBytes:'8589934592',gpus:[{name:'Fixture GPU',dedicatedBytes:'4294967296',software:false}],os:'Fixture OS',architecture:'x86_64'};
+              if (cmd === 'read_performance') return window.fixturePerformance;
+              if (cmd === 'check_portable_update') return {status:'current',message:'Fixture current',version:null};
+              if (cmd === 'list_preview_releases') return [];
+              if (cmd === 'list_sessions') return ['ux-session'];
+              if (cmd === 'list_local_models') {
+                if (window.catalogMode === 'offline') throw Error('Fixture catalog offline');
+                return window.fixtureCatalog;
+              }
+              if (cmd === 'select_local_model') return {name:'fixture.gguf',sizeBytes:'1048576',sha256:window.fixtureSha,mode:'local'};
+              if (cmd === 'read_dialogue_page') {
+                if (window.historyMode === 'error') throw Error('Fixture history unavailable');
+                if (window.historyMode === 'pages') {
+                  if (args.after === 'cursor-1') return {entries:[{generationId:'ux-2',sessionId:args.sessionId,prompt:'Second question',text:'Second answer',state:'completed'}],nextCursor:null};
+                  return {entries:[{generationId:'ux-1',sessionId:args.sessionId,prompt:'First question',text:'First answer',state:'completed'}],nextCursor:'cursor-1'};
+                }
+                return {entries:[],nextCursor:null};
+              }
+              if (cmd === 'create_session') return 'ux-session';
+              if (cmd === 'configure_local_inference') return args.settings;
+              if (cmd === 'generate_local') {
+                if (window.mutateOnGenerate) throw Error('GGUF изменился после регистрации SHA-256; выберите файл заново');
+                throw Error('Unexpected generation in UX fixture');
+              }
+              throw Error('Unexpected UX fixture command: '+cmd);
+            }
+          };
+          Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async text => {
+            if (window.rejectClipboard) throw Error('Fixture clipboard denied');
+            window.copiedText = text;
+          }}});
+        })();""")
+        ux_page.goto("http://127.0.0.1:"+str(server.server_port)+"/")
+        expect(ux_page.get_by_role("status").filter(has_text="Offline: известные каталоги недоступны")).to_be_visible()
+        expect(ux_page.get_by_role("status").filter(has_text="Показан локальный кэш")).to_be_visible()
+        expect(ux_page.get_by_label("Найденные модели GGUF")).to_contain_text("Cached GGUF")
+        ux_page.evaluate("window.catalogMode='ready'")
+        ux_page.get_by_role("button",name="Ollama / Hugging Face / LM Studio",exact=True).click()
+        expect(ux_page.get_by_role("status").filter(has_text="только чтение, без network")).to_be_visible()
+        assert ux_page.evaluate("JSON.parse(localStorage.getItem('drmLLMstudio.modelCatalogCache')).candidates[0].catalog.adapter") == "huggingFace"
+        ux_page.get_by_label("Найденные модели GGUF").select_option("C:/models/fixture.gguf")
+        expect(ux_page.get_by_text("a" * 64,exact=True)).to_be_visible()
+        ux_page.get_by_role("button",name="Настроить модель",exact=True).click()
+        expect(ux_page.get_by_test_id("catalog-metadata")).to_contain_text("huggingFace")
+        expect(ux_page.get_by_test_id("catalog-metadata")).to_contain_text("не перепроверен")
+        ux_page.evaluate("window.catalogMode='offline'")
+        ux_page.get_by_role("button",name="Ollama / Hugging Face / LM Studio",exact=True).click()
+        expect(ux_page.get_by_role("status").filter(has_text="Offline: каталог недоступен")).to_be_visible()
+        expect(ux_page.get_by_label("Найденные модели GGUF")).to_contain_text("Fixture GGUF")
+
+        ux_page.get_by_label("Локальная сессия").select_option("ux-session")
+        expect(ux_page.get_by_role("heading",name="Сохранённых сообщений пока нет",exact=True)).to_be_visible()
+        ux_page.evaluate("window.historyMode='error'")
+        ux_page.get_by_role("button",name="Обновить диалог",exact=True).click()
+        expect(ux_page.get_by_role("status").filter(has_text="Не удалось загрузить диалоги")).to_be_visible()
+        ux_page.evaluate("window.historyMode='pages'")
+        ux_page.get_by_role("button",name="Повторить загрузку",exact=True).click()
+        expect(ux_page.get_by_text("First question",exact=True)).to_be_visible()
+        ux_page.get_by_role("button",name="Следующие сообщения",exact=True).click()
+        expect(ux_page.get_by_text("Second question",exact=True)).to_be_visible()
+        expect(ux_page.get_by_role("button",name="Следующие сообщения",exact=True)).to_have_count(0)
+        first_turn = ux_page.locator(".chat-turn").filter(has_text="First question")
+        first_turn.get_by_role("button",name="Скопировать ответ",exact=True).click()
+        expect(ux_page.get_by_role("status").filter(has_text="Ответ скопирован.")).to_be_visible()
+        assert ux_page.evaluate("window.copiedText") == "First answer"
+        second_turn = ux_page.locator(".chat-turn").filter(has_text="Second question")
+        ux_page.evaluate("window.rejectClipboard=true")
+        second_turn.get_by_role("button",name="Скопировать ответ",exact=True).click()
+        expect(ux_page.get_by_role("alert").filter(has_text="Fixture clipboard denied")).to_be_visible()
+        ux_page.evaluate("window.rejectClipboard=false")
+        first_turn.get_by_role("button",name="Скопировать ответ",exact=True).click()
+        expect(ux_page.get_by_role("status").filter(has_text="Ответ скопирован.")).to_be_visible()
+
+        ux_page.evaluate("window.mutateOnGenerate=true")
+        ux_page.get_by_label("Ввод сообщения",exact=True).fill("Mutation check")
+        ux_page.get_by_role("button",name="Отправить",exact=True).click()
+        expect(ux_page.get_by_role("alert").filter(has_text="GGUF изменился после регистрации")).to_be_visible()
+        expect(ux_page.get_by_text("a" * 64,exact=True)).to_have_count(0)
+        ux_page.evaluate("window.mutateOnGenerate=false; window.fixtureSha='b'.repeat(64)")
+        ux_page.get_by_role("button",name="Перерегистрировать GGUF",exact=True).click()
+        expect(ux_page.get_by_role("alert").filter(has_text="GGUF изменился после регистрации")).to_have_count(0)
+        expect(ux_page.get_by_text("b" * 64,exact=True)).to_be_visible()
+        assert ux_page.get_by_text("b" * 64,exact=True).evaluate("el => el.getBoundingClientRect().right <= el.closest('.panel').getBoundingClientRect().right + 2")
+
+        ux_page.get_by_label("Навигация").get_by_role("button",name="▤ Ресурсы",exact=True).click()
+        expect(ux_page.get_by_text("Fixture CPU",exact=False).first).to_be_visible()
+        ux_page.get_by_label("Навигация").get_by_role("button",name="▣ Чат",exact=True).click()
+        performance_panel = ux_page.locator("section.panel").filter(has_text="Performance Inspector")
+        performance_panel.get_by_role("button",name="Показать",exact=True).click()
+        expect(ux_page.get_by_text("До matching snapshot measured-значения недоступны.",exact=False)).to_be_visible()
+        ux_page.get_by_role("link",name="Перейти к замеру Performance Inspector",exact=True).click()
+        assert ux_page.evaluate("location.hash") == "#performance-inspector-measurement"
+        ux_page.evaluate("""() => {
+          window.fixturePerformance = {
+            generationId:'ux-measurement',sessionId:'ux-session',stage:'completed',backend:'cpu',device:null,
+            firstTokenMs:100,prefillMs:50,decodeMs:100,generatedTokens:10,decodeTokensPerSecond:20,
+            gpuTotalBytes:null,gpuFreeBytes:null,ramTotalBytes:'17179869184',ramAvailableBytes:'8589934592',
+            modelSha256:'b'.repeat(64),contextLength:2048,gpuLayers:0,gpuModelBufferMib:0,
+            hostModelBufferMib:1,promptTokens:5,sampledAtUnixMs:Date.now()-601000
+          };
+        }""")
+        expect(ux_page.get_by_text("Snapshot старше 10 минут. Выполните новый замер в Performance Inspector",exact=False)).to_be_visible()
+        assert ux_page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")
+        ux_page.screenshot(path=str(OUT/"discovery-history-ux-fixture.png"),full_page=True,animations="disabled")
+        ux_page.close()
         page.emulate_media(forced_colors="none", reduced_motion="no-preference")
         page.set_viewport_size({"width": 1440, "height": 1000})
         page.get_by_role("button", name="Настройки", exact=True).click()

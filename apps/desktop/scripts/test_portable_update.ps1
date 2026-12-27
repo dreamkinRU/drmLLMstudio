@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../src-tauri/src/portable_update.ps1')
 $root = Join-Path ([IO.Path]::GetTempPath()) ('drm-update-test-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
@@ -75,6 +75,9 @@ try {
     [IO.File]::WriteAllText($localManifest, ($lines -join "`r`n"))
     $tolerant = Read-PortableManifest $localManifest -Tolerant
     if ($tolerant.ContainsKey('app.css')) { throw 'Tolerant read must skip unexpected entries' }
+    if ($tolerant.Count -ne 2 -or !$tolerant.ContainsKey('drmLLMstudio.exe') -or !$tolerant.ContainsKey('drm-stdio-local-worker.exe')) {
+        throw 'Tolerant read dropped valid installed hashes'
+    }
     $threw = $false
     try { Read-PortableManifest $localManifest | Out-Null } catch { $threw = $true }
     if (-not $threw) { throw 'Strict read must still reject unexpected entries' }
@@ -446,6 +449,7 @@ try {
         if ($corruptFailure -notmatch 'SHA-256 mismatch') { throw "Corrupted download was not rejected by hash: $corruptFailure" }
         Assert-AcceptHashes $acceptInstalled $acceptBaselineHashes
         if (Test-Path (Join-Path $acceptInstalled '.drm-portable-update-result.txt')) { throw 'Corrupted download reached apply.' }
+        if (!(Test-Path $acceptStage)) { throw 'Corrupted download did not exercise partial stage cleanup' }
         $null = Invoke-SqliteAcceptance @('verify', $historyDb, $historyBefore.sha256)
 
         $script:acceptCorruptDownload = $false
@@ -460,9 +464,20 @@ try {
         $acceptReport = [IO.File]::ReadAllText((Join-Path $acceptInstalled '.drm-portable-update-result.txt'))
         if (-not $acceptReport.StartsWith("Updated to $acceptTag.")) { throw $acceptReport }
         Assert-AcceptHashes $acceptInstalled $acceptTargetHashes
+        $appliedVersion = (Get-Content (Join-Path $PSScriptRoot '../src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
+        if ($acceptTag -cne "v$appliedVersion") { throw "Applied tag $acceptTag does not match tauri.conf.json version $appliedVersion" }
+        $appliedManifest = Read-PortableManifest (Join-Path $acceptInstalled 'SHA256SUMS.txt') -RequireReadme
+        if ($appliedManifest.Count -ne ($script:PortableNames.Count - 1)) { throw 'Applied manifest inventory mismatch' }
+        foreach ($name in $script:PortableNames[0..2]) {
+            if ($appliedManifest[$name] -ine $acceptTargetHashes[$name]) { throw "Applied manifest hash mismatch: $name" }
+        }
         if ($script:acceptStartCalls.Count -ne 2 -or $script:acceptStartCalls[0].arguments -cne '--self-check') { throw 'Stable acceptance self-check/restart sequence missing.' }
         if (Test-Path $acceptStage) { throw 'Successful apply left stage behind.' }
         $env:DRM_INSTALLED_TAG = $acceptTag
+        $checkPortableUpdateSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../src-tauri/src/portable_update.rs'))
+        if ($checkPortableUpdateSource -notmatch [regex]::Escape('Prepare-Portable $env:DRM_UPDATE_ROOT $env:DRM_UPDATE_STAGE $env:DRM_UPDATE_VERSION -CheckOnly')) {
+            throw 'check_portable_update no longer uses the tested CheckOnly payload'
+        }
         $idle = Prepare-Portable $acceptInstalled $acceptInstalled '0.1.21' -CheckOnly
         if ($idle.status -ne 'current' -or $idle.downloadBytes -ne 0) { throw 'Stable acceptance is not idempotent.' }
         $null = Invoke-SqliteAcceptance @('verify', $historyDb, $historyBefore.sha256)
@@ -506,7 +521,31 @@ try {
         if ($script:acceptStartCalls.Count -ne 1) { throw 'Interrupted apply did not restart the restored application.' }
         if (Test-Path $acceptStage) { throw 'Interrupted apply left stage behind.' }
         $null = Invoke-SqliteAcceptance @('verify', $historyDb, $historyBefore.sha256)
-        Write-Host 'PASS stable v0.1.21 download/stage/apply/idempotence and hash/interruption rollback; process facade simulated, filesystem and SQLite schema v3 verified'
+
+        $leftoverInstalled = Join-Path $root 'stable-leftover-installed'
+        $leftoverStage = Join-Path $leftoverInstalled '.drm-portable-update'
+        New-Item -ItemType Directory -Path $leftoverInstalled, (Join-Path $leftoverStage 'next'), (Join-Path $leftoverStage 'backup') -Force | Out-Null
+        foreach ($name in $script:PortableNames) {
+            Copy-Item -LiteralPath (Join-Path $acceptBaseline $name) -Destination (Join-Path $leftoverInstalled $name)
+            Copy-Item -LiteralPath (Join-Path $acceptBaseline $name) -Destination (Join-Path (Join-Path $leftoverStage 'backup') $name)
+            Copy-Item -LiteralPath (Join-Path $acceptTarget $name) -Destination (Join-Path (Join-Path $leftoverStage 'next') $name)
+        }
+        $leftoverMarker = Join-Path $leftoverStage 'backup/INTERRUPTED.marker'
+        [IO.File]::WriteAllText($leftoverMarker, 'preserve interrupted apply evidence')
+        $env:DRM_INSTALLED_TAG = 'v0.1.20'
+        $leftoverFailure = $null
+        try { Prepare-Portable $leftoverInstalled $leftoverStage '0.1.20' | Out-Null } catch { $leftoverFailure = $_.Exception.Message }
+        if ($null -eq $leftoverFailure) { throw 'Existing interrupted stage was overwritten instead of rejected' }
+        if (!(Test-Path -LiteralPath $leftoverMarker)) { throw 'Interrupted stage backup was removed' }
+        Assert-AcceptHashes $leftoverInstalled $acceptBaselineHashes
+        Restore-PortableFiles $leftoverInstalled (Join-Path $leftoverStage 'backup')
+        Assert-AcceptHashes $leftoverInstalled $acceptBaselineHashes
+        Assert-PortableFiles $leftoverInstalled
+        if (!(Test-Path -LiteralPath $leftoverMarker)) { throw 'Recovery removed interrupted stage evidence' }
+        $null = Invoke-SqliteAcceptance @('verify', $historyDb, $historyBefore.sha256)
+        Remove-Item -LiteralPath $leftoverStage -Recurse -Force
+        if (Test-Path $leftoverStage) { throw 'Explicit leftover recovery did not clean stage' }
+        Write-Host 'PASS stable v0.1.21 post-apply version/manifest, CheckOnly payload current, corrupted/interrupted recovery and SQLite schema v3; process facade simulated'
     } finally {
         Remove-Item Function:\Invoke-RestMethod -ErrorAction SilentlyContinue
         Remove-Item Function:\Invoke-WebRequest -ErrorAction SilentlyContinue

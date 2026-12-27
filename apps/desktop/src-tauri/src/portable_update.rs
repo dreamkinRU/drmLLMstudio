@@ -187,14 +187,27 @@ catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
 #[cfg(not(windows))]
 pub fn check(_: &tauri::AppHandle, _tag: Option<String>) -> Result<UpdateResult, String> { Err("Windows-only".into()) }
 
-#[cfg(windows)]
-pub fn update(app: &tauri::AppHandle, tag: Option<String>) -> Result<UpdateResult, String> {
-    let root = portable_root()?;
+#[cfg(any(windows, test))]
+fn create_update_stage(root: &Path) -> Result<PathBuf, String> {
     let stage = root.join(STAGE);
     std::fs::create_dir(&stage).map_err(|e| format!(
         "Не удалось создать каталог обновления {}: {e}. Если осталось незавершённое обновление, сначала проверьте резервные копии.",
         stage.display()
     ))?;
+    Ok(stage)
+}
+
+#[cfg(any(windows, test))]
+fn cleanup_update_stage(stage: &Path, preserve: bool) {
+    if !preserve {
+        let _ = std::fs::remove_dir_all(stage);
+    }
+}
+
+#[cfg(windows)]
+pub fn update(app: &tauri::AppHandle, tag: Option<String>) -> Result<UpdateResult, String> {
+    let root = portable_root()?;
+    let stage = create_update_stage(&root)?;
     let result = (|| {
         let version = app.package_info().version.to_string();
         let output = powershell(&root, &stage, &version, r#"
@@ -262,9 +275,7 @@ Apply-Portable $env:DRM_UPDATE_ROOT $env:DRM_UPDATE_STAGE ([int]$env:DRM_UPDATE_
         Ok(result)
     })();
     // Only the detached helper owns the stage after a successful handoff.
-    if !result.as_ref().is_ok_and(|r| r.status == "staged") {
-        let _ = std::fs::remove_dir_all(&stage);
-    }
+    cleanup_update_stage(&stage, result.as_ref().is_ok_and(|r| r.status == "staged"));
     result
 }
 
@@ -297,6 +308,41 @@ mod result_tests {
             download_report(&legacy).as_deref(),
             Some("Downloaded files=7; reused files=9; downloaded bytes=123.")
         );
+    }
+
+    fn stage_test_root(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("drm-{name}-{}-stage", std::process::id()))
+    }
+
+    #[test]
+    fn failed_update_stage_is_cleaned() {
+        let root = stage_test_root("cleanup");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        let stage = create_update_stage(&root).unwrap();
+        std::fs::create_dir(stage.join("next")).unwrap();
+        std::fs::write(stage.join("next/drmLLMstudio.exe"), b"partial").unwrap();
+        cleanup_update_stage(&stage, false);
+        assert!(!stage.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn leftover_stage_is_preserved_until_explicit_cleanup() {
+        let root = stage_test_root("leftover");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        let stage = create_update_stage(&root).unwrap();
+        let backup = stage.join("backup");
+        std::fs::create_dir(&backup).unwrap();
+        let marker = backup.join("INTERRUPTED.marker");
+        std::fs::write(&marker, b"preserve").unwrap();
+        assert!(create_update_stage(&root).is_err());
+        cleanup_update_stage(&stage, true);
+        assert!(marker.exists());
+        cleanup_update_stage(&stage, false);
+        assert!(!stage.exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 

@@ -1,7 +1,7 @@
 import { SkinStudio } from "../../../packages/visual/skin/SkinStudio";
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { presentReply, replyCompletion, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage, continuationProjection, continuationQuestion, continuationPrefix } from "./chatPresentation";
+import { presentReply, replyCompletion, metricFields, mergeMetricReport, measuredVram, mergeDialoguePage, continuationProjection, continuationQuestion, continuationPrefix, sessionErrorMessage } from "./chatPresentation";
 import type { DisconnectStream, LocalDelta, LocalTerminal, NativeMetrics } from "./localStream";
 import type { CancelGenerationParams, HistoryEntry, HistoryPage, HistoryRecord, StatusResult, HardwarePassport } from "../../../packages/contracts/enums.generated";
 import { PerformanceInspector } from "./components/PerformanceInspector";
@@ -37,7 +37,8 @@ type Page = "chat" | "overview" | "settings";
 const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
 const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
 export function StudioApp({services}:{services:ChatServices}){
- const {page,setPage,tab,setTab,active,setActive,draft,setDraft,previous,setPrevious,overrides,setOverrides,draftOverrides,setDraftOverrides,previousOverrides,setPreviousOverrides,preview,setPreview,applying,setApplying,findings,setFindings,message,setMessage,status,setStatus,hardware,setHardware,busy,setBusy,events,setEvents,drawer,setDrawer,consoleOpen,setConsoleOpen,paletteOpen,setPaletteOpen,query,setQuery,measuring,setMeasuring,benchmark,setBenchmark,sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,historyRequest,sessionRequest,nextHistory,setNextHistory,selectedSessionRef,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,activeGeneration,setActiveGeneration,stopBusy,setStopBusy,modelPath,setModelPath,selectedModelPath,setSelectedModelPath,localModel,setLocalModel,modelBusy,setModelBusy,modelDirectory,setModelDirectory,modelCandidates,setModelCandidates,modelScanBusy,setModelScanBusy,promptText,setPromptText,liveText,setLiveText,generating,setGenerating,nativeMetrics,setNativeMetrics,performanceSnapshot,liveTerminal,setLiveTerminal,updateBusy,setUpdateBusy,updateBusyRef,updateMessage,setUpdateMessage,availableUpdate,setAvailableUpdate,previews,setPreviews,previewsOpen,setPreviewsOpen,previewsBusy,setPreviewsBusy,generationError,setGenerationError,modelSettingsOpen,setModelSettingsOpen,livePrompt,setLivePrompt,liveGenerationId,setLiveGenerationId,telemetryOpen,setTelemetryOpen,threadRef,followThread,lastDeltaSeq,inferenceSettings,setInferenceSettings,activeLocalRef,startingLocalRef,generationStartingRef,streamReadyRef,streamConnectRef,streamWaiting,setStreamWaiting,pendingLocalRef,shell,seq,inflight,mounted,paletteDialog,effective,effectiveOverrides,notify,refreshStatus,createSession,refreshSessions,openDialogue,loadDialoguePage,scanLocalModels,connectModel,startGeneration,deliverDelta,deliverMetrics,deliverTerminal,selectSession,loadHistory,stopGeneration,loadPreviews,togglePreviews,updatePortable,refresh,openSettings,saveFile,inspect,apply,restore,reset,measure}=useChat(services);
+ const {page,setPage,tab,setTab,active,setActive,draft,setDraft,previous,setPrevious,overrides,setOverrides,draftOverrides,setDraftOverrides,previousOverrides,setPreviousOverrides,preview,setPreview,applying,setApplying,findings,setFindings,message,setMessage,status,setStatus,hardware,setHardware,busy,setBusy,events,setEvents,drawer,setDrawer,consoleOpen,setConsoleOpen,paletteOpen,setPaletteOpen,query,setQuery,measuring,setMeasuring,benchmark,setBenchmark,sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,historyRequest,sessionRequest,nextHistory,setNextHistory,selectedSessionRef,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,activeGeneration,setActiveGeneration,stopBusy,setStopBusy,modelPath,setModelPath,selectedModelPath,setSelectedModelPath,localModel,setLocalModel,modelBusy,setModelBusy,modelDirectory,setModelDirectory,modelCandidates,setModelCandidates,modelScanBusy,setModelScanBusy,catalogNotice,modelMutationMessage,setModelMutationMessage,promptText,setPromptText,liveText,setLiveText,generating,setGenerating,nativeMetrics,setNativeMetrics,performanceSnapshot,liveTerminal,setLiveTerminal,updateBusy,setUpdateBusy,updateBusyRef,updateMessage,setUpdateMessage,availableUpdate,setAvailableUpdate,previews,setPreviews,previewsOpen,setPreviewsOpen,previewsBusy,setPreviewsBusy,generationError,setGenerationError,modelSettingsOpen,setModelSettingsOpen,livePrompt,setLivePrompt,liveGenerationId,setLiveGenerationId,telemetryOpen,setTelemetryOpen,threadRef,followThread,lastDeltaSeq,inferenceSettings,setInferenceSettings,activeLocalRef,startingLocalRef,generationStartingRef,streamReadyRef,streamConnectRef,streamWaiting,setStreamWaiting,pendingLocalRef,shell,seq,inflight,mounted,paletteDialog,effective,effectiveOverrides,notify,refreshStatus,createSession,refreshSessions,openDialogue,loadDialoguePage,scanLocalModels,connectModel,startGeneration,deliverDelta,deliverMetrics,deliverTerminal,selectSession,loadHistory,stopGeneration,loadPreviews,togglePreviews,updatePortable,refresh,openSettings,saveFile,inspect,apply,restore,reset,measure}=useChat(services);
+ const [copyFeedback,setCopyFeedback]=useState<{kind:"success"|"error";text:string}|null>(null);
  const commands=[{name:"Обновить приложение",run:()=>void updatePortable(),disabled:updateBusy||generating},{name:"Чат",run:()=>setPage("chat")},{name:"Обзор",run:()=>setPage("overview")},{name:"Настройки",run:()=>openSettings()},{name:"Обновить состояние",run:()=>void refreshStatus()},{name:"Аппаратный паспорт",run:()=>void refresh(),disabled:busy||status?.state!=="ready"},{name:"Уведомления",run:()=>setDrawer(v=>!v)},{name:"Консоль событий",run:()=>setConsoleOpen(v=>!v)},{name:"Аудит оформления",run:()=>{openSettings("accessibility");inspect(effective,true)}},{name:"Производительность",run:()=>openSettings("performance")}];
  const visibleEvents=filterEvents(events,active.notifications);
  const ram=usage(hardware);
@@ -52,8 +53,9 @@ export function StudioApp({services}:{services:ChatServices}){
    <label>Каталог моделей GGUF<input style={{display:"block",width:"100%",height:36,boxSizing:"border-box"}} aria-label="Каталог моделей" value={modelDirectory} onChange={event=>setModelDirectory(event.target.value)} disabled={generating||modelScanBusy}/></label>
    <button style={{height:36,minHeight:36,alignSelf:"end",paddingBlock:0}} onClick={()=>void scanLocalModels()} disabled={modelScanBusy||generating||!modelDirectory.trim()}>{modelScanBusy?"Поиск…":"Найти GGUF"}</button>
    <button style={{gridColumn:"1 / -1",height:36,minHeight:36,paddingBlock:0}} onClick={()=>void scanLocalModels(true)} disabled={modelScanBusy||generating}>{modelScanBusy?"Поиск…":"Ollama / Hugging Face / LM Studio"}</button>
+   {catalogNotice&&<p role="status" data-testid="catalog-list-status" data-status={catalogNotice.kind} className={catalogNotice.kind==="ready"||catalogNotice.kind==="cache"?"muted":"warning"} style={{gridColumn:"1 / -1",margin:0}}>{catalogNotice.text}</p>}
    <select style={{gridColumn:"1 / -1",width:"100%"}} aria-label="Найденные модели GGUF" value={modelCandidates.some(item=>item.path===modelPath)?modelPath:""} disabled={modelScanBusy||modelBusy||generating||!modelCandidates.length}
-     onChange={event=>{const path=event.target.value;if(!path){setModelPath("");setLocalModel(null);setSelectedModelPath("");return;}setModelPath(path);setLocalModel(null);setSelectedModelPath("");void connectModel(path);}}>
+     onChange={event=>{const path=event.target.value;setModelMutationMessage(null);if(!path){setModelPath("");setLocalModel(null);setSelectedModelPath("");return;}setModelPath(path);setLocalModel(null);setSelectedModelPath("");void connectModel(path);}}>
      <option value="">{modelCandidates.length?"Выберите модель из списка":"Модели пока не найдены"}</option>
      {modelCandidates.map(item=><option key={item.path} value={item.path}>{item.name} · {gib(item.sizeBytes)}{hardware?.ramAvailableBytes&&Number(item.sizeBytes)>Number(hardware.ramAvailableBytes)?" · RAM: требуется проверка":hardware?.gpus?.some(g=>!g.software&&g.dedicatedBytes&&Number(item.sizeBytes)<=Number(g.dedicatedBytes))?" · веса помещаются в VRAM по объёму":" · VRAM: проверить"}</option>)}
    </select>
@@ -67,13 +69,13 @@ export function StudioApp({services}:{services:ChatServices}){
  <div className="model-picker" style={{display:"flex",flexWrap:"wrap",alignItems:"end",gap:8,margin:"10px 0"}}>
    <label style={{flex:"1 1 270px"}}>Локальный файл GGUF
      <input style={{display:"block",width:"100%",minWidth:0,height:36,boxSizing:"border-box"}} aria-label="Путь к GGUF" value={modelPath}
-       onChange={event=>{setModelPath(event.target.value);setLocalModel(null);setSelectedModelPath("");}} disabled={generating||modelBusy}
+       onChange={event=>{setModelPath(event.target.value);setLocalModel(null);setSelectedModelPath("");setModelMutationMessage(null);}} disabled={generating||modelBusy}
        placeholder="E:\\_AI\\_LLM\\model.gguf" />
    </label>
    <button style={{height:36,minHeight:36,paddingBlock:0}} onClick={()=>void connectModel()} disabled={modelBusy||generating||!isModelPath(modelPath.trim())}>
-     {modelBusy?"Проверка…":"Подключить GGUF"}
+     {modelBusy?"Проверка…":modelMutationMessage?"Перерегистрировать GGUF":"Подключить GGUF"}
    </button>
-   <span className="muted" style={{flexBasis:"100%"}}>{localModel?<>{localModel.name+" · "+gib(localModel.sizeBytes)+" · "+(localModel.architecture??"Архитектура неизвестна")}<br/>SHA-256: <code style={{overflowWrap:"anywhere"}}>{localModel.sha256}</code></>:"Укажите абсолютный путь к локальной модели"}</span>
+   <span className="muted" style={{flexBasis:"100%"}}>{localModel?<>{localModel.name+" · "+gib(localModel.sizeBytes)+" · "+(localModel.architecture??"Архитектура неизвестна")}<br/>SHA-256: <code className="model-sha256">{localModel.sha256}</code></>:"Укажите абсолютный путь к локальной модели"}</span>
    <small className="muted" style={{flexBasis:"100%"}}>SHA-256 вычислен при выборе и повторно проверяется перед генерацией; повторный hash не входит в worker TTFT. Это identity check, не protected trust/AppContainer gate.</small>
  </div>
  {localModel&&<div className="history-list"><strong>Adaptive Inference · оценка</strong>{adaptivePlan?<><p>Контекст: {adaptivePlan.context} · GPU-слои: {adaptivePlan.gpuLayers} · KV-cache: {adaptivePlan.kv===null?"Неизвестно":gib(String(adaptivePlan.kv))}</p><p>RAM: {gib(String(adaptivePlan.ram))} · VRAM: {gib(String(adaptivePlan.vram))}</p><small>{adaptivePlan.uncertain?"Гибридная или неизвестная геометрия: показан только размер весов, без оценки полной памяти.":"Оценка FP16 KV и пропорционального размещения весов; VRAM по паспортной ёмкости, не по свободной памяти. Буферы и распределение слоёв могут отличаться."}</small><button disabled={generating||updateBusy||adaptivePlan.uncertain||(inferenceSettings.backend==="vulkan"&&adaptivePlan.gpuLayers===0)} onClick={()=>setInferenceSettings(old=>({...old,context:adaptivePlan.context,gpuLayers:adaptivePlan.gpuLayers,maxNewTokens:Math.min(old.maxNewTokens,adaptivePlan.context/2)}))}>Применить рекомендованные настройки</button></>:<p className="muted">Недостаточно данных или бюджета памяти. Обновите аппаратный паспорт либо настройте вручную.</p>}</div>}
@@ -125,7 +127,7 @@ export function StudioApp({services}:{services:ChatServices}){
  </section>}{dialogue&&<article className="history-list"><h3>Сохранённый диалог</h3><strong>Запрос</strong><p style={{whiteSpace:"pre-wrap"}}>{dialogue.prompt}</p><strong>Ответ</strong><Reply raw={continuationProjection(dialogue.prompt,dialogue.text)} state={dialogue.state}/><small>{dialogue.state}</small></article>}{(generating||liveText||nativeMetrics)&&<article className="history-list" aria-live="polite">
    <h3>{generating?"Генерация ответа…":"Ответ модели"}</h3>
    <Reply raw={continuationProjection(livePrompt,liveText,generating)} streaming={generating} state={liveTerminal} finishReason={metricFields(nativeMetrics).finish_reason}/>
-   {!!liveText&&!generating&&<button type="button" onClick={()=>void copyReply(presentReply(continuationProjection(livePrompt,liveText)))}>{presentReply(continuationProjection(livePrompt,liveText)).answer.trim()?"Скопировать ответ":"Копировать размышления"}</button>}
+   {!!liveText&&!generating&&<button type="button" onClick={()=>void copyReply(presentReply(continuationProjection(livePrompt,liveText)))}>{presentReply(continuationProjection(livePrompt,liveText)).answer.trim()?"Скопировать ответ":"Скопировать размышления"}</button>}
    {nativeMetrics&&<pre className="native-metrics" aria-label="Фактические метрики декодирования">{nativeMetrics}</pre>}
  </article>}
  {generationError&&<p role="alert" className="history-list">{generationError}</p>}</>;
@@ -157,8 +159,20 @@ export function StudioApp({services}:{services:ChatServices}){
  };
  const copyReply=async(reply:ReturnType<typeof presentReply>)=>{
    const value=reply.answer.trim()?reply.answer:reply.reasoning;
-   try{await navigator.clipboard.writeText(value);notify("info","GGUF",reply.answer.trim()?"Ответ скопирован.":"Размышления скопированы.");}
-   catch(error){notify("error","GGUF","Не удалось скопировать: "+String(error));}
+   if(!value.trim()){
+     setCopyFeedback({kind:"error",text:"Копировать нечего: ответ и размышления пусты."});
+     return;
+   }
+   try{
+     await navigator.clipboard.writeText(value);
+     const text=reply.answer.trim()?"Ответ скопирован.":"Размышления скопированы.";
+     setCopyFeedback({kind:"success",text});
+     notify("info","GGUF",text);
+   }catch(error){
+     const text="Не удалось скопировать: "+sessionErrorMessage(error);
+     setCopyFeedback({kind:"error",text});
+     notify("error","GGUF",text);
+   }
  };
  const renderTurn=(entry:SavedDialogue)=>{
    const finishReason=entry.generationId===liveGenerationId?metricsFields.finish_reason:undefined;
@@ -168,8 +182,9 @@ export function StudioApp({services}:{services:ChatServices}){
  const chatSessionControls=<div className="history-controls"><select aria-label="Локальная сессия" disabled={generating} value={sessionId} onChange={event=>selectSession(event.target.value)}><option value="">Выберите локальную сессию</option>{sessions?.map(id=><option key={id} value={id}>{id}</option>)}</select><button disabled={sessionsBusy||generating} onClick={()=>void createSession()}>Новая сессия</button><button disabled={sessionsBusy||generating} onClick={()=>void refreshSessions()}>{sessionsBusy?"Поиск…":"Найти сессии"}</button><button disabled={pageBusy||!sessionId||generating} onClick={()=>void loadDialoguePage()}>Обновить диалог</button></div>;
  const chatWorkspace=<ChatWorkspace main={<>
      <Panel id="chat-model" title="Языковая панель" action={<button onClick={()=>setModelSettingsOpen(v=>!v)} aria-expanded={modelSettingsOpen||!localModel}>{modelSettingsOpen?"Свернуть":"Настроить модель"}</button>}>
+       {modelMutationMessage&&<p role="alert" className="chat-error" data-testid="model-mutation-warning">{modelMutationMessage}</p>}
        <div className="model-strip">
-         <div style={{flex:"2 1 240px",minWidth:0,overflowWrap:"anywhere"}}><small className="muted">Языковая модель</small><div>{localModel?.name??"Выберите GGUF"}</div>{localModel&&<div className="model-summary"><span>{gib(localModel.sizeBytes)} · {localModel.architecture??"Архитектура неизвестна"} · {inferenceSettings.backend==="auto"?"Auto":inferenceSettings.backend==="vulkan"?"Vulkan":"CPU"}</span><small>{generating||liveTerminal?runtimeStage:"Готова к загрузке"}</small></div>}</div>
+         <div style={{flex:"2 1 240px",minWidth:0,overflowWrap:"anywhere"}}><small className="muted">Языковая модель</small><div>{localModel?.name??"Выберите GGUF"}</div>{localModel&&<small className="muted" style={{display:"block",maxWidth:"100%",overflowWrap:"anywhere"}}>SHA-256: <code className="model-sha256" data-testid="registered-model-sha256">{localModel.sha256}</code></small>}{localModel&&<div className="model-summary"><span>{gib(localModel.sizeBytes)} · {localModel.architecture??"Архитектура неизвестна"} · {inferenceSettings.backend==="auto"?"Auto":inferenceSettings.backend==="vulkan"?"Vulkan":"CPU"}</span><small>{generating||liveTerminal?runtimeStage:"Готова к загрузке"}</small></div>}</div>
          <div className="vision-strip"><small className="muted">Модуль зрения</small><div>{localModel?.visionCandidates?.length?localModel.visionCandidates.join(", "):"Не обнаружен"}</div><small className="muted">{localModel?.visionCandidates?.length?"Подобран по имени и GGUF-архитектуре. Генерация с изображениями пока недоступна.":"Обработка изображений пока недоступна."}</small></div>
        </div>
        {(modelSettingsOpen||!localModel)&&modelSetup}
@@ -178,15 +193,17 @@ export function StudioApp({services}:{services:ChatServices}){
      <Panel id="chat-thread" title="Диалог" action={<span className="chip">{sessionId?"Локальная сессия":"Новый разговор"}</span>}>
        {chatSessionControls}
        <div ref={threadRef} className="chat-thread" role="log" aria-label="Сообщения диалога" onScroll={event=>{const el=event.currentTarget;followThread.current=el.scrollHeight-el.scrollTop-el.clientHeight<64;}}>
+         {pageBusy&&!dialoguePage&&<p role="status" className="muted" data-testid="chat-history-loading">Загрузка сохранённых сообщений…</p>}
          {persistedEntries.map(renderTurn)}
-         {dialoguePage?.nextCursor&&<button disabled={pageBusy||generating} onClick={()=>void loadDialoguePage(dialoguePage.nextCursor)}>Следующие сообщения</button>}
+         {dialoguePage?.nextCursor&&<button disabled={pageBusy||generating} onClick={()=>void loadDialoguePage(dialoguePage.nextCursor)}>{pageBusy?"Загрузка сообщений…":"Следующие сообщения"}</button>}
          {recentEntries.map(renderTurn)}
          {livePrompt&&!threadEntries.some(entry=>entry.generationId===liveGenerationId)&&<div className="chat-turn"><article className="chat-message user"><small>{livePrompt.startsWith(continuationPrefix)?"Продолжение ответа":"Вы"}</small><p>{livePrompt.startsWith(continuationPrefix)?"Продолжить":livePrompt}</p></article><article className="chat-message assistant"><small>{generating?(stopBusy?"Остановка…":"Генерация ответа…"):"Модель · "+(liveCompletion.label??turnStateLabel[liveTerminal??""]??"Завершено")}</small><Reply raw={continuationProjection(livePrompt,liveText,generating)} streaming={generating} state={liveTerminal} finishReason={metricFields(nativeMetrics).finish_reason}/></article></div>}
-         {threadEntries.length===0&&!livePrompt&&<div className="chat-welcome"><h3>{localModel?"Начните разговор":"Выберите локальную GGUF"}</h3><p>История хранится на этом компьютере.</p></div>}
+         {threadEntries.length===0&&!livePrompt&&!pageBusy&&<div className="chat-welcome" data-testid="chat-history-empty"><h3>{sessionId?dialoguePage?"Сохранённых сообщений пока нет":"История не загружена":localModel?"Начните разговор":"Выберите локальную GGUF"}</h3><p>{sessionId?dialoguePage?"Новые ответы появятся здесь. История хранится только на этом компьютере.":"Нажмите «Обновить диалог», чтобы прочитать локальную историю.":"История хранится на этом компьютере."}</p>{sessionId&&!dialoguePage&&<button disabled={pageBusy} onClick={()=>void loadDialoguePage()}>Загрузить сообщения</button>}</div>}
        </div>
        {generationError&&<p role="alert" className="chat-error">{generationError}</p>}
-       {historyError&&<p className="chat-error" role="status">{historyError}</p>}
-       {!!(copyText.answer||copyText.reasoning)&&!generating&&!savedLive&&<button onClick={()=>void copyReply(copyText)}>{copyText.answer.trim()?"Скопировать ответ":"Копировать размышления"}</button>}
+       {historyError&&<div className="chat-error" role="status"><span>{historyError}</span><button disabled={pageBusy||!sessionId} onClick={()=>void loadDialoguePage()}>Повторить загрузку</button></div>}
+       {copyFeedback&&<p role={copyFeedback.kind==="error"?"alert":"status"} className={copyFeedback.kind==="error"?"chat-error":"muted"} data-testid="copy-feedback">{copyFeedback.text}</p>}
+       {!!(copyText.answer||copyText.reasoning)&&!generating&&!savedLive&&<button onClick={()=>void copyReply(copyText)}>{copyText.answer.trim()?"Скопировать ответ":"Скопировать размышления"}</button>}
        {!generating&&livePrompt&&(liveCompletion.notice||liveTerminal==="cancelled")&&copyText.answer.trim()&&<button disabled={!canContinue} onClick={()=>continueAnswer(livePrompt,copyText.answer)}>Продолжить ответ</button>}
        {!generating&&livePrompt&&liveCompletion.notice&&!copyText.answer.trim()&&<button onClick={()=>{setPromptText(continuationQuestion(livePrompt));setInferenceSettings(old=>({...old,responseMode:"fast"}));}}>Подготовить быстрый повтор</button>}
        {composer}
