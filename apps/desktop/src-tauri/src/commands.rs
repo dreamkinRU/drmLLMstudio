@@ -210,6 +210,14 @@ pub(crate) async fn update_portable(state: State<'_, Host>, app: tauri::AppHandl
         // The helper waits for the process to exit before touching either EXE.
         // Tauri's Exit handler shuts down the resident worker and Core.
         app.exit(0);
+        // If the exit never completes (hung shutdown handler), do not leave
+        // admission closed forever: re-open it after a grace period so model
+        // selection keeps working in the still-running process.
+        let watchdog = Arc::clone(&runtime);
+        tauri::async_runtime::spawn_blocking(move || {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            watchdog.recover();
+        });
     } else {
         runtime.end_update();
     }
