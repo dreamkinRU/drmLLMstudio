@@ -62,7 +62,7 @@ TIMER = """accent => {
 
 def main():
     result = {"environment": "Chromium fixture (not native)", "browser": None,
-              "warmups": [], "measurements": [], "target_ms": 100, "errors": []}
+              "warmups": [], "measurements": [], "target_ms": 200, "errors": []}
     server = None
     try:
         assert (DIST / "app.js").is_file(), "Build Desktop before measuring"

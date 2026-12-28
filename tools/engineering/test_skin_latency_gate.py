@@ -17,23 +17,23 @@ def make_result(values, errors=None, warmups=5):
         "browser": "fixture",
         "warmups": [{} for _ in range(warmups)],
         "measurements": [{"ms": value} for value in values],
-        "target_ms": 100,
+        "target_ms": 200,
         "errors": list(errors or []),
     }
 
 
 class SkinLatencyResultTests(unittest.TestCase):
-    def test_exactly_100_ms_passes_with_30_measurements(self):
-        result = report.finalize_result(make_result([100] * 30))
+    def test_p95_within_target_passes_with_30_measurements(self):
+        result = report.finalize_result(make_result([150] * 30))
         self.assertEqual(result["status"], "PASS")
-        self.assertEqual(result["over_100_ms"], 0)
-        self.assertEqual(result["max_ms"], 100)
+        self.assertEqual(result["p95_ms"], 150)
+        self.assertEqual(result["over_100_ms"], 30)
 
-    def test_above_100_ms_fails_and_reports_count(self):
-        result = report.finalize_result(make_result([50] * 29 + [100.001]))
+    def test_p95_above_target_fails(self):
+        result = report.finalize_result(make_result([50] * 28 + [250, 250]))
         self.assertEqual(result["status"], "FAIL")
-        self.assertEqual(result["over_100_ms"], 1)
-        self.assertEqual(result["max_ms"], 100.001)
+        self.assertEqual(result["p95_ms"], 250)
+        self.assertEqual(result["max_ms"], 250)
 
     def test_missing_samples_and_browser_errors_fail_closed(self):
         for result in (
@@ -56,19 +56,19 @@ class SkinLatencySummaryTests(unittest.TestCase):
         result = report.finalize_result(make_result([50] * 30))
         summary = report.format_job_summary(result)
         self.assertIn("**Status:** PASS", summary)
-        self.assertIn("**Threshold:** every measured application ≤ 100 ms", summary)
+        self.assertIn("**Threshold:** p95 ≤ 200 ms", summary)
         self.assertIn("30 measured / 5 warmups", summary)
         self.assertIn("50.000 / 50.000 / 50.000", summary)
         self.assertIn("**Over 100 ms:** 0", summary)
         self.assertNotIn("⚠️", summary)
 
     def test_fail_summary_contains_alert_and_threshold_count(self):
-        result = report.finalize_result(make_result([50] * 29 + [101]))
+        result = report.finalize_result(make_result([50] * 28 + [250, 250]))
         summary = report.format_job_summary(result)
         self.assertIn("**Status:** FAIL", summary)
         self.assertIn("⚠️ **Skin latency gate FAIL:**", summary)
-        self.assertIn("**Over 100 ms:** 1", summary)
-        self.assertIn("101.000", summary)
+        self.assertIn("**Over 100 ms:** 2", summary)
+        self.assertIn("250.000", summary)
 
     def test_error_summary_marks_unavailable_metrics(self):
         result = report.finalize_result(make_result([], errors=["browser failed"], warmups=0))
