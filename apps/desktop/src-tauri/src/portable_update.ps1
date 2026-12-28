@@ -249,7 +249,7 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
         $manifestBytes = $manifest.size
     }
     $hashes = Read-PortableManifest $manifestPath -RequireReadme
-    if ($hashes.Count -ne ($script:PortableNames.Count + $modules.Count)) {
+    if ($hashes.Count -ne ($script:PortableNames.Count - 1 + $modules.Count)) {
         $manifestReadbackHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
         throw "Manifest inventory mismatch: hashes=$($hashes.Count) inventory=$($inventory.Count) modules=$($modules.Count) assets=$($release.assets.Count) tag=$tag manifestSha256=$manifestReadbackHash"
     }
