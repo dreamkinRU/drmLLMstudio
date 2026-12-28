@@ -44,6 +44,7 @@ impl std::str::FromStr for Level {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ObsEvent {
     pub seq: u64,
     pub ts_unix_ms: u64,
@@ -117,6 +118,7 @@ pub struct AlertRule {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ActiveAlert {
     pub name: String,
     pub metric: String,
@@ -129,6 +131,7 @@ pub struct ActiveAlert {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AlertCheck {
     pub ok: bool,
     pub active: Vec<ActiveAlert>,
@@ -248,6 +251,7 @@ pub fn valid_correlation_id(id: &str) -> bool {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MetricsSnapshot {
     pub uptime_sec: u64,
     pub counters: HashMap<String, f64>,
