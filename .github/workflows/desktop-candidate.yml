@@ -241,14 +241,14 @@ jobs:
           path: |
             C:/drm-vk-modular-target/release/drm-stdio-local-worker.exe
             C:/drm-vk-modular-target/release/*.dll
-          key: drm-worker-v4-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
+          key: drm-worker-v4-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'tools/llama-native/build.rs', 'crates/drm-llm/src/**', 'crates/drm-llm/Cargo.toml', 'crates/drm-llm/Cargo.lock', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Restore independent worker test evidence
         id: worker_tests
         if: env.DRM_CACHE_ENABLED == 'true' && (steps.runner_image.outputs.image != '')
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: .worker-test-evidence
-          key: drm-worker-tests-v1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker_tests }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
+          key: drm-worker-tests-v1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker_tests }}-${{ hashFiles('tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'tools/llama-native/build.rs', 'crates/drm-llm/src/**', 'crates/drm-llm/Cargo.toml', 'crates/drm-llm/Cargo.lock', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Validate cached worker test evidence
         if: steps.worker_tests.outputs.cache-hit == 'true'
         shell: bash
@@ -311,7 +311,7 @@ jobs:
             C:/drm-vk-target/release/deps
             C:/drm-vk-target/release/build
             C:/drm-vk-target/release/.fingerprint
-          key: drm-native-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-${{ hashFiles('tools/llama-native/src/**', 'crates/drm-llm/**') }}
+          key: drm-native-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-${{ hashFiles('tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'crates/drm-llm/src/**', 'crates/drm-llm/Cargo.toml', 'crates/drm-llm/Cargo.lock') }}
           restore-keys: |
             drm-native-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-
       - name: Restore incremental modular native target
@@ -323,7 +323,7 @@ jobs:
             C:/drm-vk-modular-target/release/deps
             C:/drm-vk-modular-target/release/build
             C:/drm-vk-modular-target/release/.fingerprint
-          key: drm-native-modular-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-${{ hashFiles('tools/llama-native/src/**', 'crates/drm-llm/**') }}
+          key: drm-native-modular-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-${{ hashFiles('tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'crates/drm-llm/src/**', 'crates/drm-llm/Cargo.toml', 'crates/drm-llm/Cargo.lock') }}
           restore-keys: |
             drm-native-modular-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-
       - name: Build native CPU/Vulkan GGUF worker for Portable
@@ -426,14 +426,14 @@ jobs:
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
-          key: drm-desktop-exe-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.desktop_config.outputs.desktop }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/binaries/*.exe', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/environment.json', 'apps/desktop/scripts/make_icon.py', 'apps/desktop/launch-trust/**', 'apps/desktop/public/**', 'apps/desktop/src-tauri/icons/**', '.cargo/**', 'rust-toolchain*') }}-${{ steps.release_identity.outputs.tag }}
+          key: drm-desktop-exe-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.desktop_config.outputs.desktop }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/binaries/*.exe', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'packages/visual/**', 'crates/*/src/**', 'crates/*/Cargo.toml', 'crates/*/Cargo.lock', 'tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'tools/llama-native/build.rs', 'Cargo.toml', 'Cargo.lock', '.github/ci/environment.json', 'apps/desktop/scripts/make_icon.py', 'apps/desktop/launch-trust/**', 'apps/desktop/public/**', 'apps/desktop/src-tauri/icons/**', '.cargo/**', 'rust-toolchain*') }}-${{ steps.release_identity.outputs.tag }}
       - name: Restore exact v2 executable for migration
         id: desktop_v2
         if: env.DRM_CACHE_ENABLED == 'true' && (steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
-          key: drm-desktop-exe-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.desktop_config.outputs.desktop }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/binaries/*.exe', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'apps/desktop/scripts/**', 'packages/visual/**', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', 'apps/desktop/launch-trust/**', 'apps/desktop/public/**', 'apps/desktop/src-tauri/icons/**', '.cargo/**', 'rust-toolchain*') }}-${{ steps.release_identity.outputs.tag }}
+          key: drm-desktop-exe-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.desktop_config.outputs.desktop }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/binaries/*.exe', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'apps/desktop/scripts/**', 'packages/visual/**', 'crates/*/src/**', 'crates/*/Cargo.toml', 'crates/*/Cargo.lock', 'tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'tools/llama-native/build.rs', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', 'apps/desktop/launch-trust/**', 'apps/desktop/public/**', 'apps/desktop/src-tauri/icons/**', '.cargo/**', 'rust-toolchain*') }}-${{ steps.release_identity.outputs.tag }}
       - name: Fetch locked Windows dependencies
         working-directory: apps/desktop/src-tauri
         shell: bash
@@ -453,7 +453,7 @@ jobs:
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target
-          key: drm-desktop-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'packages/visual/src/**', 'packages/visual/package.json', 'crates/**', 'tools/llama-native/**', 'Cargo.toml', 'Cargo.lock', '.github/ci/**') }}
+          key: drm-desktop-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'packages/visual/src/**', 'packages/visual/package.json', 'crates/*/src/**', 'crates/*/Cargo.toml', 'crates/*/Cargo.lock', 'tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'tools/llama-native/build.rs', 'Cargo.toml', 'Cargo.lock', '.github/ci/**') }}
           restore-keys: |
             drm-desktop-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-
             drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-
@@ -591,7 +591,7 @@ jobs:
           path: |
             C:/drm-vk-modular-target/release/drm-stdio-local-worker.exe
             C:/drm-vk-modular-target/release/*.dll
-          key: drm-worker-v4-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/**', 'crates/drm-llm/**', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
+          key: drm-worker-v4-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'tools/llama-native/build.rs', 'crates/drm-llm/src/**', 'crates/drm-llm/Cargo.toml', 'crates/drm-llm/Cargo.lock', '.github/ci/compact-*.ps1', '.github/ci/environment.json', '.github/ci/native-cache-identity.py') }}
       - name: Save exact accepted Desktop executable
         if: env.DRM_CACHE_ENABLED == 'true' && (steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
