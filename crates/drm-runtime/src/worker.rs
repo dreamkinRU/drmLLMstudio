@@ -646,9 +646,13 @@ mod health_tests {
         let now = Instant::now();
         let progress_timeout = Duration::from_secs(5);
         let grace = Duration::from_secs(1);
-        let mut supervisor = WorkerSupervisor::new(Duration::from_secs(30), progress_timeout, grace).unwrap();
+        let mut supervisor =
+            WorkerSupervisor::new(Duration::from_secs(30), progress_timeout, grace).unwrap();
         let (process, _) = running();
-        let id = supervisor.adopt_trusted_child(process, (), now).ok().unwrap();
+        let id = supervisor
+            .adopt_trusted_child(process, (), now)
+            .ok()
+            .unwrap();
         supervisor.ready(id).unwrap();
         supervisor.begin_work(id, now).unwrap();
 
@@ -672,7 +676,9 @@ mod health_tests {
         assert!(supervisor
             .poll(last_progress + progress_timeout + grace)
             .iter()
-            .any(|event| matches!(event, WorkerEvent::Exited { id: observed, .. } if *observed == id)));
+            .any(
+                |event| matches!(event, WorkerEvent::Exited { id: observed, .. } if *observed == id)
+            ));
         assert!(supervisor.is_empty());
     }
 
@@ -680,16 +686,25 @@ mod health_tests {
     fn missing_progress_escalates_busy_but_not_idle_at_the_same_poll() {
         let now = Instant::now();
         let timeout = Duration::from_secs(5);
-        let mut supervisor = WorkerSupervisor::new(timeout, timeout, Duration::from_secs(1)).unwrap();
+        let mut supervisor =
+            WorkerSupervisor::new(timeout, timeout, Duration::from_secs(1)).unwrap();
         let (idle_process, _) = running();
         let (busy_process, _) = running();
-        let idle = supervisor.adopt_trusted_child(idle_process, (), now).ok().unwrap();
-        let busy = supervisor.adopt_trusted_child(busy_process, (), now).ok().unwrap();
+        let idle = supervisor
+            .adopt_trusted_child(idle_process, (), now)
+            .ok()
+            .unwrap();
+        let busy = supervisor
+            .adopt_trusted_child(busy_process, (), now)
+            .ok()
+            .unwrap();
         supervisor.ready(idle).unwrap();
         supervisor.ready(busy).unwrap();
         supervisor.begin_work(busy, now).unwrap();
 
-        assert!(supervisor.poll(now + timeout - Duration::from_millis(1)).is_empty());
+        assert!(supervisor
+            .poll(now + timeout - Duration::from_millis(1))
+            .is_empty());
         assert_eq!(
             supervisor.poll(now + timeout),
             vec![WorkerEvent::SendCancel(busy)]
@@ -702,12 +717,21 @@ mod health_tests {
     fn progress_before_busy_does_not_extend_the_startup_deadline() {
         let now = Instant::now();
         let timeout = Duration::from_secs(5);
-        let mut supervisor = WorkerSupervisor::new(timeout, timeout, Duration::from_secs(1)).unwrap();
+        let mut supervisor =
+            WorkerSupervisor::new(timeout, timeout, Duration::from_secs(1)).unwrap();
         let (process, _) = running();
-        let id = supervisor.adopt_trusted_child(process, (), now).ok().unwrap();
+        let id = supervisor
+            .adopt_trusted_child(process, (), now)
+            .ok()
+            .unwrap();
 
-        assert_eq!(supervisor.progress(id, now), Err(WorkerError::InvalidTransition));
-        assert!(supervisor.poll(now + timeout - Duration::from_millis(1)).is_empty());
+        assert_eq!(
+            supervisor.progress(id, now),
+            Err(WorkerError::InvalidTransition)
+        );
+        assert!(supervisor
+            .poll(now + timeout - Duration::from_millis(1))
+            .is_empty());
         assert_eq!(
             supervisor.poll(now + timeout),
             vec![WorkerEvent::SendCancel(id)]
