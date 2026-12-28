@@ -213,7 +213,7 @@ jobs:
       - run: python -m unittest discover -s tools/engineering -p "test_runtime_shader_contract.py" -v
       - run: |
           cd tools/engineering
-          python -m unittest test_modular_publish_workflow test_loopback_monitor test_scope_gate
+          python -m unittest test_modular_publish_workflow test_loopback_monitor test_scope_gate test_skin_latency_gate
   browser:
     needs: scope
     if: needs.scope.outputs.full == 'true'
@@ -256,11 +256,20 @@ jobs:
           "$python_bin" packages/visual/tests/render-monitor-browser.py
           "$python_bin" packages/visual/tests/skin-studio-browser.py
           "$python_bin" packages/visual/tests/standalone-browser.py
+      - name: Проверить skin latency ≤ 100 мс
+        if: ${{ !cancelled() }}
+        env:
+          DRM_VISUAL_EVIDENCE: ${{ runner.temp }}/visual-evidence
+        run: |
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          "$RUNNER_TEMP/visual-env/bin/python" packages/visual/tests/skin-latency.py
       - name: Сохранить снимки интерфейса
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-browser-${{ github.sha }}
-          path: ${{ runner.temp }}/visual-evidence/*.png
+          path: |
+            ${{ runner.temp }}/visual-evidence/*.png
+            ${{ runner.temp }}/visual-evidence/skin-latency.json
           if-no-files-found: warn
           retention-days: 7
