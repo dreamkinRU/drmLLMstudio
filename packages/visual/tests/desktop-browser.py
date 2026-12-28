@@ -81,7 +81,17 @@ try:
           if (cmd === 'read_hardware') return {cpu:'Fixture CPU',logicalCpus:8,ramTotalBytes:'17179869184',ramAvailableBytes:'8589934592',gpus:[{name:'Fixture GPU',dedicatedBytes:'4294967296',software:false}],os:'Fixture OS',architecture:'x86_64'};
           if (cmd === 'read_performance') return {generationId:null,sessionId:null,stage:null,backend:null,device:null,firstTokenMs:null,prefillMs:null,decodeMs:null,generatedTokens:null,decodeTokensPerSecond:null,gpuTotalBytes:null,gpuFreeBytes:null,ramTotalBytes:null,ramAvailableBytes:null,modelSha256:null,contextLength:null,gpuLayers:null,gpuModelBufferMib:null,hostModelBufferMib:null,promptTokens:null,sampledAtUnixMs:null};
           if (cmd === 'list_sessions') return ['A','B','C','D','E'];
-          if (cmd === 'read_dialogue_page') return {entries:[{generationId:'dialogue-A',sessionId:args.sessionId,prompt:'Fixture prompt',text:'Fixture reply',state:'completed'}],nextCursor:null};
+          if (cmd === 'read_dialogue_page') {
+            if (window.largeDialogues) {
+              const start = args.after === undefined ? 0 : Number(args.after) + 1;
+              const entries = Array.from({length:Math.max(0,Math.min(20,500-start))},(_,offset) => {
+                const index = start + offset;
+                return {generationId:'bulk-'+index,sessionId:args.sessionId,prompt:'Bulk prompt '+index,text:'Bulk answer '+index,state:'completed'};
+              });
+              return {entries,nextCursor:start+entries.length<500?String(start+entries.length-1):null};
+            }
+            return {entries:[{generationId:'dialogue-A',sessionId:args.sessionId,prompt:'Fixture prompt',text:'Fixture reply',state:'completed'}],nextCursor:null};
+          }
           if (cmd === 'read_history') {
             (window.historyArgs ||= []).push(args);
             return new Promise((resolve,reject) => {
@@ -95,6 +105,7 @@ try:
         expect(page.locator("[data-audit=chat-model]")).to_be_visible()
         expect(page.get_by_role("log",name="Сообщения диалога")).to_be_visible()
         expect(page.get_by_role("button",name="Отправить",exact=True)).to_be_disabled()
+        expect(page.locator(".chat-composer-dock")).to_be_visible()
         expect(page.locator(".status-version")).to_contain_text("preview-v0.1.9-531")
         expect(page.locator(".status-bar")).not_to_contain_text("Industrial Glass")
         page.get_by_role("button",name="Превью",exact=True).click()
@@ -128,9 +139,31 @@ try:
         page.locator(".console-toggle").click()
         page.set_viewport_size({"width":1440,"height":900})
         page.locator(".workspace").evaluate("el=>el.scrollTop=0")
+        composer_bounds = page.evaluate("""() => {
+          const composer=document.querySelector('.chat-composer-dock').getBoundingClientRect();
+          const workspace=document.querySelector('.workspace').getBoundingClientRect();
+          return {top:composer.top,bottom:composer.bottom,workspaceTop:workspace.top,workspaceBottom:workspace.bottom};
+        }""")
+        assert composer_bounds['top'] >= composer_bounds['workspaceTop'] - 2, composer_bounds
+        assert composer_bounds['bottom'] <= composer_bounds['workspaceBottom'] + 2, composer_bounds
+        page.screenshot(path=str(OUT/"s08-12-chat-glass.png"),full_page=True,animations="disabled")
         page.screenshot(path=str(OUT/"chat-workspace-fixture.png"),full_page=True,animations="disabled")
         page.get_by_role("button",name="◈ Обзор",exact=True).click()
         expect(page.get_by_role("heading",name="Центр управления")).to_be_visible()
+        for test_id, content_id in (("timers-panel", "dashboard-timers-content"), ("skins-panel", "dashboard-skins-content")):
+            section = page.get_by_test_id(test_id)
+            toggle = section.get_by_role("button", name="Свернуть", exact=True)
+            expect(toggle).to_have_attribute("aria-expanded", "true")
+            expect(page.locator("#" + content_id)).to_be_visible()
+            toggle.click()
+            expect(section).to_have_attribute("data-open", "false")
+            expect(section.get_by_role("button", name="Развернуть", exact=True)).to_have_attribute("aria-expanded", "false")
+            expect(page.locator("#" + content_id)).to_have_count(0)
+            if test_id == "timers-panel":
+                page.screenshot(path=str(OUT/"s08-12-collapsible.png"),full_page=True,animations="disabled")
+            section.get_by_role("button", name="Развернуть", exact=True).click()
+            expect(page.locator("#" + content_id)).to_be_visible()
+        expect(page.locator(".mini-live-meters")).to_have_count(7)
         expect(page.get_by_role("main").get_by_role("button",name="Обновить",exact=True)).to_be_enabled()
         page.get_by_role("main").get_by_role("button",name="Обновить",exact=True).click()
         expect(page.get_by_text("Fixture CPU",exact=False).first).to_be_visible()
@@ -203,9 +236,33 @@ try:
         expect(history).to_be_enabled()
         expect(page.get_by_text("answer-E", exact=False)).to_have_count(0)
         expect(page.get_by_role("button", name="Следующая страница")).to_have_count(0)
+        page.evaluate("window.largeDialogues=true")
+        session.select_option("A")
+        for page_index in range(25):
+            page.get_by_role("button", name="Диалоги" if page_index == 0 else "Ещё диалоги", exact=True).click()
+            expect(page.locator("[data-dialogue-total]")).to_have_attribute("data-dialogue-total", str((page_index + 1) * 20))
+        virtual = page.locator(".virtual-dialogue-list")
+        expect(virtual).to_have_attribute("data-dialogue-total", "500")
+        assert 0 < virtual.locator(".virtual-dialogue-row").count() <= 20
+        expect(page.get_by_role("button", name="Ещё диалоги", exact=True)).to_have_count(0)
+        virtual.evaluate("el=>el.scrollTop=el.scrollHeight")
+        last_dialogue = page.get_by_role("button", name="Bulk prompt 499", exact=True)
+        expect(last_dialogue).to_be_visible()
+        last_dialogue.click()
+        expect(page.get_by_text("Bulk answer 499", exact=True)).to_be_visible()
+        page.screenshot(path=str(OUT/"s08-12-dialogs-virtual.png"),full_page=True,animations="disabled")
+        page.evaluate("window.largeDialogues=false")
         page.evaluate("window.fixtureInference = true")
         page.keyboard.press("Control+k")
         expect(page.get_by_role("dialog")).to_be_visible()
+        expect(page.get_by_role("dialog").locator(".command-group")).to_have_count(4)
+        page.screenshot(path=str(OUT/"s08-12-command-palette.png"),full_page=True,animations="disabled")
+        expect(page.get_by_role("group", name="Навигация", exact=True).get_by_role("button", name="Чат", exact=True)).to_be_visible()
+        command_search = page.get_by_label("Поиск команды", exact=True)
+        command_search.fill("аудит")
+        expect(page.get_by_role("dialog").locator(".command-group")).to_have_count(1)
+        expect(page.get_by_role("group", name="Интерфейс", exact=True).get_by_role("button", name="Аудит оформления", exact=True)).to_be_visible()
+        command_search.fill("")
         page.get_by_role("dialog").get_by_role("button", name="Обновить состояние", exact=True).click()
         expect(page.get_by_role("dialog")).not_to_be_visible()
         expect(page.get_by_text("Локальный механизм доступен; модель и GPU не проверены", exact=True)).to_be_visible()
@@ -264,6 +321,27 @@ try:
         expect(page.get_by_role("heading", name="Семантический цветовой движок")).to_be_visible()
         expect(page.get_by_role("heading", name="Редактор компонентов · глобальный уровень")).to_be_visible()
         page.get_by_role("button", name="Свернуть", exact=True).click()
+        preview_code = page.get_by_test_id("settings-preview-code")
+        expect(preview_code).to_be_visible()
+        expect(preview_code).to_contain_text("function ready()")
+        expect(page.get_by_test_id("settings-preview-metric-cards").locator("span")).to_have_count(2)
+        assert preview_code.evaluate("el=>getComputedStyle(el).backgroundColor") != "rgba(0, 0, 0, 0)"
+        expect(page.locator(".settings-main .mini-live-meters")).to_have_count(7)
+        page.screenshot(path=str(OUT/"s08-12-settings-preview.png"),full_page=True,animations="disabled")
+        motion_toggle = page.get_by_label("Разрешить декоративные переходы", exact=True)
+        motion_toggle.check()
+        page.emulate_media(reduced_motion="no-preference")
+        selected_skin = page.locator(".settings-main .skin-card").first
+        selected_skin.click()
+        animated_skin = page.locator(".settings-main .skin-card[data-theme-match=true] .mini-skin").first
+        assert animated_skin.evaluate("el=>getComputedStyle(el).animationName") == "skin-theme-change"
+        assert all(value == "0.28s" for value in animated_skin.evaluate("el=>getComputedStyle(el).transitionDuration").split(", "))
+        page.screenshot(path=str(OUT/"s08-12-skin-motion.png"),full_page=True,animations="disabled")
+        page.emulate_media(reduced_motion="reduce")
+        assert animated_skin.evaluate("el=>getComputedStyle(el).animationName") == "none"
+        assert all(value == "0s" for value in animated_skin.evaluate("el=>getComputedStyle(el).transitionDuration").split(", "))
+        page.emulate_media(reduced_motion="no-preference")
+        motion_toggle.uncheck()
         for profile, accent in (("Cyber Grid", "#bf9fff"), ("Terminal Classic", "#79ef8e")):
             before = shell.evaluate("el => el.style.getPropertyValue('--accent')")
             page.get_by_role("button", name=re.compile(profile)).click()
@@ -302,7 +380,42 @@ try:
         expect(page.get_by_role("heading",name="Компоновщик рабочего пространства")).to_be_visible()
         page.get_by_role("button",name="Уведомления",exact=False).first.click()
         expect(page.get_by_label("Уведомления",exact=True)).to_be_visible()
+        notification_filter = page.get_by_label("Фильтр уведомлений", exact=True)
+        for level in ("error", "info", "warning"):
+            notification_filter.select_option(level)
+            filtered_events = page.get_by_test_id("notification-events").locator(".event")
+            if level in ("error", "info"):
+                expect(filtered_events.first).to_be_visible()
+            assert filtered_events.evaluate_all("(nodes, level) => nodes.every(node => node.dataset.level === level)", level), level
+            if level == "error":
+                page.screenshot(path=str(OUT/"s08-12-notification-filter.png"),full_page=True,animations="disabled")
+        notification_filter.select_option("all")
+        expect(page.get_by_test_id("notification-events").locator(".event").first).to_be_visible()
         page.get_by_role("button",name="Закрыть уведомления").click()
+        page.get_by_role("button", name="Доступность", exact=True).click()
+        preset_audit = page.get_by_test_id("preset-contrast-audit")
+        expect(preset_audit.locator("tbody tr")).to_have_count(7)
+        expect(preset_audit.locator("tbody tr[data-status=PASS]")).to_have_count(7)
+        expect(page.get_by_test_id("preset-audit-summary")).to_contain_text("7/7 PASS")
+        expect(page.get_by_test_id("draft-auto-fix-notes")).to_contain_text("Авто-fix")
+        page.screenshot(path=str(OUT/"s08-12-contrast-presets.png"),full_page=True,animations="disabled")
+        page.get_by_role("button", name="Внешний вид", exact=True).click()
+        page.get_by_role("button", name="Расширенный редактор", exact=True).click()
+        background_input = page.get_by_label(re.compile("^Фон ·"))
+        muted_input = page.get_by_label(re.compile("^Вторичный текст ·"))
+        original_muted = muted_input.input_value()
+        low_contrast = background_input.input_value()
+        muted_input.fill(low_contrast)
+        page.get_by_role("button", name="Доступность", exact=True).click()
+        fix_notes = page.get_by_test_id("draft-auto-fix-notes")
+        expect(fix_notes).to_contain_text("Авто-fix note")
+        expect(fix_notes).to_contain_text("не применён автоматически")
+        expect(fix_notes).to_contain_text("Предложение #")
+        page.get_by_role("button", name="Внешний вид", exact=True).click()
+        expect(muted_input).to_have_value(low_contrast)
+        muted_input.fill(original_muted)
+        page.get_by_role("button", name="Свернуть", exact=True).click()
+        page.get_by_role("button", name="Раскладка", exact=True).click()
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), "Horizontal overflow"
         page.screenshot(path=str(OUT/"settings-narrow-fixture.png"),full_page=True,animations="disabled")
@@ -467,6 +580,9 @@ try:
         expect(stream_page.get_by_text("Генерация ответа…",exact=True)).to_have_count(0)
         expect(stream_page.get_by_role("button",name="Остановить генерацию")).to_be_disabled()
         expect(stream_page.get_by_text("Fixture streamed reply",exact=True)).to_be_visible()
+        glass_message = stream_page.locator(".chat-message.assistant").filter(has_text="Fixture streamed reply")
+        expect(glass_message).to_be_visible()
+        assert "blur" in glass_message.evaluate("el=>getComputedStyle(el).backdropFilter")
         stream_page.screenshot(path=str(OUT/"chat-stream-fixture.png"),full_page=True,animations="disabled")
         assert stream_page.evaluate("window.streamCalls.filter(x=>x.cmd==='generate_local').length") == 1
         expect(stream_page.locator('[data-audit="chat-model"] .model-summary small')).to_have_text("Завершено")
@@ -821,6 +937,31 @@ try:
                 page.screenshot(path=str(OUT / "localization-advanced.png"), full_page=True, animations="disabled")
                 page.get_by_role("button", name="Свернуть", exact=True).click()
             page.screenshot(path=str(OUT / filename), full_page=True, animations="disabled")
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.get_by_label("Навигация").get_by_role("button", name="▣ Чат", exact=True).click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), "Mobile chat overflow"
+        expect(page.locator(".chat-composer-dock")).to_be_visible()
+        page.screenshot(path=str(OUT/"s08-12-mobile-chat-390.png"),full_page=True,animations="disabled")
+        page.get_by_label("Навигация").get_by_role("button", name="◈ Обзор", exact=True).click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), "Mobile overview overflow"
+        expect(page.locator(".virtual-dialogue-list")).to_be_visible()
+        page.screenshot(path=str(OUT/"s08-12-mobile-overview-390.png"),full_page=True,animations="disabled")
+        page.get_by_role("button", name="Настройки", exact=True).click()
+        mobile_tabs = page.locator("nav.tabs")
+        for tab in ("Внешний вид", "Раскладка", "Поведение", "Производительность", "Уведомления", "Доступность", "Экспорт / Импорт", "План разработки"):
+            mobile_tabs.get_by_role("button", name=tab, exact=True).click()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), "Mobile settings overflow: " + tab
+            if tab == "Доступность":
+                page.screenshot(path=str(OUT/"s08-12-mobile-settings-390.png"),full_page=True,animations="disabled")
+        page.keyboard.press("Control+k")
+        expect(page.get_by_role("dialog")).to_be_visible()
+        assert page.get_by_role("dialog").evaluate("el=>el.getBoundingClientRect().width <= innerWidth + 2")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), "Mobile palette overflow"
+        page.keyboard.press("Escape")
+        page.get_by_role("button", name="Уведомления", exact=False).first.click()
+        expect(page.get_by_label("Фильтр уведомлений", exact=True)).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), "Mobile notifications overflow"
+        page.get_by_role("button", name="Закрыть уведомления").click()
         ipc_page.close()
         assert not errors, errors
         print("PASS: desktop React fixture; screenshots are not native/real telemetry evidence; Chromium",browser.version)
