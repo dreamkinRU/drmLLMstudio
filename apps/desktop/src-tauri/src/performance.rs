@@ -55,6 +55,11 @@ pub(crate) fn merge_report(
                     next.device = Some(value);
                 }
             }
+            "model_load_ms" => {
+                if let Ok(value) = value.parse::<u32>() {
+                    next.model_load_ms = Some(value);
+                }
+            }
             "first_token_ms" => {
                 if let Ok(value) = value.parse::<u32>() {
                     next.first_token_ms = Some(value);
@@ -68,6 +73,11 @@ pub(crate) fn merge_report(
             "decode_ms" => {
                 if let Ok(value) = value.parse::<u32>() {
                     next.decode_ms = Some(value);
+                }
+            }
+            "elapsed_ms" => {
+                if let Ok(value) = value.parse::<u32>() {
+                    next.elapsed_ms = Some(value);
                 }
             }
             "generated_tokens" => {
@@ -142,9 +152,11 @@ mod tests {
             stage: Some("decoding".into()),
             backend: Some("vulkan".into()),
             device: Some("GPU0".into()),
+            model_load_ms: Some(10),
             first_token_ms: Some(100),
             prefill_ms: Some(80),
             decode_ms: Some(900),
+            elapsed_ms: Some(1_000),
             generated_tokens: Some(10),
             decode_tokens_per_second: Some(11.11),
             gpu_total_bytes: Some("1000".into()),
@@ -167,11 +179,13 @@ mod tests {
             &snapshot(),
             "gen-old",
             "session",
-            "stage=decoding\nfirst_token_ms=125\ndecode_ms=1000\ngenerated_tokens=12\ntokens_per_second=12.5\ngpu_free_bytes=200\nunknown=ignored\nbroken",
+            "stage=decoding\nmodel_load_ms=12\nfirst_token_ms=125\nprefill_ms=85\ndecode_ms=1000\nelapsed_ms=1100\ngenerated_tokens=12\ntokens_per_second=12.5\ngpu_free_bytes=200\nunknown=ignored\nbroken",
         );
+        assert_eq!(next.model_load_ms, Some(12));
         assert_eq!(next.first_token_ms, Some(125));
-        assert_eq!(next.prefill_ms, Some(80));
+        assert_eq!(next.prefill_ms, Some(85));
         assert_eq!(next.decode_ms, Some(1000));
+        assert_eq!(next.elapsed_ms, Some(1100));
         assert_eq!(next.generated_tokens, Some(12));
         assert_eq!(next.decode_tokens_per_second, Some(12.5));
         assert_eq!(next.gpu_total_bytes.as_deref(), Some("1000"));
@@ -185,7 +199,7 @@ mod tests {
             &snapshot(),
             "gen-old",
             "session",
-            "device=\nfirst_token_ms=NaN\ndecode_ms=-1\ngenerated_tokens=4294967296\ntokens_per_second=inf\ngpu_total_bytes=1.5\ngpu_free_bytes=",
+            "device=\nmodel_load_ms=NaN\nfirst_token_ms=NaN\ndecode_ms=-1\nelapsed_ms=-1\ngenerated_tokens=4294967296\ntokens_per_second=inf\ngpu_total_bytes=1.5\ngpu_free_bytes=",
         );
         let mut expected = snapshot();
         expected.sampled_at_unix_ms = next.sampled_at_unix_ms;
@@ -200,7 +214,9 @@ mod tests {
             "session",
             "stage=prefill\nbackend=vulkan\ndevice=GPU1",
         );
+        assert_eq!(next_generation.model_load_ms, None);
         assert_eq!(next_generation.first_token_ms, None);
+        assert_eq!(next_generation.elapsed_ms, None);
         assert_eq!(next_generation.gpu_free_bytes, None);
         assert_eq!(next_generation.ram_total_bytes, None);
         assert_eq!(next_generation.device.as_deref(), Some("GPU1"));

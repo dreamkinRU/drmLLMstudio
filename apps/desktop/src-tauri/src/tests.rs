@@ -238,15 +238,19 @@ fn performance_read_uses_core_policy_and_preserves_worker_measurements() {
     host.0.lock().unwrap().update_performance(PerformanceSnapshot {
         generation_id: Some("generation".into()),
         session_id: Some("session".into()),
+        model_load_ms: Some(10),
         first_token_ms: Some(125),
         decode_ms: Some(1000),
+        elapsed_ms: Some(1125),
         decode_tokens_per_second: Some(12.5),
         gpu_total_bytes: Some("1000".into()),
         gpu_free_bytes: Some("250".into()),
         ..PerformanceSnapshot::default()
     });
     let snapshot = host.performance().unwrap();
+    assert_eq!(snapshot.model_load_ms, Some(10));
     assert_eq!(snapshot.first_token_ms, Some(125));
+    assert_eq!(snapshot.elapsed_ms, Some(1125));
     assert_eq!(snapshot.decode_tokens_per_second, Some(12.5));
     assert_eq!(snapshot.gpu_free_bytes.as_deref(), Some("250"));
     host.0.lock().unwrap()
