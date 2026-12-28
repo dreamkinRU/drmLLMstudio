@@ -22,6 +22,8 @@
     "allow-read-performance",
     "allow-check-portable-update",
     "allow-update-portable",
+    "allow-start-model-download",
+    "allow-cancel-model-download",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]
