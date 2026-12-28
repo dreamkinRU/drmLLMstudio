@@ -33,10 +33,16 @@ assert set(registered) == set(handlers), (
 permissions = CAP["permissions"]
 assert CAP["windows"] == ["main"], "Unexpected window permission scope"
 assert len(permissions) == len(set(permissions)), "Duplicate desktop capability"
-# The custom capability does not enable core:default. Tauri event listener
-# registration and cleanup are the only core permissions needed by the chat.
-# Do not grant frontend emit/emit-to or the broad core event default.
-expected = {"allow-" + name.replace("_", "-") for name in handlers} | {
+# The custom capability does not enable core:default. Grant only event
+# listener cleanup and the four window commands used by the custom titlebar.
+# Do not grant frontend emit/emit-to or broad core window/event defaults.
+window_permissions = {
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-start-dragging",
+}
+expected = {"allow-" + name.replace("_", "-") for name in handlers} | window_permissions | {
     "core:event:allow-listen", "core:event:allow-unlisten"
 }
 assert set(permissions) == expected, (
@@ -54,6 +60,20 @@ assert "connectLocalStream({" in FRONTEND
 for event in ("local-generation-delta", "local-generation-metrics", "local-generation-terminal"):
     assert event in stream, f"Missing event subscription: {event}"
 print(f"PASS static Tauri IPC contract: {len(handlers)} scoped commands + listen/unlisten")
+
+# Custom titlebar commands need explicit ACL permissions; browser fixtures do
+# not exercise Tauri permission enforcement. Keep this static guard cheap and
+# leave actual Windows/WebView interaction as a separate acceptance gate.
+window_controls = (ROOT / "apps" / "desktop" / "src" / "adapters" / "window-controls.ts").read_text(encoding="utf-8")
+for method in ("minimize", "toggleMaximize", "close"):
+    assert f"getCurrentWindow().{method}()" in window_controls, f"Missing window adapter call: {method}"
+studio_app = (ROOT / "apps" / "desktop" / "src" / "StudioApp.tsx").read_text(encoding="utf-8")
+assert 'className="topbar" data-tauri-drag-region' in studio_app, "Topbar drag region missing"
+assert studio_app.count("data-tauri-drag-region") >= 6, (
+    "Drag region must cover the topbar and its non-interactive children; "
+    "Tauri applies the attribute only to the direct element"
+)
+print("PASS static custom titlebar ACL and non-interactive drag regions")
 
 # Local GUI worker must not allocate a visible Windows console. This is a
 # cheap source guard, not a substitute for interactive Windows acceptance.
