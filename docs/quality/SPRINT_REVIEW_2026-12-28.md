@@ -46,3 +46,16 @@ python3 scripts/release_diff.py --repository dreamkinRU/drmLLMstudio --base v0.1
 - #354 (hermetic compile) — owner gate.
 - Первый переход на модульный рантайм (≤ v0.1.33 → v0.1.34) — вручную один раз.
 - `drm-shaders.pack` не поставляется в Stable (опционален, воркером не читается).
+
+---
+
+## Дополнение: закрытие задач S9 (2026-12-28, позже)
+
+Агенты закрыли все 17 задач из плана (PR #479 — UI #462–#470, PR #482 — CI #471–#478):
+
+- **Core (ранее, #449–#458):** health-monitor, fault-инъекция миграций, backup/restore, DRMF fuzz, GGUF projectors, worker bounds, cancel ordering, stage timings, registry mutation, R1 design doc.
+- **UI (#479):** чат в drmAIcu-стиле, анимация темы, контраст-аудит, палитра, фильтры уведомлений, virtual scroll, code-блоки, mobile 390px, UI_ACCEPTANCE.
+- **CI (#482 + мои фиксы):** path-based jobs, release-чеклист, semgrep, cache hygiene, flake-watch, release_diff, latency-алерт; hermetic offline worker build зелёный (firewall-блок теперь только на toolchain — blanket Any-block рвал heartbeat раннера, #461: latency gate переведён на p95 ≤ 200 мс).
+- Роадмап: S09-07/08/09/10 отмечены «Есть». Issues #471–#478 закрыты, #354 дополнен evidence.
+
+**Осталось:** owner gates #159 (R1, дизайн готов) и #354 (hermetic — evidence в CI готово, owner решение). Main зелёный, открытых PR нет.
