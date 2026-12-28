@@ -111,20 +111,47 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          # Block outbound network only for the build toolchain. A blanket
+          # RemoteAddress Any block also kills the Actions runner heartbeat
+          # and GitHub cancels the job after ~3 minutes.
           $ruleName = "DRM-Hermetic-Deny-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           $beforeCount = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue).Count
           if ($beforeCount -ne 0) { throw 'Hermetic firewall rule already exists' }
+          $toolchain = @(
+            (Get-Command cargo).Source,
+            (Get-Command rustc).Source,
+            (Get-Command cmake).Source,
+            (Get-Command ninja).Source
+          )
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($vs) {
+            $cl = Join-Path $vs 'VC/Tools/MSVC'
+            if (Test-Path $cl) {
+              $ver = (Get-ChildItem $cl | Sort-Object Name -Descending | Select-Object -First 1).FullName
+              $toolchain += Join-Path $ver 'bin/Hostx64/x64/cl.exe'
+              $toolchain += Join-Path $ver 'bin/Hostx64/x64/link.exe'
+            }
+          }
+          $toolchain = @($toolchain | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique)
+          if ($toolchain.Count -lt 4) { throw "Could not resolve build toolchain paths: $($toolchain -join ';')" }
           $created = $false
           $observed = $false
           $buildExit = 1
           $rule = $null
           $removeError = ''
           try {
-            New-NetFirewallRule -DisplayName $ruleName -Direction Outbound -Action Block -Enabled True -Profile Any -RemoteAddress Any | Out-Null
+            foreach ($exe in $toolchain) {
+              New-NetFirewallRule -DisplayName $ruleName -Direction Outbound -Action Block -Enabled True -Profile Any -Program $exe | Out-Null
+            }
             $created = $true
-            $rule = Get-NetFirewallRule -DisplayName $ruleName
-            if ($null -eq $rule -or -not $rule.Enabled -or $rule.Action -ne 'Block' -or $rule.Direction -ne 'Outbound') {
-              throw 'Outbound firewall block was not active'
+            $rules = @(Get-NetFirewallRule -DisplayName $ruleName)
+            $rule = if ($rules.Count -gt 0) { $rules[0] } else { $null }
+            if ($rules.Count -ne $toolchain.Count) { throw 'Outbound firewall block was not active for every toolchain binary' }
+            foreach ($rule in $rules) {
+              if (-not $rule.Enabled -or $rule.Action -ne 'Block' -or $rule.Direction -ne 'Outbound') {
+                throw 'Outbound firewall block was not active'
+              }
             }
             $observed = $true
             $env:CARGO_NET_OFFLINE = 'true'
