@@ -844,8 +844,8 @@ try:
           window.completeStreamInvoke();
           window.emitStream('local-generation-delta',{...id,text:' LATE',persistedSeq:'3'});
         }""")
-        ordered = stream_page.locator(".chat-message.assistant").last.locator("p").all_text_contents()
-        assert any("first cond " in t for t in ordered), ordered
+        expect(stream_page.get_by_text("first cond ",exact=False)).to_be_visible()
+        assert "cond first " not in stream_page.locator(".chat-message.assistant").last.inner_text()
         expect(stream_page.get_by_text("LATE",exact=False)).to_have_count(0)
         stream_page.close()
 
