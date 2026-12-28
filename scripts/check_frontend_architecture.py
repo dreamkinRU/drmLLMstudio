@@ -102,3 +102,20 @@ for name, pattern in FORBIDDEN_ENGINE_PATTERNS.items():
 
 print(f"Frontend architecture: {len(graph)} allowed cross-directory edges exact, "
       f"engine.mjs free of DOM/React/IPC/storage imports")
+
+# Part 3: the roadmap ships as two copies; they must stay byte-identical.
+import json
+ROADMAP_COPIES = (
+    ROOT / "apps" / "desktop" / "src" / "visual" / "roadmap.json",
+    ROOT / "packages" / "visual" / "components" / "roadmap.json",
+)
+roadmap_texts = [p.read_text(encoding="utf-8") for p in ROADMAP_COPIES]
+assert roadmap_texts[0] == roadmap_texts[1], (
+    "roadmap.json copies drifted: "
+    + " vs ".join(str(p.relative_to(ROOT)) for p in ROADMAP_COPIES)
+    + " — edit both files identically"
+)
+roadmap = json.loads(roadmap_texts[0])
+ids = [item["id"] for item in roadmap]
+assert len(ids) == len(set(ids)), f"duplicate roadmap ids: {sorted(i for i in ids if ids.count(i) > 1)}"
+print(f"Roadmap: {len(roadmap)} items, both copies identical, ids unique")
