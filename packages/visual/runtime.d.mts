@@ -19,6 +19,7 @@ export function setWorkspace(c:Config,profile:Profile):Config;
 export function exportConfig(c:Config,kind:"skin"|"workspace"|"all"):string;
 export function importConfig(raw:string,current:Config):Config;
 export function filterEvents<T extends {level:Level}>(events:T[],policy:Config["notifications"]):T[];
+export function filterEventsByLevel<T extends {level:Level}>(events:readonly T[],level?:"all"|Level):T[];
 export function geometryAudit(rects:{id:string;width:number;scrollWidth:number}[]):Finding[];
 export function percentile(values:number[],p:number):number|null;
 export function createLatestQueue<T>():{push(id:string,value:T):void;flush(fn:(id:string,value:T)=>void):number;stats():{received:number;coalesced:number;pending:number}};
