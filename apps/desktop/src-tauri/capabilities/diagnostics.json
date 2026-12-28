@@ -24,6 +24,8 @@
     "allow-update-portable",
     "allow-start-model-download",
     "allow-cancel-model-download",
+    "allow-read-obs-snapshot",
+    "allow-emit-obs-event",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

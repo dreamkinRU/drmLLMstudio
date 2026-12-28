@@ -8,6 +8,7 @@ members = [
     "crates/drm-platform",
     "crates/drm-composition",
     "crates/drm-llm",
+    "crates/drm-obs",
 ]
 exclude = ["tools/llama-native", "apps/desktop/src-tauri", "tools/sandbox-compat", "tools/sandbox-compat/upstream"]
 resolver = "2"

@@ -169,6 +169,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "drm-obs"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "drm-platform"
 version = "0.0.0"
 dependencies = [

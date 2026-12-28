@@ -32,3 +32,4 @@ drm-policy = { path = "../../../crates/drm-policy" }
 drm-resources = { path = "../../../crates/drm-resources" }
 drm-launch-trust = { path = "../launch-trust" }
 drm-llm = { path = "../../../crates/drm-llm" }
+drm-obs = { path = "../../../crates/drm-obs" }
