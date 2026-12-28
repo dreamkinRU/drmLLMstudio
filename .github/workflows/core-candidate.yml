@@ -230,17 +230,20 @@ jobs:
         run: python scripts/check_frontend_architecture.py
       - name: Loopback monitor gate
         run: python tools/engineering/test_loopback_monitor.py
-      - name: Put sccache on PATH
-        shell: bash
+      - name: Locate sccache and export RUSTC_WRAPPER
+        shell: pwsh
         run: |
-          set -euo pipefail
-          dir=$(ls -d /c/hostedtoolcache/windows/sccache/*/x64 2>/dev/null | sort -V | tail -1)
-          if [ -z "$dir" ]; then echo "sccache not found in hostedtoolcache" >&2; exit 1; fi
-          echo "$dir" >> "$GITHUB_PATH"
-          sccache --version
+          $ErrorActionPreference = 'Stop'
+          $candidates = @()
+          if ($env:SCCACHE_PATH) { $candidates += $env:SCCACHE_PATH }
+          $candidates += @(Get-ChildItem 'C:\hostedtoolcache\windows\sccache' -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'x64\sccache.exe' })
+          $exe = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $exe) { Write-Host 'sccache not found; proceeding without RUSTC_WRAPPER'; exit 0 }
+          & $exe --version
+          "SCCACHE_PATH=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RUSTC_WRAPPER=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Workspace build
         env:
-          RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: "true"
         run: cargo check --workspace --all-targets --locked
       - name: Install cargo-nextest
@@ -248,7 +251,6 @@ jobs:
       - name: Workspace tests
         env:
           CARGO_LOG: cargo::core::compiler::fingerprint=info
-          RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: "true"
         # nextest runs test binaries in parallel with per-process isolation;
         # cargo test runs binaries serially.
