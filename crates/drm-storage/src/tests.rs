@@ -903,7 +903,10 @@ mod migration_fault_tests {
         assert_eq!(query_i64(&db, "PRAGMA user_version"), 1);
         assert_eq!(query_i64(&db, "SELECT count(*) FROM schema_migrations"), 1);
         assert_eq!(
-            query_i64(&db, "SELECT count(*) FROM schema_migrations WHERE version=1"),
+            query_i64(
+                &db,
+                "SELECT count(*) FROM schema_migrations WHERE version=1"
+            ),
             1
         );
         assert_eq!(
@@ -959,18 +962,18 @@ mod migration_fault_tests {
             1
         );
         let owner: Option<String> = db
-            .query_row("SELECT owner_id FROM sessions WHERE id='legacy'", [], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT owner_id FROM sessions WHERE id='legacy'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(owner, None);
     }
 
     fn assert_kill_rolls_back(point: i64) {
-        let root = std::env::temp_dir().join(format!(
-            "drm-migration-kill-{}-{point}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("drm-migration-kill-{}-{point}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir(&root).unwrap();
         let path = root.join("history.sqlite3");
@@ -1007,7 +1010,9 @@ mod migration_fault_tests {
             std::fs::read_to_string(&marker).unwrap(),
             format!("{point}\n")
         );
-        child.kill().expect("kill child inside migration transaction");
+        child
+            .kill()
+            .expect("kill child inside migration transaction");
         assert!(!child.wait().unwrap().success());
 
         assert_rolled_back_v1(&path);
