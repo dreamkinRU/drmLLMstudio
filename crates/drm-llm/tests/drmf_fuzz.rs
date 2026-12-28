@@ -1,6 +1,6 @@
 use drm_llm::protocol::{
-    decode_packet, write_frame, Capability, Channel, Control, Frame, TerminalState,
-    HEADER_BYTES, MAX_CONTROL_BYTES, MAX_TEXT_BYTES, VERSION,
+    decode_packet, write_frame, Capability, Channel, Control, Frame, TerminalState, HEADER_BYTES,
+    MAX_CONTROL_BYTES, MAX_TEXT_BYTES, VERSION,
 };
 
 struct Recorded {
