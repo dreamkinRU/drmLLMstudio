@@ -63,22 +63,54 @@ def has_release_path(path: str) -> bool:
     return normalized.startswith(RELEASE_PREFIXES) or normalized in RELEASE_FILES
 
 
+def is_theme_path(path: str) -> bool:
+    return PurePosixPath(normalize_path(path)).name == "style.css"
+
+
+def route(
+    full: bool,
+    classification: str,
+    dod: str,
+    security: bool,
+    release: bool,
+    reason: str,
+    native: bool | None = None,
+) -> dict[str, object]:
+    return {
+        "full": full,
+        "class": classification,
+        "dod": dod,
+        "security": security,
+        "release": release,
+        "reason": reason,
+        "native": full if native is None else native,
+    }
+
+
 def classify_paths(paths: list[str] | None, labels: set[str], event_name: str) -> dict[str, object]:
     if event_name == "workflow_dispatch":
-        return {"full": True, "class": "full", "dod": "standard", "security": False, "release": False, "reason": "manual"}
+        return route(True, "full", "standard", False, False, "manual")
     if paths is None:
-        return {"full": True, "class": "full", "dod": "standard", "security": False, "release": False, "reason": "unknown-diff"}
+        return route(True, "full", "standard", False, False, "unknown-diff")
     if not paths:
-        return {"full": True, "class": "full", "dod": "standard", "security": False, "release": False, "reason": "no-changes"}
+        return route(True, "full", "standard", False, False, "no-changes")
     security = any(has_security_path(path) for path in paths)
     release = any(has_release_path(path) for path in paths)
     sensitive = any(has_sensitive_path(path) for path in paths)
     strict = security or release
     if all(is_documentation(path) for path in paths):
-        return {"full": False, "class": "docs", "dod": "strict" if strict else "lite", "security": security, "release": release, "reason": "docs-only"}
+        return route(False, "docs", "strict" if strict else "lite", security, release, "docs-only", native=False)
+    theme_only = (
+        any(is_theme_path(path) for path in paths)
+        and all(is_documentation(path) or is_theme_path(path) for path in paths)
+        and not sensitive
+        and not strict
+    )
+    if theme_only:
+        return route(True, "full", "standard", False, False, "theme-browser-only", native=False)
     if "small" in labels and not sensitive and not strict:
-        return {"full": False, "class": "small", "dod": "lite", "security": False, "release": False, "reason": "small-label"}
-    return {"full": True, "class": "full", "dod": "strict" if strict else "standard", "security": security, "release": release, "reason": "full-ci"}
+        return route(False, "small", "lite", False, False, "small-label", native=False)
+    return route(True, "full", "strict" if strict else "standard", security, release, "full-ci")
 
 
 def load_labels(event_path: str) -> set[str]:

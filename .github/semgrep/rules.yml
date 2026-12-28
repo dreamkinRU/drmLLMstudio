@@ -1,0 +1,24 @@
+rules:
+  - id: drm-python-dangerous-eval
+    languages: [python]
+    severity: ERROR
+    message: Avoid eval on changed Python code; use a deterministic parser instead.
+    pattern: eval(...)
+  - id: drm-javascript-dangerous-eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Avoid eval on changed JavaScript/TypeScript code.
+    pattern: eval(...)
+  - id: drm-python-disabled-tls-verification
+    languages: [python]
+    severity: ERROR
+    message: TLS certificate verification must not be disabled.
+    pattern: requests.$METHOD(..., verify=False)
+  - id: drm-javascript-child-process-exec
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Prefer execFile/spawn with a fixed argument vector over shell exec.
+    patterns:
+      - pattern-either:
+          - pattern: child_process.exec(...)
+          - pattern: require("child_process").exec(...)

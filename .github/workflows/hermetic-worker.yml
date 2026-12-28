@@ -1,0 +1,216 @@
+name: Hermetic offline CPU worker
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/hermetic-worker.yml'
+      - 'tools/engineering/hermetic_evidence.py'
+      - 'tools/engineering/test_hermetic_evidence.py'
+      - 'tools/engineering/verify_locks.py'
+      - 'tools/engineering/test_verify_locks.py'
+      - 'tools/llama-native/Cargo.toml'
+      - 'tools/llama-native/Cargo.lock'
+      - 'tools/llama-native/src/bin/drm-stdio-local-worker.rs'
+      - 'crates/drm-llm/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hermetic-worker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  offline-worker:
+    name: Offline worker / Windows x64 CPU
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    env:
+      LLAMA_BUILD_SHARED_LIBS: "0"
+      GGML_CCACHE: "OFF"
+      GGML_NATIVE: "OFF"
+      CMAKE_GENERATOR: "Ninja"
+      CMAKE_BUILD_PARALLEL_LEVEL: "1"
+      LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Create isolated evidence, Cargo and target directories
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP "drm-hermetic-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $paths = @{
+            DRM_HERMETIC_ROOT = $root
+            DRM_EVIDENCE = Join-Path $root 'evidence'
+            DRM_VENDOR = Join-Path $root 'vendor'
+            DRM_CRATES = Join-Path $root 'crates'
+            DRM_TARGET = Join-Path $root 'target'
+            CARGO_HOME = Join-Path $root 'cargo-home'
+          }
+          foreach ($path in $paths.Values) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+          }
+          foreach ($entry in $paths.GetEnumerator()) {
+            Add-Content -LiteralPath $env:GITHUB_ENV -Value "$($entry.Key)=$($entry.Value)" -Encoding utf8
+          }
+      - name: Fetch locked sources and cargo vendor
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
+          cargo +1.100.1 vendor --manifest-path tools/llama-native/Cargo.toml --locked --versioned-dirs "$DRM_VENDOR" > "$DRM_HERMETIC_ROOT/vendor-config.toml"
+          git diff --exit-code -- tools/llama-native/Cargo.lock
+      - name: Stage crate archives and vendor-only Cargo config
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/engineering/hermetic_evidence.py prepare --cargo-home $env:CARGO_HOME --vendor $env:DRM_VENDOR --crate-dir $env:DRM_CRATES
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify every lock, vendor file and crate archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/engineering/verify_locks.py --lockfile tools/llama-native/Cargo.lock --vendor $env:DRM_VENDOR --crate-dir $env:DRM_CRATES > "$env:DRM_EVIDENCE/verify-locks.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Record tools and prepare MSVC offline command
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'MSVC installation not found' }
+          $dev = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
+          if (-not (Test-Path $dev)) { throw 'VsDevCmd unavailable' }
+          $script = Join-Path $env:DRM_HERMETIC_ROOT 'offline-build.cmd'
+          $build = 'cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --target x86_64-pc-windows-msvc --target-dir "' + $env:DRM_TARGET + '" --features local-worker --bin drm-stdio-local-worker'
+          @(
+            '@echo off',
+            ('call "' + $dev + '" -no_logo -arch=amd64 -host_arch=amd64 || exit /b 1'),
+            'where cl || exit /b 1',
+            'where ninja || exit /b 1',
+            $build,
+            'exit /b %errorlevel%'
+          ) | Set-Content -LiteralPath $script -Encoding ascii
+          $versions = @(
+            "source=$env:GITHUB_SHA",
+            "runner=$env:ImageOS-$env:ImageVersion",
+            "architecture=$env:RUNNER_ARCH/$env:PROCESSOR_ARCHITECTURE",
+            "rustc=$(rustc +1.100.1 -Vv)",
+            "cargo=$(cargo +1.100.1 -V)",
+            "cmake=$(cmake --version)",
+            "ninja=$(ninja --version)",
+            "python=$(python --version)",
+            "msvc=$vs"
+          )
+          $versions | Set-Content -LiteralPath "$env:DRM_EVIDENCE/tool-versions.txt" -Encoding utf8
+      - name: Deny outbound network and compile offline CPU worker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Block outbound network only for the build toolchain. A blanket
+          # RemoteAddress Any block also kills the Actions runner heartbeat
+          # and GitHub cancels the job after ~3 minutes.
+          $ruleName = "DRM-Hermetic-Deny-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $beforeCount = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue).Count
+          if ($beforeCount -ne 0) { throw 'Hermetic firewall rule already exists' }
+          $toolchain = @(
+            (Get-Command cargo).Source,
+            (Get-Command rustc).Source,
+            (Get-Command cmake).Source,
+            (Get-Command ninja).Source
+          )
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($vs) {
+            $cl = Join-Path $vs 'VC/Tools/MSVC'
+            if (Test-Path $cl) {
+              $ver = (Get-ChildItem $cl | Sort-Object Name -Descending | Select-Object -First 1).FullName
+              $toolchain += Join-Path $ver 'bin/Hostx64/x64/cl.exe'
+              $toolchain += Join-Path $ver 'bin/Hostx64/x64/link.exe'
+            }
+          }
+          $toolchain = @($toolchain | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique)
+          if ($toolchain.Count -lt 4) { throw "Could not resolve build toolchain paths: $($toolchain -join ';')" }
+          $created = $false
+          $observed = $false
+          $buildExit = 1
+          $rule = $null
+          $removeError = ''
+          try {
+            foreach ($exe in $toolchain) {
+              New-NetFirewallRule -DisplayName $ruleName -Direction Outbound -Action Block -Enabled True -Profile Any -Program $exe | Out-Null
+            }
+            $created = $true
+            $rules = @(Get-NetFirewallRule -DisplayName $ruleName)
+            $rule = if ($rules.Count -gt 0) { $rules[0] } else { $null }
+            if ($rules.Count -ne $toolchain.Count) { throw 'Outbound firewall block was not active for every toolchain binary' }
+            foreach ($rule in $rules) {
+              if (-not $rule.Enabled -or $rule.Action -ne 'Block' -or $rule.Direction -ne 'Outbound') {
+                throw 'Outbound firewall block was not active'
+              }
+            }
+            $observed = $true
+            $env:CARGO_NET_OFFLINE = 'true'
+            $env:HTTP_PROXY = 'http://127.0.0.1:9'
+            $env:HTTPS_PROXY = 'http://127.0.0.1:9'
+            $env:ALL_PROXY = 'http://127.0.0.1:9'
+            $env:NO_PROXY = '127.0.0.1,localhost'
+            & cmd.exe /d /c (Join-Path $env:DRM_HERMETIC_ROOT 'offline-build.cmd')
+            $buildExit = $LASTEXITCODE
+            if ($buildExit -ne 0) { throw "Offline cargo build failed with exit $buildExit" }
+          } finally {
+            if ($created) {
+              try {
+                Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop
+              } catch {
+                $removeError = $_.Exception.Message
+              }
+            }
+            $afterCount = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue).Count
+            $status = if ($buildExit -eq 0 -and $observed -and $afterCount -eq 0 -and -not $removeError) { 'PASS' } else { 'FAIL' }
+            $duringPresent = $null -ne $rule
+            $duringEnabled = $duringPresent -and [bool]$rule.Enabled
+            $duringAction = if ($duringPresent) { [string]$rule.Action } else { '' }
+            $duringDirection = if ($duringPresent) { [string]$rule.Direction } else { '' }
+            $record = [ordered]@{
+              schema = 'drm.hermetic-network.v1'
+              status = $status
+              ruleName = $ruleName
+              before = [ordered]@{ present = ($beforeCount -ne 0) }
+              during = [ordered]@{ present = $duringPresent; enabled = $duringEnabled; action = $duringAction; direction = $duringDirection }
+              after = [ordered]@{ present = ($afterCount -ne 0) }
+              cargoOffline = [string]$env:CARGO_NET_OFFLINE
+              loopbackProxy = [ordered]@{
+                HTTP_PROXY = [string]$env:HTTP_PROXY
+                HTTPS_PROXY = [string]$env:HTTPS_PROXY
+                ALL_PROXY = [string]$env:ALL_PROXY
+                NO_PROXY = [string]$env:NO_PROXY
+              }
+            }
+            $record | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$env:DRM_EVIDENCE/firewall.json" -Encoding utf8
+            if ($removeError) { throw "Firewall cleanup failed: $removeError" }
+            if ($afterCount -ne 0) { throw 'Firewall rule remains after build' }
+          }
+      - name: Capture source, vendor, config, network and worker hashes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $worker = Join-Path $env:DRM_TARGET 'x86_64-pc-windows-msvc/release/drm-stdio-local-worker.exe'
+          python tools/engineering/hermetic_evidence.py capture --root . --evidence $env:DRM_EVIDENCE --vendor $env:DRM_VENDOR --vendor-config "$env:DRM_HERMETIC_ROOT/vendor-config.toml" --cargo-config "$env:CARGO_HOME/config.toml" --build-script "$env:DRM_HERMETIC_ROOT/offline-build.cmd" --worker $worker --verify-locks "$env:DRM_EVIDENCE/verify-locks.json" --firewall "$env:DRM_EVIDENCE/firewall.json" --tool-versions "$env:DRM_EVIDENCE/tool-versions.txt" --source-sha $env:GITHUB_SHA --runner-image "$env:ImageOS-$env:ImageVersion" --output "$env:DRM_EVIDENCE/hermetic-worker-build.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = Get-Content "$env:DRM_EVIDENCE/hermetic-worker-build.json" -Raw | ConvertFrom-Json
+          "Status: **$($report.status)**" >> $env:GITHUB_STEP_SUMMARY
+          "Source: $($report.sourceSha); target: $($report.target); features: $($report.features -join ',')" >> $env:GITHUB_STEP_SUMMARY
+          "Runtime/Shader Vulkan: $($report.runtimeShaderVulkanStatus); physical Windows 10 + RX 7800 XT: $($report.physicalWindows10Rx7800Xt)" >> $env:GITHUB_STEP_SUMMARY
+      - name: Publish hermetic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: hermetic-worker-${{ github.sha }}
+          path: ${{ env.DRM_EVIDENCE }}
+          if-no-files-found: warn
+          retention-days: 14

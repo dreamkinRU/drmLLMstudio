@@ -6,8 +6,9 @@ Changelog опубликованных релизов живёт в git рядо
 
 - При PR с бампом версии («release: bump version X.Y.Z → …») добавляйте файл `vX.Y.Z.md` — текст описания релиза (markdown).
 - Publish job (`.github/workflows/desktop-candidate.yml`, job `publish`) подхватывает файл автоматически: `gh release create --notes-file docs/releases/vX.Y.Z.md`.
-- Строка `<!-- stable-publish: hold -->` в notes file останавливает Stable publish до `gh release create/edit` с сообщением `no release created`. Marker удаляется только отдельным owner-approved изменением после согласованного release delivery.
-- Если файла нет, публикуется запасной текст «Individual Portable files for in-app hash-based updates.» — поведение до этого изменения сохранено.
+- Перед созданием нового Stable release `tools/engineering/check_release_ready.py` fail-closed проверяет совпадение версии `tauri.conf.json` и имени notes file, все SHA-256 из `SHA256SUMS.txt`, skin archive/sidecar и формирует exact `publishAssets` из `release-ready.json`. Hardcoded asset list и fallback notes не используются.
+- Строка `<!-- stable-publish: hold -->` в notes file останавливает Stable publish до `gh release create/edit` с FAIL readiness gate. Marker удаляется только отдельным owner-approved изменением после согласованного release delivery. Уже опубликованный tag по-прежнему завершает job без повторной публикации.
+- Если notes file отсутствует или его версия не совпадает с `tauri.conf.json`, новый publish завершается ошибкой. Запасной текст больше не публикуется.
 - Файл ревьюится в том же PR, что и бамп версии, поэтому описание релиза видно до публикации.
 
 ## Modular Preview publish

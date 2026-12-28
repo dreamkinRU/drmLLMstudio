@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -16,6 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -38,10 +40,32 @@ jobs:
           "$CHROMIUM_PATH" --version
           "$python_bin" packages/visual/tests/desktop-browser.py
           "$python_bin" packages/visual/tests/render-monitor-browser.py
+      - name: Load previous skin latency evidence
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRM_LATENCY_BRANCH: ${{ github.head_ref || github.ref_name }}
+          DRM_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          trusted="$RUNNER_TEMP/skin_latency_trend.py"
+          if [[ -n "$DRM_BASE_SHA" ]] && git cat-file -e "$DRM_BASE_SHA:packages/visual/tests/skin_latency_trend.py" 2>/dev/null; then
+            git show "$DRM_BASE_SHA:packages/visual/tests/skin_latency_trend.py" > "$trusted"
+            source=trusted-base
+          else
+            cp packages/visual/tests/skin_latency_trend.py "$trusted"
+            source=candidate-bootstrap
+          fi
+          echo "Previous latency inputs: $source" >> "$GITHUB_STEP_SUMMARY"
+          python3 "$trusted" previous --repository "$GITHUB_REPOSITORY" --workflow-file visual-browser.yml --branch "$DRM_LATENCY_BRANCH" --current-run-id "$GITHUB_RUN_ID" --output "$RUNNER_TEMP/previous-skin-latency.json" --metadata "$RUNNER_TEMP/previous-skin-latency-meta.json"
       - name: Проверить skin latency ≤ 100 мс
         if: ${{ !cancelled() }}
         env:
           DRM_VISUAL_EVIDENCE: ${{ runner.temp }}/visual-evidence
+          DRM_LATENCY_ARTIFACT_NAME: desktop-browser-${{ github.sha }}
+          DRM_PREVIOUS_LATENCY_JSON: ${{ runner.temp }}/previous-skin-latency.json
+          DRM_PREVIOUS_METADATA_JSON: ${{ runner.temp }}/previous-skin-latency-meta.json
         run: |
           export CHROMIUM_PATH="$(command -v google-chrome)"
           "$RUNNER_TEMP/visual-env/bin/python" packages/visual/tests/skin-latency.py

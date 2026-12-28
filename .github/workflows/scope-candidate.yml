@@ -14,6 +14,9 @@ jobs:
   route:
     name: Scope / Route
     runs-on: ubuntu-latest
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      native: ${{ steps.scope.outputs.native }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -37,6 +40,45 @@ jobs:
             git show "$DRM_BASE_SHA:tools/engineering/scope_gate.py" > "$trusted"
             python "$trusted" run --event-name "$DRM_EVENT_NAME" --event-path "$DRM_EVENT_PATH" --base "$DRM_BASE_SHA" --head "$DRM_HEAD_SHA" --output "$GITHUB_OUTPUT"
           else
-            printf '%s\n' 'full=true' 'class=full' 'dod=standard' 'security=false' 'release=false' 'reason=trusted-classifier-unavailable' >> "$GITHUB_OUTPUT"
+            printf '%s\n' 'full=true' 'native=true' 'class=full' 'dod=standard' 'security=false' 'release=false' 'reason=trusted-classifier-unavailable' >> "$GITHUB_OUTPUT"
             echo 'Trusted classifier unavailable; full CI required'
           fi
+
+  cache_hygiene:
+    name: Cache / Hygiene report
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select trusted cache report helper
+        env:
+          DRM_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          trusted="$RUNNER_TEMP/cache_report.py"
+          if [[ -n "$DRM_BASE_SHA" ]] && git cat-file -e "$DRM_BASE_SHA:tools/engineering/cache_report.py" 2>/dev/null; then
+            git show "$DRM_BASE_SHA:tools/engineering/cache_report.py" > "$trusted"
+            source=trusted-base
+          else
+            cp tools/engineering/cache_report.py "$trusted"
+            source=candidate-bootstrap
+          fi
+          echo "Cache report inputs: $source" >> "$GITHUB_STEP_SUMMARY"
+      - name: Report Actions cache sizes, age and restore-key duplicates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 "$RUNNER_TEMP/cache_report.py" --repository "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/cache-hygiene.json" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Publish cache hygiene report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cache-hygiene-${{ github.sha }}
+          path: ${{ runner.temp }}/cache-hygiene.json
+          if-no-files-found: warn
+          retention-days: 7

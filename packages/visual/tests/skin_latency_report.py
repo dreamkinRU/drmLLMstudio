@@ -29,6 +29,40 @@ def format_ms(value):
     return "UNAVAILABLE" if value is None else f"{value:.3f}"
 
 
+def _evidence(result):
+    url = result.get("evidence_url")
+    artifact = result.get("evidence_artifact")
+    label = f"{artifact}/skin-latency.json" if artifact else "skin-latency.json"
+    if url:
+        return f"[{label}]({url})"
+    return f"`{label}` (local evidence; run URL unavailable)"
+
+
+def _signed(value):
+    return f"{value:+.3f}"
+
+
+def _trend(result):
+    trend = result.get("trend")
+    if not isinstance(trend, dict):
+        return "- **Trend vs previous run:** UNAVAILABLE — previous artifact not supplied."
+    if trend.get("status") != "COMPARABLE":
+        reason = trend.get("reason") or "comparability checks failed"
+        return f"- **Trend vs previous run:** UNAVAILABLE — {reason}."
+    deltas = trend.get("deltas")
+    previous = trend.get("previous")
+    if not isinstance(deltas, dict) or not isinstance(previous, dict):
+        return "- **Trend vs previous run:** UNAVAILABLE — trend metadata is incomplete."
+    run_id = previous.get("runId")
+    run_url = previous.get("runUrl")
+    link = f"[run {run_id}]({run_url})" if run_id and run_url else f"run {run_id or 'unknown'}"
+    return (
+        f"- **Trend vs previous {link}:** median {_signed(deltas['medianMs'])} ms / "
+        f"p95 {_signed(deltas['p95Ms'])} ms / max {_signed(deltas['maxMs'])} ms / "
+        f"over-100ms {deltas['over100Ms']:+d}."
+    )
+
+
 def format_job_summary(result):
     target = result["target_ms"]
     lines = [
@@ -40,13 +74,15 @@ def format_job_summary(result):
         f"- **Median / p95 / max (ms):** {format_ms(result['median_ms'])} / {format_ms(result['p95_ms'])} / {format_ms(result['max_ms'])}",
         f"- **Over 100 ms:** {result['over_100_ms']}",
         f"- **Errors:** {len(result['errors'])}",
+        f"- **Evidence:** {_evidence(result)}",
+        _trend(result),
     ]
     if result["status"] == "PASS":
         lines.extend(["", f"✅ p95 skin application within {target} ms."])
     else:
         lines.extend([
             "",
-            "> ⚠️ **Skin latency gate FAIL:** threshold, sample-count, or browser-error check failed. See the step log and `skin-latency.json`.",
+            f"> ⚠️ **Skin latency gate FAIL:** threshold, sample-count, or browser-error check failed. Evidence: {_evidence(result)}.",
         ])
     return "\n".join(lines) + "\n"
 

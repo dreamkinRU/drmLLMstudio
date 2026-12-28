@@ -105,7 +105,8 @@ class ModularPublishWorkflowTests(unittest.TestCase):
         for marker in ("Prepare-Portable", "Apply-Portable", "Restore-PortableFiles", "--verify-build-tag", "MODULAR_ACCEPTANCE_PASS"):
             self.assertIn(marker, script)
         stable = desktop.split("  publish:\n", 1)[1].split("  modular_package:\n", 1)[0]
-        self.assertIn("stable-publish: hold", stable)
+        self.assertIn("check_release_ready.py", stable)
+        self.assertNotIn("using default notes", stable)
 
     def test_accept_script_preserves_script_runtime_inventory(self):
         script = ACCEPT.read_text(encoding="utf-8")

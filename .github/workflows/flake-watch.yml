@@ -1,0 +1,43 @@
+name: Flake watch
+
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/flake-watch.yml'
+      - 'scripts/flake_watch.py'
+      - 'tools/engineering/test_flake_watch.py'
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: flake-watch-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Flake watch / seven days
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Inspect run attempts from the last seven days
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/flake_watch.py --repository "$GITHUB_REPOSITORY" --output-json "$RUNNER_TEMP/flake-watch.json" --output-md "$RUNNER_TEMP/flake-watch.md" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Publish flake-watch report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: flake-watch-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/flake-watch.json
+            ${{ runner.temp }}/flake-watch.md
+          if-no-files-found: warn
+          retention-days: 14

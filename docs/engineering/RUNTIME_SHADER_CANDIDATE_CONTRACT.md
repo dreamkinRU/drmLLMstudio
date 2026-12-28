@@ -41,6 +41,12 @@ The synthetic suite covers positive and negative contract, dry-run, PE-import an
 
 No changes to Shader Freeze, Preview 745, default profiles, releases or the one-click differential updater.
 
+## Offline CPU worker compile evidence (#475)
+
+`.github/workflows/hermetic-worker.yml` is a separate **path-filtered pull_request/manual** GitHub-hosted Windows workflow. The PR trigger is limited to the workflow, evidence helpers, lock/manifests and worker inputs; no `pull_request_target` or push trigger is used. It uses an ephemeral isolated `CARGO_HOME`, vendor and target directory; runs locked `cargo fetch` and `cargo vendor --versioned-dirs`; stages flat `.crate` archives; verifies every lock checksum, vendor file and archive with `verify_locks.py`; then compiles only `drm-stdio-local-worker` with `local-worker`, Rust `1.100.1`, `--release --locked --offline` and no Vulkan feature. During the compile it records an outbound Windows firewall block and loopback discard proxies, and removes the firewall rule in `finally`.
+
+The artifact schema `drm.hermetic-worker-build.v1` records source/lock/manifest/worker-source hashes, deterministic vendor-tree SHA-256, Cargo vendor output/config/build-script hashes, tool observations, network before/during/after state and worker PE SHA-256. `PASS_OFFLINE_CPU_WORKER_COMPILE_ONLY` means only that this CPU compile completed with Cargo offline and the recorded network controls. It is **not** Runtime/Shader coupling proof, Vulkan linkage, loader execution, physical Windows 10/RX 7800 XT acceptance, a trusted release or permission to close #354. The incomplete Runtime/Shader tool-pin gate above remains unchanged.
+
 ## Relation to drmLLMstudio gates
 
 - **R1 protected inference** ([#159](https://github.com/dreamkinRU/drmLLMstudio/issues/159)): this contract does not unfreeze R1. `CANDIDATE_UNVERIFIED` and static inspection are not trust markers for AppContainer/DACL paths; SEC-01/TRUST-01 and release gates remain unchanged.

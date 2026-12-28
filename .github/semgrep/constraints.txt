@@ -1,0 +1,5 @@
+opentelemetry-instrumentation==0.46b0
+opentelemetry-instrumentation-requests==0.46b0
+opentelemetry-semantic-conventions==0.46b0
+opentelemetry-util-http==0.46b0
+setuptools==80.9.0

@@ -35,9 +35,34 @@ class ScopeGateTests(unittest.TestCase):
         result = classify_paths(["README.md", "apps/desktop/src/hook.ts"], set(), "pull_request")
         self.assertTrue(result["full"])
 
+    def test_theme_only_skips_native_but_preserves_browser_route(self):
+        for paths in (
+            ["apps/desktop/src/style.css"],
+            ["README.md", "apps/desktop/src/style.css"],
+        ):
+            with self.subTest(paths=paths):
+                result = classify_paths(paths, set(), "pull_request")
+                self.assertTrue(result["full"])
+                self.assertFalse(result["native"])
+                self.assertEqual(result["reason"], "theme-browser-only")
+
+    def test_theme_filter_fails_closed_for_sensitive_and_mixed_code(self):
+        for paths in (
+            [".github/workflows/style.css"],
+            ["docs/releases/v0.1.34.md", "apps/desktop/src/style.css"],
+        ):
+            with self.subTest(paths=paths):
+                result = classify_paths(paths, {"small"}, "pull_request")
+                self.assertTrue(result["full"])
+                self.assertTrue(result["native"])
+        mixed = classify_paths(["apps/desktop/src/style.css", "apps/desktop/src/hook.ts"], set(), "pull_request")
+        self.assertTrue(mixed["full"])
+        self.assertTrue(mixed["native"])
+
     def test_unknown_diff_fails_closed(self):
         result = classify_paths(None, {"small"}, "pull_request")
         self.assertTrue(result["full"])
+        self.assertTrue(result["native"])
         self.assertEqual(result["reason"], "unknown-diff")
 
     def test_manual_dispatch_is_full(self):

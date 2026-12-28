@@ -72,6 +72,16 @@ class DesktopCacheValidationTests(unittest.TestCase):
         self.assertIn("Cache restore/save enabled=${{ env.DRM_CACHE_ENABLED }}", self.desktop)
         self.assertIn('python -m unittest discover -s tools/engineering -p "test_desktop_cache_validation.py" -v', self.desktop)
 
+    def test_native_route_skips_theme_but_fails_closed_for_old_classifier(self):
+        expected = "if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false'"
+        self.assertIn(expected, self.desktop)
+        self.assertIn("native: ${{ steps.classify.outputs.native }}", self.text)
+        self.assertIn("'full=true' 'native=true'", self.text)
+        core = (ROOT / ".github" / "workflows" / "core-candidate.yml").read_text(encoding="utf-8")
+        self.assertIn(expected, core)
+        self.assertIn("native: ${{ steps.classify.outputs.native }}", core)
+        self.assertIn("'full=true' 'native=true'", core)
+
 
 if __name__ == "__main__":
     unittest.main()
