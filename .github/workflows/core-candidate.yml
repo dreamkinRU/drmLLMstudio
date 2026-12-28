@@ -247,7 +247,7 @@ jobs:
           SCCACHE_GHA_ENABLED: "true"
         run: cargo check --workspace --all-targets --locked
       - name: Install cargo-nextest
-        run: cargo install cargo-nextest --locked --quiet
+        run: cargo install cargo-nextest --locked --quiet --version 0.9.100
       - name: Workspace tests
         env:
           CARGO_LOG: cargo::core::compiler::fingerprint=info
