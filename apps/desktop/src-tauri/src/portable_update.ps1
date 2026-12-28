@@ -214,8 +214,8 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
     [long]$total = 0
     [long]$bytes = 0
     $changedNames = @()
-    $modules = @($script:RuntimeNames | Where-Object { $release.assets.name -ccontains $_ })
-    if ($modules.Count -ne 0 -and $modules.Count -ne $script:RuntimeNames.Count) { throw 'Incomplete modular release' }
+    $modules = @($script:RuntimeDlls | Where-Object { $release.assets.name -ccontains $_ })
+    if ($modules.Count -ne 0 -and $modules.Count -ne $script:RuntimeDlls.Count) { throw 'Incomplete modular release' }
     $inventory = $script:PortableNames + $modules
     foreach ($name in $inventory) {
         $matchesForName = @($release.assets | Where-Object { $_.name -ceq $name })
@@ -249,13 +249,14 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
         $manifestBytes = $manifest.size
     }
     $hashes = Read-PortableManifest $manifestPath -RequireReadme
-    if ($hashes.Count -ne ($inventory.Count - 1)) {
+    $manifestRuntime = @($hashes.Keys | Where-Object { $script:RuntimeNames -ccontains $_ }).Count
+    if ($hashes.Count -ne ($script:PortableNames.Count - 1 + $manifestRuntime)) {
         $manifestReadbackHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
         throw "Manifest inventory mismatch: hashes=$($hashes.Count) inventory=$($inventory.Count) modules=$($modules.Count) assets=$($release.assets.Count) tag=$tag manifestSha256=$manifestReadbackHash"
     }
     foreach ($name in $inventory) { if ($name -ne 'SHA256SUMS.txt' -and !$hashes.ContainsKey($name)) { throw 'Missing inventory hash' } }
-    foreach ($name in @($hashes.Keys | Sort-Object)) {
-        if ($hashes[$name] -ine $assets[$name].digest.Substring(7)) { throw "Preview manifest mismatch: $name" }
+    foreach ($name in @($inventory | Sort-Object)) {
+        if ($name -ne 'SHA256SUMS.txt' -and $hashes[$name] -ine $assets[$name].digest.Substring(7)) { throw "Preview manifest mismatch: $name" }
     }
     $stats = Stage-ChangedFiles $Root $next {
         param($name,$destination)

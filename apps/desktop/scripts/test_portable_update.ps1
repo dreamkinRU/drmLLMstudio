@@ -274,7 +274,7 @@ try {
         [long]$expectedChannelBytes = (Get-Item (Join-Path $channelTarget 'drmLLMstudio.exe')).Length + (Get-Item (Join-Path $channelTarget 'SHA256SUMS.txt')).Length
         $expectedChannelNames = 'drmLLMstudio.exe,SHA256SUMS.txt'
         $channelCheck = Prepare-Portable $channelInstalled $root '0.1.19' -CheckOnly
-        if ($channelCheck.status -ne 'available' -or $channelCheck.version -cne $channelTag -or $channelCheck.removedFiles -ne 0 -or $channelCheck.downloadBytes -ne $expectedChannelBytes -or (@($channelCheck.downloadedFileNames) -join ',') -cne $expectedChannelNames) {
+        if ($channelCheck.status -ne 'available' -or $channelCheck.version -cne $channelTag -or $channelCheck.removedFiles -ne 1 -or $channelCheck.downloadBytes -ne $expectedChannelBytes -or (@($channelCheck.downloadedFileNames) -join ',') -cne $expectedChannelNames) {
             throw ("Modular channel selected wrong release or network evidence: " + ($channelCheck | ConvertTo-Json -Compress) + "; expected bytes=$expectedChannelBytes names=$expectedChannelNames")
         }
         $channelReleases = @($stableChannelRelease)
