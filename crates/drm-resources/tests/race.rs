@@ -34,20 +34,31 @@ fn concurrent_reserve_never_exceeds_budget() {
     let live = governor.snapshot().unwrap();
     barrier.wait();
     // At the barrier instant at most 10 x (100 RAM, 50 VRAM) can be alive.
-    assert!(live.reserved.ram_bytes <= 1000, "RAM overcommit: {}", live.reserved.ram_bytes);
+    assert!(
+        live.reserved.ram_bytes <= 1000,
+        "RAM overcommit: {}",
+        live.reserved.ram_bytes
+    );
     assert!(
         live.reserved.vram_bytes.get("gpu0").copied().unwrap_or(0) <= 500,
         "VRAM overcommit: {:?}",
         live.reserved.vram_bytes
     );
-    assert!(live.reservations <= 10, "reservation count over budget: {}", live.reservations);
+    assert!(
+        live.reservations <= 10,
+        "reservation count over budget: {}",
+        live.reservations
+    );
     for handle in handles {
         let snapshot = handle.join().unwrap();
         assert!(snapshot.reserved.ram_bytes <= 1000);
         assert!(snapshot.reservations <= 10);
     }
     let after = governor.snapshot().unwrap();
-    assert_eq!(after.reserved.ram_bytes, 0, "dropped reservations must release");
+    assert_eq!(
+        after.reserved.ram_bytes, 0,
+        "dropped reservations must release"
+    );
     assert_eq!(after.reservations, 0);
 }
 
@@ -60,11 +71,24 @@ fn release_is_idempotent_via_drop_and_repeat_reserve() {
     .unwrap();
     {
         let _first = governor
-            .reserve(Request { ram_bytes: 200, gpu: None })
+            .reserve(Request {
+                ram_bytes: 200,
+                gpu: None,
+            })
             .unwrap();
-        assert!(governor.reserve(Request { ram_bytes: 1, gpu: None }).is_err());
+        assert!(governor
+            .reserve(Request {
+                ram_bytes: 1,
+                gpu: None
+            })
+            .is_err());
     }
     let snapshot = governor.snapshot().unwrap();
     assert_eq!(snapshot.reserved.ram_bytes, 0);
-    assert!(governor.reserve(Request { ram_bytes: 200, gpu: None }).is_ok());
+    assert!(governor
+        .reserve(Request {
+            ram_bytes: 200,
+            gpu: None
+        })
+        .is_ok());
 }
