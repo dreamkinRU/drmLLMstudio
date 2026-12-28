@@ -1,7 +1,7 @@
 name: Production
 on:
   pull_request:
-    branches: [main, engineering/modular-delivery-20261224, vibe/s09-ci-hardening-e6482e]
+    branches: [main, engineering/modular-delivery-20261224]
   push:
     branches: [main]
   workflow_dispatch:
