@@ -58,6 +58,7 @@ pub fn run() -> Result<(), String> {
     if cancelled.reason != Finish::Cancelled || cancelled.generated_tokens != 0 {
         return Err("pre-start cancellation failed".into());
     }
+    verify_cancellation_order(&engine, &model, profile, prompt)?;
     let generation_gate = NativeAdmission::new(2).map_err(|e| format!("{e:?}"))?;
     let result = engine.decode_admitted(&model, profile, prompt, 2, &generation_gate)
         .map_err(|e| format!("reference decode failed: {e:?}"))?;
@@ -80,6 +81,88 @@ pub fn run() -> Result<(), String> {
         result.prefill.as_micros(), ttft.as_micros(), result.elapsed.as_micros(), result.text)
         .map_err(|e| e.to_string())?;
     out.sync_all().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn verify_cancellation_order(
+    engine: &NativeBackend,
+    model: &LlamaModel,
+    profile: Profile,
+    prompt: &str,
+) -> Result<(), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let prefill_cancelled = AtomicBool::new(false);
+    let mut saw_prefill = false;
+    let mut prefill_emitted = 0usize;
+    let prefill = engine
+        .decode_conversation(
+            model,
+            profile,
+            prompt,
+            &[],
+            None,
+            None,
+            None,
+            &prefill_cancelled,
+            |_| {
+                prefill_emitted += 1;
+                Ok(())
+            },
+            |report| {
+                if report.starts_with("stage=prefill\n") {
+                    saw_prefill = true;
+                    prefill_cancelled.store(true, Ordering::Release);
+                }
+                Ok(())
+            },
+        )
+        .map_err(|error| format!("prefill cancellation decode: {error:?}"))?;
+    if !saw_prefill
+        || prefill.reason != Finish::Cancelled
+        || prefill.generated_tokens != 0
+        || prefill.first_token.is_some()
+        || prefill_emitted != 0
+    {
+        return Err("cancel during prefill did not stop before decode".into());
+    }
+
+    let decode_cancelled = AtomicBool::new(false);
+    let mut saw_first_token = false;
+    let mut emitted = String::new();
+    let decode = engine
+        .decode_conversation(
+            model,
+            profile,
+            prompt,
+            &[],
+            None,
+            None,
+            None,
+            &decode_cancelled,
+            |fragment| {
+                emitted.push_str(fragment);
+                Ok(())
+            },
+            |report| {
+                if report.starts_with("stage=decoding\n")
+                    && report.contains("generated_tokens=1\n")
+                {
+                    saw_first_token = true;
+                    decode_cancelled.store(true, Ordering::Release);
+                }
+                Ok(())
+            },
+        )
+        .map_err(|error| format!("decode cancellation decode: {error:?}"))?;
+    if !saw_first_token
+        || decode.reason != Finish::Cancelled
+        || decode.generated_tokens != 1
+        || decode.first_token.is_none()
+        || decode.text != emitted
+    {
+        return Err("cancel during decode did not stop after the first token".into());
+    }
     Ok(())
 }
 
