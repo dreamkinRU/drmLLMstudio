@@ -3,7 +3,7 @@
 | Поле | Значение |
 |---|---|
 | Статус | **PROPOSED / OWNER REVIEW REQUIRED** |
-| Base | `75f7081da57b804e7aa7cfc31d7b81d8e4053cbe` |
+| Base | `4cd73b81c3e7173426b05cc4f33ff1adeb7b1faa` |
 | Issue | [#159](https://github.com/dreamkinRU/drmLLMstudio/issues/159) — остаётся открытым |
 | Текущий product scope | Local-only Portable; **R1 NOT APPLICABLE** по [решению владельца](https://github.com/dreamkinRU/drmLLMstudio/issues/159#issuecomment-8087050614) |
 | Implementation | **NOT AUTHORIZED / NO CODE IN THIS CHANGE** |
