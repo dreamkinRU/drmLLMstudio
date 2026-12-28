@@ -296,7 +296,7 @@ try {
         $channelBackup = Join-Path $root 'channel-backup'
         New-Item -ItemType Directory -Path $channelStage,$channelBackup -Force | Out-Null
         $channelResult = Prepare-Portable $channelInstalled $channelStage '0.1.19'
-        if ($channelResult.status -ne 'staged' -or $channelResult.version -cne $channelTag -or $channelResult.downloadedFiles -ne 1 -or $channelResult.reusedFiles -ne 8 -or $channelResult.downloadedBytes -ne $expectedChannelBytes -or $channelResult.downloadBytes -ne $expectedChannelBytes -or (@($channelResult.downloadedFileNames) -join ',') -cne $expectedChannelNames) {
+        if ($channelResult.status -ne 'staged' -or $channelResult.version -cne $channelTag -or $channelResult.downloadedFiles -ne 1 -or $channelResult.reusedFiles -ne 9 -or $channelResult.downloadedBytes -ne $expectedChannelBytes -or $channelResult.downloadBytes -ne $expectedChannelBytes -or (@($channelResult.downloadedFileNames) -join ',') -cne $expectedChannelNames) {
             throw ("Modular differential staging failed: " + ($channelResult | ConvertTo-Json -Compress) + "; expected bytes=$expectedChannelBytes names=$expectedChannelNames")
         }
         Replace-PortableFiles $channelInstalled (Join-Path $channelStage 'next') $channelBackup
