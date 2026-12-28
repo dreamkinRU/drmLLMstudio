@@ -2,7 +2,7 @@ use drm_llm::download::{DownloadManager, DownloadRequest};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 #[derive(Default, Clone)]
 pub(crate) struct DownloadJobs {
