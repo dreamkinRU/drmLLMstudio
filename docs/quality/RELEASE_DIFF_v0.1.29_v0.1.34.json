@@ -1,0 +1,606 @@
+{
+  "aheadBy": 35,
+  "base": {
+    "sha": "184852fc24345271abf75d9687f472c2d0d189a2",
+    "tag": "v0.1.29"
+  },
+  "behindBy": 0,
+  "commits": [
+    {
+      "pullRequests": [],
+      "sha": "f857a86164def23f11f1395107571fdc6ed7d1ff",
+      "title": "fix(updater): retry downloads with 900s budget — WinPS 5.1 TimeoutSec caps the whole request body, slow links hit 180s cap"
+    },
+    {
+      "pullRequests": [
+        434
+      ],
+      "sha": "6f8d50790b99263bfd94476ecae4479a1266f904",
+      "title": "Merge pull request #434 from dreamkinRU/vibe/fix-updater-download-timeout-eafe10"
+    },
+    {
+      "pullRequests": [],
+      "sha": "204c256c6605f05e0734885c312c506cb70ce684",
+      "title": "release: v0.1.30 — updater download timeout fix"
+    },
+    {
+      "pullRequests": [
+        435
+      ],
+      "sha": "9fe3f98bbaa36f2a6d1ed51ae72fd6d7f21daecf",
+      "title": "Merge pull request #435 from dreamkinRU/lead/v0130"
+    },
+    {
+      "pullRequests": [],
+      "sha": "305ceaf3c6c3a98a49a990e4cd9e43cd4f668081",
+      "title": "feat(desktop): skin gallery with instant-apply cards on Центр управления overview"
+    },
+    {
+      "pullRequests": [
+        436
+      ],
+      "sha": "8cb4989367033c80cd058c1b268918f5f2b4eb9e",
+      "title": "Merge pull request #436 from dreamkinRU/vibe/s8-overview-skins-eafe10"
+    },
+    {
+      "pullRequests": [],
+      "sha": "077679eccc820036d1a5d6534ba177f5de9c97cc",
+      "title": "release: v0.1.31 — skin gallery on dashboard overview"
+    },
+    {
+      "pullRequests": [
+        437
+      ],
+      "sha": "e645fb71cc8208f97228fd5df5e900378d9d143a",
+      "title": "Merge pull request #437 from dreamkinRU/lead/v0131"
+    },
+    {
+      "pullRequests": [],
+      "sha": "a62469a64a527d1cfde55bdfe81f2ad03007b7e2",
+      "title": "fix(desktop): never brick runtime admission after update — watchdog clears stopping/updating if app.exit did not complete"
+    },
+    {
+      "pullRequests": [],
+      "sha": "5852d1242efcde9ddce6a35a0f0cbb61a627b92d",
+      "title": "fix(desktop): use spawn_blocking+thread::sleep for the update watchdog (tauri async_runtime has no sleep in pinned 2.8.5)"
+    },
+    {
+      "pullRequests": [
+        438
+      ],
+      "sha": "35b3a4754d379a00925db0ac03bf5641bf36d133",
+      "title": "Merge pull request #438 from dreamkinRU/vibe/fix-runtime-stuck-flags-eafe10"
+    },
+    {
+      "pullRequests": [],
+      "sha": "b41cee2b3fab3a3ae9cad79a627d4ee15ebf0b65",
+      "title": "release: v0.1.32 — runtime admission recovery after update"
+    },
+    {
+      "pullRequests": [
+        439
+      ],
+      "sha": "584cc0a614d155f42769c4ad71817050cf32c0db",
+      "title": "Merge pull request #439 from dreamkinRU/lead/v0132"
+    },
+    {
+      "pullRequests": [],
+      "sha": "09198bcb20e66c25abcfae1fb163d364b275ffbf",
+      "title": "feat(release): stable ships modular runtime (shared ggml/llama dlls via LLAMA_BUILD_SHARED_LIBS=1); live update progress events; channel detection by embedded tag"
+    },
+    {
+      "pullRequests": [],
+      "sha": "ecd641251ab81f82820b5631e0a2060aba07a2ad",
+      "title": "fix(ci): build shared-link worker in dedicated C:/drm-vk-modular-target so the cached static cmake tree is not reused"
+    },
+    {
+      "pullRequests": [],
+      "sha": "7005259c765f11dd19139576a024633ecbc16931",
+      "title": "fix(ci): locate shared runtime dlls recursively (cmake crate builds in OUT_DIR/build, not OUT_DIR/bin)"
+    },
+    {
+      "pullRequests": [],
+      "sha": "5200b629f9d9547664999c6cf19dd55ba03a3cf0",
+      "title": "fix(ci): copy runtime dlls next to the worker in the Portable acceptance folder (dynamic link)"
+    },
+    {
+      "pullRequests": [],
+      "sha": "150d5832b5ca7d5c7f937cf24081cf5b60d74922",
+      "title": "fix(updater): shader pack is optional — enforce completeness on the six runtime dlls only"
+    },
+    {
+      "pullRequests": [
+        440
+      ],
+      "sha": "095019d3c8ccc23bf8dff5325b30d9222ff6d9f4",
+      "title": "Merge pull request #440 from dreamkinRU/vibe/stable-modular-runtime-eafe10"
+    },
+    {
+      "pullRequests": [],
+      "sha": "2c841da97fb07d498ac51cdf73eac4a31a9528d2",
+      "title": "release: v0.1.33 — modular runtime in Stable + live update progress"
+    },
+    {
+      "pullRequests": [
+        441
+      ],
+      "sha": "f532a41d5eaf7477884c0b77d0075927a929b85d",
+      "title": "Merge pull request #441 from dreamkinRU/lead/v0133"
+    },
+    {
+      "pullRequests": [],
+      "sha": "3901e75c309e72579b57152960e9518c2521a324",
+      "title": "fix(ci): flatten modular runtime dlls into release/ after worker build; worker cache v4 stores exe + *.dll"
+    },
+    {
+      "pullRequests": [
+        442
+      ],
+      "sha": "5644ae2ef5d4d7751eb7e92720fb144c8624c876",
+      "title": "Merge pull request #442 from dreamkinRU/vibe/fix-worker-cache-dlls-eafe10"
+    },
+    {
+      "pullRequests": [],
+      "sha": "2d38b7dd82627b417c919c8512d3a12b580d177e",
+      "title": "fix(ci): include modular runtime dlls in the drmLLMstudio-Portable upload artifact"
+    },
+    {
+      "pullRequests": [
+        443
+      ],
+      "sha": "028d949ecd80f57dae22e529e3715b11e0369b09",
+      "title": "Merge pull request #443 from dreamkinRU/vibe/fix-portable-artifact-dlls-eafe10"
+    },
+    {
+      "pullRequests": [],
+      "sha": "b46cbf8c68b48c86ddf9e3ff8e54a126e032e5d6",
+      "title": "fix(updater): 'Incomplete modular release' check must use the six runtime dlls, not the optional shader pack"
+    },
+    {
+      "pullRequests": [],
+      "sha": "9852688b7f336e8f1b03612e745bf7c7a7133efa",
+      "title": "test(updater): modular channel expectations after optional shader pack — removedFiles=1 (stale pack), reusedFiles=8"
+    },
+    {
+      "pullRequests": [],
+      "sha": "3c708b9d7b9241e9bebfab55b281dbaa27747687",
+      "title": "fix(updater): manifest hash count must match PortableNames + dll modules (pack optional)"
+    },
+    {
+      "pullRequests": [],
+      "sha": "cfb90048ccda5e402ea7a4b3a26507c24737ddab",
+      "title": "fix(updater): compare manifest hashes against inventory only (pack may be manifest-only)"
+    },
+    {
+      "pullRequests": [],
+      "sha": "34cd700cb329275cff4e306d522018e2f1c9bf61",
+      "title": "test(updater): reusedFiles stays 9 — the staged manifest also reuses the optional shader pack"
+    },
+    {
+      "pullRequests": [],
+      "sha": "85ac6b2c73cd95ecd4a47df8a79236ef701d94ab",
+      "title": "fix(updater): manifest hashes = PortableNames minus SHA256SUMS plus dll modules"
+    },
+    {
+      "pullRequests": [],
+      "sha": "aa504751e07bd9c1170b1ea08f032c5c09d50ee6",
+      "title": "fix(updater): manifest count check tolerates optional pack entry present in manifest"
+    },
+    {
+      "pullRequests": [
+        444
+      ],
+      "sha": "2558e89bfbc9caf82c07f1d161ffe16224c666d3",
+      "title": "Merge pull request #444 from dreamkinRU/vibe/fix-modular-release-check-eafe10"
+    },
+    {
+      "pullRequests": [],
+      "sha": "d49c7edf53a04446f7639673ef23638c9cf24590",
+      "title": "release: v0.1.34 — updater modular-release check fix"
+    },
+    {
+      "pullRequests": [
+        445
+      ],
+      "sha": "88aa269b9d1a0f9d98d7e6282315a9a4af596af7",
+      "title": "Merge pull request #445 from dreamkinRU/lead/v0134"
+    }
+  ],
+  "compareUrl": "https://github.com/dreamkinRU/drmLLMstudio/compare/v0.1.29...v0.1.34",
+  "files": [
+    {
+      "additions": 38,
+      "changes": 47,
+      "deletions": 9,
+      "filename": ".github/workflows/desktop-candidate.yml",
+      "status": "modified"
+    },
+    {
+      "additions": 1,
+      "changes": 2,
+      "deletions": 1,
+      "filename": "apps/desktop/scripts/test_portable_update.ps1",
+      "status": "modified"
+    },
+    {
+      "additions": 8,
+      "changes": 8,
+      "deletions": 0,
+      "filename": "apps/desktop/src-tauri/src/commands.rs",
+      "status": "modified"
+    },
+    {
+      "additions": 11,
+      "changes": 11,
+      "deletions": 0,
+      "filename": "apps/desktop/src-tauri/src/local_inference.rs",
+      "status": "modified"
+    },
+    {
+      "additions": 42,
+      "changes": 58,
+      "deletions": 16,
+      "filename": "apps/desktop/src-tauri/src/portable_update.ps1",
+      "status": "modified"
+    },
+    {
+      "additions": 28,
+      "changes": 30,
+      "deletions": 2,
+      "filename": "apps/desktop/src-tauri/src/portable_update.rs",
+      "status": "modified"
+    },
+    {
+      "additions": 1,
+      "changes": 2,
+      "deletions": 1,
+      "filename": "apps/desktop/src-tauri/tauri.conf.json",
+      "status": "modified"
+    },
+    {
+      "additions": 3,
+      "changes": 3,
+      "deletions": 0,
+      "filename": "apps/desktop/src/StudioApp.tsx",
+      "status": "modified"
+    },
+    {
+      "additions": 2,
+      "changes": 4,
+      "deletions": 2,
+      "filename": "apps/desktop/src/adapters/native-services.ts",
+      "status": "modified"
+    },
+    {
+      "additions": 5,
+      "changes": 5,
+      "deletions": 0,
+      "filename": "apps/desktop/src/adapters/updater.ts",
+      "status": "modified"
+    },
+    {
+      "additions": 11,
+      "changes": 14,
+      "deletions": 3,
+      "filename": "apps/desktop/src/hooks/useChat.ts",
+      "status": "modified"
+    },
+    {
+      "additions": 1,
+      "changes": 1,
+      "deletions": 0,
+      "filename": "apps/desktop/src/services.ts",
+      "status": "modified"
+    },
+    {
+      "additions": 1,
+      "changes": 2,
+      "deletions": 1,
+      "filename": "apps/desktop/src/style.css",
+      "status": "modified"
+    },
+    {
+      "additions": 14,
+      "changes": 14,
+      "deletions": 0,
+      "filename": "docs/releases/v0.1.30.md",
+      "status": "added"
+    },
+    {
+      "additions": 13,
+      "changes": 13,
+      "deletions": 0,
+      "filename": "docs/releases/v0.1.31.md",
+      "status": "added"
+    },
+    {
+      "additions": 14,
+      "changes": 14,
+      "deletions": 0,
+      "filename": "docs/releases/v0.1.32.md",
+      "status": "added"
+    },
+    {
+      "additions": 16,
+      "changes": 16,
+      "deletions": 0,
+      "filename": "docs/releases/v0.1.33.md",
+      "status": "added"
+    },
+    {
+      "additions": 13,
+      "changes": 13,
+      "deletions": 0,
+      "filename": "docs/releases/v0.1.34.md",
+      "status": "added"
+    }
+  ],
+  "generatedAt": "2026-12-28T11:20:38.249000Z",
+  "head": {
+    "sha": "88aa269b9d1a0f9d98d7e6282315a9a4af596af7",
+    "tag": "v0.1.34"
+  },
+  "pullRequests": [
+    {
+      "commits": [
+        "6f8d50790b99263bfd94476ecae4479a1266f904"
+      ],
+      "number": 434,
+      "titles": [
+        "Merge pull request #434 from dreamkinRU/vibe/fix-updater-download-timeout-eafe10"
+      ],
+      "url": "https://github.com/dreamkinRU/drmLLMstudio/pull/434"
+    },
+    {
+      "commits": [
+        "9fe3f98bbaa36f2a6d1ed51ae72fd6d7f21daecf"
+      ],
+      "number": 435,
+      "titles": [
+        "Merge pull request #435 from dreamkinRU/lead/v0130"
+      ],
+      "url": "https://github.com/dreamkinRU/drmLLMstudio/pull/435"
+    },
+    {
+      "commits": [
+        "8cb4989367033c80cd058c1b268918f5f2b4eb9e"
+      ],
+      "number": 436,
+      "titles": [
+        "Merge pull request #436 from dreamkinRU/vibe/s8-overview-skins-eafe10"
+      ],
+      "url": "https://github.com/dreamkinRU/drmLLMstudio/pull/436"
+    },
+    {
+      "commits": [
+        "e645fb71cc8208f97228fd5df5e900378d9d143a"
+      ],
+      "number": 437,
+      "titles": [
+        "Merge pull request #437 from dreamkinRU/lead/v0131"
+      ],
+      "url": "https://github.com/dreamkinRU/drmLLMstudio/pull/437"
+    },
+    {
+      "commits": [
+        "35b3a4754d379a00925db0ac03bf5641bf36d133"
+      ],
+      "number": 438,
+      "titles": [
+        "Merge pull request #438 from dreamkinRU/vibe/fix-runtime-stuck-flags-eafe10"
+      ],
+      "url": "https://github.com/dreamkinRU/drmLLMstudio/pull/438"
+    },
+    {
+      "commits": [
+        "584cc0a614d155f42769c4ad71817050cf32c0db"
+      ],
+      "number": 439,
+      "titles": [
+        "Merge pull request #439 from dreamkinRU/lead/v0132"
+      ],
+      "url": "https://github.com/dreamkinRU/drmLLMstudio/pull/439"
+    },
+    {
+      "commits": [
+        "095019d3c8ccc23bf8dff5325b30d9222ff6d9f4"
+      ],
+      "number": 440,
+      "titles": [
+        "Merge pull request #440 from dreamkinRU/vibe/stable-modular-runtime-eafe10"
+      ],
+      "url": "https://github.com/dreamkinRU/drmLLMstudio/pull/440"
+    },
+    {
+      "commits": [
+        "f532a41d5eaf7477884c0b77d0075927a929b85d"
+      ],
+      "number": 441,
+      "titles": [
+        "Merge pull request #441 from dreamkinRU/lead/v0133"
+      ],
+      "url": "https://github.com/dreamkinRU/drmLLMstudio/pull/441"
+    },
+    {
+      "commits": [
+        "5644ae2ef5d4d7751eb7e92720fb144c8624c876"
+      ],
+      "number": 442,
+      "titles": [
+        "Merge pull request #442 from dreamkinRU/vibe/fix-worker-cache-dlls-eafe10"
+      ],
+      "url": "https://github.com/dreamkinRU/drmLLMstudio/pull/442"
+    },
+    {
+      "commits": [
+        "028d949ecd80f57dae22e529e3715b11e0369b09"
+      ],
+      "number": 443,
+      "titles": [
+        "Merge pull request #443 from dreamkinRU/vibe/fix-portable-artifact-dlls-eafe10"
+      ],
+      "url": "https://github.com/dreamkinRU/drmLLMstudio/pull/443"
+    },
+    {
+      "commits": [
+        "2558e89bfbc9caf82c07f1d161ffe16224c666d3"
+      ],
+      "number": 444,
+      "titles": [
+        "Merge pull request #444 from dreamkinRU/vibe/fix-modular-release-check-eafe10"
+      ],
+      "url": "https://github.com/dreamkinRU/drmLLMstudio/pull/444"
+    },
+    {
+      "commits": [
+        "88aa269b9d1a0f9d98d7e6282315a9a4af596af7"
+      ],
+      "number": 445,
+      "titles": [
+        "Merge pull request #445 from dreamkinRU/lead/v0134"
+      ],
+      "url": "https://github.com/dreamkinRU/drmLLMstudio/pull/445"
+    }
+  ],
+  "releaseNotes": [
+    "docs/releases/v0.1.30.md",
+    "docs/releases/v0.1.31.md",
+    "docs/releases/v0.1.32.md",
+    "docs/releases/v0.1.33.md",
+    "docs/releases/v0.1.34.md"
+  ],
+  "repository": "dreamkinRU/drmLLMstudio",
+  "schema": "drm.release-diff.v1",
+  "status": "ahead",
+  "totalCommits": 35,
+  "totals": {
+    "additions": 222,
+    "changes": 257,
+    "deletions": 35,
+    "files": 18
+  },
+  "unassociatedCommits": [
+    {
+      "pullRequests": [],
+      "sha": "f857a86164def23f11f1395107571fdc6ed7d1ff",
+      "title": "fix(updater): retry downloads with 900s budget — WinPS 5.1 TimeoutSec caps the whole request body, slow links hit 180s cap"
+    },
+    {
+      "pullRequests": [],
+      "sha": "204c256c6605f05e0734885c312c506cb70ce684",
+      "title": "release: v0.1.30 — updater download timeout fix"
+    },
+    {
+      "pullRequests": [],
+      "sha": "305ceaf3c6c3a98a49a990e4cd9e43cd4f668081",
+      "title": "feat(desktop): skin gallery with instant-apply cards on Центр управления overview"
+    },
+    {
+      "pullRequests": [],
+      "sha": "077679eccc820036d1a5d6534ba177f5de9c97cc",
+      "title": "release: v0.1.31 — skin gallery on dashboard overview"
+    },
+    {
+      "pullRequests": [],
+      "sha": "a62469a64a527d1cfde55bdfe81f2ad03007b7e2",
+      "title": "fix(desktop): never brick runtime admission after update — watchdog clears stopping/updating if app.exit did not complete"
+    },
+    {
+      "pullRequests": [],
+      "sha": "5852d1242efcde9ddce6a35a0f0cbb61a627b92d",
+      "title": "fix(desktop): use spawn_blocking+thread::sleep for the update watchdog (tauri async_runtime has no sleep in pinned 2.8.5)"
+    },
+    {
+      "pullRequests": [],
+      "sha": "b41cee2b3fab3a3ae9cad79a627d4ee15ebf0b65",
+      "title": "release: v0.1.32 — runtime admission recovery after update"
+    },
+    {
+      "pullRequests": [],
+      "sha": "09198bcb20e66c25abcfae1fb163d364b275ffbf",
+      "title": "feat(release): stable ships modular runtime (shared ggml/llama dlls via LLAMA_BUILD_SHARED_LIBS=1); live update progress events; channel detection by embedded tag"
+    },
+    {
+      "pullRequests": [],
+      "sha": "ecd641251ab81f82820b5631e0a2060aba07a2ad",
+      "title": "fix(ci): build shared-link worker in dedicated C:/drm-vk-modular-target so the cached static cmake tree is not reused"
+    },
+    {
+      "pullRequests": [],
+      "sha": "7005259c765f11dd19139576a024633ecbc16931",
+      "title": "fix(ci): locate shared runtime dlls recursively (cmake crate builds in OUT_DIR/build, not OUT_DIR/bin)"
+    },
+    {
+      "pullRequests": [],
+      "sha": "5200b629f9d9547664999c6cf19dd55ba03a3cf0",
+      "title": "fix(ci): copy runtime dlls next to the worker in the Portable acceptance folder (dynamic link)"
+    },
+    {
+      "pullRequests": [],
+      "sha": "150d5832b5ca7d5c7f937cf24081cf5b60d74922",
+      "title": "fix(updater): shader pack is optional — enforce completeness on the six runtime dlls only"
+    },
+    {
+      "pullRequests": [],
+      "sha": "2c841da97fb07d498ac51cdf73eac4a31a9528d2",
+      "title": "release: v0.1.33 — modular runtime in Stable + live update progress"
+    },
+    {
+      "pullRequests": [],
+      "sha": "3901e75c309e72579b57152960e9518c2521a324",
+      "title": "fix(ci): flatten modular runtime dlls into release/ after worker build; worker cache v4 stores exe + *.dll"
+    },
+    {
+      "pullRequests": [],
+      "sha": "2d38b7dd82627b417c919c8512d3a12b580d177e",
+      "title": "fix(ci): include modular runtime dlls in the drmLLMstudio-Portable upload artifact"
+    },
+    {
+      "pullRequests": [],
+      "sha": "b46cbf8c68b48c86ddf9e3ff8e54a126e032e5d6",
+      "title": "fix(updater): 'Incomplete modular release' check must use the six runtime dlls, not the optional shader pack"
+    },
+    {
+      "pullRequests": [],
+      "sha": "9852688b7f336e8f1b03612e745bf7c7a7133efa",
+      "title": "test(updater): modular channel expectations after optional shader pack — removedFiles=1 (stale pack), reusedFiles=8"
+    },
+    {
+      "pullRequests": [],
+      "sha": "3c708b9d7b9241e9bebfab55b281dbaa27747687",
+      "title": "fix(updater): manifest hash count must match PortableNames + dll modules (pack optional)"
+    },
+    {
+      "pullRequests": [],
+      "sha": "cfb90048ccda5e402ea7a4b3a26507c24737ddab",
+      "title": "fix(updater): compare manifest hashes against inventory only (pack may be manifest-only)"
+    },
+    {
+      "pullRequests": [],
+      "sha": "34cd700cb329275cff4e306d522018e2f1c9bf61",
+      "title": "test(updater): reusedFiles stays 9 — the staged manifest also reuses the optional shader pack"
+    },
+    {
+      "pullRequests": [],
+      "sha": "85ac6b2c73cd95ecd4a47df8a79236ef701d94ab",
+      "title": "fix(updater): manifest hashes = PortableNames minus SHA256SUMS plus dll modules"
+    },
+    {
+      "pullRequests": [],
+      "sha": "aa504751e07bd9c1170b1ea08f032c5c09d50ee6",
+      "title": "fix(updater): manifest count check tolerates optional pack entry present in manifest"
+    },
+    {
+      "pullRequests": [],
+      "sha": "d49c7edf53a04446f7639673ef23638c9cf24590",
+      "title": "release: v0.1.34 — updater modular-release check fix"
+    }
+  ],
+  "versionChanges": [
+    {
+      "file": "apps/desktop/src-tauri/tauri.conf.json",
+      "from": "0.1.29",
+      "to": "0.1.34"
+    }
+  ]
+}

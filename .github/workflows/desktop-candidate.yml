@@ -25,6 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       full: ${{ steps.classify.outputs.full }}
+      native: ${{ steps.classify.outputs.native }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -47,11 +48,11 @@ jobs:
             git show "$DRM_BASE_SHA:tools/engineering/scope_gate.py" > "$trusted"
             python "$trusted" classify --event-name "$DRM_EVENT_NAME" --event-path "$DRM_EVENT_PATH" --base "$DRM_BASE_SHA" --head "$DRM_HEAD_SHA" --output "$GITHUB_OUTPUT"
           else
-            printf '%s\n' 'full=true' 'class=full' 'dod=standard' 'security=false' 'release=false' 'reason=trusted-classifier-unavailable' >> "$GITHUB_OUTPUT"
+            printf '%s\n' 'full=true' 'native=true' 'class=full' 'dod=standard' 'security=false' 'release=false' 'reason=trusted-classifier-unavailable' >> "$GITHUB_OUTPUT"
             echo 'Trusted classifier unavailable; full CI required'
           fi
   zero_rebuild:
-    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.head_ref == 'engineering/cache-isolation-20261224' && github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.head_ref == 'engineering/cache-isolation-20261224' && github.event.pull_request.head.repo.full_name == github.repository
     needs: scope
     runs-on: ubuntu-latest
     permissions:
@@ -92,7 +93,7 @@ jobs:
           if-no-files-found: error
   desktop:
     needs: scope
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false'
     runs-on: windows-2025-vs2026
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.disable_cache && 60 || 30 }}
     steps:
@@ -657,7 +658,7 @@ jobs:
           retention-days: 14
 
   publish:
-    if: needs.scope.outputs.full == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [scope, desktop]
     runs-on: ubuntu-latest
     permissions:
@@ -675,8 +676,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          sha256sum -c SHA256SUMS.txt
-          sha256sum -c drmSkinStudio.zip.sha256
           version=$(python -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json", encoding="utf-8"))["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
@@ -684,23 +683,16 @@ jobs:
             echo "Version already published; bump version for next update"
             exit 0
           fi
+          python3 tools/engineering/check_release_ready.py --output release-ready.json
+          mapfile -t assets < <(python3 -c 'import json; print("\n".join(json.load(open("release-ready.json", encoding="utf-8"))["publishAssets"]))')
+          test "${#assets[@]}" -gt 0
           notes_file="docs/releases/$tag.md"
-          if [[ -f "$notes_file" ]] && grep -Fxq '<!-- stable-publish: hold -->' "$notes_file"; then
-            echo "Stable $tag publish held by $notes_file; no release created"
-            exit 0
-          fi
-          if [[ -f "$notes_file" ]]; then
-            notes_args=(--notes-file "$notes_file")
-          else
-            echo "No $notes_file; using default notes. Add it together with the version bump PR."
-            notes_args=(--notes "Individual Portable files for in-app hash-based updates.")
-          fi
-          gh release create "$tag" drmLLMstudio.exe drm-stdio-local-worker.exe README.md SHA256SUMS.txt ggml-base.dll ggml-cpu.dll ggml-vulkan.dll ggml.dll llama-common.dll llama.dll drmSkinStudio.zip drmSkinStudio.zip.sha256 --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" "${notes_args[@]}"
+          gh release create "$tag" "${assets[@]}" --draft --target "$GITHUB_SHA" --title "drmLLMstudio $version" --notes-file "$notes_file"
           gh release edit "$tag" --draft=false --latest
 
 
   modular_package:
-    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'preview/modular-delivery-20261224' || github.head_ref == 'vibe/modular-preview-924f2c' || github.head_ref == 'vibe/modular-channel-skin-4b21c1')
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'preview/modular-delivery-20261224' || github.head_ref == 'vibe/modular-preview-924f2c' || github.head_ref == 'vibe/modular-channel-skin-4b21c1')
     needs: [scope, desktop]
     runs-on: ubuntu-latest
     permissions:
@@ -739,7 +731,7 @@ jobs:
           retention-days: 14
 
   publish_preview:
-    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
     needs: [scope, desktop]
     runs-on: ubuntu-latest
     permissions:
@@ -769,7 +761,7 @@ jobs:
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
   accept_preview_update:
-    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
     needs: [scope, publish_preview]
     runs-on: windows-2025-vs2026
     timeout-minutes: 10
@@ -854,7 +846,7 @@ jobs:
           Get-Process drmLLMstudio -ErrorAction SilentlyContinue | Stop-Process -Force
 
   publish_modular_preview:
-    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
     needs: [scope, modular_package]
     runs-on: ubuntu-latest
     permissions:
@@ -885,7 +877,7 @@ jobs:
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
   accept_modular_preview_update:
-    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
     needs: [scope, publish_modular_preview]
     runs-on: windows-2025-vs2026
     timeout-minutes: 10
@@ -905,7 +897,7 @@ jobs:
           ./apps/desktop/scripts/accept_modular_release.ps1 -BaselineTag 'preview-v0.1.17-716' -TargetTag $tag -CurrentVersion '0.1.17'
 
   modular_publish_verify:
-    if: needs.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'vibe/modular-publish-4b21c1'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'vibe/modular-publish-4b21c1'
     needs: [scope]
     runs-on: windows-2025-vs2026
     timeout-minutes: 20

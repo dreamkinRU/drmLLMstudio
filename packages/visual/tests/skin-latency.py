@@ -15,6 +15,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 from skin_latency_report import finalize_result, write_job_summary
+from skin_latency_trend import attach_context
 
 ROOT = Path(__file__).resolve().parents[3]
 DIST = ROOT / "apps/desktop/dist"
@@ -102,6 +103,7 @@ def main():
             server.shutdown()
             server.server_close()
     result = finalize_result(result)
+    result = attach_context(result, os.environ)
     raw = json.dumps(result, ensure_ascii=False, indent=2)
     if os.environ.get("DRM_VISUAL_EVIDENCE"):
         out = Path(os.environ["DRM_VISUAL_EVIDENCE"])

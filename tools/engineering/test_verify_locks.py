@@ -210,6 +210,37 @@ source = \"git+https://example.invalid/alpha\"
         with self.assertRaisesRegex(VerificationError, "non-symlink"):
             verify([self.lock], self.vendor, self.crates)
 
+    def test_cargo_omitted_git_metadata_is_reported_after_archive_verification(self):
+        directory = self.add_package("alpha", "1.0.0", files={
+            "Cargo.toml": b"[package]\nname = \"alpha\"\nversion = \"1.0.0\"\n",
+            "src/lib.rs": b"pub const NAME: &str = \"alpha\";\n",
+            ".gitignore": b"target\n",
+            "nested/.gitattributes": b"*.rs text\n",
+        })
+        manifest_path = directory / ".cargo-checksum.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for relative in (".gitignore", "nested/.gitattributes"):
+            (directory / relative).unlink()
+            del manifest["files"][relative]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        self.write_lock()
+        report = verify([self.lock], self.vendor, self.crates)
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(report["cargoOmittedArchiveFiles"], 2)
+        self.assertEqual(report["verifiedArchiveFiles"], 2)
+        self.assertEqual(report["packages"][0]["cargoOmittedArchiveFiles"], 2)
+
+    def test_other_archive_only_files_still_fail(self):
+        directory = self.add_package("alpha", "1.0.0")
+        manifest_path = directory / ".cargo-checksum.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        (directory / "src/lib.rs").unlink()
+        del manifest["files"]["src/lib.rs"]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        self.write_lock()
+        with self.assertRaisesRegex(VerificationError, "missing=.*src/lib.rs"):
+            verify([self.lock], self.vendor, self.crates)
+
     def test_cli_reports_pass_and_fail(self):
         self.add_package("alpha", "1.0.0")
         self.write_lock()

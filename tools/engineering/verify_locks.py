@@ -5,7 +5,9 @@ Run from the repository root:
   python tools/engineering/verify_locks.py --vendor /path/to/vendor --crate-dir /path/to/crates
 
 The vendor may use normal or --versioned-dirs layout. --crate-dir is a flat directory
-of <name>-<version>.crate archives. No network or subprocess is used.
+of <name>-<version>.crate archives. Cargo-omitted archive-only .gitignore and
+.gitattributes files are reported separately after the archive lock checksum passes.
+No network or subprocess is used.
 """
 from __future__ import annotations
 
@@ -226,7 +228,7 @@ def _verify_manifest(package: dict[str, str], directory: Path) -> int:
     return len(declared)
 
 
-def _verify_archive(package: dict[str, str], directory: Path, archive: Path) -> int:
+def _verify_archive(package: dict[str, str], directory: Path, archive: Path) -> tuple[int, int]:
     root = f"{package['name']}-{package['version']}"
     members: dict[tuple[str, ...], tarfile.TarInfo] = {}
     try:
@@ -245,14 +247,21 @@ def _verify_archive(package: dict[str, str], directory: Path, archive: Path) -> 
                     raise VerificationError(f"Duplicate or forbidden crate archive member: {member.name}")
                 members[relative] = member
             actual = _actual_files(directory)
-            if members.keys() != actual:
-                missing = sorted("/".join(parts) for parts in members.keys() - actual)
-                unlisted = sorted("/".join(parts) for parts in actual - members.keys())
+            omitted = {
+                parts
+                for parts in members.keys() - actual
+                if parts[-1] in {".gitignore", ".gitattributes"}
+            }
+            missing = members.keys() - actual - omitted
+            unlisted = actual - members.keys()
+            if missing or unlisted:
                 raise VerificationError(
                     f"Archive/vendor file set mismatch for {package['name']} {package['version']}; "
-                    f"missing={missing[:5]} unlisted={unlisted[:5]}"
+                    f"missing={sorted('/'.join(parts) for parts in missing)[:5]} "
+                    f"unlisted={sorted('/'.join(parts) for parts in unlisted)[:5]}"
                 )
-            for relative, member in members.items():
+            for relative in sorted(actual):
+                member = members[relative]
                 extracted = bundle.extractfile(member)
                 if extracted is None:
                     raise VerificationError(f"Cannot read crate archive member: {member.name}")
@@ -263,7 +272,7 @@ def _verify_archive(package: dict[str, str], directory: Path, archive: Path) -> 
                     raise VerificationError(f"Archive/vendor file hash mismatch: {member.name}")
     except (tarfile.TarError, EOFError) as error:
         raise VerificationError(f"Cannot read crate archive {archive}: {error}") from error
-    return len(members)
+    return len(actual), len(omitted)
 
 
 def verify(lockfiles: list[Path], vendor: Path, crate_dir: Path) -> dict[str, object]:
@@ -272,6 +281,7 @@ def verify(lockfiles: list[Path], vendor: Path, crate_dir: Path) -> dict[str, ob
     packages, reports = _load_packages(lockfiles)
     verified_files = 0
     verified_archive_files = 0
+    cargo_omitted_archive_files = 0
     package_reports = []
     for package in packages:
         directory = _package_directory(vendor, package, packages)
@@ -283,8 +293,9 @@ def verify(lockfiles: list[Path], vendor: Path, crate_dir: Path) -> dict[str, ob
         )
         if _digest(archive) != package["checksum"]:
             raise VerificationError(f"Crate archive hash mismatch: {archive}")
-        archive_count = _verify_archive(package, directory, archive)
+        archive_count, omitted_count = _verify_archive(package, directory, archive)
         verified_archive_files += archive_count
+        cargo_omitted_archive_files += omitted_count
         package_reports.append({
             "name": package["name"],
             "version": package["version"],
@@ -293,6 +304,7 @@ def verify(lockfiles: list[Path], vendor: Path, crate_dir: Path) -> dict[str, ob
             "lockfiles": package["lockfiles"],
             "verifiedFiles": file_count,
             "verifiedArchiveFiles": archive_count,
+            "cargoOmittedArchiveFiles": omitted_count,
         })
     return {
         "schema": "drm.verify-locks.v1",
@@ -305,6 +317,7 @@ def verify(lockfiles: list[Path], vendor: Path, crate_dir: Path) -> dict[str, ob
         "crateArchives": len(packages),
         "verifiedFiles": verified_files,
         "verifiedArchiveFiles": verified_archive_files,
+        "cargoOmittedArchiveFiles": cargo_omitted_archive_files,
     }
 
 

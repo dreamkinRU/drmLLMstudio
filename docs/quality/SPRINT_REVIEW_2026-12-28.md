@@ -28,6 +28,18 @@
 - Релизы: v0.1.29…v0.1.34 опубликованы, v0.1.34 — Latest.
 - Физический прогон обновления по кнопке: PASS (owner, Win10 + RX 7800 XT, 2026-12-28).
 
+## Автоматический diff релизов
+
+- [Markdown-sводка v0.1.29 → v0.1.34](RELEASE_DIFF_v0.1.29_v0.1.34.md)
+- [Machine-readable JSON](RELEASE_DIFF_v0.1.29_v0.1.34.json)
+- Compare API дал 35 commits, 18 changed files и 12 явных PR references (#434–#445); version patch: `0.1.29 → 0.1.34`. Direct/release commits без явной PR-ссылки перечислены отдельно и не приписываются PR угадыванием.
+
+Команда генерации:
+
+```bash
+python3 scripts/release_diff.py --repository dreamkinRU/drmLLMstudio --base v0.1.29 --head v0.1.34 --generated-at 2026-12-28T11:20:38.249Z --output-json docs/quality/RELEASE_DIFF_v0.1.29_v0.1.34.json --output-md docs/quality/RELEASE_DIFF_v0.1.29_v0.1.34.md
+```
+
 ## Открыто / ограничения
 
 - #159 (R1 protected inference) — BLOCKED, вне scope.

@@ -7,6 +7,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -19,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       full: ${{ steps.classify.outputs.full }}
+      native: ${{ steps.classify.outputs.native }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -41,13 +43,69 @@ jobs:
             git show "$DRM_BASE_SHA:tools/engineering/scope_gate.py" > "$trusted"
             python "$trusted" classify --event-name "$DRM_EVENT_NAME" --event-path "$DRM_EVENT_PATH" --base "$DRM_BASE_SHA" --head "$DRM_HEAD_SHA" --output "$GITHUB_OUTPUT"
           else
-            printf '%s\n' 'full=true' 'class=full' 'dod=standard' 'security=false' 'release=false' 'reason=trusted-classifier-unavailable' >> "$GITHUB_OUTPUT"
+            printf '%s\n' 'full=true' 'native=true' 'class=full' 'dod=standard' 'security=false' 'release=false' 'reason=trusted-classifier-unavailable' >> "$GITHUB_OUTPUT"
             echo 'Trusted classifier unavailable; full CI required'
           fi
+  semgrep:
+    name: Semgrep / changed files
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DRM_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      DRM_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select trusted Semgrep scanner inputs
+        run: |
+          set -euo pipefail
+          trusted="$RUNNER_TEMP/semgrep-trusted"
+          mkdir -p "$trusted"
+          present=0
+          if [[ -n "$DRM_BASE_SHA" ]]; then
+            for path in tools/engineering/semgrep_diff.py .github/semgrep/rules.yml .github/semgrep/constraints.txt; do
+              if git cat-file -e "$DRM_BASE_SHA:$path" 2>/dev/null; then present=$((present + 1)); fi
+            done
+          fi
+          if [[ "$present" -eq 3 ]]; then
+            git show "$DRM_BASE_SHA:tools/engineering/semgrep_diff.py" > "$trusted/semgrep_diff.py"
+            git show "$DRM_BASE_SHA:.github/semgrep/rules.yml" > "$trusted/rules.yml"
+            git show "$DRM_BASE_SHA:.github/semgrep/constraints.txt" > "$trusted/constraints.txt"
+            source=trusted-base
+          elif [[ "$present" -ne 0 ]]; then
+            echo 'Trusted Semgrep inputs are partially available; failing closed'
+            exit 1
+          else
+            cp tools/engineering/semgrep_diff.py "$trusted/semgrep_diff.py"
+            cp .github/semgrep/rules.yml "$trusted/rules.yml"
+            cp .github/semgrep/constraints.txt "$trusted/constraints.txt"
+            source=candidate-bootstrap
+          fi
+          echo "Semgrep inputs: $source" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install pinned Semgrep scanner
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/semgrep-venv"
+          "$RUNNER_TEMP/semgrep-venv/bin/pip" install --disable-pip-version-check --no-input --constraint "$RUNNER_TEMP/semgrep-trusted/constraints.txt" 'semgrep==1.90.0'
+      - name: Scan PR diff with local high-severity rules
+        run: |
+          "$RUNNER_TEMP/semgrep-venv/bin/python" "$RUNNER_TEMP/semgrep-trusted/semgrep_diff.py" --rules "$RUNNER_TEMP/semgrep-trusted/rules.yml" --base "$DRM_BASE_SHA" --head "$DRM_HEAD_SHA" --output "$RUNNER_TEMP/semgrep-lite.json" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Publish Semgrep-lite report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: semgrep-lite-${{ github.sha }}
+          path: ${{ runner.temp }}/semgrep-lite.json
+          if-no-files-found: warn
+          retention-days: 7
+
   core:
     name: Core / Windows
     needs: scope
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false'
     runs-on: windows-2025-vs2026
     timeout-minutes: 20
     steps:
@@ -213,7 +271,9 @@ jobs:
       - run: python -m unittest discover -s tools/engineering -p "test_runtime_shader_contract.py" -v
       - run: |
           cd tools/engineering
-          python -m unittest test_modular_publish_workflow test_loopback_monitor test_scope_gate test_skin_latency_gate
+          python -m unittest test_modular_publish_workflow test_verify_locks test_loopback_monitor test_scope_gate test_skin_latency_gate test_desktop_cache_validation
+          cd ../..
+          python -m unittest tools.engineering.test_check_release_ready tools.engineering.test_semgrep_diff tools.engineering.test_cache_report tools.engineering.test_hermetic_evidence tools.engineering.test_release_diff tools.engineering.test_flake_watch
   browser:
     needs: scope
     if: needs.scope.outputs.full == 'true'
@@ -222,6 +282,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -256,10 +317,32 @@ jobs:
           "$python_bin" packages/visual/tests/render-monitor-browser.py
           "$python_bin" packages/visual/tests/skin-studio-browser.py
           "$python_bin" packages/visual/tests/standalone-browser.py
+      - name: Load previous skin latency evidence
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRM_LATENCY_BRANCH: ${{ github.head_ref || github.ref_name }}
+          DRM_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          trusted="$RUNNER_TEMP/skin_latency_trend.py"
+          if [[ -n "$DRM_BASE_SHA" ]] && git cat-file -e "$DRM_BASE_SHA:packages/visual/tests/skin_latency_trend.py" 2>/dev/null; then
+            git show "$DRM_BASE_SHA:packages/visual/tests/skin_latency_trend.py" > "$trusted"
+            source=trusted-base
+          else
+            cp packages/visual/tests/skin_latency_trend.py "$trusted"
+            source=candidate-bootstrap
+          fi
+          echo "Previous latency inputs: $source" >> "$GITHUB_STEP_SUMMARY"
+          python3 "$trusted" previous --repository "$GITHUB_REPOSITORY" --workflow-file core-candidate.yml --branch "$DRM_LATENCY_BRANCH" --current-run-id "$GITHUB_RUN_ID" --output "$RUNNER_TEMP/previous-skin-latency.json" --metadata "$RUNNER_TEMP/previous-skin-latency-meta.json"
       - name: Проверить skin latency ≤ 100 мс
         if: ${{ !cancelled() }}
         env:
           DRM_VISUAL_EVIDENCE: ${{ runner.temp }}/visual-evidence
+          DRM_LATENCY_ARTIFACT_NAME: desktop-browser-${{ github.sha }}
+          DRM_PREVIOUS_LATENCY_JSON: ${{ runner.temp }}/previous-skin-latency.json
+          DRM_PREVIOUS_METADATA_JSON: ${{ runner.temp }}/previous-skin-latency-meta.json
         run: |
           export CHROMIUM_PATH="$(command -v google-chrome)"
           "$RUNNER_TEMP/visual-env/bin/python" packages/visual/tests/skin-latency.py
