@@ -83,6 +83,7 @@ export function useChat(services: ChatServices){
  const threadRef=useRef<HTMLDivElement>(null);
  const followThread=useRef(true);
  const lastDeltaSeq=useRef<bigint>(0n);
+const pendingDeltaRef=useRef<Map<bigint,string>>(new Map());
  const [inferenceSettings,setInferenceSettings]=useState<InferenceSettings>({
    backend:"auto",context:8192,maxNewTokens:2048,threads:8,gpuLayers:1024,responseMode:"fast"
  });
@@ -254,6 +255,7 @@ export function useChat(services: ChatServices){
    startingLocalRef.current=true;
    pendingLocalRef.current=[];
    lastDeltaSeq.current=0n;
+  pendingDeltaRef.current.clear();
    followThread.current=true;
    setLiveTerminal(null);setStopBusy(false);
    setGenerating(true);
@@ -324,8 +326,24 @@ export function useChat(services: ChatServices){
      if(!/^[0-9]+$/.test(payload.persistedSeq))return;
      const sequence=BigInt(payload.persistedSeq);
      if(sequence<=lastDeltaSeq.current)return;
+     // Out-of-order deltas are buffered by durable sequence and applied in
+     // order, so a reordered frame never loses committed text (CHAT-01).
+     let appended=payload.text;
+     if(sequence>lastDeltaSeq.current+1n){
+       if(pendingDeltaRef.current.size>=1024)return;
+       pendingDeltaRef.current.set(sequence,payload.text);
+       return;
+     }
      lastDeltaSeq.current=sequence;
-     setLiveText(previous=>previous+payload.text);
+     for(;;){
+       const next=lastDeltaSeq.current+1n;
+       const buffered=pendingDeltaRef.current.get(next);
+       if(buffered===undefined)break;
+       pendingDeltaRef.current.delete(next);
+       lastDeltaSeq.current=next;
+       appended+=buffered;
+     }
+     setLiveText(previous=>previous+appended);
    }else if(startingLocalRef.current&&pendingLocalRef.current.length<8192){
      pendingLocalRef.current.push({kind:"delta",payload});
    }
