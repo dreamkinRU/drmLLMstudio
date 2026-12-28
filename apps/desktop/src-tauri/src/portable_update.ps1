@@ -214,8 +214,8 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
     [long]$total = 0
     [long]$bytes = 0
     $changedNames = @()
-    $modules = @($script:RuntimeNames | Where-Object { $release.assets.name -ccontains $_ })
-    if ($modules.Count -ne 0 -and $modules.Count -ne $script:RuntimeNames.Count) { throw 'Incomplete modular release' }
+    $modules = @($script:RuntimeDlls | Where-Object { $release.assets.name -ccontains $_ })
+    if ($modules.Count -ne 0 -and $modules.Count -ne $script:RuntimeDlls.Count) { throw 'Incomplete modular release' }
     $inventory = $script:PortableNames + $modules
     foreach ($name in $inventory) {
         $matchesForName = @($release.assets | Where-Object { $_.name -ceq $name })
