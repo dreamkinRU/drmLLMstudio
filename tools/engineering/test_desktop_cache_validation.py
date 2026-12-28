@@ -40,7 +40,7 @@ class DesktopCacheValidationTests(unittest.TestCase):
 
     def test_every_desktop_cache_action_has_cold_guard(self):
         steps = self.cache_steps()
-        self.assertEqual(len(steps), 20)
+        self.assertEqual(len(steps), 22)
         for step in steps:
             self.assertIn("if: " + CACHE_CONDITION, step)
 
