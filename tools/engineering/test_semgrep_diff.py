@@ -89,6 +89,8 @@ class SemgrepDiffTests(unittest.TestCase):
         workflow = (root / ".github/workflows/core-candidate.yml").read_text(encoding="utf-8")
         job = workflow.split("  semgrep:\n", 1)[1].split("  core:\n", 1)[0]
         self.assertIn("timeout-minutes: 5", job)
+        self.assertIn("actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1", job)
+        self.assertIn("python-version: '3.12'", job)
         self.assertIn("semgrep==1.90.0", job)
         self.assertIn('"$RUNNER_TEMP/semgrep-trusted/constraints.txt"', job)
         self.assertIn("git show \"$DRM_BASE_SHA:tools/engineering/semgrep_diff.py\"", job)
