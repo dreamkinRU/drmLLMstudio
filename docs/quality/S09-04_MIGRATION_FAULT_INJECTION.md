@@ -2,7 +2,7 @@
 
 ## Область и статус
 
-Base: `4cd73b81c3e7173426b05cc4f33ff1adeb7b1faa`. Локальный результат: **PASS**. Exact Head и remote CI фиксируются в focused PR.
+Base: `9d826b1137828a684399461f00f630ec93e52919`. Локальный результат: **PASS**. Exact Head и remote CI фиксируются в focused PR.
 
 Проверяется миграция `drm-storage` v1 → v3 в одной `Immediate` transaction. Fault hook существует только под `cfg(test)`; ordinary `cargo check -p drm-storage` подтверждает, что production build не содержит hook. Child process получает fault point через environment, parent выполняет фактический `Child::kill()` до `commit`.
 
