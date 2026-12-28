@@ -81,3 +81,37 @@ fn cancel_generation_typed_roundtrip_and_closed_fields() {
     assert!(generated.contains("export type CancelGenerationParams"));
     assert!(generated.contains("export type CancellationOutcome"));
 }
+
+#[test]
+fn performance_stage_timings_roundtrip_and_reject_unknown_fields() {
+    let snapshot = PerformanceSnapshot {
+        model_load_ms: Some(10),
+        first_token_ms: Some(15),
+        prefill_ms: Some(12),
+        decode_ms: Some(20),
+        elapsed_ms: Some(32),
+        ..PerformanceSnapshot::default()
+    };
+    let wire = serde_json::to_string(&snapshot).unwrap();
+    assert!(wire.contains("\"modelLoadMs\":10"));
+    assert!(wire.contains("\"elapsedMs\":32"));
+    assert_eq!(
+        serde_json::from_str::<PerformanceSnapshot>(&wire).unwrap(),
+        snapshot
+    );
+
+    let legacy: PerformanceSnapshot = serde_json::from_str("{}").unwrap();
+    assert_eq!(legacy.model_load_ms, None);
+    assert_eq!(legacy.elapsed_ms, None);
+
+    let mut with_unknown = serde_json::to_value(&snapshot).unwrap();
+    with_unknown
+        .as_object_mut()
+        .unwrap()
+        .insert("backendInitMs".into(), 1.into());
+    assert!(serde_json::from_value::<PerformanceSnapshot>(with_unknown).is_err());
+
+    let generated = typescript_dtos();
+    assert!(generated.contains("modelLoadMs: number | null"));
+    assert!(generated.contains("elapsedMs: number | null"));
+}
