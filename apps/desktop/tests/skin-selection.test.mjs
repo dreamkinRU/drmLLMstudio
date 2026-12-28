@@ -10,12 +10,21 @@ const { outputFiles } = await build({
   bundle: true, platform: 'node', format: 'esm', write: false,
   loader: { '.drmskin': 'text' },
 });
-const { sameSkin } = await import(
+const { sameSkin, meterFraction } = await import(
   'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
 );
 const profiles = await Promise.all(['palette', 'terminal'].map(async name =>
   importConfig(await readFile(new URL('../../../packages/visual/themes/' + name + '.drmskin', import.meta.url), 'utf8'), fresh()).skin
 ));
+
+test('live meter fractions clamp valid usage and keep unknown values empty', () => {
+  assert.equal(meterFraction(0), 0);
+  assert.equal(meterFraction(0.42), 0.42);
+  assert.equal(meterFraction(2), 1);
+  assert.equal(meterFraction(-1), null);
+  assert.equal(meterFraction(Number.NaN), null);
+  assert.equal(meterFraction(undefined), null);
+});
 
 test('both profiles select their exact skin and reject the other', () => {
   for (const skin of profiles) assert.equal(sameSkin(skin, structuredClone(skin)), true);

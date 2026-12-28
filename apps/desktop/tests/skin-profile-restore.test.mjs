@@ -90,7 +90,7 @@ function findButtons(node, out = []) {
 function renderSettingsTree(canRestore, spies) {
   const internals = settingsMod.React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
   const prev = internals.H;
-  internals.H = { useState: init => [typeof init === 'function' ? init() : init, () => {}] };
+  internals.H = { useState: init => [typeof init === 'function' ? init() : init, () => {}], useMemo: fn => fn() };
   try {
     const props = {
       overrides: emptyOverrides(), setOverrides: () => {}, activeOverrides: emptyOverrides(), tab: 'appearance', setTab: () => {},
