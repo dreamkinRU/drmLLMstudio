@@ -134,10 +134,13 @@ class HermeticEvidenceTests(unittest.TestCase):
         ])
         self.assertEqual(result, 1)
 
-    def test_workflow_is_manual_windows_offline_cpu_only(self):
+    def test_workflow_is_path_filtered_windows_offline_cpu_only(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/hermetic-worker.yml").read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", workflow)
-        self.assertNotRegex(workflow, r"(?m)^  (pull_request|push):")
+        self.assertIn("pull_request:", workflow)
+        self.assertIn("paths:", workflow)
+        self.assertNotRegex(workflow, r"(?m)^  push:")
+        self.assertNotIn("pull_request_target", workflow)
         self.assertIn("windows-2025-vs2026", workflow)
         self.assertIn("cargo +1.100.1 vendor", workflow)
         self.assertIn("--versioned-dirs", workflow)
