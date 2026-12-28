@@ -52,6 +52,7 @@ export function exportConfig(c,kind){const x=validateConfig(c);if(kind==="skin")
 export function importConfig(raw,current){if(typeof raw!=="string"||raw.length>65536)throw Error("Файл слишком большой");const x=JSON.parse(raw);if(!x||x.version!==1)throw Error("Версия не поддерживается");if(x.format==="drmskin"&&validKeys(x,["format","version","skin"]))return validateConfig({...current,skin:validateSkin(x.skin)});if(x.format==="drmworkspace"&&validKeys(x,["format","version","workspace"]))return validateConfig({...current,workspace:x.workspace});if(x.format==="drmconfig"&&validKeys(x,["format","version","config"]))return validateConfig(x.config);throw Error("Неизвестный формат")}
 
 export function filterEvents(events,policy){const rank={info:0,warning:1,error:2};return events.filter(e=>e.level==="error"||(policy.enabled&&rank[e.level]>=rank[policy.minimum]))}
+export function filterEventsByLevel(events,level="all"){if(level!=="all"&&!["info","warning","error"].includes(level))throw Error("Unknown notification level");return level==="all"?[...events]:events.filter(event=>event.level===level)}
 
 export function geometryAudit(rects){return rects.filter(r=>Number.isFinite(r.width)&&Number.isFinite(r.scrollWidth)&&r.width>0&&r.scrollWidth>r.width+2).map(r=>({id:"DEFAULT-OVERFLOW",severity:"ERROR",message:r.id+": горизонтальное переполнение "+Math.round(r.scrollWidth-r.width)+" px"}))}
 
