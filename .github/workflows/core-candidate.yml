@@ -230,6 +230,14 @@ jobs:
         run: python scripts/check_frontend_architecture.py
       - name: Loopback monitor gate
         run: python tools/engineering/test_loopback_monitor.py
+      - name: Put sccache on PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=$(ls -d /c/hostedtoolcache/windows/sccache/*/x64 2>/dev/null | sort -V | tail -1)
+          if [ -z "$dir" ]; then echo "sccache not found in hostedtoolcache" >&2; exit 1; fi
+          echo "$dir" >> "$GITHUB_PATH"
+          sccache --version
       - name: Workspace build
         env:
           RUSTC_WRAPPER: sccache
