@@ -26,6 +26,10 @@
     "allow-cancel-model-download",
     "allow-read-obs-snapshot",
     "allow-emit-obs-event",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-start-dragging",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]
