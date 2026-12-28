@@ -2,7 +2,7 @@ import { SkinProfiles, type SkinPreviewMetrics } from "./SkinProfiles";
 import React, { useMemo, useState } from "react";
 import { Roadmap } from "./Roadmap";
 import { EvolutionLab } from "./EvolutionLab";
-import type { ReactNode, Dispatch, SetStateAction } from "react";
+import type { ReactNode, Dispatch, SetStateAction, CSSProperties } from "react";
 import { auditConfig, movePanel, setWorkspace, importConfig, exportConfig } from "../../../../packages/visual/runtime.mjs";
 import { applySkinProfile } from "../../../../packages/visual/skin/profiles.mjs";
 import type { Config, Finding, PanelId, Palette, Profile } from "../../../../packages/visual/runtime.mjs";
@@ -26,11 +26,11 @@ function Check({label,checked,change}:{label:string;checked:boolean;change:(b:bo
 function Preview({c,metrics}:{c:Config;metrics?:SkinPreviewMetrics}){
  const p=c.skin.palette;
  const font=c.skin.font==="mono"?"Consolas, monospace":c.skin.font==="sans"?"Arial, sans-serif":"Segoe UI, system-ui, sans-serif";
- return <div className="skin-preview" style={{background:p.bg,color:p.text,fontFamily:font,fontSize:c.skin.fontSize}}>
+ return <div className="skin-preview" style={{background:p.bg,color:p.text,fontFamily:font,fontSize:c.skin.fontSize,"--panel":p.panel,"--line":`color-mix(in srgb, ${p.accent} 18%, ${p.panel})`,"--text":p.text,"--radius":`${c.component.cardRadius}px`} as CSSProperties}>
   <div className="preview-header" style={{background:p.panel}}><b>{c.skin.name}</b><span style={{color:p.ok}}>● Готово</span>{(metrics?.ram||metrics?.vram)&&<span className="preview-metrics" data-testid="preview-metrics" style={{color:p.muted}}>{metrics?.ram&&<i>RAM {metrics.ram}</i>}{metrics?.vram&&<i>GPU {metrics.vram}</i>}</span>}</div>
   <div className="preview-content">
    <div style={{background:p.panel,borderRadius:c.component.cardRadius,padding:c.component.cardPadding}}><small style={{color:p.muted}}>Среда выполнения</small><strong style={{color:p.accent}}>Демо</strong><span style={{color:p.warn}}>Предупреждение</span><span style={{color:p.error}}>Ошибка</span></div>
-   <pre className="settings-preview-code" data-testid="settings-preview-code" style={{background:p.bg,color:p.text,borderColor:p.panel}}><code>{"function ready() {\n  return true;\n}"}</code></pre>
+   <pre className="settings-preview-code" data-testid="settings-preview-code"><code>{"function ready() {\n  return true;\n}"}</code></pre>
    <div className="preview-metric-cards" data-testid="settings-preview-metric-cards">
     <span style={{background:p.panel,color:p.muted}}>RAM<strong style={{color:p.accent}}>{metrics?.ram??"—"}</strong></span>
     <span style={{background:p.panel,color:p.muted}}>VRAM<strong style={{color:p.accent}}>{metrics?.vram??"—"}</strong></span>
