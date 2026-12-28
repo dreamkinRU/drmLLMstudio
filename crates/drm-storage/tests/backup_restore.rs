@@ -3,12 +3,7 @@ use rusqlite::{Connection, MAIN_DB};
 use std::path::Path;
 
 fn submit(worker: &StorageWorker, command: Write) -> Receipt {
-    worker
-        .submit(command)
-        .unwrap()
-        .recv()
-        .unwrap()
-        .unwrap()
+    worker.submit(command).unwrap().recv().unwrap().unwrap()
 }
 
 fn quick_check(path: &Path) -> String {
@@ -19,10 +14,7 @@ fn quick_check(path: &Path) -> String {
 
 #[test]
 fn backup_restore_roundtrip_preserves_owned_history_in_separate_location() {
-    let root = std::env::temp_dir().join(format!(
-        "drm-backup-restore-{}",
-        std::process::id()
-    ));
+    let root = std::env::temp_dir().join(format!("drm-backup-restore-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir(&root).unwrap();
     let source_path = root.join("source.sqlite3");
