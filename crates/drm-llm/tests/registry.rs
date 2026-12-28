@@ -97,10 +97,7 @@ fn path_replacement_is_blocked_or_detected_by_reopened_identity() {
     let cancel = AtomicBool::new(false);
     let mut registry = ModelRegistry::default();
     let first = registry.register(fixture.open(), &cancel).unwrap();
-    let mut writer = OpenOptions::new()
-        .write(true)
-        .open(&replacement.0)
-        .unwrap();
+    let mut writer = OpenOptions::new().write(true).open(&replacement.0).unwrap();
     writer.seek(SeekFrom::Start(24)).unwrap();
     writer.write_all(b"Y").unwrap();
     writer.sync_all().unwrap();
