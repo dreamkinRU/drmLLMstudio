@@ -26,7 +26,7 @@ EXPECTED = {
     ("adapters", "."), ("adapters", "models"), ("adapters", "platform"),
     ("chat", "."), ("chat", "models"),
     ("components", "."), ("components", "chat"), ("components", "hooks"),
-    ("components", "models"),
+    ("components", "models"), ("components", "adapters"),
     ("hooks", "."), ("hooks", "chat"), ("hooks", "models"),
     ("hooks", "platform"), ("hooks", "visual"),
 }

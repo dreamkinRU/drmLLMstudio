@@ -130,6 +130,8 @@ try:
           if (cmd === 'read_status') return {state:'ready',modelRequired:false,inferenceAvailable:!!window.fixtureInference,appVersion:'0.1.9',releaseTag:'preview-v0.1.9-531'};
           if (cmd === 'list_preview_releases') return [{tag:'preview-v0.1.9-531',name:'Fixture Preview',publishedAt:'2026-12-21T11:27:18',prerelease:true}];
           if (cmd === 'read_hardware') return {cpu:'Fixture CPU',logicalCpus:8,ramTotalBytes:'17179869184',ramAvailableBytes:'8589934592',gpus:[{name:'Fixture GPU',dedicatedBytes:'4294967296',software:false}],os:'Fixture OS',architecture:'x86_64'};
+          if (cmd === 'read_obs_snapshot') return {metrics:{uptimeSec:42,counters:{'obs.test.events':3},gauges:{'vram.free':1024},eventsLen:1},alerts:{ok:true,active:[],checked:0,atUnixMs:0},events:[{seq:1,tsUnixMs:1767000000000,kind:'obs.panel',level:'info',correlationId:'fixture',message:'Панель наблюдаемости открыта',fields:{}}]};
+          if (cmd === 'emit_obs_event') return 2;
           if (cmd === 'read_performance') return {generationId:null,sessionId:null,stage:null,backend:null,device:null,firstTokenMs:null,prefillMs:null,decodeMs:null,generatedTokens:null,decodeTokensPerSecond:null,gpuTotalBytes:null,gpuFreeBytes:null,ramTotalBytes:null,ramAvailableBytes:null,modelSha256:null,contextLength:null,gpuLayers:null,gpuModelBufferMib:null,hostModelBufferMib:null,promptTokens:null,sampledAtUnixMs:null};
           if (cmd === 'list_sessions') return ['A','B','C','D','E'];
           if (cmd === 'read_dialogue_page') {
@@ -461,6 +463,12 @@ try:
         page.set_viewport_size({"width": 390, "height": 844})
         assert plan.evaluate("node => node.scrollWidth <= node.clientWidth + 2")
         page.set_viewport_size({"width": 1440, "height": 900})
+        page.get_by_role("button", name="◔ Наблюдаемость", exact=True).click()
+        expect(page.get_by_role("heading", name="Наблюдаемость", exact=True)).to_be_visible()
+        expect(page.get_by_role("region", name="Метрики наблюдаемости")).to_be_visible()
+        expect(page.get_by_text("obs.test.events", exact=False)).to_be_visible()
+        expect(page.get_by_text("Панель наблюдаемости открыта", exact=False)).to_be_visible()
+        page.get_by_role("button", name="⚙ Настройки", exact=True).click()
         page.get_by_role("button",name="Раскладка",exact=True).click()
         expect(page.get_by_role("heading",name="Компоновщик рабочего пространства")).to_be_visible()
         page.get_by_role("button",name="Уведомления",exact=False).first.click()
