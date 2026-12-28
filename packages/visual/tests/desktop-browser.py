@@ -831,6 +831,22 @@ try:
         expect(stream_page.get_by_label("Локальная сессия")).to_have_value("stream-session")
         expect(stream_page.get_by_text("Модель · Ответ не сформирован",exact=True)).to_be_visible()
         expect(stream_page.get_by_text("Модель завершила генерацию без итогового ответа.",exact=False)).to_be_visible()
+        # CHAT-01: out-of-order persisted deltas must be reconciled in seq order,
+        # and a late delta after the terminal must not corrupt the final text.
+        stream_page.get_by_label("Ввод сообщения",exact=True).fill("Order test")
+        stream_page.get_by_role("button",name="Отправить",exact=True).click()
+        stream_page.wait_for_function("typeof window.completeStreamInvoke === 'function'")
+        stream_page.evaluate("""() => {
+          const id = window.streamIdentity;
+          window.emitStream('local-generation-delta',{...id,text:'cond ',persistedSeq:'2'});
+          window.emitStream('local-generation-delta',{...id,text:'first ',persistedSeq:'1'});
+          window.emitStream('local-generation-terminal',{...id,state:'completed',error:null});
+          window.completeStreamInvoke();
+          window.emitStream('local-generation-delta',{...id,text:' LATE',persistedSeq:'3'});
+        }""")
+        ordered = stream_page.locator(".chat-message.assistant").last.locator("p").all_text_contents()
+        assert any("first cond " in t for t in ordered), ordered
+        expect(stream_page.get_by_text("LATE",exact=False)).to_have_count(0)
         stream_page.close()
 
         # Failed stream subscription must surface an actionable error and
