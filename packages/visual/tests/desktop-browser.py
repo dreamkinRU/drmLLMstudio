@@ -468,7 +468,7 @@ try:
         expect(page.get_by_role("region", name="Метрики наблюдаемости")).to_be_visible()
         expect(page.get_by_text("obs.test.events", exact=False)).to_be_visible()
         expect(page.get_by_text("Панель наблюдаемости открыта", exact=False)).to_be_visible()
-        page.get_by_role("button", name="◈ Обзор", exact=True).click()
+        page.get_by_role("button", name="⚙ Настройки", exact=True).click()
         page.get_by_role("button",name="Раскладка",exact=True).click()
         expect(page.get_by_role("heading",name="Компоновщик рабочего пространства")).to_be_visible()
         page.get_by_role("button",name="Уведомления",exact=False).first.click()
