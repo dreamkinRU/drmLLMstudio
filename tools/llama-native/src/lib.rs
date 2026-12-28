@@ -1624,6 +1624,164 @@ mod generation_control_tests {
         accept_drmf_cancel(&control, Control::Cancel { generation_id: 7 }).unwrap();
         assert!(control.cancelled.load(Ordering::Acquire));
     }
+
+    #[test]
+    fn worker_handshake_rejects_precancelled_and_wrong_channel_before_ack() {
+        use drm_llm::protocol::{write_frame, Channel, Frame, ProtocolError};
+        let admitted = GenerationControl::new(7).unwrap();
+        admitted.cancel(7).unwrap();
+        let mut replies = Vec::new();
+        assert_eq!(
+            negotiate_admitted_worker(
+                &admitted,
+                &mut std::io::empty(),
+                &mut replies,
+                "trusted",
+            ),
+            Err(ProtocolError::Negotiation)
+        );
+        assert!(replies.is_empty());
+
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut text = Vec::new();
+        write_frame(
+            &mut text,
+            Channel::Text,
+            &Frame::Text {
+                generation_id: 7,
+                sequence: 1,
+                text: "not hello".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            negotiate_admitted_worker(&admitted, &mut text.as_slice(), &mut replies, "trusted"),
+            Err(ProtocolError::WrongChannel)
+        );
+        assert!(replies.is_empty());
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn worker_handshake_validates_build_id_and_compatible_version_ranges() {
+        use drm_llm::protocol::{
+            read_frame, write_frame, Channel, Control, Frame, ProtocolError, VERSION,
+        };
+        let hello = |min_version, max_version| {
+            let mut bytes = Vec::new();
+            write_frame(
+                &mut bytes,
+                Channel::Control,
+                &Frame::Control(Control::Hello {
+                    min_version,
+                    max_version,
+                }),
+            )
+            .unwrap();
+            bytes
+        };
+        for build_id in ["".to_string(), "x".repeat(129), "bad\nbuild".to_string()] {
+            let admitted = GenerationControl::new(7).unwrap();
+            let mut replies = Vec::new();
+            assert_eq!(
+                negotiate_admitted_worker(
+                    &admitted,
+                    &mut hello(VERSION, VERSION).as_slice(),
+                    &mut replies,
+                    &build_id,
+                ),
+                Err(ProtocolError::InvalidIdentity)
+            );
+            assert!(replies.is_empty());
+            assert!(admitted.cancelled.load(Ordering::Acquire));
+        }
+
+        for (min_version, max_version) in [
+            (VERSION - 1, VERSION),
+            (VERSION, VERSION + 1),
+        ] {
+            let admitted = GenerationControl::new(7).unwrap();
+            let mut replies = Vec::new();
+            negotiate_admitted_worker(
+                &admitted,
+                &mut hello(min_version, max_version).as_slice(),
+                &mut replies,
+                "trusted",
+            )
+            .unwrap();
+            assert!(read_frame(&mut replies.as_slice(), Channel::Control)
+                .unwrap()
+                .is_some());
+            assert!(!admitted.cancelled.load(Ordering::Acquire));
+        }
+
+        let admitted = GenerationControl::new(7).unwrap();
+        let mut replies = Vec::new();
+        assert_eq!(
+            negotiate_admitted_worker(
+                &admitted,
+                &mut hello(VERSION + 1, VERSION + 1).as_slice(),
+                &mut replies,
+                "trusted",
+            ),
+            Err(ProtocolError::Negotiation)
+        );
+        assert!(replies.is_empty());
+        assert!(admitted.cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn generate_wire_bounds_reject_invalid_fields_without_output() {
+        use drm_llm::protocol::{
+            read_frame, write_frame, Channel, Control, Frame, ProtocolError,
+        };
+        for frame in [
+            Frame::Control(Control::Generate {
+                generation_id: 0,
+                prompt: "prompt".into(),
+                max_new_tokens: 4,
+            }),
+            Frame::Control(Control::Generate {
+                generation_id: 7,
+                prompt: String::new(),
+                max_new_tokens: 4,
+            }),
+            Frame::Control(Control::Generate {
+                generation_id: 7,
+                prompt: "prompt".into(),
+                max_new_tokens: 0,
+            }),
+            Frame::Control(Control::Generate {
+                generation_id: 7,
+                prompt: "prompt".into(),
+                max_new_tokens: 32769,
+            }),
+            Frame::Control(Control::Generate {
+                generation_id: 7,
+                prompt: "x".repeat(128 * 1024 + 1),
+                max_new_tokens: 4,
+            }),
+        ] {
+            let mut bytes = Vec::new();
+            assert_eq!(
+                write_frame(&mut bytes, Channel::Control, &frame),
+                Err(ProtocolError::InvalidControl)
+            );
+            assert!(bytes.is_empty());
+        }
+
+        let boundary = Frame::Control(Control::Generate {
+            generation_id: 7,
+            prompt: "x".repeat(128 * 1024),
+            max_new_tokens: 32768,
+        });
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, Channel::Control, &boundary).unwrap();
+        assert_eq!(
+            read_frame(&mut bytes.as_slice(), Channel::Control),
+            Ok(Some(boundary))
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1655,6 +1813,43 @@ mod tests {
             EngineError::Profile
         );
     }
+
+    #[test]
+    fn profile_validation_enforces_numeric_boundaries() {
+        let minimum = Profile {
+            placement: Placement::Cpu,
+            context: 128,
+            batch: 1,
+            threads: 1,
+            output_tokens: 1,
+        };
+        assert!(minimum.validate().is_ok());
+        let maximum = Profile {
+            placement: Placement::Cpu,
+            context: 32768,
+            batch: 512,
+            threads: 256,
+            output_tokens: 16384,
+        };
+        assert!(maximum.validate().is_ok());
+
+        let baseline = profile();
+        for candidate in [
+            Profile { context: 127, ..baseline },
+            Profile { context: 32769, ..baseline },
+            Profile { batch: 0, ..baseline },
+            Profile { batch: 513, ..baseline },
+            Profile { context: 256, batch: 257, ..baseline },
+            Profile { threads: 0, ..baseline },
+            Profile { threads: 257, ..baseline },
+            Profile { output_tokens: 0, ..baseline },
+            Profile { context: 32768, output_tokens: 16385, ..baseline },
+            Profile { context: 128, batch: 1, threads: 1, output_tokens: 128, ..baseline },
+        ] {
+            assert_eq!(candidate.validate().unwrap_err(), EngineError::Profile);
+        }
+    }
+
     fn profile() -> Profile {
         Profile { placement: Placement::Cpu, context: 2048, batch: 256, threads: 8, output_tokens: 64 }
     }
