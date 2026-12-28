@@ -172,3 +172,76 @@ fn metadata_rejects_malformed_inputs() {
         Err(MetadataError::Truncated)
     );
 }
+
+#[test]
+fn projector_architecture_matching_is_exact_and_ascii_case_insensitive() {
+    for architecture in ["clip", "CLIP", "Clip", "mmproj", "MMPROJ", "MmPrOj"] {
+        assert!(is_projector_architecture(architecture), "{architecture}");
+    }
+    for architecture in [
+        "",
+        " clip",
+        "clip ",
+        "mmproj-v2",
+        "clip.cpp",
+        "qwen3-clip",
+        "CLİP",
+        "qwen3",
+    ] {
+        assert!(!is_projector_architecture(architecture), "{architecture}");
+    }
+}
+
+#[test]
+fn projector_architecture_after_scalars_stops_before_tokenizer_array() {
+    let mut tokenizer = Vec::new();
+    put_string(&mut tokenizer, "tokenizer.ggml.tokens");
+    tokenizer.extend_from_slice(&9u32.to_le_bytes());
+    tokenizer.extend_from_slice(&8u32.to_le_bytes());
+    tokenizer.extend_from_slice(&1u64.to_le_bytes());
+    put_string(&mut tokenizer, "<image>");
+    let tokenizer_bytes = tokenizer.len();
+    let bytes = synthetic_gguf(&[
+        string_entry("general.name", "recorded-projector"),
+        typed_entry("clip.vision.block_count", 4, &24u32.to_le_bytes()),
+        string_entry("general.architecture", "mmproj"),
+        tokenizer,
+    ]);
+    let total_bytes = bytes.len();
+    let mut cursor = Cursor::new(bytes);
+
+    assert_eq!(inspect_architecture(&mut cursor), Ok(Some("mmproj".into())));
+    assert_eq!(cursor.position(), (total_bytes - tokenizer_bytes) as u64);
+}
+
+#[test]
+fn projector_architecture_after_tokenizer_array_remains_unknown() {
+    let mut tokenizer = Vec::new();
+    put_string(&mut tokenizer, "tokenizer.ggml.tokens");
+    tokenizer.extend_from_slice(&9u32.to_le_bytes());
+    tokenizer.extend_from_slice(&8u32.to_le_bytes());
+    tokenizer.extend_from_slice(&1u64.to_le_bytes());
+    put_string(&mut tokenizer, "<image>");
+    let bytes = synthetic_gguf(&[tokenizer, string_entry("general.architecture", "clip")]);
+    let total_bytes = bytes.len();
+    let mut cursor = Cursor::new(bytes);
+
+    assert_eq!(inspect_architecture(&mut cursor), Ok(None));
+    assert!(cursor.position() < total_bytes as u64);
+}
+
+#[test]
+fn projector_architecture_rejects_wrong_type_and_truncated_value() {
+    let wrong_type = typed_entry("general.architecture", 4, &3u32.to_le_bytes());
+    assert_eq!(
+        inspect_architecture(&mut Cursor::new(synthetic_gguf(&[wrong_type]))),
+        Err(MetadataError::UnsupportedValueType)
+    );
+
+    let mut truncated = string_entry("general.architecture", "mmproj");
+    truncated.truncate(truncated.len() - 2);
+    assert_eq!(
+        inspect_architecture(&mut Cursor::new(synthetic_gguf(&[truncated]))),
+        Err(MetadataError::Truncated)
+    );
+}
