@@ -81,6 +81,7 @@ pub(crate) fn start_model_download(
     };
     let emit_app = app.clone();
     let jobs_state = jobs.inner().clone();
+    let returned_id = id.clone();
     std::thread::spawn(move || {
         let _ = emit_app.emit("model-download-started", &id);
         let result = manager.download(&request, &cancel);
@@ -106,7 +107,7 @@ pub(crate) fn start_model_download(
             }
         }
     });
-    Ok(id)
+    Ok(returned_id)
 }
 
 #[tauri::command]
