@@ -38,11 +38,20 @@ jobs:
           "$CHROMIUM_PATH" --version
           "$python_bin" packages/visual/tests/desktop-browser.py
           "$python_bin" packages/visual/tests/render-monitor-browser.py
+      - name: Проверить skin latency ≤ 100 мс
+        if: ${{ !cancelled() }}
+        env:
+          DRM_VISUAL_EVIDENCE: ${{ runner.temp }}/visual-evidence
+        run: |
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          "$RUNNER_TEMP/visual-env/bin/python" packages/visual/tests/skin-latency.py
       - name: Сохранить снимки интерфейса
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-browser-${{ github.sha }}
-          path: ${{ runner.temp }}/visual-evidence/*.png
+          path: |
+            ${{ runner.temp }}/visual-evidence/*.png
+            ${{ runner.temp }}/visual-evidence/skin-latency.json
           if-no-files-found: warn
           retention-days: 7

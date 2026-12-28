@@ -7,13 +7,14 @@ import json
 import math
 import os
 import re
-import statistics
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright, expect
+
+from skin_latency_report import finalize_result, write_job_summary
 
 ROOT = Path(__file__).resolve().parents[3]
 DIST = ROOT / "apps/desktop/dist"
@@ -100,19 +101,16 @@ def main():
         if server is not None:
             server.shutdown()
             server.server_close()
-    values = sorted(x["ms"] for x in result["measurements"])
-    result.update(median_ms=statistics.median(values) if values else None,
-                  p95_ms=values[math.ceil(0.95 * len(values)) - 1] if values else None,
-                  max_ms=max(values) if values else None,
-                  over_100_ms=sum(x > 100 for x in values))
-    result["status"] = "PASS" if (len(result["warmups"]) == 5 and len(values) == 30
-                                  and not result["errors"] and not result["over_100_ms"]) else "FAIL"
+    result = finalize_result(result)
     raw = json.dumps(result, ensure_ascii=False, indent=2)
     if os.environ.get("DRM_VISUAL_EVIDENCE"):
         out = Path(os.environ["DRM_VISUAL_EVIDENCE"])
         out.mkdir(parents=True, exist_ok=True)
         (out / "skin-latency.json").write_text(raw + "\n", encoding="utf-8")
     print(raw)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        write_job_summary(result, summary_path)
     return 0 if result["status"] == "PASS" else 1
 
 
