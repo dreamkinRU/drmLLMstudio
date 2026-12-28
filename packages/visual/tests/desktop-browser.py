@@ -285,7 +285,7 @@ try:
         plan.get_by_role("combobox", name="Раздел").select_option("G")
         expect(plan.locator("details")).to_have_count(54)
         plan.get_by_role("combobox", name="Раздел").select_option("S")
-        expect(plan.locator("details")).to_have_count(109)
+        expect(plan.locator("details")).to_have_count(114)
         plan.get_by_role("combobox", name="Статус Preview").select_option("Граница")
         plan.get_by_role("searchbox").fill("s05-04")
         expect(plan.locator("details")).to_have_count(1)
