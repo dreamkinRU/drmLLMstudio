@@ -313,6 +313,18 @@ jobs:
           key: drm-native-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-${{ hashFiles('tools/llama-native/src/**', 'crates/drm-llm/**') }}
           restore-keys: |
             drm-native-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-
+      - name: Restore incremental modular native target
+        id: modular_native_target
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            C:/drm-vk-modular-target/release/deps
+            C:/drm-vk-modular-target/release/build
+            C:/drm-vk-modular-target/release/.fingerprint
+          key: drm-native-modular-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-${{ hashFiles('tools/llama-native/src/**', 'crates/drm-llm/**') }}
+          restore-keys: |
+            drm-native-modular-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-
       - name: Build native CPU/Vulkan GGUF worker for Portable
         if: steps.worker_cache.outputs.cache-hit != 'true'
         shell: bash
@@ -330,6 +342,8 @@ jobs:
         run: |
           cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --offline --target x86_64-pc-windows-msvc ||
             cargo +1.100.1 fetch --manifest-path tools/llama-native/Cargo.toml --locked --target x86_64-pc-windows-msvc
+          export CMAKE_C_COMPILER_LAUNCHER="$SCCACHE_PATH"
+          export CMAKE_CXX_COMPILER_LAUNCHER="$SCCACHE_PATH"
           cargo +1.100.1 build --manifest-path tools/llama-native/Cargo.toml --release --locked --offline --features local-worker,vulkan --bin drm-stdio-local-worker
           for dll in ggml-base.dll ggml-cpu.dll ggml-vulkan.dll ggml.dll llama-common.dll llama.dll; do
             src=$(find C:/drm-vk-modular-target -type f -name "$dll" -path "*out/build/bin*" | head -1)
@@ -560,6 +574,15 @@ jobs:
             C:/drm-vk-target/release/build
             C:/drm-vk-target/release/.fingerprint
           key: ${{ steps.native_target.outputs.cache-primary-key }}
+      - name: Save accepted incremental modular native target
+        if: env.DRM_CACHE_ENABLED == 'true' && (steps.worker_cache.outputs.cache-hit != 'true' && steps.modular_native_target.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            C:/drm-vk-modular-target/release/deps
+            C:/drm-vk-modular-target/release/build
+            C:/drm-vk-modular-target/release/.fingerprint
+          key: ${{ steps.modular_native_target.outputs.cache-primary-key }}
       - name: Save accepted native worker
         if: env.DRM_CACHE_ENABLED == 'true' && (steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
