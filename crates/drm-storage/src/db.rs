@@ -12,6 +12,21 @@ pub(crate) const HISTORY_INDEX: &str =
     "CREATE INDEX generations_by_session ON generations(session_id)";
 pub(crate) const OWNERSHIP_V3: &str = "ALTER TABLE sessions ADD COLUMN owner_id TEXT";
 pub(crate) const APPLICATION_ID: i64 = 0x44524d53;
+
+#[cfg(test)]
+fn migration_fault_point(version: i64) {
+    let Ok(selected) = std::env::var("DRM_TEST_MIGRATION_FAULT_AFTER") else {
+        return;
+    };
+    if selected != version.to_string() {
+        return;
+    }
+    if let Some(marker) = std::env::var_os("DRM_TEST_MIGRATION_MARKER") {
+        std::fs::write(marker, format!("{version}\n")).expect("migration fault marker");
+    }
+    std::thread::sleep(Duration::from_secs(30));
+}
+
 pub(crate) fn open(path: PathBuf) -> StorageResult<Connection> {
     let mut db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(2))?;
@@ -55,6 +70,8 @@ pub(crate) fn open(path: PathBuf) -> StorageResult<Connection> {
             [HISTORY_INDEX],
         )?;
         tx.pragma_update(None, "user_version", 2)?;
+        #[cfg(test)]
+        migration_fault_point(2);
     } else {
         let definition: String = tx.query_row(
             "SELECT definition FROM schema_migrations WHERE version=2",
@@ -69,6 +86,8 @@ pub(crate) fn open(path: PathBuf) -> StorageResult<Connection> {
         tx.execute_batch(OWNERSHIP_V3)?;
         tx.execute("INSERT INTO schema_migrations VALUES(3,?1)", [OWNERSHIP_V3])?;
         tx.pragma_update(None, "user_version", 3)?;
+        #[cfg(test)]
+        migration_fault_point(3);
     } else {
         let definition: String = tx.query_row(
             "SELECT definition FROM schema_migrations WHERE version=3",
