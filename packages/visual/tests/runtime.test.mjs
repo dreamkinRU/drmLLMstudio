@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { contrast, fresh, validKeys, validateSkin, validateConfig, auditConfig, applyPreset, movePanel, setWorkspace, exportConfig, importConfig, filterEvents, geometryAudit, percentile, createLatestQueue, evaluateCandidate } from "../runtime.mjs";
+import { contrast, fresh, validKeys, validateSkin, validateConfig, auditConfig, applyPreset, movePanel, setWorkspace, exportConfig, importConfig, filterEvents, filterEventsByLevel, geometryAudit, percentile, createLatestQueue, evaluateCandidate } from "../runtime.mjs";
 test("factory defaults pass",()=>assert.equal((()=>auditConfig(fresh()).length===0)(),true));
 test("minimal preset passes",()=>assert.equal((()=>auditConfig(applyPreset(fresh(),"minimal")).length===0)(),true));
 test("white black contrast",()=>assert.equal((()=>contrast("#ffffff","#000000")===21)(),true));
@@ -13,6 +13,7 @@ test("console cannot be hidden",()=>assert.equal((()=>{const c=fresh();c.workspa
 test("panel reorder",()=>assert.equal((()=>movePanel(fresh(),"hardware",-1).workspace.order[0]==="hardware")(),true));
 test("compact profile",()=>assert.equal((()=>setWorkspace(fresh(),"compact").workspace.hidden.includes("plugins"))(),true));
 test("critical errors cannot be filtered",()=>assert.equal((()=>filterEvents([{level:"error"},{level:"info"}],{enabled:false,minimum:"error"}).length===1)(),true));
+test("notification drawer filters every level without mutating policy events",()=>{const events=[{level:"info",id:1},{level:"warning",id:2},{level:"error",id:3}];assert.deepEqual(filterEventsByLevel(events).map(x=>x.id),[1,2,3]);assert.deepEqual(filterEventsByLevel(events,"info").map(x=>x.id),[1]);assert.deepEqual(filterEventsByLevel(events,"warning").map(x=>x.id),[2]);assert.deepEqual(filterEventsByLevel(events,"error").map(x=>x.id),[3]);assert.equal(events.length,3);assert.throws(()=>filterEventsByLevel(events,"critical"),/Unknown notification level/)});
 test("geometry independent fixture",()=>assert.equal((()=>geometryAudit([{id:"a",width:100,scrollWidth:140},{id:"b",width:100,scrollWidth:100}]).length===1)(),true));
 test("percentile",()=>assert.equal((()=>percentile([3,1,2],.95)===3)(),true));
 test("coalescing exact result",()=>assert.equal((()=>{const q=createLatestQueue(),a=[];q.push("x",1);q.push("x",2);q.push("y",3);q.flush((id,v)=>a.push([id,v]));return JSON.stringify(a)==='[["x",2],["y",3]]'&&q.stats().coalesced===1})(),true));

@@ -6,6 +6,7 @@ export interface SkinProfile {
   readonly description: string;
   readonly raw: string;
   readonly skin: Skin;
+  readonly layout?: { workspace: Config["workspace"]; component: Config["component"] };
 }
 
 export const skinProfiles: readonly SkinProfile[];
