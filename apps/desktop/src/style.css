@@ -11,8 +11,6 @@
 .composer button,.history-controls button{flex:0 0 auto;overflow-wrap:normal}
 .sidebar nav button{padding-inline:4px;font-size:.94em}
 
-/* Native-generated diagnostics are bounded and scroll inside their panel. */
-.native-metrics{max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 Consolas,monospace}
 /* Settings must fit a 320px browser without expanding the viewport. */
 .history-controls label{display:grid;min-width:0;max-width:100%;flex:1 1 11rem;overflow-wrap:anywhere}
 .history-controls label select{width:100%;min-width:0;max-width:100%}
@@ -76,7 +74,7 @@
  .section-title{padding:6px var(--pad)}
 }
 
-.reply-markdown{white-space:pre-wrap;overflow-wrap:anywhere}.reply-markdown h3{margin:8px 0 4px}.reply-markdown pre{overflow:auto;white-space:pre;background:var(--bg);padding:8px;border-radius:4px}.reply-markdown code{font-family:Consolas,monospace}.reply-list{padding-left:12px}.reply-space{height:.6em}
+.reply-markdown{white-space:pre-wrap;overflow-wrap:anywhere}.reply-markdown h3{margin:8px 0 4px}.reply-markdown pre,.settings-preview-code,.native-metrics{max-width:100%;overflow:auto;padding:10px;border:1px solid var(--line);border-radius:var(--radius);background:color-mix(in srgb,var(--panel) 78%,transparent);color:var(--text);font:12px/1.5 Consolas,monospace;tab-size:2;backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) saturate(1.2)}.reply-markdown pre,.settings-preview-code{white-space:pre}.native-metrics{white-space:pre-wrap;overflow-wrap:anywhere}.reply-markdown code{font-family:Consolas,monospace}.reply-list{padding-left:12px}.reply-space{height:.6em}
 
 .reply-markdown table{border-collapse:collapse;width:100%;font-size:.9em}.reply-markdown td,.reply-markdown th{border:1px solid currentColor;padding:4px 8px;text-align:left}
 
@@ -95,6 +93,7 @@
 .chat-message.assistant{background:color-mix(in srgb,var(--panel) 72%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 8px 22px #0004}
 .chat-message.user{background:color-mix(in srgb,var(--accent) 18%,var(--panel));box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 10%,transparent)}
 .economy .chat-composer-dock,.economy .chat-message{background:var(--panel);backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none}
+.economy .reply-markdown pre,.economy .settings-preview-code,.economy .native-metrics{background:var(--panel);backdrop-filter:none;-webkit-backdrop-filter:none}
 .collapsible-section{margin-bottom:var(--gap)}
 .collapsible-section>.section-title .button-row{justify-content:flex-end}
 .virtual-dialogue-list{position:relative;max-width:100%;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:6px;background:var(--bg);scrollbar-width:thin}
@@ -115,7 +114,6 @@
 .mini-meter-label{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mini-meter{display:block;height:4px;overflow:hidden;border-radius:99px;background:color-mix(in srgb,var(--muted) 22%,transparent)}
 .mini-meter>span{display:block;height:100%;background:var(--accent)}
-.settings-preview-code{max-width:100%;overflow:auto;white-space:pre;padding:10px;border:1px solid;border-radius:6px;font:12px/1.5 Consolas,monospace;tab-size:2}
 .preview-metric-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .preview-metric-cards>span{display:grid;gap:4px;min-width:0;padding:8px;border-radius:6px;font-size:.78em}
 .preview-metric-cards strong{overflow-wrap:anywhere;font-size:.95em}
@@ -124,6 +122,7 @@
 .preset-audit-table-scroll table{width:100%;border-collapse:collapse;font-size:.82em}
 .preset-audit-table-scroll th,.preset-audit-table-scroll td{padding:5px 7px;border:1px solid var(--line);text-align:left;vertical-align:top}
 .preset-audit-table-scroll tr[data-status=FAIL]{color:var(--error)}
+.motion:not(.economy) .panel,.motion:not(.economy) .metric,.motion:not(.economy) .sidebar{transition:background-color .28s ease,border-color .28s ease,box-shadow .28s ease}
 .motion:not(.economy) .mini-skin,.motion:not(.economy) .mini-skin i{transition:background-color .28s ease,border-color .28s ease,box-shadow .28s ease}
 .motion:not(.economy) .mini-meter>span{transition:width .28s ease}
 .motion:not(.economy) .skin-card[data-theme-match=true] .mini-skin{animation:skin-theme-change .32s ease-out}

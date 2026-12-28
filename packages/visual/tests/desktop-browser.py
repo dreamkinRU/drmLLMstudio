@@ -66,6 +66,57 @@ def benchmark_report():
     }
 
 
+def check_glass_code(locator):
+    style = locator.evaluate("""el => {
+      const probe = document.createElement('div');
+      probe.style.border = '1px solid var(--line)';
+      probe.style.borderRadius = 'var(--radius)';
+      probe.style.background = 'color-mix(in srgb,var(--panel) 78%,transparent)';
+      el.parentElement.appendChild(probe);
+      const computed = getComputedStyle(el), expected = getComputedStyle(probe);
+      const result = {
+        background: computed.backgroundColor, expectedBackground: expected.backgroundColor,
+        border: computed.borderTopColor, expectedBorder: expected.borderTopColor,
+        radius: computed.borderTopLeftRadius, expectedRadius: expected.borderTopLeftRadius,
+        borderWidth: computed.borderTopWidth, borderStyle: computed.borderTopStyle,
+        font: computed.fontFamily, blur: computed.backdropFilter, overflow: computed.overflowX
+      };
+      probe.remove();
+      return result;
+    }""")
+    assert style["background"] == style["expectedBackground"], style
+    assert style["border"] == style["expectedBorder"], style
+    assert style["radius"] == style["expectedRadius"], style
+    assert style["borderWidth"] == "1px" and style["borderStyle"] == "solid", style
+    assert "Consolas" in style["font"] and "blur" in style["blur"], style
+    assert style["overflow"] == "auto", style
+    return style
+
+
+def surface_motion_styles(page):
+    return page.locator(".metric, .panel, .sidebar").evaluate_all("""nodes => nodes.map(node => {
+      const style = getComputedStyle(node);
+      return {selector: node.className, properties: style.transitionProperty,
+              durations: style.transitionDuration, animation: style.animationName};
+    })""")
+
+
+def check_surface_motion(page, enabled):
+    styles = surface_motion_styles(page)
+    assert styles, "No main surfaces found"
+    for style in styles:
+        properties = style["properties"].split(", ")
+        durations = style["durations"].split(", ")
+        if enabled:
+            transitions = dict(zip(properties, durations))
+            for name in ("background-color", "border-color", "box-shadow"):
+                assert transitions.get(name) == "0.28s", style
+        else:
+            assert all(float(value.removesuffix("s")) == 0 for value in durations), style
+            assert style["animation"] == "none", style
+    return styles
+
+
 server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(DIST)))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 try:
@@ -325,7 +376,8 @@ try:
         expect(preview_code).to_be_visible()
         expect(preview_code).to_contain_text("function ready()")
         expect(page.get_by_test_id("settings-preview-metric-cards").locator("span")).to_have_count(2)
-        assert preview_code.evaluate("el=>getComputedStyle(el).backgroundColor") != "rgba(0, 0, 0, 0)"
+        check_glass_code(preview_code)
+        preview_code.screenshot(path=str(OUT/"s08-12-settings-code-glass.png"),animations="disabled")
         expect(page.locator(".settings-main .mini-live-meters")).to_have_count(7)
         page.screenshot(path=str(OUT/"s08-12-settings-preview.png"),full_page=True,animations="disabled")
         motion_toggle = page.get_by_label("Разрешить декоративные переходы", exact=True)
@@ -337,10 +389,43 @@ try:
         assert animated_skin.evaluate("el=>getComputedStyle(el).animationName") == "skin-theme-change"
         assert all(value == "0.28s" for value in animated_skin.evaluate("el=>getComputedStyle(el).transitionDuration").split(", "))
         page.screenshot(path=str(OUT/"s08-12-skin-motion.png"),full_page=True,animations="disabled")
+        page.get_by_role("button", name="◈ Обзор", exact=True).click()
+        expect(page.get_by_role("heading", name="Центр управления")).to_be_visible()
+        expect(shell).to_have_class(re.compile(r"(^| )motion( |$)"))
+        check_surface_motion(page, True)
+        page.screenshot(path=str(OUT/"s08-12-theme-before.png"),full_page=True,animations="disabled")
+        page.get_by_test_id("overview-skin-gallery").get_by_role("button", name=re.compile("Cyber Grid")).click()
+        expect(shell).to_have_css("--accent", "#bf9fff")
+        check_surface_motion(page, True)
+        page.screenshot(path=str(OUT/"s08-12-theme-after.png"),full_page=True,animations="disabled")
         page.emulate_media(reduced_motion="reduce")
-        assert animated_skin.evaluate("el=>getComputedStyle(el).animationName") == "none"
-        assert all(value == "0s" for value in animated_skin.evaluate("el=>getComputedStyle(el).transitionDuration").split(", "))
+        animated_overview_skin = page.locator(".skin-card[data-theme-match=true] .mini-skin").first
+        assert animated_overview_skin.evaluate("el=>getComputedStyle(el).animationName") == "none"
+        assert all(value == "0s" for value in animated_overview_skin.evaluate("el=>getComputedStyle(el).transitionDuration").split(", "))
+        check_surface_motion(page, False)
         page.emulate_media(reduced_motion="no-preference")
+        page.get_by_role("button", name="◫ Производительность", exact=True).click()
+        performance_settings = page.locator(".setting-block").filter(has_text="Adaptive UI Performance Engine")
+        expect(performance_settings).to_be_visible()
+        render_profile = performance_settings.locator("select").first
+        render_profile.select_option("economy")
+        page.get_by_role("button", name="Применить", exact=True).click()
+        expect(shell).to_have_class(re.compile(r"(^| )economy( |$)"))
+        page.get_by_role("button", name="◈ Обзор", exact=True).click()
+        check_surface_motion(page, False)
+        assert page.locator(".metric, .panel").evaluate_all("""nodes => nodes.every(node => {
+          const style = getComputedStyle(node);
+          return style.boxShadow === 'none' && style.backdropFilter === 'none';
+        })""")
+        page.screenshot(path=str(OUT/"s08-12-theme-economy.png"),full_page=True,animations="disabled")
+        page.get_by_role("button", name="◫ Производительность", exact=True).click()
+        render_profile.select_option("quality")
+        page.get_by_role("button", name="Применить", exact=True).click()
+        expect(shell).not_to_have_class(re.compile(r"(^| )economy( |$)"))
+        page.get_by_role("button", name="◈ Обзор", exact=True).click()
+        page.get_by_test_id("overview-skin-gallery").get_by_role("button", name=re.compile("Industrial Glass")).click()
+        expect(shell).to_have_css("--accent", "#48b7ff")
+        page.get_by_role("button", name="Настройки", exact=True).click()
         motion_toggle.uncheck()
         for profile, accent in (("Cyber Grid", "#bf9fff"), ("Terminal Classic", "#79ef8e")):
             before = shell.evaluate("el => el.style.getPropertyValue('--accent')")
@@ -570,7 +655,7 @@ try:
           });
           window.emitStream('local-generation-metrics',{...window.streamIdentity,report:'stage=decoding\\nbackend=vulkan\\ndevice=Fixture GPU\\ngpu_total_bytes=17179869184\\ngpu_free_bytes=5368709120\\ntokens_per_second=12.34'});
           window.emitStream('local-generation-delta',{...window.streamIdentity,text:'<thi',persistedSeq:'1'});
-          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'nk>\\n\\n</think>\\nFixture streamed reply',persistedSeq:'2'});
+          window.emitStream('local-generation-delta',{...window.streamIdentity,text:'nk>\\n\\n</think>\\nFixture streamed reply\\n```js\\nfunction ready() {\\n  return true;\\n}\\n```',persistedSeq:'2'});
           window.emitStream('local-generation-delta',{...window.streamIdentity,text:' DUPLICATE',persistedSeq:'2'});
           window.fixtureEntries=[{generationId:'old-0',sessionId:'stream-session',prompt:'Oldest prompt',text:'Oldest reply',state:'completed'},{generationId:'old-1',sessionId:'stream-session',prompt:'Earlier prompt',text:'Earlier reply',state:'completed'}];
           window.fixtureCursor='old-cursor';
@@ -583,6 +668,10 @@ try:
         glass_message = stream_page.locator(".chat-message.assistant").filter(has_text="Fixture streamed reply")
         expect(glass_message).to_be_visible()
         assert "blur" in glass_message.evaluate("el=>getComputedStyle(el).backdropFilter")
+        reply_code = glass_message.locator(".reply-markdown pre").filter(has_text="function ready()")
+        expect(reply_code).to_be_visible()
+        check_glass_code(reply_code)
+        reply_code.screenshot(path=str(OUT/"s08-12-reply-code-glass.png"),animations="disabled")
         stream_page.screenshot(path=str(OUT/"chat-stream-fixture.png"),full_page=True,animations="disabled")
         assert stream_page.evaluate("window.streamCalls.filter(x=>x.cmd==='generate_local').length") == 1
         expect(stream_page.locator('[data-audit="chat-model"] .model-summary small')).to_have_text("Завершено")
@@ -607,6 +696,17 @@ try:
         }""")
         expect(stream_page.get_by_text("<thi",exact=True)).to_have_count(0)
         expect(stream_page.locator('[data-audit="chat-metrics"]').get_by_text("12.34",exact=True)).to_have_count(0)
+        stream_page.get_by_role("button", name="◈ Обзор", exact=True).click()
+        native_metrics = stream_page.locator(".native-metrics")
+        expect(native_metrics).to_be_visible()
+        check_glass_code(native_metrics)
+        native_metrics.screenshot(path=str(OUT/"s08-12-native-metrics-glass.png"),animations="disabled")
+        native_dimensions = native_metrics.evaluate("el=>({scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight})")
+        assert native_dimensions["scrollWidth"] <= native_dimensions["clientWidth"] + 2, native_dimensions
+        if native_dimensions["scrollHeight"] > native_dimensions["clientHeight"]:
+            native_metrics.evaluate("el=>el.scrollTop=el.scrollHeight")
+            assert native_metrics.evaluate("el=>el.scrollTop") > 0, native_dimensions
+        stream_page.get_by_label("Навигация").get_by_role("button", name="▣ Чат", exact=True).click()
         footer=stream_page.locator(".status-bar")
         expect(footer).to_contain_text("Backend: VULKAN")
         expect(footer).to_contain_text("12.34 т/с")
