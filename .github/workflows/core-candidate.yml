@@ -230,12 +230,31 @@ jobs:
         run: python scripts/check_frontend_architecture.py
       - name: Loopback monitor gate
         run: python tools/engineering/test_loopback_monitor.py
+      - name: Locate sccache and export RUSTC_WRAPPER
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidates = @()
+          if ($env:SCCACHE_PATH) { $candidates += $env:SCCACHE_PATH }
+          $candidates += @(Get-ChildItem 'C:\hostedtoolcache\windows\sccache' -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'x64\sccache.exe' })
+          $exe = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $exe) { Write-Host 'sccache not found; proceeding without RUSTC_WRAPPER'; exit 0 }
+          & $exe --version
+          "SCCACHE_PATH=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RUSTC_WRAPPER=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Workspace build
+        env:
+          SCCACHE_GHA_ENABLED: "true"
         run: cargo check --workspace --all-targets --locked
+      - name: Install cargo-nextest
+        run: cargo install cargo-nextest --locked --quiet --version 0.9.100
       - name: Workspace tests
         env:
           CARGO_LOG: cargo::core::compiler::fingerprint=info
-        run: cargo test --workspace --locked
+          SCCACHE_GHA_ENABLED: "true"
+        # nextest runs test binaries in parallel with per-process isolation;
+        # cargo test runs binaries serially.
+        run: cargo nextest run --workspace --locked
       - name: Runtime smoke
         run: cargo run --locked -p drm-runtime --bin drm-core-smoke -- self-check
       - name: Export shared DTOs
