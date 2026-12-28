@@ -869,3 +869,171 @@ fn batch_read_measured_vs_baseline() {
     }
     worker.shutdown().unwrap();
 }
+
+mod migration_fault_tests {
+    use crate::db::{open, APPLICATION_ID, SCHEMA};
+    use rusqlite::Connection;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    fn create_v1(path: &Path) {
+        let db = Connection::open(path).unwrap();
+        db.execute_batch(SCHEMA).unwrap();
+        db.execute("INSERT INTO schema_migrations VALUES(1,?1)", [SCHEMA])
+            .unwrap();
+        db.execute("INSERT INTO sessions(id) VALUES('legacy')", [])
+            .unwrap();
+        db.execute(
+            "INSERT INTO generations(id,session_id,prompt,snapshot,state) VALUES('g','legacy','preserved','{}','created')",
+            [],
+        )
+        .unwrap();
+        db.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        db.pragma_update(None, "user_version", 1).unwrap();
+    }
+
+    fn query_i64(db: &Connection, sql: &str) -> i64 {
+        db.query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    fn assert_rolled_back_v1(path: &Path) {
+        let db = Connection::open(path).unwrap();
+        assert_eq!(query_i64(&db, "PRAGMA user_version"), 1);
+        assert_eq!(query_i64(&db, "SELECT count(*) FROM schema_migrations"), 1);
+        assert_eq!(
+            query_i64(
+                &db,
+                "SELECT count(*) FROM schema_migrations WHERE version=1"
+            ),
+            1
+        );
+        assert_eq!(
+            query_i64(
+                &db,
+                "SELECT count(*) FROM sqlite_schema WHERE name='generations_by_session'"
+            ),
+            0
+        );
+        assert_eq!(
+            query_i64(
+                &db,
+                "SELECT count(*) FROM pragma_table_info('sessions') WHERE name='owner_id'"
+            ),
+            0
+        );
+        assert_eq!(
+            query_i64(
+                &db,
+                "SELECT count(*) FROM generations WHERE id='g' AND prompt='preserved'"
+            ),
+            1
+        );
+        let check: String = db
+            .query_row("PRAGMA quick_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(check, "ok");
+    }
+
+    fn assert_retry_migrates_without_data_loss(path: PathBuf) {
+        let db = open(path).unwrap();
+        assert_eq!(query_i64(&db, "PRAGMA user_version"), 3);
+        assert_eq!(query_i64(&db, "SELECT count(*) FROM schema_migrations"), 3);
+        assert_eq!(
+            query_i64(
+                &db,
+                "SELECT count(*) FROM sqlite_schema WHERE name='generations_by_session'"
+            ),
+            1
+        );
+        assert_eq!(
+            query_i64(
+                &db,
+                "SELECT count(*) FROM pragma_table_info('sessions') WHERE name='owner_id'"
+            ),
+            1
+        );
+        assert_eq!(
+            query_i64(
+                &db,
+                "SELECT count(*) FROM generations WHERE id='g' AND prompt='preserved'"
+            ),
+            1
+        );
+        let owner: Option<String> = db
+            .query_row(
+                "SELECT owner_id FROM sessions WHERE id='legacy'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(owner, None);
+    }
+
+    fn assert_kill_rolls_back(point: i64) {
+        let root =
+            std::env::temp_dir().join(format!("drm-migration-kill-{}-{point}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("history.sqlite3");
+        let marker = root.join("fault-reached");
+        create_v1(&path);
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "--nocapture",
+                "tests::migration_fault_tests::migration_kill_child",
+            ])
+            .env("DRM_TEST_MIGRATION_DB", &path)
+            .env("DRM_TEST_MIGRATION_FAULT_AFTER", point.to_string())
+            .env("DRM_TEST_MIGRATION_MARKER", &marker)
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !marker.exists() {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("migration child exited before fault point {point}: {status}");
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("migration child did not reach fault point {point}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            std::fs::read_to_string(&marker).unwrap(),
+            format!("{point}\n")
+        );
+        child
+            .kill()
+            .expect("kill child inside migration transaction");
+        assert!(!child.wait().unwrap().success());
+
+        assert_rolled_back_v1(&path);
+        assert_retry_migrates_without_data_loss(path);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "child-only migration fault fixture"]
+    fn migration_kill_child() {
+        let path = std::env::var_os("DRM_TEST_MIGRATION_DB").unwrap();
+        drop(open(PathBuf::from(path)).unwrap());
+    }
+
+    #[test]
+    fn kill_after_v2_rolls_back_and_preserves_v1_data() {
+        assert_kill_rolls_back(2);
+    }
+
+    #[test]
+    fn kill_after_v3_before_commit_rolls_back_and_preserves_v1_data() {
+        assert_kill_rolls_back(3);
+    }
+}
