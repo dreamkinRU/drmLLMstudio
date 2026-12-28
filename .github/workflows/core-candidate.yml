@@ -2,7 +2,7 @@ name: Fast
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, vibe/s09-ci-hardening-e6482e]
   push:
     branches: [main]
   workflow_dispatch:
