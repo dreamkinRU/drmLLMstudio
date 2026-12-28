@@ -210,10 +210,7 @@ fn projector_architecture_after_scalars_stops_before_tokenizer_array() {
     let total_bytes = bytes.len();
     let mut cursor = Cursor::new(bytes);
 
-    assert_eq!(
-        inspect_architecture(&mut cursor),
-        Ok(Some("mmproj".into()))
-    );
+    assert_eq!(inspect_architecture(&mut cursor), Ok(Some("mmproj".into())));
     assert_eq!(cursor.position(), (total_bytes - tokenizer_bytes) as u64);
 }
 
@@ -225,10 +222,7 @@ fn projector_architecture_after_tokenizer_array_remains_unknown() {
     tokenizer.extend_from_slice(&8u32.to_le_bytes());
     tokenizer.extend_from_slice(&1u64.to_le_bytes());
     put_string(&mut tokenizer, "<image>");
-    let bytes = synthetic_gguf(&[
-        tokenizer,
-        string_entry("general.architecture", "clip"),
-    ]);
+    let bytes = synthetic_gguf(&[tokenizer, string_entry("general.architecture", "clip")]);
     let total_bytes = bytes.len();
     let mut cursor = Cursor::new(bytes);
 
