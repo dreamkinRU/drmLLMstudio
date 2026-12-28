@@ -254,8 +254,8 @@ function Prepare-Portable([string]$Root, [string]$Stage, [string]$Current, [swit
         throw "Manifest inventory mismatch: hashes=$($hashes.Count) inventory=$($inventory.Count) modules=$($modules.Count) assets=$($release.assets.Count) tag=$tag manifestSha256=$manifestReadbackHash"
     }
     foreach ($name in $inventory) { if ($name -ne 'SHA256SUMS.txt' -and !$hashes.ContainsKey($name)) { throw 'Missing inventory hash' } }
-    foreach ($name in @($hashes.Keys | Sort-Object)) {
-        if ($hashes[$name] -ine $assets[$name].digest.Substring(7)) { throw "Preview manifest mismatch: $name" }
+    foreach ($name in @($inventory | Sort-Object)) {
+        if ($name -ne 'SHA256SUMS.txt' -and $hashes[$name] -ine $assets[$name].digest.Substring(7)) { throw "Preview manifest mismatch: $name" }
     }
     $stats = Stage-ChangedFiles $Root $next {
         param($name,$destination)
