@@ -59,7 +59,7 @@ export const skinProfiles = Object.freeze([
 export function applySkinProfile(config, id) {
   const selected = skinProfiles.find(item => item.id === id);
   if (!selected) throw Error("Unknown skin profile");
-  const next = { ...config, skin: structuredClone(selected.skin) };
+  const next = { ...config, skin: { ...structuredClone(selected.skin), motion: config.skin.motion } };
   // A full skin preset also carries layout: workspace profile/panels and component metrics.
   if (selected.layout) {
     next.workspace = structuredClone(selected.layout.workspace);
