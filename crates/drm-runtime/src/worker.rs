@@ -602,3 +602,140 @@ mod cancellation_drop_tests {
         assert!(!released.load(Ordering::SeqCst));
     }
 }
+
+#[cfg(test)]
+mod health_tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    struct Running(Arc<AtomicBool>);
+
+    impl OwnedProcess for Running {
+        fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+            if self.0.load(Ordering::SeqCst) {
+                #[cfg(unix)]
+                use std::os::unix::process::ExitStatusExt;
+                #[cfg(windows)]
+                use std::os::windows::process::ExitStatusExt;
+                Ok(Some(ExitStatus::from_raw(0)))
+            } else {
+                Ok(None)
+            }
+        }
+
+        fn request_termination(&mut self) -> io::Result<()> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+            self.poll_exit()?.ok_or_else(|| io::Error::other("running"))
+        }
+    }
+
+    fn running() -> (Running, Arc<AtomicBool>) {
+        let exited = Arc::new(AtomicBool::new(false));
+        (Running(exited.clone()), exited)
+    }
+
+    #[test]
+    fn regular_progress_distinguishes_long_work_from_a_hang() {
+        let now = Instant::now();
+        let progress_timeout = Duration::from_secs(5);
+        let grace = Duration::from_secs(1);
+        let mut supervisor =
+            WorkerSupervisor::new(Duration::from_secs(30), progress_timeout, grace).unwrap();
+        let (process, _) = running();
+        let id = supervisor
+            .adopt_trusted_child(process, (), now)
+            .ok()
+            .unwrap();
+        supervisor.ready(id).unwrap();
+        supervisor.begin_work(id, now).unwrap();
+
+        for seconds in [4, 8, 12] {
+            let at = now + Duration::from_secs(seconds);
+            assert!(supervisor.poll(at).is_empty());
+            supervisor.progress(id, at).unwrap();
+            assert_eq!(supervisor.state(id), Some(WorkerState::Busy));
+        }
+
+        let last_progress = now + Duration::from_secs(12);
+        assert_eq!(
+            supervisor.poll(last_progress + progress_timeout),
+            vec![WorkerEvent::SendCancel(id)]
+        );
+        assert_eq!(supervisor.state(id), Some(WorkerState::Stopping));
+        assert_eq!(
+            supervisor.poll(last_progress + progress_timeout + grace),
+            vec![WorkerEvent::KillRequested(id)]
+        );
+        assert!(supervisor
+            .poll(last_progress + progress_timeout + grace)
+            .iter()
+            .any(
+                |event| matches!(event, WorkerEvent::Exited { id: observed, .. } if *observed == id)
+            ));
+        assert!(supervisor.is_empty());
+    }
+
+    #[test]
+    fn missing_progress_escalates_busy_but_not_idle_at_the_same_poll() {
+        let now = Instant::now();
+        let timeout = Duration::from_secs(5);
+        let mut supervisor =
+            WorkerSupervisor::new(timeout, timeout, Duration::from_secs(1)).unwrap();
+        let (idle_process, _) = running();
+        let (busy_process, _) = running();
+        let idle = supervisor
+            .adopt_trusted_child(idle_process, (), now)
+            .ok()
+            .unwrap();
+        let busy = supervisor
+            .adopt_trusted_child(busy_process, (), now)
+            .ok()
+            .unwrap();
+        supervisor.ready(idle).unwrap();
+        supervisor.ready(busy).unwrap();
+        supervisor.begin_work(busy, now).unwrap();
+
+        assert!(supervisor
+            .poll(now + timeout - Duration::from_millis(1))
+            .is_empty());
+        assert_eq!(
+            supervisor.poll(now + timeout),
+            vec![WorkerEvent::SendCancel(busy)]
+        );
+        assert_eq!(supervisor.state(idle), Some(WorkerState::Ready));
+        assert_eq!(supervisor.state(busy), Some(WorkerState::Stopping));
+    }
+
+    #[test]
+    fn progress_before_busy_does_not_extend_the_startup_deadline() {
+        let now = Instant::now();
+        let timeout = Duration::from_secs(5);
+        let mut supervisor =
+            WorkerSupervisor::new(timeout, timeout, Duration::from_secs(1)).unwrap();
+        let (process, _) = running();
+        let id = supervisor
+            .adopt_trusted_child(process, (), now)
+            .ok()
+            .unwrap();
+
+        assert_eq!(
+            supervisor.progress(id, now),
+            Err(WorkerError::InvalidTransition)
+        );
+        assert!(supervisor
+            .poll(now + timeout - Duration::from_millis(1))
+            .is_empty());
+        assert_eq!(
+            supervisor.poll(now + timeout),
+            vec![WorkerEvent::SendCancel(id)]
+        );
+        assert_eq!(supervisor.state(id), Some(WorkerState::Stopping));
+    }
+}
