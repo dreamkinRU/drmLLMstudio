@@ -8,7 +8,7 @@ export function ChatComposer({inferenceSettings,setInferenceSettings,nativeMetri
  promptText:string;setPromptText:Dispatch<SetStateAction<string>>;selectedModelPath:string;modelPath:string;modelBusy:boolean;sessionsBusy:boolean;
  activeGeneration:CancelGenerationParams|null;stopBusy:boolean;onSend:()=>Promise<void>;onStop:()=>Promise<void>;
 }){
- return <><div className="history-controls">
+ return <div className="chat-composer-dock"><div className="history-controls">
    <label>Режим ответа <select aria-label="Режим ответа" value={inferenceSettings.responseMode} disabled={!localModel||generating||updateBusy}
       onChange={event=>setInferenceSettings(old=>({...old,responseMode:event.target.value as InferenceSettings["responseMode"]}))}>
      <option value="model_default">Как настроена модель</option><option value="fast">Быстрый ответ (совместимые Qwen)</option>
@@ -24,5 +24,5 @@ export function ChatComposer({inferenceSettings,setInferenceSettings,nativeMetri
    <button onClick={()=>void onSend()}
      disabled={!localModel||selectedModelPath!==modelPath.trim()||!promptText.trim()||generating||updateBusy||streamWaiting||modelBusy||sessionsBusy}>
      {streamWaiting?"Подключение…":generating?"Генерация…":"Отправить"}
-   </button><button onClick={()=>void onStop()} disabled={!activeGeneration||stopBusy} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></>;
+   </button><button onClick={()=>void onStop()} disabled={!activeGeneration||stopBusy} title={activeGeneration?"Запросить остановку текущей генерации":"Нет активной подтверждённой генерации"} aria-label="Остановить генерацию">{stopBusy?"Остановка…":"Стоп"}</button></div></div>;
 }
