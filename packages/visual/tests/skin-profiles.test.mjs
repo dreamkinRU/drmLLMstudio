@@ -46,6 +46,18 @@ test("applying a built-in profile preserves unrelated draft settings", () => {
   assert.equal(current.skin.name, "Industrial Glass");
 });
 
+test("profile changes preserve the user's motion preference", () => {
+  const current = fresh();
+  current.skin.motion = true;
+  current.skin.fontSize = 22;
+  const result = applySkinProfile(current, "cyber");
+  assert.equal(result.skin.motion, true);
+  assert.equal(result.skin.fontSize, 14);
+  assert.equal(result.skin.name, "Cyber Grid");
+  assert.equal(current.skin.fontSize, 22);
+  assert.equal(applySkinProfile(fresh(), "cyber").skin.motion, false);
+});
+
 test("profile results are isolated and unknown IDs are rejected", () => {
   const first = applySkinProfile(fresh(), "terminal");
   first.skin.palette.accent = "#000000";
