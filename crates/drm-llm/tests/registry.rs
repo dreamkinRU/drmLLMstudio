@@ -1,4 +1,4 @@
-use drm_llm::registry::{ModelRegistry, RegistryError};
+use drm_llm::registry::{inspect_file, ModelRegistry, RegistryError};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
@@ -88,4 +88,35 @@ fn same_length_change_is_rejected_by_revalidation() {
         registry.revalidate(&first.id, &cancel),
         Err(RegistryError::Changed)
     );
+}
+
+#[test]
+fn path_replacement_is_blocked_or_detected_by_reopened_identity() {
+    let fixture = Fixture::new(true);
+    let replacement = Fixture::new(true);
+    let cancel = AtomicBool::new(false);
+    let mut registry = ModelRegistry::default();
+    let first = registry.register(fixture.open(), &cancel).unwrap();
+    let mut writer = OpenOptions::new()
+        .write(true)
+        .open(&replacement.0)
+        .unwrap();
+    writer.seek(SeekFrom::Start(24)).unwrap();
+    writer.write_all(b"Y").unwrap();
+    writer.sync_all().unwrap();
+    drop(writer);
+
+    match fs::rename(&replacement.0, &fixture.0) {
+        Ok(()) => {
+            #[cfg(unix)]
+            assert_eq!(registry.revalidate(&first.id, &cancel), Ok(first.clone()));
+            let current = inspect_file(&mut fixture.open(), &cancel).unwrap();
+            assert_ne!(current, first);
+            assert_eq!(current.bytes, first.bytes);
+        }
+        Err(_) => {
+            let current = inspect_file(&mut fixture.open(), &cancel).unwrap();
+            assert_eq!(current, first);
+        }
+    }
 }
