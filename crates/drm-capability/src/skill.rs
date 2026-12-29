@@ -35,7 +35,7 @@ pub struct SkillManifest {
 
 /// Parse and validate a skill manifest (`.drmskill` JSON). Untrusted input.
 pub fn parse_skill_manifest(raw: &str) -> Result<SkillManifest, CapabilityError> {
-    if raw.len() > crate::persistence::MAX_SNAPSHOT_BYTES {
+    if raw.len() > crate::MAX_MANIFEST_BYTES {
         return Err(CapabilityError::InvalidManifest("oversized".into()));
     }
     let skill: SkillManifest = serde_json::from_str(raw)

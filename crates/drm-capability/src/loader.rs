@@ -44,6 +44,22 @@ fn resolve_grants(
     Ok(resolved)
 }
 
+/// Every scope an extension declares must be covered by the scopes of some
+/// resolved grant. Deny-default: uncovered scopes reject the load.
+fn scopes_covered(
+    required: &crate::scope::ScopeSet,
+    resolved: &[(String, String)],
+    grants: &[Grant],
+) -> bool {
+    required.iter().all(|scope| {
+        resolved.iter().any(|(capability_id, grant_id)| {
+            grants.iter().any(|g| {
+                g.id == *grant_id && g.capability_id == *capability_id && g.scopes.contains(scope)
+            })
+        })
+    })
+}
+
 /// Load a plugin only when every required capability is known and covered
 /// by an effective (active, unrevoked, unexpired) grant, and provenance
 /// verifies. Otherwise reject and journal the rejection. Deny-default.
@@ -56,7 +72,14 @@ pub fn load_plugin(
 ) -> LoadDecision {
     let attempt: Result<Vec<(String, String)>, CapabilityError> = (|| {
         verify_provenance(&manifest.provenance, provenance_policy, &manifest.id)?;
-        resolve_grants(registry, grants, &manifest.capabilities, journal.head_seq())
+        let resolved = resolve_grants(registry, grants, &manifest.capabilities, journal.head_seq())?;
+        if !scopes_covered(&manifest.scopes, &resolved, grants) {
+            return Err(CapabilityError::DeniedByPolicy(format!(
+                "{}: declared scopes not covered by grants",
+                manifest.id
+            )));
+        }
+        Ok(resolved)
     })();
     match attempt {
         Ok(resolved) => {
@@ -88,7 +111,19 @@ pub fn load_skill(
     journal: &mut Journal,
 ) -> LoadDecision {
     let capabilities: Vec<String> = manifest.tools.iter().map(|t| t.requires_capability.clone()).collect();
-    match resolve_grants(registry, grants, &capabilities, journal.head_seq()) {
+    let attempt = (|| -> Result<Vec<(String, String)>, CapabilityError> {
+        let resolved = resolve_grants(registry, grants, &capabilities, journal.head_seq())?;
+        for tool in &manifest.tools {
+            if !scopes_covered(&tool.scopes, &resolved, grants) {
+                return Err(CapabilityError::DeniedByPolicy(format!(
+                    "{}: tool {} scopes not covered by grants",
+                    manifest.id, tool.name
+                )));
+            }
+        }
+        Ok(resolved)
+    })();
+    match attempt {
         Ok(resolved) => {
             journal.append(JournalEvent::ExtensionLoaded { kind: "skill".into(), id: manifest.id.clone() });
             LoadDecision::Loaded(LoadedExtension {

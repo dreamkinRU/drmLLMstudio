@@ -11,6 +11,9 @@
 //! stays with the host/OS. No `unsafe` anywhere.
 #![forbid(unsafe_code)]
 
+/// Upper bound for untrusted plugin/skill manifest payloads.
+pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+
 mod error;
 mod grant;
 mod isolation;

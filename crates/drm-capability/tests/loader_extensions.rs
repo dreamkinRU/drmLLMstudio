@@ -95,9 +95,17 @@ fn loader_admits_only_granted_plugins_and_journals_decisions() {
         other => panic!("expected reject, got {other:?}"),
     }
 
+    // declared scopes not covered by any grant -> rejected
+    let uncovered = plugin_manifest_json(&["fs.read"]).replace("\"scopes\":[\"read\"]", "\"scopes\":[\"network\"]");
+    let manifest = parse_plugin_manifest(&uncovered).unwrap();
+    match load_plugin(&manifest, &registry, &grants, &mut journal, &policy) {
+        LoadDecision::Rejected(reason) => assert!(reason.contains("not covered"), "{reason}"),
+        other => panic!("expected reject, got {other:?}"),
+    }
+
     journal.verify().unwrap();
     let events = journal.entries();
-    assert_eq!(events.len(), 4);
+    assert_eq!(events.len(), 5);
 }
 
 #[test]

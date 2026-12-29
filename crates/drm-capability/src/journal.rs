@@ -42,7 +42,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 fn entry_hash(seq: u64, prev_hash: u64, event: &JournalEvent) -> u64 {
-    let canonical = serde_json::to_string(&event).unwrap_or_default();
+    let canonical = serde_json::to_string(&event).expect("JournalEvent is always serializable");
     let mut bytes = seq.to_le_bytes().to_vec();
     bytes.extend_from_slice(&prev_hash.to_le_bytes());
     bytes.extend_from_slice(canonical.as_bytes());

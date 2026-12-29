@@ -40,6 +40,8 @@ fn valid_path(value: &str) -> bool {
     !value.is_empty()
         && !value.starts_with('/')
         && !value.contains('\\')
+        && !value.contains(':')
+        && !value.starts_with('~')
         && !value.split('/').any(|seg| seg == "..")
 }
 

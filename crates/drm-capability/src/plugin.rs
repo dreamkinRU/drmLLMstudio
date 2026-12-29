@@ -28,7 +28,7 @@ pub struct PluginManifest {
 /// Parse and validate a plugin manifest. Untrusted input: wrong format,
 /// wrong version, unknown fields or malformed JSON are rejected.
 pub fn parse_plugin_manifest(raw: &str) -> Result<PluginManifest, CapabilityError> {
-    if raw.len() > crate::persistence::MAX_SNAPSHOT_BYTES {
+    if raw.len() > crate::MAX_MANIFEST_BYTES {
         return Err(CapabilityError::InvalidManifest("oversized".into()));
     }
     let manifest: PluginManifest = serde_json::from_str(raw)
