@@ -33,7 +33,8 @@ impl RetentionPolicy {
     }
 
     /// Enforces the per-scope cap by deleting the least-recently-updated
-    /// entries beyond the cap. Returns entries removed.
+    /// entries beyond the cap in a single statement, oldest first. Returns
+    /// entries removed.
     pub fn apply_cap(
         &self,
         store: &mut MemoryStore,
@@ -47,18 +48,6 @@ impl RetentionPolicy {
         if total <= cap {
             return Ok(0);
         }
-        let excess = total - cap;
-        // Oldest-first eviction beyond the cap, bounded by the store's
-        // query limit; repeated application converges to the cap.
-        let fetch = u32::try_from(total.min(1024)).unwrap_or(1024).max(1);
-        let mut candidates = store.list(scope, scope_id, fetch)?;
-        candidates.sort_by_key(|entry| (entry.updated_at_unix_ms, entry.key.clone()));
-        let mut removed = 0u64;
-        for entry in candidates.into_iter().take(excess as usize) {
-            if store.delete(scope, scope_id, &entry.key)? {
-                removed += 1;
-            }
-        }
-        Ok(removed)
+        store.delete_oldest_excess(scope, scope_id, total - cap)
     }
 }

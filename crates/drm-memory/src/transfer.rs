@@ -71,30 +71,20 @@ pub fn export_store(store: &MemoryStore, now_unix_ms: u64) -> MemoryResult<Strin
     MemoryExport::new(now_unix_ms, entries)?.to_json()
 }
 
-/// Imports entries into the store. Existing (scope, scope_id, key) tuples
-/// cause a `Duplicate` error; the caller decides whether to clear first.
-/// Returns the number of entries imported.
+/// Imports entries into the store in a single transaction. Any invalid or
+/// duplicate entry rolls the whole batch back; partial imports are
+/// impossible. Returns the number of entries imported.
 pub fn import_store(store: &mut MemoryStore, json: &str) -> MemoryResult<usize> {
     let export = MemoryExport::from_json(json)?;
-    let mut imported = 0usize;
-    for entry in &export.entries {
-        store.put(entry)?;
-        imported += 1;
-    }
-    Ok(imported)
+    store.put_batch(&export.entries)
 }
 
-/// Replaces the store contents with the import (restore semantics):
-/// validates first, then clears and inserts in one pass per entry.
+/// Replaces the store contents with the import (restore semantics) in a
+/// single transaction. On any failure the previous contents are preserved.
+/// Returns the number of entries restored.
 pub fn restore_store(store: &mut MemoryStore, json: &str) -> MemoryResult<usize> {
     let export = MemoryExport::from_json(json)?;
-    store.clear()?;
-    let mut imported = 0usize;
-    for entry in &export.entries {
-        store.put(entry)?;
-        imported += 1;
-    }
-    Ok(imported)
+    store.replace_all(&export.entries)
 }
 
 /// File-level backup of the memory database. The source store must not be

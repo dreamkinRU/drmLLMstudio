@@ -298,3 +298,116 @@ fn content_types_are_stored_and_recovered() {
         ContentType::Code
     );
 }
+
+#[test]
+fn search_treats_like_wildcards_literally() {
+    let mut store = MemoryStore::in_memory().unwrap();
+    store
+        .put(&make_entry(
+            "e1",
+            MemoryScope::User,
+            "u1",
+            "percent",
+            "100% coverage",
+        ))
+        .unwrap();
+    store
+        .put(&make_entry(
+            "e2",
+            MemoryScope::User,
+            "u1",
+            "plain",
+            "100x coverage",
+        ))
+        .unwrap();
+    store
+        .put(&make_entry(
+            "e3",
+            MemoryScope::User,
+            "u1",
+            "a_b",
+            "underscore",
+        ))
+        .unwrap();
+    store
+        .put(&make_entry("e4", MemoryScope::User, "u1", "axb", "other"))
+        .unwrap();
+
+    // "%" must be matched literally, not as a wildcard.
+    let hits = store.search(MemoryScope::User, "u1", "100%", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, "e1");
+
+    // "_" must be matched literally, not as a single-char wildcard.
+    let hits = store.search(MemoryScope::User, "u1", "a_b", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, "e3");
+}
+
+#[test]
+fn corrupt_provenance_json_is_incompatible_not_silently_dropped() {
+    let dir = std::env::temp_dir().join(format!("drm-memory-corrupt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("memory.db");
+    let _ = std::fs::remove_file(&path);
+
+    {
+        let mut store = MemoryStore::open(path.clone()).unwrap();
+        let mut entry = make_entry("e1", MemoryScope::User, "u1", "k", "v");
+        entry.provenance =
+            Some(drm_memory::types::Provenance::new(vec!["doc1".into()], 1, "rag").unwrap());
+        store.put(&entry).unwrap();
+    }
+    // Corrupt the JSON column behind the store's back.
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute(
+            "UPDATE memory_entries SET provenance_json='not-json' WHERE id='e1'",
+            [],
+        )
+        .unwrap();
+    }
+    {
+        let store = MemoryStore::open(path.clone()).unwrap();
+        assert_eq!(
+            store.get(MemoryScope::User, "u1", "k").unwrap_err(),
+            MemoryError::Incompatible,
+            "corrupt provenance must fail closed"
+        );
+    }
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn corrupt_retrieval_json_is_incompatible_not_empty_record() {
+    let dir = std::env::temp_dir().join(format!("drm-memory-corrupt-r-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("memory.db");
+    let _ = std::fs::remove_file(&path);
+
+    {
+        let mut store = MemoryStore::open(path.clone()).unwrap();
+        store
+            .record_retrieval("r1", "query", &["e1".into()], 100)
+            .unwrap();
+    }
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute(
+            "UPDATE rag_retrievals SET entry_ids_json='junk' WHERE id='r1'",
+            [],
+        )
+        .unwrap();
+    }
+    {
+        let store = MemoryStore::open(path.clone()).unwrap();
+        assert_eq!(
+            store.list_retrievals(10).unwrap_err(),
+            MemoryError::Incompatible,
+            "corrupt retrieval record must fail closed"
+        );
+    }
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&dir);
+}

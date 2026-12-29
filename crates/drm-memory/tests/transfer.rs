@@ -92,19 +92,58 @@ fn import_rejects_duplicates_without_partial_writes() {
         .put(&make_entry("e1", "u1", "k1", "existing", 100))
         .unwrap();
 
+    // Export orders by key: "k0" (new) sorts before "k1" (clash), so the
+    // clash happens on the SECOND insert. The whole batch must roll back.
     let mut other = MemoryStore::in_memory().unwrap();
     other
-        .put(&make_entry("e2", "u1", "k1", "clash", 100))
+        .put(&make_entry("e2", "u1", "k0", "new-first", 100))
         .unwrap();
     other
-        .put(&make_entry("e3", "u1", "k2", "new", 100))
+        .put(&make_entry("e3", "u1", "k1", "clash", 100))
         .unwrap();
     let json = export_store(&other, 0).unwrap();
 
-    // First entry clashes on (scope, scope_id, key): Duplicate, and the
-    // second entry must not be imported either (fail-closed ordering).
     assert_eq!(import_store(&mut store, &json), Err(MemoryError::Duplicate));
-    assert!(store.get(MemoryScope::User, "u1", "k2").is_err());
+    assert!(
+        store.get(MemoryScope::User, "u1", "k0").is_err(),
+        "first entry must be rolled back too"
+    );
+    assert_eq!(
+        store.get(MemoryScope::User, "u1", "k1").unwrap().value,
+        "existing",
+        "pre-existing entry must be untouched"
+    );
+}
+
+#[test]
+fn failed_restore_preserves_original_contents() {
+    let mut store = MemoryStore::in_memory().unwrap();
+    store
+        .put(&make_entry("orig", "u1", "precious", "original", 100))
+        .unwrap();
+
+    // Schema-valid export whose two entries share one id: the second insert
+    // fails with Duplicate inside the restore transaction.
+    let entry_json = serde_json::to_string(&make_entry("a", "u1", "k1", "new", 100)).unwrap();
+    let json = format!(
+        "{{\"formatVersion\":1,\"exportedAtUnixMs\":0,\"entries\":[{0},{0}]}}",
+        entry_json
+    );
+
+    assert_eq!(
+        restore_store(&mut store, &json),
+        Err(MemoryError::Duplicate)
+    );
+    assert_eq!(store.count(MemoryScope::User, "u1").unwrap(), 1);
+    assert_eq!(
+        store
+            .get(MemoryScope::User, "u1", "precious")
+            .unwrap()
+            .value,
+        "original",
+        "failed restore must preserve original data"
+    );
+    assert!(store.get(MemoryScope::User, "u1", "k1").is_err());
 }
 
 #[test]
@@ -219,4 +258,37 @@ fn retention_cap_evicts_least_recently_updated() {
     assert!(store.get(MemoryScope::User, "u1", "k0").is_err());
     assert!(store.get(MemoryScope::User, "u1", "k1").is_err());
     assert!(store.get(MemoryScope::User, "u1", "k4").is_ok());
+}
+
+#[test]
+fn retention_cap_converges_in_one_pass_beyond_query_limit() {
+    let mut store = MemoryStore::in_memory().unwrap();
+    // 1100 entries with strictly increasing update times; excess 1090
+    // exceeds the 1024 row query limit, so windowed eviction cannot
+    // converge in one pass. The single-statement eviction must.
+    for i in 0..1100u64 {
+        store
+            .put(&make_entry(
+                &format!("e{i}"),
+                "u1",
+                &format!("k{i:04}"),
+                "v",
+                1_000 + i * 1_000,
+            ))
+            .unwrap();
+    }
+    let policy = RetentionPolicy {
+        ttl_ms: None,
+        max_entries_per_scope: Some(10),
+    };
+    let removed = policy
+        .apply_cap(&mut store, MemoryScope::User, "u1")
+        .unwrap();
+    assert_eq!(removed, 1090);
+    assert_eq!(store.count(MemoryScope::User, "u1").unwrap(), 10);
+    // Exactly the 10 newest entries survive, oldest-first eviction.
+    assert!(store.get(MemoryScope::User, "u1", "k0000").is_err());
+    assert!(store.get(MemoryScope::User, "u1", "k1089").is_err());
+    assert!(store.get(MemoryScope::User, "u1", "k1090").is_ok());
+    assert!(store.get(MemoryScope::User, "u1", "k1099").is_ok());
 }
