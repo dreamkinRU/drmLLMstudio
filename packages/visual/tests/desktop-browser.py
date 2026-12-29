@@ -125,7 +125,7 @@ try:
         page = browser.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=1, locale="ru-RU")
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.add_init_script("""window.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => {
+        page.add_init_script("""window.__TAURI_INTERNALS__ = { metadata: {currentWindow:{label:'main'}}, invoke: async (cmd, args) => {
           (window.fixtureCalls ||= []).push(cmd);
           if (cmd === 'read_status') return {state:'ready',modelRequired:false,inferenceAvailable:!!window.fixtureInference,appVersion:'0.1.9',releaseTag:'preview-v0.1.9-531'};
           if (cmd === 'list_preview_releases') return [{tag:'preview-v0.1.9-531',name:'Fixture Preview',publishedAt:'2026-12-21T11:27:18',prerelease:true}];
@@ -151,6 +151,10 @@ try:
               (window.historyReads ||= []).push(resolve);
               (window.historyRejects ||= []).push(reject);
             });
+          }
+          if (['plugin:window|minimize','plugin:window|toggle_maximize','plugin:window|close'].includes(cmd)) {
+            if (window.fixtureRejectWindowControl) throw Error('Fixture window control denied: '+cmd);
+            return null;
           }
           throw Error('Unsupported fixture command: '+cmd);
         }};""")
@@ -322,7 +326,25 @@ try:
         expect(page.get_by_label("Ввод сообщения недоступен")).to_be_disabled()
         expect(page.get_by_role("button", name="Отправить", exact=True)).to_be_disabled()
         expect(page.get_by_role("button", name="Остановить генерацию")).to_be_disabled()
-        assert set(page.evaluate("window.fixtureCalls")) <= {"read_status", "read_hardware", "read_history", "list_sessions", "read_dialogue_page", "check_portable_update", "list_preview_releases"}
+        # Window IPC rejections must reach the visible notification drawer.
+        # Chromium fixture only; native Windows/WebView2 acceptance remains separate.
+        for command,button_name in (
+            ("plugin:window|minimize","Свернуть окно"),
+            ("plugin:window|toggle_maximize","Развернуть окно"),
+            ("plugin:window|close","Закрыть окно"),
+        ):
+            page.evaluate("window.fixtureRejectWindowControl = true")
+            page.get_by_role("button",name=button_name,exact=True).click()
+            drawer = page.get_by_label("Уведомления",exact=True)
+            expect(drawer).to_be_visible()
+            event = drawer.locator('[data-testid="notification-events"] article[data-level="error"]').first
+            expect(event).to_contain_text("Окно")
+            expect(event).to_contain_text("Fixture window control denied: "+command)
+            assert page.evaluate("window.fixtureCalls.at(-1)") == command
+            page.get_by_role("button",name="Закрыть уведомления",exact=True).click()
+            expect(drawer).not_to_be_visible()
+        page.evaluate("window.fixtureRejectWindowControl = false")
+        assert set(page.evaluate("window.fixtureCalls")) <= {"read_status", "read_hardware", "read_history", "list_sessions", "read_dialogue_page", "check_portable_update", "list_preview_releases", "plugin:window|minimize", "plugin:window|toggle_maximize", "plugin:window|close"}
         assert page.evaluate("window.fixtureCalls.filter(x=>x===\'list_preview_releases\').length") == 1
         page.keyboard.press("Control+k")
         expect(page.get_by_role("dialog")).to_be_visible()
