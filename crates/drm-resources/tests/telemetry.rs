@@ -86,7 +86,10 @@ fn measured_samples_carry_value_unit_source_quality_and_device() {
     assert_eq!(cpu_load.device_id, None);
     assert!(cpu_load.timestamp_unix_ms > 0);
 
-    let cpu_temp = samples.iter().find(|s| s.metric_id == CPU_TEMPERATURE).unwrap();
+    let cpu_temp = samples
+        .iter()
+        .find(|s| s.metric_id == CPU_TEMPERATURE)
+        .unwrap();
     assert_eq!(cpu_temp.value, Some(65.0));
     assert_eq!(cpu_temp.unit, MetricUnit::Celsius);
 
@@ -137,7 +140,10 @@ fn absent_sensors_report_unknown_never_fabricated_values() {
     assert_eq!(cpu_load.value, None);
     assert_eq!(cpu_load.quality, EvidenceQuality::Unknown);
 
-    let cpu_temp = samples.iter().find(|s| s.metric_id == CPU_TEMPERATURE).unwrap();
+    let cpu_temp = samples
+        .iter()
+        .find(|s| s.metric_id == CPU_TEMPERATURE)
+        .unwrap();
     assert_eq!(cpu_temp.value, None);
     assert_eq!(cpu_temp.quality, EvidenceQuality::Unknown);
 
@@ -227,9 +233,16 @@ fn snapshot_deduplicates_to_latest_per_metric_and_device() {
 fn invalid_samples_are_rejected() {
     assert!(TelemetrySample::measured("", 1.0, MetricUnit::Percent, "test", None).is_err());
     assert!(TelemetrySample::measured(CPU_LOAD, 1.0, MetricUnit::Percent, "", None).is_err());
-    assert!(TelemetrySample::measured(CPU_LOAD, f64::NAN, MetricUnit::Percent, "test", None).is_err());
-    assert!(TelemetrySample::measured(CPU_LOAD, f64::INFINITY, MetricUnit::Percent, "test", None).is_err());
-    assert!(TelemetrySample::measured(CPU_LOAD, 1.0, MetricUnit::Percent, "test", Some("")).is_err());
+    assert!(
+        TelemetrySample::measured(CPU_LOAD, f64::NAN, MetricUnit::Percent, "test", None).is_err()
+    );
+    assert!(
+        TelemetrySample::measured(CPU_LOAD, f64::INFINITY, MetricUnit::Percent, "test", None)
+            .is_err()
+    );
+    assert!(
+        TelemetrySample::measured(CPU_LOAD, 1.0, MetricUnit::Percent, "test", Some("")).is_err()
+    );
 }
 
 #[test]

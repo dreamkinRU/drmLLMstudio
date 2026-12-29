@@ -85,7 +85,12 @@ impl TelemetrySample {
         )
     }
 
-    pub fn unknown(metric_id: &str, unit: MetricUnit, source: &str, device_id: Option<&str>) -> Result<Self, TelemetryError> {
+    pub fn unknown(
+        metric_id: &str,
+        unit: MetricUnit,
+        source: &str,
+        device_id: Option<&str>,
+    ) -> Result<Self, TelemetryError> {
         Self::build(
             metric_id,
             None,
@@ -193,12 +198,18 @@ impl TelemetryHistory {
     }
 
     pub fn latest(&self, metric_id: &str, device_id: Option<&str>) -> Option<&TelemetrySample> {
-        self.samples.iter().rev().find(|s| {
-            s.metric_id == metric_id && s.device_id.as_deref() == device_id
-        })
+        self.samples
+            .iter()
+            .rev()
+            .find(|s| s.metric_id == metric_id && s.device_id.as_deref() == device_id)
     }
 
-    pub fn range(&self, metric_id: &str, device_id: Option<&str>, limit: usize) -> Vec<&TelemetrySample> {
+    pub fn range(
+        &self,
+        metric_id: &str,
+        device_id: Option<&str>,
+        limit: usize,
+    ) -> Vec<&TelemetrySample> {
         self.samples
             .iter()
             .rev()
@@ -301,20 +312,70 @@ impl<P: TelemetryProvider> TelemetryCollector<P> {
         let source = self.provider.source_name().to_string();
         let mut out = Vec::new();
 
-        self.push_sample(&mut out, CPU_LOAD, MetricUnit::Percent, None, self.provider.sample_cpu_load_percent(), &source);
-        self.push_sample(&mut out, CPU_TEMPERATURE, MetricUnit::Celsius, None, self.provider.sample_cpu_temperature_celsius(), &source);
+        self.push_sample(
+            &mut out,
+            CPU_LOAD,
+            MetricUnit::Percent,
+            None,
+            self.provider.sample_cpu_load_percent(),
+            &source,
+        );
+        self.push_sample(
+            &mut out,
+            CPU_TEMPERATURE,
+            MetricUnit::Celsius,
+            None,
+            self.provider.sample_cpu_temperature_celsius(),
+            &source,
+        );
 
         for device_id in self.provider.gpu_device_ids() {
-            self.push_sample(&mut out, GPU_LOAD, MetricUnit::Percent, Some(&device_id), self.provider.sample_gpu_load_percent(&device_id), &source);
-            self.push_sample(&mut out, GPU_TEMPERATURE, MetricUnit::Celsius, Some(&device_id), self.provider.sample_gpu_temperature_celsius(&device_id), &source);
+            self.push_sample(
+                &mut out,
+                GPU_LOAD,
+                MetricUnit::Percent,
+                Some(&device_id),
+                self.provider.sample_gpu_load_percent(&device_id),
+                &source,
+            );
+            self.push_sample(
+                &mut out,
+                GPU_TEMPERATURE,
+                MetricUnit::Celsius,
+                Some(&device_id),
+                self.provider.sample_gpu_temperature_celsius(&device_id),
+                &source,
+            );
 
             let (vram_total, vram_available) = self.provider.sample_vram_bytes(&device_id);
-            self.push_bytes_sample(&mut out, VRAM_USED, Some(&device_id), vram_total.zip(vram_available).map(|(t, a)| t.saturating_sub(a)) , &source);
-            self.push_bytes_sample(&mut out, VRAM_AVAILABLE, Some(&device_id), vram_available, &source);
+            self.push_bytes_sample(
+                &mut out,
+                VRAM_USED,
+                Some(&device_id),
+                vram_total
+                    .zip(vram_available)
+                    .map(|(t, a)| t.saturating_sub(a)),
+                &source,
+            );
+            self.push_bytes_sample(
+                &mut out,
+                VRAM_AVAILABLE,
+                Some(&device_id),
+                vram_available,
+                &source,
+            );
         }
 
         let (ram_total, ram_available) = self.provider.sample_ram_bytes();
-        self.push_bytes_sample(&mut out, RAM_USED, None, ram_total.zip(ram_available).map(|(t, a)| t.saturating_sub(a)), &source);
+        self.push_bytes_sample(
+            &mut out,
+            RAM_USED,
+            None,
+            ram_total
+                .zip(ram_available)
+                .map(|(t, a)| t.saturating_sub(a)),
+            &source,
+        );
         self.push_bytes_sample(&mut out, RAM_AVAILABLE, None, ram_available, &source);
 
         out
@@ -347,6 +408,13 @@ impl<P: TelemetryProvider> TelemetryCollector<P> {
         value: Option<u64>,
         source: &str,
     ) {
-        self.push_sample(out, metric_id, MetricUnit::Bytes, device_id, value.map(|v| v as f64), source);
+        self.push_sample(
+            out,
+            metric_id,
+            MetricUnit::Bytes,
+            device_id,
+            value.map(|v| v as f64),
+            source,
+        );
     }
 }
