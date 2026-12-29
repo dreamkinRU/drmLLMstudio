@@ -1,10 +1,15 @@
 import type { Config, Finding } from "../runtime.mjs";
+import type { LayoutState } from "./layout.mjs";
 
 export interface SkinSessionSnapshot {
   active: Config;
   draft: Config;
   canRestore: boolean;
   versions: SkinVersionMeta[];
+  layout: LayoutState;
+  layoutDraft: LayoutState;
+  canUndoLayout: boolean;
+  canRedoLayout: boolean;
 }
 
 export interface SkinSessionApplyResult {
@@ -31,6 +36,10 @@ export interface SkinVersionMeta {
 export interface CreateSkinSessionOptions {
   storage?: SkinStorage;
   versionLimit?: number;
+  /** Initial workspace layout companion. Persisted alongside the active
+   *  config in the same storage envelope; older payloads without a layout
+   *  field are read as the default layout. */
+  layout?: LayoutState;
 }
 
 export interface SkinSession {
@@ -41,6 +50,14 @@ export interface SkinSession {
   resetDraft(): Config;
   importDraft(raw: string): Config;
   exportDraft(kind?: "skin" | "workspace" | "all"): string;
+  /** Edit the workspace layout draft. Each successful edit is one undo step.
+   *  Throws when the transform produces an invalid, overlapping or locked
+   *  layout. Apply promotes the layout draft together with the skin draft. */
+  editLayout(transform: (layoutDraft: LayoutState) => LayoutState): LayoutState;
+  undoLayout(): LayoutState;
+  redoLayout(): LayoutState;
+  exportLayoutDraft(): string;
+  importLayoutDraft(raw: string): LayoutState;
   apply(host?: Config): SkinSessionApplyResult;
   restore(host?: Config): boolean;
   rebase(host: Config): Config;

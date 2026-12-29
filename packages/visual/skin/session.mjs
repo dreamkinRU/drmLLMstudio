@@ -1,6 +1,8 @@
 // Transactional drmSkin draft state. No React, native host, DOM, or network.
 // A valid draft does not become active until it passes the full audit.
 import { fresh, validateConfig, auditConfig, importConfig, exportConfig } from "../runtime.mjs";
+import { createHistory } from "../foundation.mjs";
+import { freshLayout, validateLayout, exportLayout, importLayout, HISTORY_LIMIT } from "./layout.mjs";
 
 // Only replay Studio edits over the latest host draft. Lists are atomic.
 function mergeEdits(base, edited, host) {
@@ -54,7 +56,13 @@ function parseStored(raw, versionLimit) {
       } catch { /* skip invalid stored version */ }
     }
   }
-  return { active: storedActive, versions };
+  // Layout is an auxiliary companion: a stored layout that fails validation
+  // falls back to the default instead of discarding the whole saved state.
+  let layout = null;
+  if (payload.layout !== undefined) {
+    try { layout = validateLayout(payload.layout); } catch { layout = null; }
+  }
+  return { active: storedActive, versions, layout };
 }
 
 export function createSkinSession(initial = fresh(), options = {}) {
@@ -71,6 +79,11 @@ export function createSkinSession(initial = fresh(), options = {}) {
   let previous = null;
   let versions = [];
   const clone = value => structuredClone(value);
+  let activeLayout = validateLayout(options && typeof options === "object" && options.layout !== undefined
+    ? options.layout : freshLayout());
+  let draftLayout = clone(activeLayout);
+  let previousLayout = null;
+  let layoutHistory = createHistory(draftLayout, HISTORY_LIMIT);
 
   if (storage) {
     let raw = null;
@@ -80,6 +93,11 @@ export function createSkinSession(initial = fresh(), options = {}) {
       active = stored.active;
       draft = clone(active);
       versions = stored.versions;
+      if (stored.layout) {
+        activeLayout = stored.layout;
+        draftLayout = clone(activeLayout);
+        layoutHistory = createHistory(draftLayout, HISTORY_LIMIT);
+      }
     }
   }
 
@@ -87,7 +105,7 @@ export function createSkinSession(initial = fresh(), options = {}) {
     if (!storage) return;
     try {
       const raw = JSON.stringify({
-        format: STORAGE_FORMAT, version: STORAGE_VERSION, active, versions
+        format: STORAGE_FORMAT, version: STORAGE_VERSION, active, versions, layout: activeLayout
       });
       if (raw.length <= STORAGE_MAX_BYTES) storage.save(raw);
     } catch { /* persistence is best-effort; the session keeps working */ }
@@ -99,7 +117,11 @@ export function createSkinSession(initial = fresh(), options = {}) {
 
   return {
     current() {
-      return { active: clone(active), draft: clone(draft), canRestore: previous !== null, versions: versionMeta() };
+      return {
+        active: clone(active), draft: clone(draft), canRestore: previous !== null, versions: versionMeta(),
+        layout: clone(activeLayout), layoutDraft: clone(draftLayout),
+        canUndoLayout: layoutHistory.canUndo(), canRedoLayout: layoutHistory.canRedo()
+      };
     },
     edit(transform) {
       if (typeof transform !== "function") throw Error("Skin edit must be a function");
@@ -110,10 +132,33 @@ export function createSkinSession(initial = fresh(), options = {}) {
       return clone(draft);
     },
     preview() { return clone(draft); },
-    cancel() { draft = clone(active); return clone(draft); },
+    cancel() {
+      draft = clone(active);
+      draftLayout = clone(activeLayout);
+      layoutHistory = createHistory(draftLayout, HISTORY_LIMIT);
+      return clone(draft);
+    },
     resetDraft() { draft = fresh(); return clone(draft); },
     importDraft(raw) { draft = importConfig(raw, draft); return clone(draft); },
     exportDraft(kind = "skin") { return exportConfig(draft, kind); },
+    editLayout(transform) {
+      if (typeof transform !== "function") throw Error("Layout edit must be a function");
+      const next = validateLayout(transform(clone(draftLayout)));
+      draftLayout = layoutHistory.commit(next);
+      return clone(draftLayout);
+    },
+    undoLayout() {
+      if (!layoutHistory.canUndo()) return clone(draftLayout);
+      draftLayout = layoutHistory.undo();
+      return clone(draftLayout);
+    },
+    redoLayout() {
+      if (!layoutHistory.canRedo()) return clone(draftLayout);
+      draftLayout = layoutHistory.redo();
+      return clone(draftLayout);
+    },
+    exportLayoutDraft() { return exportLayout(draftLayout); },
+    importLayoutDraft(raw) { draftLayout = layoutHistory.commit(importLayout(raw)); return clone(draftLayout); },
     apply(host = active) {
       let candidate, findings;
       try {
@@ -126,8 +171,11 @@ export function createSkinSession(initial = fresh(), options = {}) {
         return { applied: false, findings };
       }
       previous = clone(host);
+      previousLayout = clone(activeLayout);
       active = candidate;
       draft = clone(active);
+      activeLayout = clone(draftLayout);
+      layoutHistory = createHistory(activeLayout, HISTORY_LIMIT);
       persist();
       return { applied: true, findings };
     },
@@ -141,6 +189,13 @@ export function createSkinSession(initial = fresh(), options = {}) {
       previous = clone(host);
       active = restored;
       draft = clone(active);
+      if (previousLayout !== null) {
+        const restoredLayout = previousLayout;
+        previousLayout = clone(activeLayout);
+        activeLayout = restoredLayout;
+        draftLayout = clone(activeLayout);
+        layoutHistory = createHistory(activeLayout, HISTORY_LIMIT);
+      }
       persist();
       return true;
     },

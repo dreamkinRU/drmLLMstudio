@@ -1,0 +1,100 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  freshLayout, validateLayout, moveBlock, resizeBlock, toggleLock,
+  setDensity, setEffects, applyLayoutProfile, layoutProfileIds,
+  exportLayout, importLayout, findCollisions, rectsOverlap,
+  LAYOUT_FORMAT, LAYOUT_MAX_BYTES
+} from "../layout.mjs";
+
+test("fresh layout is valid, unlocked and collision-free", () => {
+  const layout = freshLayout();
+  assert.equal(layout.locked, false);
+  assert.equal(findCollisions(layout).length, 0);
+  assert.deepEqual(Object.keys(layout.blocks).sort(), ["console", "hardware", "plugins", "status"]);
+});
+
+test("validateLayout rejects bad schema, out-of-grid rects and overlaps", () => {
+  assert.throws(() => validateLayout(null), /Некорректная раскладка/);
+  assert.throws(() => validateLayout({ ...freshLayout(), version: 2 }), /Некорректная раскладка/);
+  const out = freshLayout();
+  out.blocks.console.w = 99;
+  assert.throws(() => validateLayout(out), /вне сетки/);
+  const overlap = freshLayout();
+  overlap.blocks.hardware = { x: 0, y: 0, w: 4, h: 4 };
+  assert.throws(() => validateLayout(overlap), /перекрываются/);
+  const missing = freshLayout();
+  delete missing.blocks.status;
+  assert.throws(() => validateLayout(missing), /Некорректные блоки/);
+});
+
+test("moveBlock moves on the grid and rejects collisions and out-of-bounds", () => {
+  const layout = freshLayout();
+  const moved = moveBlock(layout, "hardware", 0, 1);
+  assert.deepEqual(moved.blocks.hardware, { x: 0, y: 7, w: 4, h: 6 });
+  assert.deepEqual(layout.blocks.hardware, { x: 0, y: 6, w: 4, h: 6 });
+  // pushing hardware back up into the console row collides
+  assert.throws(() => moveBlock(moved, "hardware", 0, -7), /перекрываются/);
+  // moving hardware right collides with status
+  assert.throws(() => moveBlock(layout, "hardware", 4, 0), /перекрываются/);
+  assert.throws(() => moveBlock(layout, "console", -1, 0), /границы/);
+  assert.throws(() => moveBlock(layout, "console", 0, 0), /смещение/);
+  assert.throws(() => moveBlock(layout, "unknown", 1, 1), /Unknown panel/);
+});
+
+test("resizeBlock respects min size, grid bounds and collisions", () => {
+  const layout = freshLayout();
+  const taller = resizeBlock(layout, "plugins", 4, 8);
+  assert.equal(taller.blocks.plugins.h, 8);
+  assert.throws(() => resizeBlock(layout, "plugins", 1, 6), /диапазона/);
+  assert.throws(() => resizeBlock(layout, "console", 99, 6), /диапазона/);
+  // growing status right collides with plugins
+  assert.throws(() => resizeBlock(layout, "status", 8, 6), /перекрываются/);
+  // growing console downward collides with the row below
+  assert.throws(() => resizeBlock(layout, "console", 12, 7), /перекрываются/);
+});
+
+test("lock blocks move and resize until unlocked", () => {
+  const locked = toggleLock(freshLayout());
+  assert.equal(locked.locked, true);
+  assert.throws(() => moveBlock(locked, "console", 1, 0), /заблокирована/);
+  assert.throws(() => resizeBlock(locked, "console", 8, 8), /заблокирована/);
+  const unlocked = toggleLock(locked);
+  assert.equal(unlocked.locked, false);
+  assert.doesNotThrow(() => moveBlock(unlocked, "plugins", 0, 1));
+});
+
+test("density and effects have exactly three modes", () => {
+  const layout = freshLayout();
+  assert.equal(setDensity(layout, "compact").density, "compact");
+  assert.equal(setEffects(layout, "none").effects, "none");
+  assert.throws(() => setDensity(layout, "huge"), /плотности/);
+  assert.throws(() => setEffects(layout, "max"), /эффектов/);
+});
+
+test("layout profiles apply and are collision-free", () => {
+  assert.deepEqual([...layoutProfileIds].sort(), ["compact", "focus", "standard"]);
+  for (const id of layoutProfileIds) {
+    const applied = applyLayoutProfile(freshLayout(), id);
+    assert.equal(findCollisions(applied).length, 0);
+  }
+  assert.throws(() => applyLayoutProfile(freshLayout(), "nope"), /профиль/);
+});
+
+test("export/import layout round-trips and rejects foreign payloads", () => {
+  const layout = moveBlock(freshLayout(), "status", 0, 1);
+  const raw = exportLayout(layout);
+  const payload = JSON.parse(raw);
+  assert.equal(payload.format, LAYOUT_FORMAT);
+  assert.equal(payload.version, 1);
+  assert.deepEqual(importLayout(raw), layout);
+  assert.throws(() => importLayout(JSON.stringify({ format: "drmskin", version: 1, skin: {} })), /Несовместимый формат/);
+  assert.throws(() => importLayout(JSON.stringify({ format: LAYOUT_FORMAT, version: 9, layout: {} })), /Несовместимый формат/);
+  assert.throws(() => importLayout("x".repeat(LAYOUT_MAX_BYTES + 1)), /слишком большой/);
+  assert.throws(() => importLayout("{not json"), /JSON/);
+});
+
+test("rectsOverlap is a strict AABB test", () => {
+  assert.equal(rectsOverlap({ x: 0, y: 0, w: 2, h: 2 }, { x: 1, y: 1, w: 2, h: 2 }), true);
+  assert.equal(rectsOverlap({ x: 0, y: 0, w: 2, h: 2 }, { x: 2, y: 0, w: 2, h: 2 }), false);
+});
