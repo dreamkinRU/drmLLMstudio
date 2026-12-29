@@ -150,7 +150,7 @@ test("style.css carries Industrial Glass tokens, 3 density modes, 3 effects mode
   for (const mode of ["effects-quality", "effects-adaptive", ".economy"]) {
     assert.ok(css.includes(mode), `effects ${mode}`);
   }
-  for (const sel of [".sidebar.rail-collapsed", ".rail-group-head", ".future-chip", ".temp-card", ".resource-graph", ".rg-line", ".chat-message.user", ".chat-message.assistant", "data-tip"]) {
+  for (const sel of [".sidebar.rail-collapsed", ".rail-group-head", ".future-chip", ".temp-card", ".resource-graph", ".rg-line", ".chat-message.user", ".chat-message.assistant", ".rail-toggle", "grid-template-rows:minmax(0,1fr)"]) {
     assert.ok(css.includes(sel), `selector ${sel}`);
   }
 });

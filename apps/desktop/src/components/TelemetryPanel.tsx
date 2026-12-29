@@ -1,8 +1,17 @@
 import React, { useEffect, useState } from "react";
 import type { HardwarePassport, PerformanceSnapshot } from "../../../../packages/contracts/enums.generated";
 import { performanceRam, performanceVram } from "../performance";
-import { usage } from "../visual/hardware";
 import { ResourceGraph } from "./ResourceGraph";
+
+// Local copy of the RAM usage projection: the frontend architecture graph
+// forbids a components -> visual edge, so visual/hardware is not imported here.
+function ramUsagePercent(h: HardwarePassport | null): number | null {
+  if (!h || h.ramTotalBytes === null || h.ramAvailableBytes === null) return null;
+  const total = Number(h.ramTotalBytes), free = Number(h.ramAvailableBytes);
+  return Number.isFinite(total) && Number.isFinite(free) && total > 0 && free >= 0 && free <= total
+    ? (total - free) / total * 100
+    : null;
+}
 
 // Telemetry DTO per owner decision #506: value, unit, timestamp, source, quality, deviceId.
 export type TelemetryQuality = "measured" | "estimated" | "unknown" | "stale";
@@ -79,7 +88,7 @@ export function TelemetryPanel({ snapshot, hardware, cpuTemp, gpuTemp }: {
 }) {
   const ram = performanceRam(snapshot);
   const vram = performanceVram(snapshot);
-  const ramPct = ram && ram.total > 0 ? (ram.used / ram.total) * 100 : usage(hardware);
+  const ramPct = ram && ram.total > 0 ? (ram.used / ram.total) * 100 : ramUsagePercent(hardware);
   const vramPct = vram && vram.total > 0 ? (vram.used / vram.total) * 100 : null;
   const ramHistory = useHistory(ramPct);
   const vramHistory = useHistory(vramPct);

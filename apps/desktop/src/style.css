@@ -150,8 +150,11 @@
 .effects-adaptive .panel,.effects-adaptive .metric,.effects-adaptive .topbar,.effects-adaptive .sidebar{box-shadow:var(--ig-shadow)}
 .economy .temp-card,.economy .resource-graph,.economy .rail-group,.economy .icon{backdrop-filter:none;-webkit-backdrop-filter:none}
 
-/* Nav rail: collapsed 56px by default, expandable groups, tooltips, future markers */
-.sidebar{width:var(--rail-w);transition:width var(--ig-duration) ease}
+/* Nav rail: collapsed 56px by default, expandable groups, tooltips, future markers.
+   The workspace row is capped to the shell height so a long rail never stretches
+   the page; the rail scrolls internally and tooltips use the native title. */
+@media(min-width:721px){.workspace{grid-template-rows:minmax(0,1fr)}}
+.sidebar{width:var(--rail-w);transition:width var(--ig-duration) ease;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .sidebar.rail-collapsed{width:var(--rail-w-collapsed)}
 .rail-head{display:flex;justify-content:flex-end}
 .sidebar.rail-collapsed .rail-head{justify-content:center}
@@ -169,13 +172,12 @@
 .sidebar.rail-collapsed .nav-label{display:none}
 .sidebar.rail-collapsed .rail-group-head{display:none}
 .sidebar.rail-collapsed .rail-toggle .nav-label{display:none}
-.sidebar nav button[data-tip]::after{content:attr(data-tip);position:absolute;left:calc(100% + 10px);top:50%;transform:translateY(-50%);z-index:60;white-space:nowrap;background:var(--panel);color:var(--text);border:1px solid var(--ig-hairline);border-radius:var(--ig-radius-sm);padding:4px 9px;font-size:.82em;box-shadow:var(--ig-shadow);opacity:0;pointer-events:none;transition:opacity var(--ig-duration) ease}
-.sidebar.rail-collapsed nav button[data-tip]:hover::after,.sidebar.rail-collapsed nav button[data-tip]:focus-visible::after{opacity:1}
+.sidebar nav button[data-tip]:hover,.sidebar nav button[data-tip]:focus-visible{background:color-mix(in srgb,var(--accent) 12%,var(--bg))}
 .sidebar nav button[data-future="true"]{opacity:.62}
 .sidebar nav button[data-future="true"]:hover:not(:disabled){border-color:var(--warn)}
 .future-chip{font-style:normal;font-size:.66em;letter-spacing:.04em;border:1px solid var(--warn);color:var(--warn);border-radius:99px;padding:0 5px;margin-left:6px;text-transform:uppercase}
 @media(max-width:1100px){.sidebar{width:160px}}
-@media(max-width:720px){.sidebar,.sidebar.rail-collapsed{width:auto}.sidebar nav{grid-template-columns:repeat(2,minmax(0,1fr))}.sidebar.rail-collapsed .nav-label{display:inline}.sidebar.rail-collapsed .rail-group-head{display:flex}.sidebar.rail-collapsed nav button{justify-content:flex-start;padding-inline:4px}.sidebar nav button[data-tip]::after{display:none}}
+@media(max-width:720px){.sidebar,.sidebar.rail-collapsed{width:auto;overflow:visible}.sidebar nav{grid-template-columns:repeat(2,minmax(0,1fr))}.sidebar.rail-collapsed .nav-label{display:inline}.sidebar.rail-collapsed .rail-group-head{display:flex}.sidebar.rail-collapsed nav button{justify-content:flex-start;padding-inline:4px}}
 
 /* Chat: Industrial Glass message bubbles, distinct user/AI */
 .chat-message{border-color:var(--ig-hairline)}
