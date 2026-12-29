@@ -62,3 +62,11 @@
 }
 @media (prefers-reduced-motion:reduce) { .skin-studio[data-motion="true"] * { animation:none !important; transition:none !important; } }
 @media (max-width:760px) { .skin-studio-grid { grid-template-columns:1fr; } .skin-studio { padding:14px; } .skin-studio-profile-card { grid-template-columns:54px minmax(0,1fr); } .skin-studio-profile-card .skin-studio-panel-actions { grid-column:1 / -1; flex-wrap:wrap; } }
+.skin-studio-layout-canvas { position:relative; overflow:hidden; border:1px dashed #53677d; border-radius:10px; background-image:linear-gradient(to right,rgba(121,199,255,.07) 1px,transparent 1px); background-size:calc(100% / 12) 100%; touch-action:none; }
+.skin-studio-layout-canvas.is-locked { background-image:none; }
+.skin-studio-layout-block { position:absolute; display:flex; align-items:flex-start; justify-content:space-between; gap:6px; padding:6px 8px; border:1px solid #5783a2; border-radius:8px; background:#21384a; color:#e7f2ff; cursor:grab; user-select:none; overflow:hidden; }
+.skin-studio-layout-block small { pointer-events:none; font-weight:600; }
+.skin-studio-layout-block.is-hidden-block { opacity:.45; border-style:dotted; }
+.skin-studio-layout-block.is-dragging { opacity:.7; cursor:grabbing; z-index:2; }
+.skin-studio-layout-canvas.is-locked .skin-studio-layout-block { cursor:default; }
+.skin-studio-layout-resize { position:absolute; right:2px; bottom:2px; width:14px; height:14px; cursor:nwse-resize; border-right:3px solid #79c7ff; border-bottom:3px solid #79c7ff; border-radius:0 0 6px 0; }

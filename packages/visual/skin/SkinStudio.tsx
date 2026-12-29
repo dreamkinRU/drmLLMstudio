@@ -1,17 +1,24 @@
 import React, { useEffect, useRef, useState } from "react";
 import "./SkinStudio.css";
-import type { ChangeEvent, CSSProperties, DragEvent as ReactDragEvent } from "react";
+import type { ChangeEvent, CSSProperties, DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent } from "react";
 import { fresh } from "../runtime.mjs";
 import type { Config, Palette, PanelId } from "../runtime.mjs";
 import { reorderPanel } from "../foundation.mjs";
 import { skinVariables } from "../skin-view.mjs";
 import { createSkinSession } from "./session.mjs";
 import type { SkinStorage } from "./session.mjs";
+import { moveBlock, resizeBlock, toggleLock, setDensity, setEffects, applyLayoutProfile, layoutProfileIds } from "./layout.mjs";
+import type { LayoutRect, LayoutState } from "./layout.mjs";
 import { applySkinProfile, skinProfiles } from "./profiles.mjs";
 import { RuleEditor } from "./RuleEditor";
 import { FilePicker } from "./FilePicker";
 
 type DragState = { kind: "panel"; id: PanelId } | { kind: "profile"; id: string };
+
+type LayoutDragState = {
+  id: PanelId; mode: "move" | "resize"; startX: number; startY: number; cols: number;
+  orig: LayoutRect; preview: LayoutRect; cellW: number; rowPx: number;
+};
 
 /**
  * Host-independent drmSkin Studio preview. Changes remain draft until Apply.
@@ -35,6 +42,8 @@ export function SkinStudio({ initial, onApply, storage, metrics }: {
   const [versionName, setVersionName] = useState("");
   const [drag, setDrag] = useState<DragState | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [layoutDrag, setLayoutDrag] = useState<LayoutDragState | null>(null);
+  const layoutCanvasRef = useRef<HTMLDivElement | null>(null);
   const initialRef = useRef(initial);
   const refresh = () => setSnapshot(session.current());
   const cancelDrag = () => { setDrag(null); setDropTarget(null); };
@@ -66,6 +75,47 @@ export function SkinStudio({ initial, onApply, storage, metrics }: {
   const edit = (transform: (draft: Config) => Config) => {
     try { session.edit(transform); refresh(); setError(""); }
     catch (e) { setError(e instanceof Error ? e.message : "Ошибка редактирования"); }
+  };
+  const editLayout = (transform: (layout: LayoutState) => LayoutState) => {
+    try { session.editLayout(transform); refresh(); setError(""); }
+    catch (e) { setError(e instanceof Error ? e.message : "Ошибка раскладки"); }
+  };
+  const rowHeightFor = (density: LayoutState["density"]) => density === "compact" ? 20 : density === "spacious" ? 36 : 28;
+  const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(v, max));
+  const beginLayoutDrag = (e: ReactPointerEvent, id: PanelId, mode: "move" | "resize", layout: LayoutState) => {
+    if (layout.locked) { setError("Раскладка заблокирована замком"); return; }
+    const canvas = layoutCanvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    setLayoutDrag({
+      id, mode, startX: e.clientX, startY: e.clientY, cols: layout.grid.cols, orig: layout.blocks[id],
+      preview: layout.blocks[id], cellW: rect.width / layout.grid.cols, rowPx: rowHeightFor(layout.density)
+    });
+  };
+  const moveLayoutDrag = (e: ReactPointerEvent) => {
+    setLayoutDrag(cur => {
+      if (!cur) return cur;
+      const dx = Math.round((e.clientX - cur.startX) / cur.cellW);
+      const dy = Math.round((e.clientY - cur.startY) / cur.rowPx);
+      const preview = cur.mode === "move"
+        ? { x: clamp(cur.orig.x + dx, 0, cur.cols - cur.orig.w), y: Math.max(0, cur.orig.y + dy), w: cur.orig.w, h: cur.orig.h }
+        : { x: cur.orig.x, y: cur.orig.y, w: clamp(cur.orig.w + dx, 2, cur.cols - cur.orig.x), h: clamp(cur.orig.h + dy, 2, 48) };
+      return { ...cur, preview };
+    });
+  };
+  const endLayoutDrag = () => {
+    if (!layoutDrag) return;
+    const { id, mode, orig, preview } = layoutDrag;
+    setLayoutDrag(null);
+    if (preview.x === orig.x && preview.y === orig.y && preview.w === orig.w && preview.h === orig.h) return;
+    try {
+      session.editLayout(l => mode === "move"
+        ? moveBlock(l, id, preview.x - orig.x, preview.y - orig.y)
+        : resizeBlock(l, id, preview.w, preview.h));
+      refresh(); setError("");
+    } catch (e) { setError(e instanceof Error ? e.message : "Не удалось изменить раскладку"); }
   };
   const changeSkin = (patch: Partial<Config["skin"]>) => edit(d => ({
     ...d, skin: { ...d.skin, ...patch }
@@ -147,9 +197,13 @@ export function SkinStudio({ initial, onApply, storage, metrics }: {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (file.size > 65536) { setError("Скин превышает 64 КБ"); return; }
+    if (file.size > 65536) { setError("Файл превышает 64 КБ"); return; }
     try {
-      session.importDraft(await file.text());
+      const text = await file.text();
+      let format = null;
+      try { format = JSON.parse(text)?.format ?? null; } catch { format = null; }
+      if (format === "drmlayout") session.importLayoutDraft(text);
+      else session.importDraft(text);
       refresh(); setError("");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Импорт не удался"); }
   };
@@ -163,7 +217,23 @@ export function SkinStudio({ initial, onApply, storage, metrics }: {
       setError("");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Экспорт не удался"); }
   };
+  const downloadLayout = () => {
+    try {
+      const content = session.exportLayoutDraft();
+      const url = URL.createObjectURL(new Blob([content], {type:"application/json"}));
+      const link = document.createElement("a");
+      link.href = url; link.download = "layout.drmlayout"; document.body.append(link);
+      link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setError("");
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Экспорт раскладки не удался"); }
+  };
+
   const d = snapshot.draft;
+  const layout = snapshot.layoutDraft;
+  const layoutCols = layout.grid.cols;
+  const layoutRowPx = rowHeightFor(layout.density);
+  const layoutMaxBottom = Math.max(...Object.values(layout.blocks).map(r => r.y + r.h));
+  const layoutProfileNames: Record<string, string> = { standard: "Стандарт", compact: "Компакт", focus: "Фокус" };
   const theme = skinVariables(d) as CSSProperties;
   const panelNames: Record<PanelId, string> = {
     console: "Рабочая консоль", hardware: "Ресурсы", status: "Система", plugins: "Плагины"
@@ -239,6 +309,47 @@ export function SkinStudio({ initial, onApply, storage, metrics }: {
           </div>)}
           <p className="skin-studio-note">Перетаскивайте панели между строками или карточками предпросмотра. Escape и завершение перетаскивания вне зоны вставки отменяют операцию; стрелки сохраняют клавиатурное управление.</p>
         </fieldset>
+        <fieldset><legend>Раскладка рабочего пространства</legend>
+          <div className="skin-studio-actions">
+            <button type="button" aria-pressed={layout.locked} onClick={() => editLayout(toggleLock)}>
+              {layout.locked ? "🔒 Раскладка заблокирована" : "🔓 Заблокировать раскладку"}
+            </button>
+            <button type="button" disabled={!snapshot.canUndoLayout}
+              onClick={() => { session.undoLayout(); refresh(); }}>Шаг назад</button>
+            <button type="button" disabled={!snapshot.canRedoLayout}
+              onClick={() => { session.redoLayout(); refresh(); }}>Шаг вперёд</button>
+            <label>Плотность<select value={layout.density}
+              onChange={e => editLayout(l => setDensity(l, e.target.value as LayoutState["density"]))}>
+              <option value="compact">Компактная</option><option value="comfortable">Комфортная</option>
+              <option value="spacious">Просторная</option></select></label>
+            <label>Эффекты<select value={layout.effects}
+              onChange={e => editLayout(l => setEffects(l, e.target.value as LayoutState["effects"]))}>
+              <option value="none">Без эффектов</option><option value="subtle">Сдержанные</option>
+              <option value="full">Полные</option></select></label>
+            {layoutProfileIds.map(id => <button key={id} type="button"
+              aria-label={"Профиль раскладки " + (layoutProfileNames[id] ?? id)}
+              onClick={() => editLayout(l => applyLayoutProfile(l, id))}>{layoutProfileNames[id] ?? id}</button>)}
+            <button type="button" onClick={downloadLayout}>Экспорт .drmlayout</button>
+          </div>
+          <div ref={layoutCanvasRef}
+            className={"skin-studio-layout-canvas" + (layout.locked ? " is-locked" : "")}
+            style={{ height: Math.max(8, layoutMaxBottom) * layoutRowPx + 8 }}>
+            {d.workspace.order.map(id => {
+              const r = layoutDrag?.id === id ? layoutDrag.preview : layout.blocks[id];
+              return <article key={id} data-layout-block={id}
+                className={"skin-studio-layout-block" + (d.workspace.hidden.includes(id) ? " is-hidden-block" : "") + (layoutDrag?.id === id ? " is-dragging" : "")}
+                style={{ left: `${r.x / layoutCols * 100}%`, width: `${r.w / layoutCols * 100}%`, top: r.y * layoutRowPx, height: r.h * layoutRowPx }}
+                onPointerDown={e => beginLayoutDrag(e, id, "move", layout)}
+                onPointerMove={moveLayoutDrag} onPointerUp={endLayoutDrag} onPointerCancel={endLayoutDrag}>
+                <small>{panelNames[id]}</small>
+                {!layout.locked && <span className="skin-studio-layout-resize"
+                  aria-label={"Изменить размер: " + panelNames[id]}
+                  onPointerDown={e => { e.stopPropagation(); beginLayoutDrag(e, id, "resize", layout); }} />}
+              </article>;
+            })}
+          </div>
+          <p className="skin-studio-note">Перетаскивайте блоки по сетке, меняйте размер за маркер справа снизу — перекрытия и выход за сетку отклоняются. Замок отключает редактирование. Каждый жест — один шаг отмены. Раскладка применяется вместе с темой кнопкой «Применить», сохраняется хостом рядом с .drmskin и импортируется .drmlayout-файл через общую кнопку «Импорт .drmskin».</p>
+        </fieldset>
         <fieldset><legend>Версии оформления / сохранённые профили</legend>
           <label>Название версии<input value={versionName} maxLength={80}
             placeholder="Например: Тёмная тема v2"
@@ -267,7 +378,7 @@ export function SkinStudio({ initial, onApply, storage, metrics }: {
             onClick={()=>{if(session.restore(initialRef.current)){refresh();onApply?.(session.current().active);setError("");}else setError("Проверьте настройки перед откатом.");}}>Откатить</button>
           <button type="button" onClick={()=>{session.resetDraft();refresh();setError("");}}>Заводская тема</button>
           <button type="button" onClick={download}>Экспорт .drmskin</button>
-          <FilePicker label="Импорт .drmskin" accept=".drmskin,.json,application/json" onChange={e=>void importTheme(e)}/>
+          <FilePicker label="Импорт .drmskin" accept=".drmskin,.drmlayout,.json,application/json" onChange={e=>void importTheme(e)}/>
         </div>
         {error && <p role="alert" className="skin-studio-error">{error}</p>}
       </div>
