@@ -169,6 +169,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "drm-memory"
+version = "0.0.0"
+dependencies = [
+ "drm-contracts",
+ "drm-storage",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "drm-obs"
 version = "0.0.0"
 dependencies = [
