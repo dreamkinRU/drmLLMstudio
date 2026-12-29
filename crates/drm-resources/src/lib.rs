@@ -275,3 +275,4 @@ mod tests {
 }
 
 pub mod placement;
+pub mod telemetry;
