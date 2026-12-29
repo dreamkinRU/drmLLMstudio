@@ -11,6 +11,7 @@ members = [
     "crates/drm-obs",
     "crates/drm-memory",
     "crates/drm-capability",
+    "crates/drm-router",
 ]
 exclude = ["tools/llama-native", "apps/desktop/src-tauri", "tools/sandbox-compat", "tools/sandbox-compat/upstream"]
 resolver = "2"

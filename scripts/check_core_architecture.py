@@ -14,6 +14,8 @@ EXPECTED = {
     "drm-obs": set(),
     "drm-memory": {"drm-contracts", "drm-storage"},
     "drm-capability": {"drm-contracts"},
+    "drm-router": {"drm-contracts"},
+    # WP A4: router depends only on shared contracts; no cycles.
     # Composition root wires the LLM domain; Foundation remains independent.
     "drm-composition": {"drm-llm", "drm-contracts", "drm-runtime", "drm-storage", "drm-policy", "drm-resources", "drm-platform"},
 }

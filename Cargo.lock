@@ -217,6 +217,13 @@ name = "drm-resources"
 version = "0.0.0"
 
 [[package]]
+name = "drm-router"
+version = "0.0.0"
+dependencies = [
+ "drm-contracts",
+]
+
+[[package]]
 name = "drm-runtime"
 version = "0.0.0"
 
