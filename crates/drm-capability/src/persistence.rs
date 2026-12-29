@@ -28,7 +28,11 @@ pub struct StoreSnapshot {
     pub journal_head: u64,
 }
 
-pub fn serialize_snapshot(grants: &[Grant], full_access: &FullAccessToggle, journal_head: u64) -> String {
+pub fn serialize_snapshot(
+    grants: &[Grant],
+    full_access: &FullAccessToggle,
+    journal_head: u64,
+) -> String {
     serde_json::to_string(&StoreSnapshot {
         format: STORE_FORMAT.to_string(),
         version: STORE_VERSION,
@@ -46,8 +50,8 @@ pub fn parse_snapshot(raw: &str) -> Result<StoreSnapshot, CapabilityError> {
     if raw.is_empty() || raw.len() > MAX_SNAPSHOT_BYTES {
         return Err(CapabilityError::Snapshot("size".into()));
     }
-    let snapshot: StoreSnapshot = serde_json::from_str(raw)
-        .map_err(|e| CapabilityError::Snapshot(format!("json:{e}")))?;
+    let snapshot: StoreSnapshot =
+        serde_json::from_str(raw).map_err(|e| CapabilityError::Snapshot(format!("json:{e}")))?;
     if snapshot.format != STORE_FORMAT {
         return Err(CapabilityError::Snapshot("format".into()));
     }

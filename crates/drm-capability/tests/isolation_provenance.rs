@@ -1,6 +1,6 @@
 use drm_capability::{
-    verify_pre_resume, verify_provenance, CapabilityError, GpuPolicy, IsolationRequest,
-    JobLimits, NetworkPolicy, PreResumeProof, ProvenancePolicy, ProvenanceRecord,
+    verify_pre_resume, verify_provenance, CapabilityError, GpuPolicy, IsolationRequest, JobLimits,
+    NetworkPolicy, PreResumeProof, ProvenancePolicy, ProvenanceRecord,
 };
 
 fn proof() -> PreResumeProof {
@@ -43,7 +43,11 @@ fn windows_isolation_contract_verifies_complete_proof_only() {
     assert!(verify_pre_resume(&req, &p).is_ok());
 
     let custom = IsolationRequest {
-        job_limits: JobLimits { memory_mb: 128, max_processes: 1, wall_time_sec: 30 },
+        job_limits: JobLimits {
+            memory_mb: 128,
+            max_processes: 1,
+            wall_time_sec: 30,
+        },
         network: NetworkPolicy::LoopbackOnly,
         gpu: GpuPolicy::Deny,
         ..IsolationRequest::default()
@@ -86,6 +90,9 @@ fn provenance_requires_sha256_shaped_digest_source_and_signature() {
         Err(CapabilityError::MissingProvenance(_))
     ));
     // signature not required -> allowed when policy says so
-    let relaxed = ProvenancePolicy { require_signature: false, allowed_sources: vec![] };
+    let relaxed = ProvenancePolicy {
+        require_signature: false,
+        allowed_sources: vec![],
+    };
     assert!(verify_provenance(&no_sig, &relaxed, "demo").is_ok());
 }

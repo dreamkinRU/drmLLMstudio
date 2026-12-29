@@ -51,8 +51,13 @@ pub struct AuditFinding {
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID_LEN
-        && id.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+        && id
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
 }
 
 /// Deny-default registry. Registration is the only way a capability exists;
@@ -89,7 +94,8 @@ impl Registry {
     }
 
     pub fn require(&self, id: &str) -> Result<&Capability, CapabilityError> {
-        self.get(id).ok_or_else(|| CapabilityError::UnknownCapability(id.to_string()))
+        self.get(id)
+            .ok_or_else(|| CapabilityError::UnknownCapability(id.to_string()))
     }
 
     pub fn list(&self) -> Vec<&Capability> {
@@ -108,10 +114,17 @@ impl Registry {
     pub fn check_scopes(&self, id: &str, requested: &ScopeSet) -> Result<(), CapabilityError> {
         let capability = self.require(id)?;
         if !requested.is_subset_of(&capability.scopes) {
-            let extra: Vec<Scope> = requested.iter().filter(|s| !capability.scopes.contains(*s)).collect();
+            let extra: Vec<Scope> = requested
+                .iter()
+                .filter(|s| !capability.scopes.contains(*s))
+                .collect();
             return Err(CapabilityError::DeniedByPolicy(format!(
                 "{id}: scopes not declared: {}",
-                extra.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(",")
+                extra
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",")
             )));
         }
         Ok(())
@@ -132,7 +145,11 @@ pub fn audit_registry(registry: &Registry) -> Vec<AuditFinding> {
         }
         if capability.scopes.is_empty() {
             findings.push(AuditFinding {
-                severity: if capability.dangerous { Severity::Error } else { Severity::Warning },
+                severity: if capability.dangerous {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                },
                 capability: capability.id.clone(),
                 message: if capability.dangerous {
                     "dangerous capability without scopes".into()

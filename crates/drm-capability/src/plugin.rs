@@ -49,7 +49,9 @@ pub fn parse_plugin_manifest(raw: &str) -> Result<PluginManifest, CapabilityErro
         return Err(CapabilityError::InvalidManifest("entry".into()));
     }
     if manifest.capabilities.is_empty() {
-        return Err(CapabilityError::InvalidManifest("capabilities required".into()));
+        return Err(CapabilityError::InvalidManifest(
+            "capabilities required".into(),
+        ));
     }
     Ok(manifest)
 }

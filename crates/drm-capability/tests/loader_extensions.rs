@@ -1,7 +1,7 @@
 use drm_capability::{
     load_plugin, load_skill, parse_plugin_manifest, parse_skill_manifest, Capability,
-    CapabilityError, CapabilityKind, Grant, Journal, LoadDecision, ProvenancePolicy,
-    Registry, Scope, ScopeSet,
+    CapabilityError, CapabilityKind, Grant, Journal, LoadDecision, ProvenancePolicy, Registry,
+    Scope, ScopeSet,
 };
 
 fn registry() -> Registry {
@@ -36,7 +36,11 @@ fn grant(capability_id: &str, scopes: &[Scope], seq: u64) -> Grant {
 }
 
 fn plugin_manifest_json(capabilities: &[&str]) -> String {
-    let caps = capabilities.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(",");
+    let caps = capabilities
+        .iter()
+        .map(|c| format!("\"{c}\""))
+        .collect::<Vec<_>>()
+        .join(",");
     format!(
         r#"{{"format":"drmplugin","version":1,"id":"demo.plugin","name":"Demo","summary":"demo",
             "capabilities":[{caps}],"scopes":["read"],"entry":"main.js",
@@ -48,8 +52,14 @@ fn plugin_manifest_json(capabilities: &[&str]) -> String {
 #[test]
 fn plugin_manifest_parsing_rejects_foreign_payloads() {
     assert!(parse_plugin_manifest(&plugin_manifest_json(&["fs.read"])).is_ok());
-    assert!(parse_plugin_manifest(&plugin_manifest_json(&["fs.read"]).replace("drmplugin", "other")).is_err());
-    assert!(parse_plugin_manifest(&plugin_manifest_json(&["fs.read"]).replace("\"version\":1", "\"version\":9")).is_err());
+    assert!(parse_plugin_manifest(
+        &plugin_manifest_json(&["fs.read"]).replace("drmplugin", "other")
+    )
+    .is_err());
+    assert!(parse_plugin_manifest(
+        &plugin_manifest_json(&["fs.read"]).replace("\"version\":1", "\"version\":9")
+    )
+    .is_err());
     assert!(parse_plugin_manifest("not json").is_err());
     assert!(parse_plugin_manifest(&plugin_manifest_json(&[])).is_err());
 }
@@ -96,7 +106,8 @@ fn loader_admits_only_granted_plugins_and_journals_decisions() {
     }
 
     // declared scopes not covered by any grant -> rejected
-    let uncovered = plugin_manifest_json(&["fs.read"]).replace("\"scopes\":[\"read\"]", "\"scopes\":[\"network\"]");
+    let uncovered = plugin_manifest_json(&["fs.read"])
+        .replace("\"scopes\":[\"read\"]", "\"scopes\":[\"network\"]");
     let manifest = parse_plugin_manifest(&uncovered).unwrap();
     match load_plugin(&manifest, &registry, &grants, &mut journal, &policy) {
         LoadDecision::Rejected(reason) => assert!(reason.contains("not covered"), "{reason}"),
@@ -118,7 +129,10 @@ fn skill_manifest_and_loader_follow_the_same_rules() {
     assert!(parse_skill_manifest(&skill_json.replace("drmskill", "x")).is_err());
     // tool without scopes is rejected
     let bad = skill_json.replace("\"scopes\":[\"read\"]", "\"scopes\":[]");
-    assert!(matches!(parse_skill_manifest(&bad), Err(CapabilityError::InvalidManifest(_))));
+    assert!(matches!(
+        parse_skill_manifest(&bad),
+        Err(CapabilityError::InvalidManifest(_))
+    ));
 
     let registry = registry();
     let grants = vec![grant("fs.read", &[Scope::Read], 1)];

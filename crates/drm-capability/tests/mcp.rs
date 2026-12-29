@@ -32,10 +32,16 @@ fn server_contract_validation() {
     validate_server_contract(&server()).unwrap();
     let mut bad = server();
     bad.tools[0].scopes = ScopeSet::single(Scope::Read); // missing mcp scope
-    assert!(matches!(validate_server_contract(&bad), Err(CapabilityError::McpContract(_))));
+    assert!(matches!(
+        validate_server_contract(&bad),
+        Err(CapabilityError::McpContract(_))
+    ));
     let mut dup = server();
     dup.tools.push(dup.tools[0].clone());
-    assert!(matches!(validate_server_contract(&dup), Err(CapabilityError::McpContract(_))));
+    assert!(matches!(
+        validate_server_contract(&dup),
+        Err(CapabilityError::McpContract(_))
+    ));
 }
 
 #[test]

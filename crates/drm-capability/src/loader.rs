@@ -31,7 +31,9 @@ fn resolve_grants(
         let capability = registry.require(capability_id)?;
         let grant = grants
             .iter()
-            .find(|g| g.capability_id == *capability_id && g.status == crate::grant::GrantStatus::Active)
+            .find(|g| {
+                g.capability_id == *capability_id && g.status == crate::grant::GrantStatus::Active
+            })
             .ok_or_else(|| CapabilityError::NotGranted(capability_id.clone()))?;
         let grant = effective_grant(grant, now_seq)?;
         if !grant.scopes.is_subset_of(&capability.scopes) {
@@ -72,7 +74,8 @@ pub fn load_plugin(
 ) -> LoadDecision {
     let attempt: Result<Vec<(String, String)>, CapabilityError> = (|| {
         verify_provenance(&manifest.provenance, provenance_policy, &manifest.id)?;
-        let resolved = resolve_grants(registry, grants, &manifest.capabilities, journal.head_seq())?;
+        let resolved =
+            resolve_grants(registry, grants, &manifest.capabilities, journal.head_seq())?;
         if !scopes_covered(&manifest.scopes, &resolved, grants) {
             return Err(CapabilityError::DeniedByPolicy(format!(
                 "{}: declared scopes not covered by grants",
@@ -83,7 +86,10 @@ pub fn load_plugin(
     })();
     match attempt {
         Ok(resolved) => {
-            journal.append(JournalEvent::ExtensionLoaded { kind: "plugin".into(), id: manifest.id.clone() });
+            journal.append(JournalEvent::ExtensionLoaded {
+                kind: "plugin".into(),
+                id: manifest.id.clone(),
+            });
             LoadDecision::Loaded(LoadedExtension {
                 kind: "plugin",
                 id: manifest.id.clone(),
@@ -110,7 +116,11 @@ pub fn load_skill(
     grants: &[Grant],
     journal: &mut Journal,
 ) -> LoadDecision {
-    let capabilities: Vec<String> = manifest.tools.iter().map(|t| t.requires_capability.clone()).collect();
+    let capabilities: Vec<String> = manifest
+        .tools
+        .iter()
+        .map(|t| t.requires_capability.clone())
+        .collect();
     let attempt = (|| -> Result<Vec<(String, String)>, CapabilityError> {
         let resolved = resolve_grants(registry, grants, &capabilities, journal.head_seq())?;
         for tool in &manifest.tools {
@@ -125,7 +135,10 @@ pub fn load_skill(
     })();
     match attempt {
         Ok(resolved) => {
-            journal.append(JournalEvent::ExtensionLoaded { kind: "skill".into(), id: manifest.id.clone() });
+            journal.append(JournalEvent::ExtensionLoaded {
+                kind: "skill".into(),
+                id: manifest.id.clone(),
+            });
             LoadDecision::Loaded(LoadedExtension {
                 kind: "skill",
                 id: manifest.id.clone(),

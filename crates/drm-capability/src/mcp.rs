@@ -52,15 +52,32 @@ pub struct McpClientContract {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "payload")]
 pub enum McpMessage {
-    Request { id: u64, method: String, params: Value },
-    Response { id: u64, result: Value },
-    Error { id: u64, code: i64, message: String },
-    Notification { method: String, params: Value },
+    Request {
+        id: u64,
+        method: String,
+        params: Value,
+    },
+    Response {
+        id: u64,
+        result: Value,
+    },
+    Error {
+        id: u64,
+        code: i64,
+        message: String,
+    },
+    Notification {
+        method: String,
+        params: Value,
+    },
 }
 
 fn validate_tool_spec(tool: &McpToolSpec) -> Result<(), CapabilityError> {
     if !valid_id(&tool.name) || !valid_id(&tool.required_capability) {
-        return Err(CapabilityError::McpContract(format!("invalid tool id: {}", tool.name)));
+        return Err(CapabilityError::McpContract(format!(
+            "invalid tool id: {}",
+            tool.name
+        )));
     }
     if !tool.scopes.contains(Scope::Mcp) {
         return Err(CapabilityError::McpContract(format!(
@@ -79,7 +96,10 @@ pub fn validate_server_contract(server: &McpServerContract) -> Result<(), Capabi
     for tool in &server.tools {
         validate_tool_spec(tool)?;
         if !seen.insert(tool.name.clone()) {
-            return Err(CapabilityError::McpContract(format!("duplicate tool {}", tool.name)));
+            return Err(CapabilityError::McpContract(format!(
+                "duplicate tool {}",
+                tool.name
+            )));
         }
     }
     Ok(())
@@ -103,13 +123,17 @@ pub fn validate_client_against_server(
         server.tools.iter().map(|t| t.name.as_str()).collect();
     for tool_name in &client.allowed_tools {
         if !server_tool_names.contains(tool_name.as_str()) {
-            return Err(CapabilityError::McpContract(format!("tool not exposed: {tool_name}")));
+            return Err(CapabilityError::McpContract(format!(
+                "tool not exposed: {tool_name}"
+            )));
         }
     }
     let mut permitted = server.required_scopes.clone();
     permitted = ScopeSet::from_scopes(permitted.iter().chain([Scope::Mcp]));
     if !client.scopes.is_subset_of(&permitted) {
-        return Err(CapabilityError::McpContract("client scopes exceed server policy".into()));
+        return Err(CapabilityError::McpContract(
+            "client scopes exceed server policy".into(),
+        ));
     }
     Ok(())
 }

@@ -18,7 +18,13 @@ pub enum Scope {
 
 impl Scope {
     pub const WIRE_VALUES: &'static [&'static str] = &[
-        "read", "write", "execute", "filesystem", "network", "mcp", "ui",
+        "read",
+        "write",
+        "execute",
+        "filesystem",
+        "network",
+        "mcp",
+        "ui",
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -67,7 +73,9 @@ impl ScopeSet {
     }
 
     pub fn from_scopes<I: IntoIterator<Item = Scope>>(scopes: I) -> Self {
-        Self { scopes: scopes.into_iter().collect() }
+        Self {
+            scopes: scopes.into_iter().collect(),
+        }
     }
 
     pub fn single(scope: Scope) -> Self {

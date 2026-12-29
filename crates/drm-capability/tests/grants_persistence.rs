@@ -23,8 +23,14 @@ fn registry() -> Registry {
 fn full_access_toggle_requires_explicit_reasoned_transitions() {
     let mut toggle = FullAccessToggle::new();
     assert!(!toggle.is_granted());
-    assert!(matches!(toggle.grant(1), Err(CapabilityError::InvalidTransitionState)));
-    assert!(matches!(toggle.revoke(), Err(CapabilityError::InvalidTransitionState)));
+    assert!(matches!(
+        toggle.grant(1),
+        Err(CapabilityError::InvalidTransitionState)
+    ));
+    assert!(matches!(
+        toggle.revoke(),
+        Err(CapabilityError::InvalidTransitionState)
+    ));
     assert!(toggle.request("alice", "").is_err());
     toggle.request("alice", "debug incident").unwrap();
     assert!(toggle.request("bob", "again").is_err());
@@ -58,10 +64,16 @@ fn grant_lifecycle_effective_revoked_and_expired() {
     )
     .with_expiry(10);
     assert!(effective_grant(&expiring, 9).is_ok());
-    assert!(matches!(effective_grant(&expiring, 10), Err(CapabilityError::GrantExpired(_))));
+    assert!(matches!(
+        effective_grant(&expiring, 10),
+        Err(CapabilityError::GrantExpired(_))
+    ));
     grant.revoke();
     assert_eq!(grant.status, GrantStatus::Revoked);
-    assert!(matches!(effective_grant(&grant, 5), Err(CapabilityError::GrantRevoked(_))));
+    assert!(matches!(
+        effective_grant(&grant, 5),
+        Err(CapabilityError::GrantRevoked(_))
+    ));
 }
 
 #[test]
@@ -86,7 +98,9 @@ fn snapshot_roundtrip_and_tamper_rejection() {
     assert!(parse_snapshot("not json").is_err());
     assert!(parse_snapshot(&raw.replace(STORE_FORMAT, "other")).is_err());
     assert!(parse_snapshot(&raw.replace("\"version\":1", "\"version\":2")).is_err());
-    assert!(parse_snapshot(&raw.replace("\"journalHead\":3", "\"journalHead\":3,\"extra\":1")).is_err());
+    assert!(
+        parse_snapshot(&raw.replace("\"journalHead\":3", "\"journalHead\":3,\"extra\":1")).is_err()
+    );
     assert!(parse_snapshot(&"x".repeat(300 * 1024)).is_err());
 
     // grant referencing an unknown capability is rejected against registry

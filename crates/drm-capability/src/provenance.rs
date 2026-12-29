@@ -27,12 +27,18 @@ pub struct ProvenancePolicy {
 
 impl Default for ProvenancePolicy {
     fn default() -> Self {
-        Self { require_signature: true, allowed_sources: Vec::new() }
+        Self {
+            require_signature: true,
+            allowed_sources: Vec::new(),
+        }
     }
 }
 
 fn valid_digest(digest: &str) -> bool {
-    digest.len() == 64 && digest.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    digest.len() == 64
+        && digest
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
 pub fn verify_provenance(

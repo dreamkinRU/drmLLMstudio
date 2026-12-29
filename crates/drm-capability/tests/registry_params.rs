@@ -19,7 +19,10 @@ fn capability(id: &str, scopes: ScopeSet, dangerous: bool) -> Capability {
 fn registry_is_deny_default_and_rejects_duplicates_and_bad_ids() {
     let mut registry = Registry::new();
     assert!(registry.get("fs.read").is_none());
-    assert!(matches!(registry.require("fs.read"), Err(CapabilityError::UnknownCapability(_))));
+    assert!(matches!(
+        registry.require("fs.read"),
+        Err(CapabilityError::UnknownCapability(_))
+    ));
     registry
         .register(capability("fs.read", ScopeSet::single(Scope::Read), false))
         .unwrap();
@@ -44,9 +47,14 @@ fn scope_subset_check_denies_undeclared_scopes() {
     registry
         .register(capability("fs.read", ScopeSet::single(Scope::Read), false))
         .unwrap();
-    registry.check_scopes("fs.read", &ScopeSet::single(Scope::Read)).unwrap();
+    registry
+        .check_scopes("fs.read", &ScopeSet::single(Scope::Read))
+        .unwrap();
     assert!(matches!(
-        registry.check_scopes("fs.read", &ScopeSet::from_scopes([Scope::Read, Scope::Write])),
+        registry.check_scopes(
+            "fs.read",
+            &ScopeSet::from_scopes([Scope::Read, Scope::Write])
+        ),
         Err(CapabilityError::DeniedByPolicy(_))
     ));
 }
@@ -54,13 +62,23 @@ fn scope_subset_check_denies_undeclared_scopes() {
 #[test]
 fn audit_flags_scopeless_and_dangerous_capabilities() {
     let mut registry = Registry::new();
-    registry.register(capability("plain", ScopeSet::new(), false)).unwrap();
     registry
-        .register(capability("exec.run", ScopeSet::single(Scope::Execute), true))
+        .register(capability("plain", ScopeSet::new(), false))
+        .unwrap();
+    registry
+        .register(capability(
+            "exec.run",
+            ScopeSet::single(Scope::Execute),
+            true,
+        ))
         .unwrap();
     let findings = audit_registry(&registry);
-    assert!(findings.iter().any(|f| f.capability == "plain" && f.message.contains("no scopes")));
-    assert!(findings.iter().any(|f| f.capability == "exec.run" && f.message.contains("explicit grant")));
+    assert!(findings
+        .iter()
+        .any(|f| f.capability == "plain" && f.message.contains("no scopes")));
+    assert!(findings
+        .iter()
+        .any(|f| f.capability == "exec.run" && f.message.contains("explicit grant")));
 }
 
 fn schema() -> Vec<ParamSchema> {
@@ -93,7 +111,10 @@ fn schema() -> Vec<ParamSchema> {
 }
 
 fn args(pairs: &[(&str, ParamValue)]) -> drm_capability::TypedParams {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect::<BTreeMap<_, _>>()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect::<BTreeMap<_, _>>()
 }
 
 #[test]

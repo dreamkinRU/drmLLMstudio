@@ -87,8 +87,15 @@ pub fn effective_grant(grant: &Grant, now_seq: u64) -> Result<&Grant, Capability
 #[serde(rename_all = "camelCase", tag = "state", content = "details")]
 pub enum FullAccessState {
     Denied,
-    Requested { by: String, reason: String },
-    Granted { by: String, reason: String, journal_seq: u64 },
+    Requested {
+        by: String,
+        reason: String,
+    },
+    Granted {
+        by: String,
+        reason: String,
+        journal_seq: u64,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -107,7 +114,10 @@ impl Default for FullAccessToggle {
 
 impl FullAccessToggle {
     pub fn new() -> Self {
-        Self { state: FullAccessState::Denied, history_len: 0 }
+        Self {
+            state: FullAccessState::Denied,
+            history_len: 0,
+        }
     }
 
     pub fn is_granted(&self) -> bool {
@@ -123,7 +133,10 @@ impl FullAccessToggle {
         if reason.trim().is_empty() {
             return Err(CapabilityError::InvalidParams("reason required".into()));
         }
-        self.state = FullAccessState::Requested { by: by.to_string(), reason: reason.to_string() };
+        self.state = FullAccessState::Requested {
+            by: by.to_string(),
+            reason: reason.to_string(),
+        };
         self.history_len += 1;
         Ok(())
     }

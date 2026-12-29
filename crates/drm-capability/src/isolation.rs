@@ -60,7 +60,11 @@ impl Default for IsolationRequest {
     fn default() -> Self {
         Self {
             app_container: true,
-            job_limits: JobLimits { memory_mb: 512, max_processes: 4, wall_time_sec: 300 },
+            job_limits: JobLimits {
+                memory_mb: 512,
+                max_processes: 4,
+                wall_time_sec: 300,
+            },
             env_clear: true,
             network: NetworkPolicy::Deny,
             gpu: GpuPolicy::Deny,

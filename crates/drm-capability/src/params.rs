@@ -58,7 +58,10 @@ fn value_matches(kind: &ParamType, value: &ParamValue) -> bool {
 
 /// Validate raw arguments against a schema. Unknown arguments are denied,
 /// missing required arguments are denied, defaults are filled in.
-pub fn validate_params(schema: &[ParamSchema], args: &TypedParams) -> Result<TypedParams, CapabilityError> {
+pub fn validate_params(
+    schema: &[ParamSchema],
+    args: &TypedParams,
+) -> Result<TypedParams, CapabilityError> {
     let mut out = TypedParams::new();
     for param in schema {
         match args.get(&param.name) {
@@ -93,7 +96,9 @@ pub fn validate_params(schema: &[ParamSchema], args: &TypedParams) -> Result<Typ
     }
     for key in args.keys() {
         if !schema.iter().any(|p| &p.name == key) {
-            return Err(CapabilityError::InvalidParams(format!("{key}: unknown argument")));
+            return Err(CapabilityError::InvalidParams(format!(
+                "{key}: unknown argument"
+            )));
         }
     }
     Ok(out)

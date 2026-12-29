@@ -29,12 +29,10 @@ mod scope;
 mod skill;
 
 pub use error::CapabilityError;
-pub use grant::{
-    FullAccessState, FullAccessToggle, Grant, GrantId, GrantStatus, effective_grant,
-};
+pub use grant::{effective_grant, FullAccessState, FullAccessToggle, Grant, GrantId, GrantStatus};
 pub use isolation::{
-    verify_pre_resume, GpuPolicy, IsolationContract, IsolationRequest, JobLimits,
-    NetworkPolicy, PreResumeProof,
+    verify_pre_resume, GpuPolicy, IsolationContract, IsolationRequest, JobLimits, NetworkPolicy,
+    PreResumeProof,
 };
 pub use journal::{Journal, JournalEntry, JournalEvent, JOURNAL_HASH_NOTE};
 pub use loader::{load_plugin, load_skill, LoadDecision, LoadedExtension};

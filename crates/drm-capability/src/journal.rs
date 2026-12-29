@@ -11,16 +11,41 @@ pub const JOURNAL_HASH_NOTE: &str =
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "event", content = "data")]
 pub enum JournalEvent {
-    GrantIssued { grant_id: GrantId, capability_id: String },
-    GrantRevoked { grant_id: GrantId },
-    AccessDenied { capability_id: String, reason: String },
-    FullAccessRequested { by: String, reason: String },
-    FullAccessGranted { by: String, journal_seq: u64 },
+    GrantIssued {
+        grant_id: GrantId,
+        capability_id: String,
+    },
+    GrantRevoked {
+        grant_id: GrantId,
+    },
+    AccessDenied {
+        capability_id: String,
+        reason: String,
+    },
+    FullAccessRequested {
+        by: String,
+        reason: String,
+    },
+    FullAccessGranted {
+        by: String,
+        journal_seq: u64,
+    },
     FullAccessDenied,
     FullAccessRevoked,
-    CapabilityCalled { capability_id: String, params_digest: String, outcome: String },
-    ExtensionLoaded { kind: String, id: String },
-    ExtensionRejected { kind: String, id: String, reason: String },
+    CapabilityCalled {
+        capability_id: String,
+        params_digest: String,
+        outcome: String,
+    },
+    ExtensionLoaded {
+        kind: String,
+        id: String,
+    },
+    ExtensionRejected {
+        kind: String,
+        id: String,
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -64,7 +89,12 @@ impl Journal {
         let prev_hash = self.entries.last().map(|e| e.hash).unwrap_or(0);
         let seq = self.entries.len() as u64 + 1;
         let hash = entry_hash(seq, prev_hash, &event);
-        let entry = JournalEntry { seq, event, prev_hash, hash };
+        let entry = JournalEntry {
+            seq,
+            event,
+            prev_hash,
+            hash,
+        };
         self.entries.push(entry.clone());
         entry
     }

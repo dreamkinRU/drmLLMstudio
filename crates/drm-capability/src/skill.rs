@@ -54,7 +54,10 @@ pub fn parse_skill_manifest(raw: &str) -> Result<SkillManifest, CapabilityError>
     }
     for tool in &skill.tools {
         if !valid_id(&tool.name) || !valid_id(&tool.requires_capability) {
-            return Err(CapabilityError::InvalidManifest(format!("tool id: {}", tool.name)));
+            return Err(CapabilityError::InvalidManifest(format!(
+                "tool id: {}",
+                tool.name
+            )));
         }
         if tool.scopes.is_empty() {
             return Err(CapabilityError::InvalidManifest(format!(
