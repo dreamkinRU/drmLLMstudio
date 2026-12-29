@@ -9,6 +9,7 @@ members = [
     "crates/drm-composition",
     "crates/drm-llm",
     "crates/drm-obs",
+    "crates/drm-ecosystem",
     "crates/drm-memory",
     "crates/drm-capability",
     "crates/drm-router",

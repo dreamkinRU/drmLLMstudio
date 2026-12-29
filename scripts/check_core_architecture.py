@@ -12,6 +12,7 @@ EXPECTED = {
     "drm-platform": set(),
     "drm-llm": set(),
     "drm-obs": set(),
+    "drm-ecosystem": set(),
     "drm-memory": {"drm-contracts", "drm-storage"},
     "drm-capability": {"drm-contracts"},
     "drm-router": {"drm-contracts"},
