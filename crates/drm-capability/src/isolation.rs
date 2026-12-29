@@ -6,31 +6,21 @@ use serde::{Deserialize, Serialize};
 /// complete and consistent. It performs no OS calls and contains no unsafe;
 /// enforcement belongs to the host (AppContainer token, owned Job object).
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NetworkPolicy {
+    #[default]
     Deny,
     LoopbackOnly,
     AllowList(Vec<String>),
 }
 
-impl Default for NetworkPolicy {
-    fn default() -> Self {
-        Self::Deny
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GpuPolicy {
+    #[default]
     Deny,
     Allow,
-}
-
-impl Default for GpuPolicy {
-    fn default() -> Self {
-        Self::Deny
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -136,7 +126,7 @@ pub fn verify_pre_resume(
         job_limits: request.job_limits.clone(),
         env_clear: request.env_clear,
         network: request.network.clone(),
-        gpu: request.gpu.clone(),
+        gpu: request.gpu,
         verified_sid: proof.actual_sid.clone(),
     })
 }

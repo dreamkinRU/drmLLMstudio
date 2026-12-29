@@ -36,8 +36,10 @@ fn windows_isolation_contract_verifies_complete_proof_only() {
     assert!(verify_pre_resume(&request, &no_cap).is_err());
 
     // non-AppContainer request skips the token check but keeps the rest
-    let mut req = IsolationRequest::default();
-    req.app_container = false;
+    let req = IsolationRequest {
+        app_container: false,
+        ..IsolationRequest::default()
+    };
     let mut p = proof();
     p.token_is_app_container = false;
     assert!(verify_pre_resume(&req, &p).is_ok());
