@@ -197,9 +197,13 @@ export function SkinStudio({ initial, onApply, storage, metrics }: {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (file.size > 65536) { setError("Скин превышает 64 КБ"); return; }
+    if (file.size > 65536) { setError("Файл превышает 64 КБ"); return; }
     try {
-      session.importDraft(await file.text());
+      const text = await file.text();
+      let format = null;
+      try { format = JSON.parse(text)?.format ?? null; } catch { format = null; }
+      if (format === "drmlayout") session.importLayoutDraft(text);
+      else session.importDraft(text);
       refresh(); setError("");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Импорт не удался"); }
   };
@@ -223,16 +227,7 @@ export function SkinStudio({ initial, onApply, storage, metrics }: {
       setError("");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Экспорт раскладки не удался"); }
   };
-  const importLayoutFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    if (file.size > 65536) { setError("Раскладка превышает 64 КБ"); return; }
-    try {
-      session.importLayoutDraft(await file.text());
-      refresh(); setError("");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Импорт раскладки не удался"); }
-  };
+
   const d = snapshot.draft;
   const layout = snapshot.layoutDraft;
   const layoutCols = layout.grid.cols;
@@ -320,9 +315,9 @@ export function SkinStudio({ initial, onApply, storage, metrics }: {
               {layout.locked ? "🔒 Раскладка заблокирована" : "🔓 Заблокировать раскладку"}
             </button>
             <button type="button" disabled={!snapshot.canUndoLayout}
-              onClick={() => { session.undoLayout(); refresh(); }}>Отменить шаг</button>
+              onClick={() => { session.undoLayout(); refresh(); }}>Шаг назад</button>
             <button type="button" disabled={!snapshot.canRedoLayout}
-              onClick={() => { session.redoLayout(); refresh(); }}>Повторить шаг</button>
+              onClick={() => { session.redoLayout(); refresh(); }}>Шаг вперёд</button>
             <label>Плотность<select value={layout.density}
               onChange={e => editLayout(l => setDensity(l, e.target.value as LayoutState["density"]))}>
               <option value="compact">Компактная</option><option value="comfortable">Комфортная</option>
@@ -335,8 +330,6 @@ export function SkinStudio({ initial, onApply, storage, metrics }: {
               aria-label={"Профиль раскладки " + (layoutProfileNames[id] ?? id)}
               onClick={() => editLayout(l => applyLayoutProfile(l, id))}>{layoutProfileNames[id] ?? id}</button>)}
             <button type="button" onClick={downloadLayout}>Экспорт .drmlayout</button>
-            <FilePicker label="Импорт .drmlayout" accept=".drmlayout,.json,application/json"
-              onChange={e => void importLayoutFile(e)}/>
           </div>
           <div ref={layoutCanvasRef}
             className={"skin-studio-layout-canvas" + (layout.locked ? " is-locked" : "")}
@@ -355,7 +348,7 @@ export function SkinStudio({ initial, onApply, storage, metrics }: {
               </article>;
             })}
           </div>
-          <p className="skin-studio-note">Перетаскивайте блоки по сетке, меняйте размер за маркер справа снизу — перекрытия и выход за сетку отклоняются. Замок отключает редактирование. Каждый жест — один шаг отмены. Раскладка применяется вместе с темой кнопкой «Применить» и сохраняется хостом рядом с .drmskin.</p>
+          <p className="skin-studio-note">Перетаскивайте блоки по сетке, меняйте размер за маркер справа снизу — перекрытия и выход за сетку отклоняются. Замок отключает редактирование. Каждый жест — один шаг отмены. Раскладка применяется вместе с темой кнопкой «Применить», сохраняется хостом рядом с .drmskin и импортируется .drmlayout-файл через общую кнопку «Импорт .drmskin».</p>
         </fieldset>
         <fieldset><legend>Версии оформления / сохранённые профили</legend>
           <label>Название версии<input value={versionName} maxLength={80}
@@ -385,7 +378,7 @@ export function SkinStudio({ initial, onApply, storage, metrics }: {
             onClick={()=>{if(session.restore(initialRef.current)){refresh();onApply?.(session.current().active);setError("");}else setError("Проверьте настройки перед откатом.");}}>Откатить</button>
           <button type="button" onClick={()=>{session.resetDraft();refresh();setError("");}}>Заводская тема</button>
           <button type="button" onClick={download}>Экспорт .drmskin</button>
-          <FilePicker label="Импорт .drmskin" accept=".drmskin,.json,application/json" onChange={e=>void importTheme(e)}/>
+          <FilePicker label="Импорт .drmskin" accept=".drmskin,.drmlayout,.json,application/json" onChange={e=>void importTheme(e)}/>
         </div>
         {error && <p role="alert" className="skin-studio-error">{error}</p>}
       </div>
