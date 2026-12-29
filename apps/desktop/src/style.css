@@ -154,7 +154,8 @@
    The workspace row is capped to the shell height so a long rail never stretches
    the page; the rail scrolls internally and tooltips use the native title. */
 @media(min-width:721px){.workspace{grid-template-rows:minmax(0,1fr)}}
-.sidebar{width:var(--rail-w);transition:width var(--ig-duration) ease;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.sidebar{width:var(--rail-w);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.motion:not(.economy) .sidebar{transition:background-color .28s ease,border-color .28s ease,box-shadow .28s ease,width var(--ig-duration) ease}
 .sidebar.rail-collapsed{width:var(--rail-w-collapsed)}
 .rail-head{display:flex;justify-content:flex-end}
 .sidebar.rail-collapsed .rail-head{justify-content:center}
