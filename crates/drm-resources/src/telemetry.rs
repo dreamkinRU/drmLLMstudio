@@ -184,7 +184,7 @@ impl TelemetryHistory {
 
     pub fn with_stale_threshold(capacity: usize, stale_threshold_ms: u64) -> Self {
         Self {
-            capacity: capacity.min(MAX_HISTORY_CAPACITY).max(1),
+            capacity: capacity.clamp(1, MAX_HISTORY_CAPACITY),
             samples: VecDeque::new(),
             stale_threshold_ms,
         }
@@ -257,6 +257,10 @@ impl TelemetryHistory {
 
     pub fn len(&self) -> usize {
         self.samples.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty()
     }
 }
 
