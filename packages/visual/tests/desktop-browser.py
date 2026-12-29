@@ -490,7 +490,6 @@ try:
         expect(page.get_by_role("region", name="Метрики наблюдаемости")).to_be_visible()
         expect(page.get_by_text("obs.test.events", exact=False)).to_be_visible()
         expect(page.get_by_text("Панель наблюдаемости открыта", exact=False)).to_be_visible()
-        page.get_by_role("button", name="◈ Обзор", exact=True).click()
         lock = page.get_by_role("button", name="Редактировать блоки", exact=True)
         expect(lock).to_be_visible()
         lock.click()
