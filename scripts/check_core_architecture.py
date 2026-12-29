@@ -12,6 +12,7 @@ EXPECTED = {
     "drm-platform": set(),
     "drm-llm": set(),
     "drm-obs": set(),
+    "drm-memory": {"drm-contracts", "drm-storage"},
     # Composition root wires the LLM domain; Foundation remains independent.
     "drm-composition": {"drm-llm", "drm-contracts", "drm-runtime", "drm-storage", "drm-policy", "drm-resources", "drm-platform"},
 }
