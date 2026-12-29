@@ -95,7 +95,9 @@ pub fn discover_builder(root: &Path) -> BuilderInfo {
     let candidates = [
         root.join("drmBuildManager").join("drmBuildManager.exe"),
         root.join("drmBuildManager.exe"),
-        root.join("Programs").join("drmBuildManager").join("drmBuildManager.exe"),
+        root.join("Programs")
+            .join("drmBuildManager")
+            .join("drmBuildManager.exe"),
     ];
     for c in candidates {
         if c.is_file() {
@@ -135,8 +137,12 @@ pub fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
 pub fn is_compatible(builder_version: &str) -> Result<(), EcosystemError> {
     match parse_version(builder_version) {
         Some(v) if v >= MIN_BUILDER_VERSION => Ok(()),
-        Some(_) => Err(EcosystemError::IncompatibleVersion(builder_version.to_string())),
-        None => Err(EcosystemError::IncompatibleVersion(builder_version.to_string())),
+        Some(_) => Err(EcosystemError::IncompatibleVersion(
+            builder_version.to_string(),
+        )),
+        None => Err(EcosystemError::IncompatibleVersion(
+            builder_version.to_string(),
+        )),
     }
 }
 
@@ -163,7 +169,9 @@ pub fn verify_run_manifest(
         if actual != out.sha256.to_ascii_lowercase() {
             return Err(EcosystemError::OutputHashMismatch(out.name.clone()));
         }
-        let size = std::fs::metadata(&p).map_err(|e| EcosystemError::Io(e.to_string()))?.len();
+        let size = std::fs::metadata(&p)
+            .map_err(|e| EcosystemError::Io(e.to_string()))?
+            .len();
         if size != out.size_bytes {
             return Err(EcosystemError::OutputSizeMismatch(out.name.clone()));
         }

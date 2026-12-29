@@ -26,7 +26,11 @@ fn discovery_finds_portable_builder() {
     let dir = std::env::temp_dir().join(format!("drm-eco-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("drmBuildManager")).unwrap();
-    std::fs::write(dir.join("drmBuildManager").join("drmBuildManager.exe"), b"MZ").unwrap();
+    std::fs::write(
+        dir.join("drmBuildManager").join("drmBuildManager.exe"),
+        b"MZ",
+    )
+    .unwrap();
     std::fs::write(dir.join("drmBuildManager").join("version.txt"), "v0.1.29").unwrap();
     let info = discover_builder(&dir);
     assert!(info.available);
