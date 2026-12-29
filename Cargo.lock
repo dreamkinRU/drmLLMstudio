@@ -136,6 +136,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "drm-capability"
+version = "0.0.0"
+dependencies = [
+ "drm-contracts",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "drm-composition"
 version = "0.0.0"
 dependencies = [
