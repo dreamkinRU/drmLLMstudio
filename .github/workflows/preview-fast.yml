@@ -2,16 +2,106 @@ name: Preview Fast
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
+  pull-requests: read
 concurrency:
   group: preview-fast-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  noop:
-    name: Noop gate
+  scope:
+    name: Scope / Route
     if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'preview/')
     runs-on: ubuntu-latest
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      native: ${{ steps.scope.outputs.native }}
+      class: ${{ steps.scope.outputs.class }}
+    timeout-minutes: 10
     steps:
-      - run: echo "preview fast lane placeholder"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+      - id: scope
+        shell: bash
+        env:
+          DRM_EVENT_NAME: ${{ github.event_name }}
+          DRM_EVENT_PATH: ${{ github.event_path }}
+          DRM_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DRM_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          trusted=tools/engineering/.scope_gate.trusted.py
+          trap 'rm -f "$trusted"' EXIT
+          git show "$DRM_BASE_SHA:tools/engineering/scope_gate.py" > "$trusted"
+          python "$trusted" run --event-name "$DRM_EVENT_NAME" --event-path "$DRM_EVENT_PATH" --base "$DRM_BASE_SHA" --head "$DRM_HEAD_SHA" --output "$GITHUB_OUTPUT"
+
+  fast-checks:
+    name: Preview fast checks (tsc, node tests, arch)
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'preview/')
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e530b2a5630e182a5e
+        with:
+          node-version: 22
+      - name: Install desktop deps
+        working-directory: apps/desktop
+        run: npm ci
+      - name: TypeScript check
+        working-directory: apps/desktop
+        run: npx tsc --noEmit
+      - name: Node test suites
+        working-directory: apps/desktop
+        run: for t in tests/*.test.mjs; do node --test "$t"; done
+      - name: Architecture checks
+        run: |
+          python3 scripts/check_core_architecture.py
+          python3 scripts/check_frontend_architecture.py
+
+  preview-release:
+    name: Draft preview prerelease (UI-only fast lane)
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'preview/'))
+    needs: [scope, fast-checks]
+    # Только UI-only изменения: native сборка из кеша, без Core/native прогонов.
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 40
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+      - name: Read app version
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path apps/desktop/src-tauri/tauri.conf.json -Pattern '"version": "([^"]+)"').Matches[0].Groups[1].Value
+          "APP_VERSION=$v" >> $env:GITHUB_ENV
+      - name: Build desktop exe (native from cache)
+        shell: pwsh
+        run: |
+          cd apps/desktop/src-tauri
+          cargo build --locked --release
+      - name: Create draft prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "preview-v$env:APP_VERSION-$($env:GITHUB_SHA.Substring(0,7))"
+          $exe = "apps/desktop/src-tauri/target/release/drmLLMstudio.exe"
+          gh release create "$tag" "$exe" --draft --prerelease --latest=false --target ${{ github.event.pull_request.head.sha || github.sha }} --title "drmLLMstudio Preview $env:APP_VERSION ($($env:GITHUB_SHA.Substring(0,7)))" --notes "Fast preview lane (UI-only): native worker reused from cache, Core/native gates skipped. Not for production."
