@@ -12,6 +12,9 @@ export const LAYOUT_MAX_COLS = 24;
 export const LAYOUT_MIN_BLOCK = 2;
 export const LAYOUT_MAX_ROWS = 48;
 export const DEFAULT_COLS = 12;
+// Псевдо-блоки редактора рабочего пространства (сверх panelIds): метрики и блоки страницы чата.
+export const EXTRA_BLOCKS = Object.freeze(["metrics", "chatMain", "chatResources"]);
+const isKnownBlock=(id)=>panelIds.includes(id)||EXTRA_BLOCKS.includes(id);
 export const HISTORY_LIMIT = 50;
 
 const densities = ["compact", "comfortable", "spacious"];
@@ -56,7 +59,7 @@ export function validateLayout(value) {
   }
   const blocks = value.blocks;
   if (!blocks || typeof blocks !== "object" || Array.isArray(blocks) ||
-      Object.keys(blocks).filter(k=>k!=="metrics").sort().join(",") !== [...panelIds].sort().join(",")) {
+      Object.keys(blocks).filter(k=>!EXTRA_BLOCKS.includes(k)).sort().join(",") !== [...panelIds].sort().join(",")) {
     throw Error("Некорректные блоки раскладки");
   }
   for (const id of panelIds) {
@@ -87,7 +90,7 @@ function assertUnlocked(layout) {
 }
 
 function placeBlock(layout, id, rect) {
-  if (!panelIds.includes(id)) throw Error("Unknown panel");
+  if (!isKnownBlock(id)) throw Error("Unknown panel");
   const cols = layout.grid.cols;
   const clamped = {
     x: Math.max(0, Math.min(rect.x, cols - rect.w)),
@@ -103,7 +106,7 @@ function placeBlock(layout, id, rect) {
 export function moveBlock(layout, id, dx, dy) {
   const current = validateLayout(layout);
   assertUnlocked(current);
-  if (!panelIds.includes(id)) throw Error("Unknown panel");
+  if (!isKnownBlock(id)) throw Error("Unknown panel");
   if (!Number.isInteger(dx) || !Number.isInteger(dy) || (dx === 0 && dy === 0)) throw Error("Некорректное смещение");
   const r = current.blocks[id];
   return placeBlock(current, id, { x: r.x + dx, y: r.y + dy, w: r.w, h: r.h });
@@ -112,7 +115,7 @@ export function moveBlock(layout, id, dx, dy) {
 export function resizeBlock(layout, id, w, h) {
   const current = validateLayout(layout);
   assertUnlocked(current);
-  if (!panelIds.includes(id)) throw Error("Unknown panel");
+  if (!isKnownBlock(id)) throw Error("Unknown panel");
   if (!Number.isInteger(w) || !Number.isInteger(h)) throw Error("Некорректный размер");
   if (w < LAYOUT_MIN_BLOCK || h < LAYOUT_MIN_BLOCK || w > current.grid.cols || h > LAYOUT_MAX_ROWS) {
     throw Error("Размер вне допустимого диапазона");
