@@ -103,7 +103,9 @@ def source_identity(source: Path, source_sha: str) -> dict[str, object]:
 
 
 def _lock_package(source: Path, name: str) -> dict[str, str]:
-    text = _regular_file(source / "tools/llama-native/Cargo.lock").decode("utf-8")
+    # Parse Windows CRLF as the same TOML lines; source_identity still hashes
+    # the exact bytes (including line endings) for the candidate fingerprint.
+    text = _regular_file(source / "tools/llama-native/Cargo.lock").decode("utf-8").replace("\r\n", "\n")
     matches = []
     for block in text.split("[[package]]")[1:]:
         name_match = re.search(r'(?m)^name = "([^"]+)"$', block)
