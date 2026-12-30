@@ -1,7 +1,7 @@
 name: Preview Fast
 on:
   push:
-    branches: [ 'preview/**' ]
+    branches: [ 'preview/**', 'main' ]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,6 +12,7 @@ concurrency:
 jobs:
   scope:
     name: Scope / Route
+    if: startsWith(github.ref, 'refs/heads/preview/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
       full: ${{ steps.scope.outputs.full }}
@@ -41,6 +42,7 @@ jobs:
 
   fast-checks:
     name: Preview fast checks (tsc, node tests, arch)
+    if: startsWith(github.ref, 'refs/heads/preview/') || github.event_name == 'workflow_dispatch'
     needs: scope
     if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
@@ -70,9 +72,9 @@ jobs:
 
   preview-release:
     name: Draft preview prerelease (UI-only fast lane)
+    if: (startsWith(github.ref, 'refs/heads/preview/') || github.event_name == 'workflow_dispatch') && needs.scope.outputs.native == 'false' && github.event_name == 'push'
     needs: [scope, fast-checks]
     # Только UI-only изменения (theme-browser-only и т.п.): native сборка из кеша, без Core/native прогонов.
-    if: needs.scope.outputs.native == 'false' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preview/')
     runs-on: windows-2025-vs2026
     timeout-minutes: 40
     permissions:
