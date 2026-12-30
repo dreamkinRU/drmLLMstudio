@@ -1,0 +1,21 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+title drmLLMstudio — Containers (v0.1.46)
+
+Person(user, "Пользователь", "Локальная работа с LLM")
+
+System_Boundary(app, "drmLLMstudio desktop") {
+  Container(ui, "React UI", "TypeScript + React (Tauri WebView)", "Чат, Центр управления, редактор темы/раскладки, наблюдаемость")
+  Container(commands, "IPC commands", "Rust (tauri::command, 21 команда)", "Валидация входов, маршрутизация в core")
+  Container(core, "drm-* workspace crates", "Rust crates (composition, policy, storage, llm, obs, router…)", "Бизнес-логика, политики, генерация")
+  ContainerDb(state, "Локальное хранилище", "Файлы под app_data/app_config", "Сессии, история, экспорт, модели")
+  Container(monitor, "Loopback monitor", "std::net HTTP server на 127.0.0.1", "Read-only API с токеном и Host-allowlist")
+}
+
+Rel(user, ui, "GUI", "WebView")
+Rel(ui, commands, "invoke()", "Tauri IPC (capability diagnostics, window main)")
+Rel(commands, core, "Вызовы Core/Host", "in-process")
+Rel(core, state, "Чтение/запись", "FS")
+Rel(user, monitor, "Локальный мониторинг", "HTTP 127.0.0.1 + token")
+@enduml

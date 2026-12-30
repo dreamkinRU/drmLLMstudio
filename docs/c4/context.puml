@@ -1,0 +1,14 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Context.puml
+
+title drmLLMstudio — System Context (v0.1.46)
+
+Person(user, "Пользователь", "Работает локально: чат, модели, мониторинг")
+System(drm, "drmLLMstudio", "Локальное desktop-приложение для GGUF/LLM")
+System_Ext(gguf, "GGUF-модели", "Локальные файлы моделей на диске пользователя")
+System_Ext(releases, "GitHub Releases", "Published stable/preview релизы для portable-обновления")
+
+Rel(user, drm, "Вводит запросы, управляет раскладкой и моделями", "GUI (WebView)")
+Rel(drm, gguf, "Читает и загружает в память", "Файловая система")
+Rel(drm, releases, "Скачивает обновления по https, сверяет sha256", "HTTPS")
+@enduml
