@@ -239,7 +239,23 @@ def prepare(source, root, expected):
                "cargoConfigSha256": digest(home / "config.toml")})
 
 
+def windows_tool_identity(env):
+    # Windows os.environ uppercases its keys; dict(os.environ) / copy() no
+    # longer provides Windows' case-insensitive lookup semantics.
+    normalized = {key.upper(): value for key, value in env.items()}
+    keys = ("VCTOOLSVERSION", "WINDOWSSDKVERSION", "VSCMD_ARG_TGT_ARCH",
+            "IMAGEOS", "IMAGEVERSION")
+    missing = [key for key in keys if not normalized.get(key, "").strip()]
+    require(not missing, "Missing Windows tool environment: " + ", ".join(missing))
+    require(normalized["VSCMD_ARG_TGT_ARCH"].casefold() in {"x64", "amd64"},
+            "Invalid VSCMD_ARG_TGT_ARCH: expected x64/amd64")
+    return {"runner": f"{normalized['IMAGEOS']}-{normalized['IMAGEVERSION']}",
+            "msvc": normalized["VCTOOLSVERSION"],
+            "windowsSdk": normalized["WINDOWSSDKVERSION"]}
+
+
 def record_tools(source, root, env):
+    identity = windows_tool_identity(env)
     cargo, rustc = actual_rust(source)
     sdk = Path(env.get("VULKAN_SDK", ""))
     require(sdk.is_dir() and sdk.name == f"drm-vulkan-sdk-{SDK_VERSION}", "Wrong pinned Vulkan SDK")
@@ -253,13 +269,9 @@ def record_tools(source, root, env):
         found = shutil.which(name, path=env["PATH"])
         require(found, f"Missing required native tool: {name}")
         paths[name] = Path(found)
-    require(env.get("VCToolsVersion") and env.get("WindowsSDKVersion") and env.get("VSCMD_ARG_TGT_ARCH") in {"x64", "amd64"},
-            "MSVC x64 developer environment or Windows SDK is not active")
-    require(env.get("ImageOS") and env.get("ImageVersion"), "Missing hosted runner identity")
     versions = {name: command([paths[name], "--version"], cwd=source, env=env, capture=True)
                 for name in ("cargo", "rustc", "python", "cmake", "ninja", "glslc")}
-    return {"runner": f"{env['ImageOS']}-{env['ImageVersion']}", "msvc": env["VCToolsVersion"],
-            "windowsSdk": env["WindowsSDKVersion"], "vulkanSdk": SDK_VERSION, "vulkanArchiveSha256": SDK_ARCHIVE_SHA,
+    return {**identity, "vulkanSdk": SDK_VERSION, "vulkanArchiveSha256": SDK_ARCHIVE_SHA,
             "versions": versions, "files": {name: {"path": str(path.resolve()), "sha256": digest(path)}
                                                for name, path in paths.items()}}
 
@@ -398,3 +410,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
