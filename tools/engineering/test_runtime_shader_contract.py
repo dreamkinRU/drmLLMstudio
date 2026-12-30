@@ -128,6 +128,16 @@ class ContractTests(unittest.TestCase):
         (self.assets / "drm-shaders.pack").write_bytes(pack)
         return raw
 
+    def test_windows_crlf_lockfile_preserves_raw_fingerprint(self):
+        lock = self.source / "tools/llama-native/Cargo.lock"
+        lock.write_bytes(VALID_LOCK.encode("utf-8"))
+        lf = plan(self.source, self.sha)
+        lock.write_bytes(VALID_LOCK.replace("\n", "\r\n").encode("utf-8"))
+        crlf = plan(self.source, self.sha)
+        self.assertEqual(lf["upstreamPackages"], crlf["upstreamPackages"])
+        self.assertNotEqual(lf["identity"]["inputSha256"]["tools/llama-native/Cargo.lock"],
+                            crlf["identity"]["inputSha256"]["tools/llama-native/Cargo.lock"])
+
     def test_roundtrip(self):
         receipt = self.receipt()
         self.assertEqual(len(receipt["assets"]), 8)

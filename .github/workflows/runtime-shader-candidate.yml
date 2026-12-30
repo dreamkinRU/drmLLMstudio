@@ -1,0 +1,117 @@
+name: Isolated Runtime and Shader source candidate
+on:
+  pull_request:
+    types: [opened]
+    paths:
+      - '.github/workflows/runtime-shader-candidate.yml'
+      - 'tools/engineering/build_runtime_shader_candidate.py'
+      - 'tools/engineering/test_build_runtime_shader_candidate.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-shader-source-candidate-${{ github.head_ref }}
+  cancel-in-progress: false
+
+jobs:
+  source-candidate:
+    if: github.head_ref == 'engineering/runtime-shader-candidate-354' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == '1'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+      DBM_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Preserve Git blob bytes on Windows
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify isolation and integrity regressions before expensive work
+        shell: pwsh
+        run: |
+          python -c "import sys; assert sys.version_info >= (3,12), sys.version"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tools/engineering -p 'test_*runtime_shader*.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tools/engineering -p 'test_verify_locks.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tools/engineering -p 'test_hermetic_evidence.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Restore exact Rust toolchain (read only)
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ~/.rustup/toolchains/1.100.1-x86_64-pc-windows-msvc
+          key: windows-x64-rust-1.100.1-minimal-v1
+      - name: Ensure pinned Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Restore exact shared downloads (read only)
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: drm-shared-v1-windows-x64-cargo-${{ hashFiles('.github/ci/environment.json', 'Cargo.lock', 'apps/desktop/src-tauri/Cargo.lock', 'tools/llama-native/Cargo.lock', 'tools/sandbox-compat/Cargo.lock') }}
+      - name: Restore pinned SDK archive (read only)
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/drm-sdk-download
+          key: drm-vulkan-sdk-windows-x64-1.4.363.1-c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a-${{ github.ref }}
+          restore-keys: |
+            drm-vulkan-sdk-windows-x64-1.4.363.1-c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a-refs/heads/main
+      - name: Verify and extract official pinned SDK
+        shell: pwsh
+        run: ./tools/llama-native/prepare_vulkan_sdk.ps1
+      - name: Prepare isolated source and verified vendor
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "rs-$env:GITHUB_RUN_ID"
+          python tools/engineering/build_runtime_shader_candidate.py prepare --source "$env:GITHUB_WORKSPACE" --root "$root" --expected-sha "$env:DBM_SOURCE_SHA"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: One offline native compile and independent pack verification
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP "rs-$env:GITHUB_RUN_ID"
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'MSVC installation not found' }
+          $dev = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
+          if (-not (Test-Path $dev)) { throw 'VsDevCmd unavailable' }
+          $script = Join-Path $root 'compile.cmd'
+          $helper = Join-Path $env:GITHUB_WORKSPACE 'tools/engineering/build_runtime_shader_candidate.py'
+          @(
+            '@echo off',
+            ('call "' + $dev + '" -no_logo -arch=amd64 -host_arch=amd64 || exit /b 1'),
+            ('python "' + $helper + '" compile --source "' + $env:GITHUB_WORKSPACE + '" --root "' + $root + '" --expected-sha "' + $env:DBM_SOURCE_SHA + '"'),
+            'exit /b %errorlevel%'
+          ) | Set-Content -LiteralPath $script -Encoding ascii
+          & cmd.exe /d /c $script
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path (Join-Path $root 'evidence/source-build.json'))) { throw 'Missing completed evidence' }
+      - name: Save progress and evidence even if blocked
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runtime-shader-source-evidence-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/rs-${{ github.run_id }}/evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Store unverified candidate files (not a release)
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runtime-shader-source-candidate-unverified-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/rs-${{ github.run_id }}/assets/
+          if-no-files-found: error
+          retention-days: 14
+
