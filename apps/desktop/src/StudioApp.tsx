@@ -61,7 +61,7 @@ function ChatEditGrid(props: {
   const ids = ["chatMain", "chatResources"] as unknown as PanelId[];
   return (
     <div
-      className={"panel-grid"+(props.editing?" editing":"")}
+      className={"panel-grid chat-workspace"+(props.editing?" editing":"")}
       style={{ gridTemplateColumns: `repeat(${props.layout.grid.cols},minmax(0,1fr))`, gridAutoRows: "96px" } as CSSProperties}
     >
       {ids.map((id) => {
