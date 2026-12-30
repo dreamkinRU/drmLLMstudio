@@ -66,7 +66,8 @@ export function validateLayout(value) {
     if (!validRect(blocks[id], grid.cols)) throw Error("Блок вне сетки: " + id);
   }
   const clone = JSON.parse(JSON.stringify(value));
-  if (findCollisions(clone).length > 0) throw Error("Блоки перекрываются");
+  const core = { ...clone, blocks: Object.fromEntries(Object.entries(clone.blocks).filter(([k]) => !EXTRA_BLOCKS.includes(k))) };
+  if (findCollisions(core).length > 0) throw Error("Блоки перекрываются");
   return clone;
 }
 
