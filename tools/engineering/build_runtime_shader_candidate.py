@@ -23,7 +23,7 @@ import shader_pack
 import verify_locks
 import verify_shader_artifact
 
-BRANCH = "engineering/runtime-shader-candidate-354"
+BRANCH = "engineering/runtime-shader-candidate-354-retry1"
 RUST = "1.100.1"
 TARGET = "x86_64-pc-windows-msvc"
 SDK_VERSION = "1.4.363.1"
