@@ -23,7 +23,7 @@ import shader_pack
 import verify_locks
 import verify_shader_artifact
 
-BRANCH = "engineering/runtime-shader-candidate-354-retry2"
+REPOSITORY = "dreamkinRU/drmLLMstudio"
 RUST = "1.100.1"
 TARGET = "x86_64-pc-windows-msvc"
 SDK_VERSION = "1.4.363.1"
@@ -75,14 +75,24 @@ def command(args, *, cwd, env=None, capture=False, check=True):
     return result.returncode
 
 
+def allowed_event(env, expected):
+    owner = REPOSITORY.split("/")[0].lower()
+    if not (env.get("GITHUB_REPOSITORY") == env.get("DBM_EVENT_REPOSITORY") == REPOSITORY
+            and all(env.get(key, "").lower() == owner for key in ("GITHUB_ACTOR", "GITHUB_TRIGGERING_ACTOR"))
+            and env.get("DBM_REQUESTED_SHA") == env.get("DBM_SOURCE_SHA") == expected
+            and re.fullmatch(r"[1-9][0-9]*", env.get("GITHUB_RUN_ATTEMPT", ""))):
+        return False
+    if env.get("GITHUB_EVENT_NAME") == "pull_request":
+        return bool(env.get("GITHUB_HEAD_REF"))
+    return (env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+            and env.get("GITHUB_REF", "").startswith("refs/heads/")
+            and env.get("GITHUB_SHA") == expected)
+
+
 def guard(source, root, expected, phase):
     require(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
-            and os.environ.get("RUNNER_ARCH") == "X64"
-            and os.environ.get("GITHUB_REPOSITORY") == "dreamkinRU/drmLLMstudio"
-            and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
-            and os.environ.get("GITHUB_HEAD_REF") == BRANCH
-            and os.environ.get("GITHUB_RUN_ATTEMPT") == "1",
-            "Only the owner-approved first hosted Windows candidate on the dedicated branch")
+            and os.environ.get("RUNNER_ARCH") == "X64" and allowed_event(os.environ, expected),
+            "Only owner-approved hosted Windows candidates at the selected SHA")
     require(re.fullmatch(r"[a-f0-9]{40}", expected), "Expected full source SHA")
     require(not linked(source) and not linked(root), "Linked source/output directory")
     source, root = source.resolve(), root.resolve()

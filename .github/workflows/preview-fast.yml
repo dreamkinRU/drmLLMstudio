@@ -46,7 +46,6 @@ jobs:
     name: Preview fast checks (tsc, node tests, arch)
     if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'preview/')
     needs: scope
-    if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -74,9 +73,9 @@ jobs:
 
   preview-release:
     name: Draft preview prerelease (UI-only fast lane)
-    if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preview/'))) && needs.scope.outputs.native == 'false'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'preview/'))
     needs: [scope, fast-checks]
-    # Только UI-only изменения (theme-browser-only и т.п.): native сборка из кеша, без Core/native прогонов.
+    # Только UI-only изменения: native сборка из кеша, без Core/native прогонов.
     runs-on: windows-2025-vs2026
     timeout-minutes: 40
     permissions:
@@ -86,7 +85,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
       - name: Read app version
         shell: pwsh
         run: |
@@ -104,4 +104,4 @@ jobs:
         run: |
           $tag = "preview-v$env:APP_VERSION-$($env:GITHUB_SHA.Substring(0,7))"
           $exe = "apps/desktop/src-tauri/target/release/drmLLMstudio.exe"
-          gh release create "$tag" "$exe" --draft --prerelease --latest=false --target ${{ github.sha }} --title "drmLLMstudio Preview $env:APP_VERSION (${{ github.sha.Substring(0,7) }})" --notes "Fast preview lane (UI-only): native worker reused from cache, Core/native gates skipped. Not for production."
+          gh release create "$tag" "$exe" --draft --prerelease --latest=false --target ${{ github.event.pull_request.head.sha || github.sha }} --title "drmLLMstudio Preview $env:APP_VERSION ($($env:GITHUB_SHA.Substring(0,7)))" --notes "Fast preview lane (UI-only): native worker reused from cache, Core/native gates skipped. Not for production."

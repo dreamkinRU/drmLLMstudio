@@ -128,6 +128,31 @@ class IsolatedCandidateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "VSCMD_ARG_TGT_ARCH"):
                 build.record_tools(self.crate, self.root, env | {"VSCMD_ARG_TGT_ARCH": "arm64"})
 
+    def test_owner_repeat_is_bound_to_commit_and_repository(self):
+        sha = "a" * 40
+        env = dict(GITHUB_REPOSITORY=build.REPOSITORY, DBM_EVENT_REPOSITORY=build.REPOSITORY,
+                   GITHUB_ACTOR="dreamkinRU", GITHUB_TRIGGERING_ACTOR="dreamkinRU",
+                   DBM_REQUESTED_SHA=sha, DBM_SOURCE_SHA=sha, GITHUB_RUN_ATTEMPT="2",
+                   GITHUB_EVENT_NAME="pull_request", GITHUB_HEAD_REF="feature/native")
+        self.assertTrue(build.allowed_event(env, sha))
+        for key in env:
+            with self.subTest(key=key):
+                self.assertFalse(build.allowed_event(env | {key: ""}, sha))
+        self.assertFalse(build.allowed_event(env | {"DBM_EVENT_REPOSITORY": "other/repo"}, sha))
+        self.assertFalse(build.allowed_event(env | {"GITHUB_TRIGGERING_ACTOR": "other"}, sha))
+        self.assertFalse(build.allowed_event(env, "b" * 40))
+
+    def test_dispatch_requires_matching_branch_sha(self):
+        sha = "b" * 40
+        env = dict(GITHUB_REPOSITORY=build.REPOSITORY, DBM_EVENT_REPOSITORY=build.REPOSITORY,
+                   GITHUB_ACTOR="dreamkinRU", GITHUB_TRIGGERING_ACTOR="dreamkinRU",
+                   DBM_REQUESTED_SHA=sha, DBM_SOURCE_SHA=sha, GITHUB_RUN_ATTEMPT="1",
+                   GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_SHA=sha, GITHUB_REF="refs/heads/work")
+        self.assertTrue(build.allowed_event(env, sha))
+        for key, value in (("GITHUB_REF", "refs/tags/release"), ("GITHUB_SHA", "c" * 40),
+                           ("DBM_REQUESTED_SHA", "c" * 40), ("GITHUB_EVENT_NAME", "push")):
+            self.assertFalse(build.allowed_event(env | {key: value}, sha))
+
     def test_non_hosted_compile_refused(self):
         with patch.dict(build.os.environ, {"GITHUB_ACTIONS": "false"}):
             with self.assertRaisesRegex(ValueError, "owner-approved"):
