@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   source-candidate:
-    if: github.head_ref == 'engineering/runtime-shader-candidate-354-retry1' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == '1'
+    if: github.head_ref == 'engineering/runtime-shader-candidate-354-retry2' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == '1'
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     env:
