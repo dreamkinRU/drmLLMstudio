@@ -115,3 +115,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Save quarantined compiled bytes on post-compile verification failure (never accepted)
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runtime-shader-source-quarantined-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/rs-${{ github.run_id }}/assets/
+            ${{ runner.temp }}/rs-${{ github.run_id }}/raw/*.spv
+          if-no-files-found: warn
+          retention-days: 14

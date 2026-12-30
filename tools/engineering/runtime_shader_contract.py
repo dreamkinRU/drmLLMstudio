@@ -42,6 +42,10 @@ UPSTREAM_CRATE = "llama-cpp-sys-2"
 UPSTREAM_VERSION = "0.1.161"
 PE_ROOTS = ("drm-stdio-local-worker.exe", "ggml-vulkan.dll", "llama-common.dll")
 SYSTEM_DLLS = frozenset(name.casefold() for name in (
+    # Exact documented Windows API-set contract observed in native run 52769975703.
+    # This is static classification only; runtime/OS compatibility remains NOT_VERIFIED.
+    # No wildcard api-ms-win-* exception: unknown imports continue failing closed.
+    "api-ms-win-core-synch-l1-2-0.dll",
     "ADVAPI32.dll", "bcrypt.dll", "cabinet.dll", "d3d12.dll", "dbghelp.dll",
     "dxgi.dll", "imm32.dll", "kernel32.dll", "kernelbase.dll", "msvcp140.dll",
     "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "shell32.dll",

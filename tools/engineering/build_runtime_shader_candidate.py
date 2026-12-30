@@ -378,6 +378,14 @@ def compile_candidate(source, root, expected):
     assets = root / "assets"
     stage_assets(root / "t", assets)
     shader_pack.pack(raw, assets / "drm-shaders.pack")
+    # Keep a cheap, quarantined post-compile checkpoint even if PE/pack verification fails.
+    # This is never a candidate receipt and cannot authorize execution or publication.
+    staged = {p.name: {"bytes": p.stat().st_size, "sha256": digest(p)}
+              for p in sorted(assets.iterdir()) if p.is_file() and not linked(p)}
+    write_json(evidence / "compile-only-quarantined.json", {
+        "sourceSha": expected, "compileMs": compile_ms, "status": "COMPILED_AND_STAGED_NOT_VERIFIED",
+        "assets": staged, "rawShaders": {p.name: digest(p) for p in sorted(raw.glob("*.spv"))},
+        "launchAuthorized": False, "publicationAuthorized": False})
     receipt = contract.make_candidate(source, expected, assets)
     contract.verify_candidate(receipt, assets, source)
     inspection = contract.inspect_candidate(source, expected, assets, raw)

@@ -345,6 +345,18 @@ checksum = "3333333333333333333333333333333333333333333333333333333333333333"
         self.assertEqual(report["schema"], "drm.runtime-shader-inspection.v1")
         self.assertEqual(report["status"], "INSPECTION_ONLY_NOT_EXECUTED")
 
+    def test_inspection_allows_only_pinned_windows_api_set(self):
+        self.write_pe_assets()
+        raw = self.write_raw_pack()
+        worker = self.assets / "drm-stdio-local-worker.exe"
+        worker.write_bytes(pe_fixture(["llama.dll", "API-MS-Win-Core-Synch-l1-2-0.dll"]))
+        report = inspect_candidate(self.source, self.sha, self.assets, raw)
+        self.assertIn("api-ms-win-core-synch-l1-2-0.dll", report["pe"]["systemDependencies"])
+        self.assertEqual(report["pe"]["systemVersionCompatibility"], "NOT_VERIFIED")
+        worker.write_bytes(pe_fixture(["llama.dll", "api-ms-win-fake-l1-2-0.dll"]))
+        with self.assertRaisesRegex(ValueError, "Unresolved PE dependency"):
+            inspect_candidate(self.source, self.sha, self.assets, raw)
+
     def test_inspection_rejects_unresolved_pe_dependency(self):
         self.write_pe_assets()
         raw = self.write_raw_pack()
