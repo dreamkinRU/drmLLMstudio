@@ -1,3 +1,5 @@
+<!-- Открывайте через github.com (blob-страница рендерит HTML): https://github.com/dreamkinRU/drmLLMstudio/blob/main/docs/block-editor-demo.html
+     raw.githubusercontent.com отдаёт .html как text/plain, поэтому по raw-ссылке браузер покажет исходник. -->
 <!doctype html>
 <html lang="ru">
 <head>
@@ -10,11 +12,11 @@
   .logo{border:1px solid #4da3ff;color:#4da3ff;padding:4px 8px;border-radius:6px;font-weight:800}
   main{padding:14px}
   .bar{display:flex;gap:8px;align-items:center;margin-bottom:12px;color:#9db4cc;font-size:.85em}
-  #grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:minmax(90px,auto);gap:10px;position:relative}
+  #grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:96px;gap:10px;position:relative}
   .slot{background:color-mix(in srgb,#16283c 60%,transparent);border:1px solid #2b4a6b;border-radius:10px;padding:10px;backdrop-filter:blur(8px);position:relative;touch-action:none;user-select:none}
   .slot h3{margin:0 0 6px;font-size:.95em;color:#4da3ff}
   .slot p{margin:0;color:#9db4cc;font-size:.85em}
-  body.editing .slot{outline:1px dashed #4da3ff88;cursor:grab}
+  body.editing .slot{outline:1px dashed #4da3ff88;cursor:grab;overflow:hidden}
   body.editing .slot:active{cursor:grabbing}
   body.editing .slot.dragging{opacity:.45;outline:2px solid #4da3ff}
   .handle{position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,#4da3ff 50%);border-bottom-right-radius:10px}
@@ -48,9 +50,9 @@ const grid=document.getElementById("grid");
 function slot(id){const el=document.createElement("div");el.className="slot";el.dataset.id=id;el.innerHTML=`<h3>${titles[id]}</h3><p>${id==="metrics"?"CPU · RAM · GPU · VRAM · LLM":"Содержимое блока «"+titles[id]+"» — как в настоящем приложении."}</p>`;if(id!=="metrics")el.insertAdjacentHTML("beforeend",'<span class="handle"></span>');el.addEventListener("pointerdown",e=>down(e,id,"move"));el.querySelector(".handle")?.addEventListener("pointerdown",e=>{e.stopPropagation();down(e,id,"resize")});return el}
 function render(){grid.innerHTML="";for(const id of Object.keys(layout.blocks)){const el=slot(id);const r=(drag&&drag.id===id?drag.preview:layout.blocks[id]);el.style.gridColumn=`${r.x+1} / span ${r.w}`;el.style.gridRow=`${r.y+1} / span ${r.h}`;if(drag&&drag.id===id)el.classList.add("dragging");grid.appendChild(el)}}
 function geom(){const r=grid.getBoundingClientRect();return {left:r.left,top:r.top,cellW:r.width/COLS}}
-function down(e,id,mode){if(layout.locked)return;if(mode==="move"&&e.target.closest("button,input,a"))return;const g=geom();const col=Math.floor((e.clientX-g.left)/g.cellW),row=Math.floor((e.clientY-g.top)/ROW_PX);drag={id,mode,startCol:col,startRow:row,orig:{...layout.blocks[id]},preview:{...layout.blocks[id]}};e.currentTarget.setPointerCapture(e.pointerId);e.currentTarget.addEventListener("pointermove",move);e.currentTarget.addEventListener("pointerup",up,{once:true});render()}
+function down(e,id,mode){if(layout.locked)return;if(mode==="move"&&e.target.closest("button,input,a"))return;const g=geom();const col=Math.floor((e.clientX-g.left)/g.cellW),row=Math.floor((e.clientY-g.top)/ROW_PX);drag={id,mode,startCol:col,startRow:row,orig:{...layout.blocks[id]},preview:{...layout.blocks[id]}};window.addEventListener("pointermove",move);window.addEventListener("pointerup",up,{once:true});render()}
 function move(e){if(!drag)return;const g=geom();const col=Math.floor((e.clientX-g.left)/g.cellW),row=Math.floor((e.clientY-g.top)/ROW_PX);let p;if(drag.mode==="move")p={...drag.orig,x:clamp(drag.orig.x+(col-drag.startCol),0,COLS-drag.orig.w),y:Math.max(0,drag.orig.y+(row-drag.startRow)),w:drag.orig.w,h:drag.orig.h};else p={...drag.orig,w:clamp(col-drag.orig.x+1,2,COLS-drag.orig.x),h:clamp(row-drag.orig.y+1,2,48)};drag.preview=p;render()}
-function up(){if(!drag)return;const {id,mode,orig,preview}=drag;drag=null;if(preview.x===orig.x&&preview.y===orig.y&&preview.w===orig.w&&preview.h===orig.h){render();return}const b={...layout.blocks};let target=preview;const hit=Object.keys(b).find(o=>o!==id&&overlap(preview,b[o]));if(hit&&mode==="move"){b[id]=b[hit];b[hit]=orig}else{b[id]=preview}layout={...layout,blocks:b};persist();render()}
+function up(){if(!drag)return;window.removeEventListener("pointermove",move);const {id,orig,preview}=drag;drag=null;if(preview.x===orig.x&&preview.y===orig.y&&preview.w===orig.w&&preview.h===orig.h){render();return}const b={...layout.blocks};const hit=Object.keys(b).find(o=>o!==id&&overlap(preview,b[o]));if(hit){b[id]=b[hit];b[hit]=orig}else{b[id]=preview}layout={...layout,blocks:b};persist();render()}
 function persist(){try{localStorage.setItem(STORE,JSON.stringify(layout))}catch{}}
 const lockBtn=document.getElementById("lock");
 function setEditing(on){layout.locked=!on;document.body.classList.toggle("editing",on);lockBtn.textContent=on?"🔓":"🔒";lockBtn.setAttribute("aria-label",on?"Заблокировать раскладку":"Редактировать блоки");lockBtn.title=lockBtn.getAttribute("aria-label");persist()}

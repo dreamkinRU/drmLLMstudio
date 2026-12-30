@@ -1,0 +1,26 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+title Desktop container — components (v0.1.46)
+
+Container_Boundary(ui, "React UI (apps/desktop/src)") {
+  Component(studio, "StudioApp", "React", "Страницы chat/overview/obs/settings, block edit mode (layout.mjs)")
+  Component(adapters, "adapters/*", "TypeScript", "invoke-обёртки: sessions, history, updater, tauri-adapter")
+  Component(visual, "packages/visual", "TypeScript/JS", "Skin engine, layout engine (чистая геометрия), тесты")
+}
+
+Container_Boundary(backend, "src-tauri/src") {
+  Component(cmd, "commands.rs", "Rust", "21 tauri::command: status, hardware, sessions, history, inference, download, update, obs")
+  Component(dl, "download.rs", "Rust", "HTTPS-скачивание моделей, sha256, отмена")
+  Component(upd, "portable_update.rs", "Rust", "Portable-обновление через embedded PowerShell (stdin, CREATE_NO_WINDOW)")
+  Component(mon, "monitor.rs", "Rust", "Loopback HTTP API, token + Host allowlist")
+  Component(infer, "local_inference.rs", "Rust", "Локальная генерация (drm-llm)")
+}
+
+Rel(studio, adapters, "services", "TS interfaces")
+Rel(adapters, cmd, "invoke()", "Tauri IPC")
+Rel(cmd, infer, "Host/Core", "in-process")
+Rel(cmd, dl, "jobs", "in-process")
+Rel(cmd, upd, "check/apply", "in-process")
+Rel(ui, visual, "import", "ES modules")
+@enduml

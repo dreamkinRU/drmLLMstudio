@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   freshLayout, validateLayout, moveBlock, resizeBlock, toggleLock,
   setDensity, setEffects, applyLayoutProfile, layoutProfileIds,
-  exportLayout, importLayout, findCollisions, rectsOverlap,
+  exportLayout, importLayout, findCollisions, rectsOverlap, placeBlockAt,
   LAYOUT_FORMAT, LAYOUT_MAX_BYTES
 } from "../layout.mjs";
 
@@ -97,4 +97,29 @@ test("export/import layout round-trips and rejects foreign payloads", () => {
 test("rectsOverlap is a strict AABB test", () => {
   assert.equal(rectsOverlap({ x: 0, y: 0, w: 2, h: 2 }, { x: 1, y: 1, w: 2, h: 2 }), true);
   assert.equal(rectsOverlap({ x: 0, y: 0, w: 2, h: 2 }, { x: 2, y: 0, w: 2, h: 2 }), false);
+});
+
+test("placeBlockAt places absolutely, clamps into the grid and swaps on collision", () => {
+  const layout = freshLayout();
+  // free cell: plain move
+  const moved = placeBlockAt(layout, "status", { x: 8, y: 20, w: 4, h: 6 });
+  assert.deepEqual(moved.blocks.status, { x: 8, y: 20, w: 4, h: 6 });
+  assert.equal(findCollisions(moved).length, 0);
+  // occupied cell: swap rects with the occupying block
+  const swapped = placeBlockAt(layout, "status", { x: 0, y: 6, w: 4, h: 6 });
+  assert.deepEqual(swapped.blocks.status, { x: 0, y: 6, w: 4, h: 6 });
+  assert.deepEqual(swapped.blocks.hardware, layout.blocks.status);
+  assert.equal(findCollisions(swapped).length, 0);
+  // out-of-grid rect is clamped, not rejected
+  const clamped = placeBlockAt(layout, "status", { x: 99, y: 99, w: 6, h: 6 });
+  assert.deepEqual(clamped.blocks.status, { x: 6, y: 42, w: 6, h: 6 });
+  // invalid input and locked layout are rejected
+  assert.throws(() => placeBlockAt(layout, "status", { x: 0, y: 0, w: 1.5, h: 2 }), /прямоугольник/);
+  assert.throws(() => placeBlockAt(layout, "unknown", { x: 0, y: 0, w: 2, h: 2 }), /Unknown panel/);
+  assert.throws(() => placeBlockAt(toggleLock(layout), "status", { x: 0, y: 0, w: 2, h: 2 }), /заблокирована/);
+  // pseudo-blocks participate in swap too
+  const withExtra = validateLayout({ ...freshLayout(), blocks: { ...freshLayout().blocks, metrics: { x: 0, y: 0, w: 12, h: 2 } } });
+  const hitExtra = placeBlockAt(withExtra, "console", { x: 0, y: 0, w: 6, h: 6 });
+  assert.deepEqual(hitExtra.blocks.console, { x: 0, y: 0, w: 6, h: 6 });
+  assert.deepEqual(hitExtra.blocks.metrics, { x: 0, y: 0, w: 12, h: 6 });
 });

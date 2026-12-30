@@ -90,6 +90,27 @@ function assertUnlocked(layout) {
   if (layout.locked) throw Error("Раскладка заблокирована замком");
 }
 
+const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+// Absolute placement with swap-on-collision: the block lands on the requested
+// cell rect (clamped into the grid); if exactly the dragged block would overlap
+// another block, the two swap rects. This is the single commit path used by the
+// pointer-driven editor, so a drop never produces an invalid layout.
+export function placeBlockAt(layout, id, rect) {
+  const current = validateLayout(layout);
+  assertUnlocked(current);
+  if (!isKnownBlock(id)) throw Error("Unknown panel");
+  if (!rect || !["x", "y", "w", "h"].every(k => Number.isInteger(rect[k]))) throw Error("Некорректный прямоугольник");
+  const cols = current.grid.cols;
+  const w = clampInt(rect.w, LAYOUT_MIN_BLOCK, cols);
+  const h = clampInt(rect.h, LAYOUT_MIN_BLOCK, LAYOUT_MAX_ROWS);
+  const target = { x: clampInt(rect.x, 0, cols - w), y: clampInt(rect.y, 0, LAYOUT_MAX_ROWS - h), w, h };
+  const blocks = { ...current.blocks, [id]: target };
+  const hit = Object.keys(blocks).find(o => o !== id && rectsOverlap(target, blocks[o]));
+  if (hit) blocks[hit] = { ...current.blocks[id] };
+  return validateLayout({ ...current, blocks });
+}
+
 function placeBlock(layout, id, rect) {
   if (!isKnownBlock(id)) throw Error("Unknown panel");
   const cols = layout.grid.cols;
