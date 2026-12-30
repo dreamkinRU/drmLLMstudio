@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>drmLLMstudio — движок блоков (демо)</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#0b1421;color:#e5eef8;font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+  header{padding:12px 16px;border-bottom:1px solid #24405e;display:flex;gap:10px;align-items:center}
+  .logo{border:1px solid #4da3ff;color:#4da3ff;padding:4px 8px;border-radius:6px;font-weight:800}
+  main{padding:14px}
+  .bar{display:flex;gap:8px;align-items:center;margin-bottom:12px;color:#9db4cc;font-size:.85em}
+  #grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:minmax(90px,auto);gap:10px;position:relative}
+  .slot{background:color-mix(in srgb,#16283c 60%,transparent);border:1px solid #2b4a6b;border-radius:10px;padding:10px;backdrop-filter:blur(8px);position:relative;touch-action:none;user-select:none}
+  .slot h3{margin:0 0 6px;font-size:.95em;color:#4da3ff}
+  .slot p{margin:0;color:#9db4cc;font-size:.85em}
+  body.editing .slot{outline:1px dashed #4da3ff88;cursor:grab}
+  body.editing .slot:active{cursor:grabbing}
+  body.editing .slot.dragging{opacity:.45;outline:2px solid #4da3ff}
+  .handle{position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,#4da3ff 50%);border-bottom-right-radius:10px}
+  #lock{position:fixed;right:16px;bottom:16px;width:46px;height:46px;border-radius:50%;border:1px solid #4da3ff;background:#12233a;font-size:1.25em;cursor:pointer;z-index:10}
+  #editbar{position:fixed;right:74px;bottom:16px;display:none;gap:8px;align-items:center;background:#16283ccc;border:1px solid #2b4a6b;border-radius:8px;padding:6px 10px;z-index:10}
+  body.editing #editbar{display:flex}
+  button{font:inherit;color:inherit;background:#12233a;border:1px solid #2b4a6b;border-radius:6px;padding:6px 12px;cursor:pointer}
+  button.primary{border-color:#4da3ff;background:#1b3a5e;font-weight:700}
+</style>
+</head>
+<body>
+<header><div class="logo">drm</div><b>drmLLMstudio</b><span style="color:#9db4cc">демо движка блоков — отдельный файл, студия не тронута</span></header>
+<main>
+  <div class="bar">Замок справа снизу включает редактирование. Тяните за блок, размер — за правый нижний угол, отпустите на другом блоке — они поменяются местами.</div>
+  <div id="grid"></div>
+</main>
+<div id="editbar"><span style="color:#9db4cc">Режим редактирования</span><button id="cancel">Отмена</button><button id="fix" class="primary">Закрепить</button></div>
+<button id="lock" aria-label="Редактировать блоки" title="Редактировать блоки">🔒</button>
+<script>
+// Тот же движок, что в StudioApp: сетка 12 колонок, absolute cell-targeting,
+// live preview, commit через move/resize, swap при коллизии, персист в localStorage.
+const COLS=12, ROW_PX=96, STORE="drmstudio-layout-demo";
+const ids=["metrics","status","hardware","plugins","console"];
+const titles={metrics:"Метрики",status:"Система",hardware:"Ресурсы",plugins:"Плагины",console:"Консоль"};
+const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+const overlap=(a,b)=>a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
+function fresh(){const b={metrics:{x:0,y:0,w:12,h:2}};ids.slice(1).forEach((id,i)=>b[id]={x:(i%2)*6,y:2+Math.floor(i/2)*4,w:6,h:4});return {locked:true,blocks:b}}
+function load(){try{const r=JSON.parse(localStorage.getItem(STORE));if(r&&r.blocks)return r}catch{}return fresh()}
+let layout=load(), saved=load(), drag=null;
+const grid=document.getElementById("grid");
+function slot(id){const el=document.createElement("div");el.className="slot";el.dataset.id=id;el.innerHTML=`<h3>${titles[id]}</h3><p>${id==="metrics"?"CPU · RAM · GPU · VRAM · LLM":"Содержимое блока «"+titles[id]+"» — как в настоящем приложении."}</p>`;if(id!=="metrics")el.insertAdjacentHTML("beforeend",'<span class="handle"></span>');el.addEventListener("pointerdown",e=>down(e,id,"move"));el.querySelector(".handle")?.addEventListener("pointerdown",e=>{e.stopPropagation();down(e,id,"resize")});return el}
+function render(){grid.innerHTML="";for(const id of Object.keys(layout.blocks)){const el=slot(id);const r=(drag&&drag.id===id?drag.preview:layout.blocks[id]);el.style.gridColumn=`${r.x+1} / span ${r.w}`;el.style.gridRow=`${r.y+1} / span ${r.h}`;if(drag&&drag.id===id)el.classList.add("dragging");grid.appendChild(el)}}
+function geom(){const r=grid.getBoundingClientRect();return {left:r.left,top:r.top,cellW:r.width/COLS}}
+function down(e,id,mode){if(layout.locked)return;if(mode==="move"&&e.target.closest("button,input,a"))return;const g=geom();const col=Math.floor((e.clientX-g.left)/g.cellW),row=Math.floor((e.clientY-g.top)/ROW_PX);drag={id,mode,startCol:col,startRow:row,orig:{...layout.blocks[id]},preview:{...layout.blocks[id]}};e.currentTarget.setPointerCapture(e.pointerId);e.currentTarget.addEventListener("pointermove",move);e.currentTarget.addEventListener("pointerup",up,{once:true});render()}
+function move(e){if(!drag)return;const g=geom();const col=Math.floor((e.clientX-g.left)/g.cellW),row=Math.floor((e.clientY-g.top)/ROW_PX);let p;if(drag.mode==="move")p={...drag.orig,x:clamp(drag.orig.x+(col-drag.startCol),0,COLS-drag.orig.w),y:Math.max(0,drag.orig.y+(row-drag.startRow)),w:drag.orig.w,h:drag.orig.h};else p={...drag.orig,w:clamp(col-drag.orig.x+1,2,COLS-drag.orig.x),h:clamp(row-drag.orig.y+1,2,48)};drag.preview=p;render()}
+function up(){if(!drag)return;const {id,mode,orig,preview}=drag;drag=null;if(preview.x===orig.x&&preview.y===orig.y&&preview.w===orig.w&&preview.h===orig.h){render();return}const b={...layout.blocks};let target=preview;const hit=Object.keys(b).find(o=>o!==id&&overlap(preview,b[o]));if(hit&&mode==="move"){b[id]=b[hit];b[hit]=orig}else{b[id]=preview}layout={...layout,blocks:b};persist();render()}
+function persist(){try{localStorage.setItem(STORE,JSON.stringify(layout))}catch{}}
+const lockBtn=document.getElementById("lock");
+function setEditing(on){layout.locked=!on;document.body.classList.toggle("editing",on);lockBtn.textContent=on?"🔓":"🔒";lockBtn.setAttribute("aria-label",on?"Заблокировать раскладку":"Редактировать блоки");lockBtn.title=lockBtn.getAttribute("aria-label");persist()}
+lockBtn.addEventListener("click",()=>{if(layout.locked){saved=JSON.parse(JSON.stringify(layout));setEditing(true)}else{saved=layout;setEditing(false)}});
+document.getElementById("fix").addEventListener("click",()=>{saved=layout;setEditing(false)});
+document.getElementById("cancel").addEventListener("click",()=>{layout=saved;persist();setEditing(false)});
+setEditing(false);render();
+</script>
+</body>
+</html>
