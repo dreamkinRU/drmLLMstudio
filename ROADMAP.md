@@ -1,7 +1,7 @@
 # ROADMAP — drmLLMstudio
 
 > Актуальное состояние: GitHub (issues, PR, releases, Actions) — см. [STATE_SOURCE](docs/engineering/STATE_SOURCE.md).
-> Статус на 2026-12-26. Предыдущая версия с историческими деталями сохранена в git history.
+> Статус на 2026-12-30. Предыдущая версия с историческими деталями сохранена в git history.
 
 ## Стратегическая продуктовая карта (решения владельца 2026-12-29)
 
@@ -9,7 +9,7 @@
 
 ## Текущий статус
 
-**Latest Stable:** `v0.1.21` (2026-12-26, tag `b1ef83c`)
+**Latest Stable:** `v0.1.47` (2026-12-30, tag `v0.1.47`) — #550 edit-mode rework + Tauri IPC audit + C4; серия v0.1.36…v0.1.47 после #524–#551
 **Modular Preview:** [`preview-modular-v0.1.20-745`](https://github.com/dreamkinRU/drmLLMstudio/releases/tag/preview-modular-v0.1.20-745) — опубликован как prerelease; **Stable `v0.1.20`: HOLD**
 **Next Stable Notes:** [v0.1.20](docs/releases/v0.1.20.md) — подготовлены; `stable-publish: hold` сохранён
 **Scope:** local-only Windows Portable, GGUF inference (CPU/Vulkan)
