@@ -53,3 +53,16 @@ The artifact schema `drm.hermetic-worker-build.v1` records source/lock/manifest/
 - **One-click update**: the updater compares local SHA-256 against the stable Release manifest and never promotes an unverified candidate. A sealed receipt or inspection report is input to a future owner decision, not an update trigger.
 - **Portable scope**: the eight-asset budget (49,901,568 bytes) matches the current Portable worker inventory; any change requires a new Release Scope Manifest.
 - **CI**: synthetic tests only. Real Windows native compile requires exact tool pins, a separate branch and an owner-approved gate, per [DEVELOPMENT_REGULATION](DEVELOPMENT_REGULATION.md).
+
+
+## Изолированный эксперимент компиляции (#354, Builder #45)
+
+По отдельному разрешению владельца подготовлен один Windows CI-проход на ветке `engineering/runtime-shader-candidate-354`. Он запускается только при открытии Draft PR и только на первой попытке. Это доказательство сборки связки Runtime + Shader Pack из исходников, **не** выпуск, не Shader Freeze, не разрешение на запуск, не приёмка R1. Способность повторно собирать Shader Pack отдельно от совместимого native loader не доказана и не разрешена.
+
+- `build_runtime_shader_candidate.py prepare`: точный SHA чистого checkout, отдельная копия исходников из git archive, собственные Cargo home/vendor/target, проверка всех архивов и файлов vendor по Cargo.lock, затем ровно три локально изменённых файла upstream и явное обновление их файловых checksum. Исходный lock и package checksum остаются неизменными. Существующий кэш загруженных архивов только читается; готовые Runtime/Shader не используются.
+- Rust 1.100.1, x64, SDK 1.4.363.1 с зафиксированным SHA-256; версии и SHA-256 реально разрешённых инструментов Windows записываются до сборки и проверяются после неё. Это привязка к одному фактическому окружению, не доказательство побитовой воспроизводимости между разными runner.
+- `compile`: ровно один cargo build --release --locked --offline; сеть допускается только при предварительной загрузке зависимостей, затем ограничена Cargo offline, локальными discard-proxy и правилами Windows Firewall для конкретных исполняемых файлов инструментария (не полная изоляция хоста). Владельческий read-only план по-прежнему не даёт разрешения на произвольное исполнение.
+- Комплект содержит ровно 8 файлов: worker, 6 DLL, Shader Pack. Проверяются SHA-256, предельный размер, PE зависимости, записи SPIR-V, независимое декодирование Windows Cabinet с соответствием SHA-256 сырых SPIR-V и четыре повреждённых варианта. `source-build.json` появляется только после всех этих проверок.
+- Результат `PASS_COMPILE_PACK_DECODER_ONLY` означает только compile/pack/decode; `CANDIDATE_UNVERIFIED`, `launchAuthorized=false`, loader DLL execution и физический Vulkan GPU — NOT RUN. До дальнейшего выделенного доказательства совместимости нельзя использовать этот кандидат в Builder как доверенный профиль. Frontend и Desktop в этом job не компилируются.
+- Артефакты только Actions, не Preview/Stable; без изменения accepted Shader Freeze, без записи в shared cache, без запуска Studio. Никаких автоматических повторных попыток или публикации при ошибке. Фактический CI и его результат фиксируются в #354 и Builder #45.
+
