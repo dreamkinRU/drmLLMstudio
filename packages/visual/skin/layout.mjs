@@ -56,7 +56,7 @@ export function validateLayout(value) {
   }
   const blocks = value.blocks;
   if (!blocks || typeof blocks !== "object" || Array.isArray(blocks) ||
-      Object.keys(blocks).sort().join(",") !== [...panelIds].sort().join(",")) {
+      Object.keys(blocks).filter(k=>k!=="metrics").sort().join(",") !== [...panelIds].sort().join(",")) {
     throw Error("Некорректные блоки раскладки");
   }
   for (const id of panelIds) {
