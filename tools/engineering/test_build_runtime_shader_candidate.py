@@ -82,6 +82,32 @@ class IsolatedCandidateTests(unittest.TestCase):
         build.stage_assets(target, assets)
         self.assertEqual({p.name for p in assets.iterdir()}, set(build.DLLS) | {"drm-stdio-local-worker.exe"})
 
+    def test_windows_uppercase_subprocess_environment(self):
+        sdk = self.root / ("drm-vulkan-sdk-" + build.SDK_VERSION)
+        sdk.mkdir()
+        env = {
+            "VULKAN_SDK": str(sdk), "LIBCLANG_PATH": str(self.root), "PATH": str(self.root),
+            "VCTOOLSVERSION": "14.50.35717", "WINDOWSSDKVERSION": "10.0.26100.0",
+            "VSCMD_ARG_TGT_ARCH": "x64", "IMAGEOS": "win25", "IMAGEVERSION": "20261213.340.1",
+        }
+        cargo, rustc = self.root / "cargo.exe", self.root / "rustc.exe"
+        with patch.object(build, "actual_rust", return_value=(cargo, rustc)), \
+             patch.object(build, "digest", return_value=build.SDK_ARCHIVE_SHA), \
+             patch.object(build.shutil, "which", side_effect=lambda name, **_: str(self.root / (name + ".exe"))), \
+             patch.object(build, "command", return_value="version"), \
+             patch.dict(build.os.environ, {"RUNNER_TEMP": str(self.root)}):
+            tools = build.record_tools(self.crate, self.root, env)
+            self.assertEqual(tools["runner"], "win25-20261213.340.1")
+            self.assertEqual(tools["msvc"], "14.50.35717")
+            self.assertEqual(tools["windowsSdk"], "10.0.26100.0")
+            for missing in ("WINDOWSSDKVERSION", "IMAGEVERSION"):
+                incomplete = dict(env)
+                incomplete.pop(missing)
+                with self.assertRaisesRegex(ValueError, missing):
+                    build.record_tools(self.crate, self.root, incomplete)
+            with self.assertRaisesRegex(ValueError, "VSCMD_ARG_TGT_ARCH"):
+                build.record_tools(self.crate, self.root, env | {"VSCMD_ARG_TGT_ARCH": "arm64"})
+
     def test_non_hosted_compile_refused(self):
         with patch.dict(build.os.environ, {"GITHUB_ACTIONS": "false"}):
             with self.assertRaisesRegex(ValueError, "owner-approved"):
@@ -94,3 +120,4 @@ class IsolatedCandidateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
