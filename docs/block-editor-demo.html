@@ -33,11 +33,12 @@
   <div class="bar">Замок справа снизу включает редактирование. Тяните за блок, размер — за правый нижний угол, отпустите на другом блоке — они поменяются местами.</div>
   <div id="grid"></div>
 </main>
-<div id="editbar"><span style="color:#9db4cc">Режим редактирования</span><button id="cancel">Отмена</button><button id="fix" class="primary">Закрепить</button></div>
+<div id="editbar"><span style="color:#9db4cc">Режим редактирования</span><button id="undo" disabled title="Назад (Ctrl+Z)">↶ Назад</button><button id="redo" disabled title="Вперёд (Ctrl+Shift+Z)">↷ Вперёд</button><button id="reset" title="Сбросить раскладку по умолчанию">Сброс</button><button id="cancel">Отмена</button><button id="fix" class="primary">Закрепить</button></div>
 <button id="lock" aria-label="Редактировать блоки" title="Редактировать блоки">🔒</button>
 <script>
-// Тот же движок, что в StudioApp: сетка 12 колонок, absolute cell-targeting,
-// live preview, commit через move/resize, swap при коллизии, персист в localStorage.
+// Тот же движок, что в Studio (layout.mjs placeBlockAt): сетка 12 колонок, ROW_PX=96,
+// absolute cell-targeting, live preview, commit = clamp в сетку + swap при коллизии,
+// undo/redo история, персист в localStorage. Standalone single-file, студия не тронута.
 const COLS=12, ROW_PX=96, STORE="drmstudio-layout-demo";
 const ids=["metrics","status","hardware","plugins","console"];
 const titles={metrics:"Метрики",status:"Система",hardware:"Ресурсы",plugins:"Плагины",console:"Консоль"};
@@ -45,20 +46,30 @@ const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 const overlap=(a,b)=>a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
 function fresh(){const b={metrics:{x:0,y:0,w:12,h:2}};ids.slice(1).forEach((id,i)=>b[id]={x:(i%2)*6,y:2+Math.floor(i/2)*4,w:6,h:4});return {locked:true,blocks:b}}
 function load(){try{const r=JSON.parse(localStorage.getItem(STORE));if(r&&r.blocks)return r}catch{}return fresh()}
-let layout=load(), saved=load(), drag=null;
+// placeBlockAt: clamp в сетку, swap с первым пересекающимся блоком (как в layout.mjs)
+function placeBlockAt(blocks,id,rect){const w=clamp(Math.round(rect.w),2,COLS),h=clamp(Math.round(rect.h),2,48);const target={x:clamp(Math.round(rect.x),0,COLS-w),y:clamp(Math.round(rect.y),0,48-h),w,h};const b={...blocks,[id]:target};const hit=Object.keys(b).find(o=>o!==id&&overlap(target,b[o]));if(hit)b[hit]={...blocks[id]};return b}
+let layout=load(), saved=load(), drag=null, undoStack=[], redoStack=[];
 const grid=document.getElementById("grid");
 function slot(id){const el=document.createElement("div");el.className="slot";el.dataset.id=id;el.innerHTML=`<h3>${titles[id]}</h3><p>${id==="metrics"?"CPU · RAM · GPU · VRAM · LLM":"Содержимое блока «"+titles[id]+"» — как в настоящем приложении."}</p>`;if(id!=="metrics")el.insertAdjacentHTML("beforeend",'<span class="handle"></span>');el.addEventListener("pointerdown",e=>down(e,id,"move"));el.querySelector(".handle")?.addEventListener("pointerdown",e=>{e.stopPropagation();down(e,id,"resize")});return el}
-function render(){grid.innerHTML="";for(const id of Object.keys(layout.blocks)){const el=slot(id);const r=(drag&&drag.id===id?drag.preview:layout.blocks[id]);el.style.gridColumn=`${r.x+1} / span ${r.w}`;el.style.gridRow=`${r.y+1} / span ${r.h}`;if(drag&&drag.id===id)el.classList.add("dragging");grid.appendChild(el)}}
+function render(){grid.innerHTML="";for(const id of Object.keys(layout.blocks)){const el=slot(id);const r=(drag&&drag.id===id?drag.preview:layout.blocks[id]);el.style.gridColumn=`${r.x+1} / span ${r.w}`;el.style.gridRow=`${r.y+1} / span ${r.h}`;if(drag&&drag.id===id)el.classList.add("dragging");grid.appendChild(el)}
+  document.getElementById("undo").disabled=undoStack.length===0;document.getElementById("redo").disabled=redoStack.length===0}
 function geom(){const r=grid.getBoundingClientRect();return {left:r.left,top:r.top,cellW:r.width/COLS}}
 function down(e,id,mode){if(layout.locked)return;if(mode==="move"&&e.target.closest("button,input,a"))return;const g=geom();const col=Math.floor((e.clientX-g.left)/g.cellW),row=Math.floor((e.clientY-g.top)/ROW_PX);drag={id,mode,startCol:col,startRow:row,orig:{...layout.blocks[id]},preview:{...layout.blocks[id]}};window.addEventListener("pointermove",move);window.addEventListener("pointerup",up,{once:true});render()}
 function move(e){if(!drag)return;const g=geom();const col=Math.floor((e.clientX-g.left)/g.cellW),row=Math.floor((e.clientY-g.top)/ROW_PX);let p;if(drag.mode==="move")p={...drag.orig,x:clamp(drag.orig.x+(col-drag.startCol),0,COLS-drag.orig.w),y:Math.max(0,drag.orig.y+(row-drag.startRow)),w:drag.orig.w,h:drag.orig.h};else p={...drag.orig,w:clamp(col-drag.orig.x+1,2,COLS-drag.orig.x),h:clamp(row-drag.orig.y+1,2,48)};drag.preview=p;render()}
-function up(){if(!drag)return;window.removeEventListener("pointermove",move);const {id,orig,preview}=drag;drag=null;if(preview.x===orig.x&&preview.y===orig.y&&preview.w===orig.w&&preview.h===orig.h){render();return}const b={...layout.blocks};const hit=Object.keys(b).find(o=>o!==id&&overlap(preview,b[o]));if(hit){b[id]=b[hit];b[hit]=orig}else{b[id]=preview}layout={...layout,blocks:b};persist();render()}
+function commit(next){undoStack.push(layout);if(undoStack.length>50)undoStack.shift();redoStack=[];layout=next;persist();render()}
+function up(){if(!drag)return;window.removeEventListener("pointermove",move);const {id,orig,preview}=drag;drag=null;if(preview.x===orig.x&&preview.y===orig.y&&preview.w===orig.w&&preview.h===orig.h){render();return}commit({...layout,blocks:placeBlockAt(layout.blocks,id,preview)})}
+function undo(){if(!undoStack.length)return;redoStack.push(layout);layout=undoStack.pop();persist();render()}
+function redo(){if(!redoStack.length)return;undoStack.push(layout);layout=redoStack.pop();persist();render()}
 function persist(){try{localStorage.setItem(STORE,JSON.stringify(layout))}catch{}}
 const lockBtn=document.getElementById("lock");
-function setEditing(on){layout.locked=!on;document.body.classList.toggle("editing",on);lockBtn.textContent=on?"🔓":"🔒";lockBtn.setAttribute("aria-label",on?"Заблокировать раскладку":"Редактировать блоки");lockBtn.title=lockBtn.getAttribute("aria-label");persist()}
+function setEditing(on){layout.locked=!on;if(on){undoStack=[];redoStack=[]}document.body.classList.toggle("editing",on);lockBtn.textContent=on?"🔓":"🔒";lockBtn.setAttribute("aria-label",on?"Заблокировать раскладку":"Редактировать блоки");lockBtn.title=lockBtn.getAttribute("aria-label");persist();render()}
 lockBtn.addEventListener("click",()=>{if(layout.locked){saved=JSON.parse(JSON.stringify(layout));setEditing(true)}else{saved=layout;setEditing(false)}});
 document.getElementById("fix").addEventListener("click",()=>{saved=layout;setEditing(false)});
-document.getElementById("cancel").addEventListener("click",()=>{layout=saved;persist();setEditing(false)});
+document.getElementById("cancel").addEventListener("click",()=>{layout=saved;undoStack=[];redoStack=[];persist();setEditing(false)});
+document.getElementById("undo").addEventListener("click",undo);
+document.getElementById("redo").addEventListener("click",redo);
+document.getElementById("reset").addEventListener("click",()=>commit({...fresh(),locked:false}));
+window.addEventListener("keydown",e=>{if(!layout.locked||!(e.ctrlKey||e.metaKey))return;if(e.key==="z"&&!e.shiftKey){e.preventDefault();undo()}else if((e.key==="z"&&e.shiftKey)||e.key==="y"){e.preventDefault();redo()}});
 setEditing(false);render();
 </script>
 </body>
