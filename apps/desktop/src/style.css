@@ -152,7 +152,8 @@
 
 /* Nav rail: collapsed 56px by default, expandable groups, tooltips, future markers.
    The workspace row is capped to the shell height so a long rail never stretches
-   the page; the rail scrolls internally and tooltips use the native title. */
+   the page; the rail scrolls internally. Collapsed rail shows a CSS tooltip bubble
+   from data-tip (plus native title); expanded rail uses the native title only. */
 @media(min-width:721px){.workspace{grid-template-rows:minmax(0,1fr)}}
 .sidebar{width:var(--rail-w);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .motion:not(.economy) .sidebar{transition:background-color .28s ease,border-color .28s ease,box-shadow .28s ease,width var(--ig-duration) ease}
@@ -174,6 +175,8 @@
 .sidebar.rail-collapsed .rail-group-head{display:none}
 .sidebar.rail-collapsed .rail-toggle .nav-label{display:none}
 .sidebar nav button[data-tip]:hover,.sidebar nav button[data-tip]:focus-visible{background:color-mix(in srgb,var(--accent) 12%,var(--bg))}
+.sidebar.rail-collapsed nav button[data-tip],.sidebar.rail-collapsed .rail-toggle[data-tip]{position:relative}
+.sidebar.rail-collapsed nav button[data-tip]:hover::after,.sidebar.rail-collapsed nav button[data-tip]:focus-visible::after,.sidebar.rail-collapsed .rail-toggle[data-tip]:hover::after,.sidebar.rail-collapsed .rail-toggle[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;left:calc(100% + 10px);top:50%;transform:translateY(-50%);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 9px;font-size:.78em;white-space:nowrap;z-index:30;pointer-events:none;box-shadow:0 6px 18px #000a}
 .sidebar nav button[data-future="true"]{opacity:.62}
 .sidebar nav button[data-future="true"]:hover:not(:disabled){border-color:var(--warn)}
 .future-chip{font-style:normal;font-size:.66em;letter-spacing:.04em;border:1px solid var(--warn);color:var(--warn);border-radius:99px;padding:0 5px;margin-left:6px;text-transform:uppercase}

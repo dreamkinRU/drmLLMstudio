@@ -163,6 +163,18 @@ try:
         expect(page.get_by_role("log",name="Сообщения диалога")).to_be_visible()
         expect(page.get_by_role("button",name="Отправить",exact=True)).to_be_disabled()
         expect(page.locator(".chat-composer-dock")).to_be_visible()
+        # WP A1: collapsed nav rail 48–56px, temp cards show "— / нет данных" (no fake sensor numbers)
+        rail = page.locator(".sidebar")
+        expect(rail).to_have_class(re.compile(r"rail-collapsed"))
+        rail_width = rail.evaluate("el => el.getBoundingClientRect().width")
+        assert 48 <= rail_width <= 56, rail_width
+        temp_cpu = page.get_by_test_id("temp-cpu")
+        temp_gpu = page.get_by_test_id("temp-gpu")
+        expect(temp_cpu).to_contain_text("нет данных")
+        expect(temp_gpu).to_contain_text("нет данных")
+        assert temp_cpu.locator("strong").inner_text().strip() == "—"
+        assert temp_gpu.locator("strong").inner_text().strip() == "—"
+        expect(page.get_by_test_id("telemetry-panel")).to_be_visible()
         expect(page.locator(".status-version")).to_contain_text("preview-v0.1.9-531")
         expect(page.locator(".status-bar")).not_to_contain_text("Industrial Glass")
         page.get_by_role("button",name="Превью",exact=True).click()
@@ -705,6 +717,11 @@ try:
         expect(stream_page.get_by_text("Fixture streamed reply",exact=True)).to_be_visible()
         glass_message = stream_page.locator(".chat-message.assistant").filter(has_text="Fixture streamed reply")
         expect(glass_message).to_be_visible()
+        # WP A1: user and assistant messages carry distinct classes/styles
+        user_message = stream_page.locator(".chat-message.user").last
+        expect(user_message).to_be_visible()
+        assert user_message.evaluate("el=>getComputedStyle(el).justifySelf") == "end"
+        assert glass_message.evaluate("el=>getComputedStyle(el).justifySelf") == "start"
         assert "blur" in glass_message.evaluate("el=>getComputedStyle(el).backdropFilter")
         reply_code = glass_message.locator(".reply-markdown pre").filter(has_text="function ready()")
         expect(reply_code).to_be_visible()
