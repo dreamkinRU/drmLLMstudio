@@ -18,13 +18,14 @@ jobs:
     defaults:
       run:
         shell: pwsh
-    env:
-      CARGO_HOME: ${{ runner.temp }}\voice-probe-cargo
-      CARGO_TARGET_DIR: ${{ runner.temp }}\voice-probe-target
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Set isolated Cargo locations
+        run: |
+          "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'voice-probe-cargo')" >> $env:GITHUB_ENV
+          "CARGO_TARGET_DIR=$(Join-Path $env:RUNNER_TEMP 'voice-probe-target')" >> $env:GITHUB_ENV
       - name: Verify checkout and prepare pinned source only
         run: |
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'checkout SHA mismatch' }
