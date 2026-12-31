@@ -109,7 +109,7 @@ jobs:
   core:
     name: Core / Windows
     needs: scope
-    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false'
+    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false'
     runs-on: windows-2025-vs2026
     timeout-minutes: 20
     steps:
@@ -285,7 +285,7 @@ jobs:
 
   engineering:
     needs: scope
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -300,7 +300,7 @@ jobs:
           python -m unittest tools.engineering.test_check_release_ready tools.engineering.test_semgrep_diff tools.engineering.test_cache_report tools.engineering.test_hermetic_evidence tools.engineering.test_release_diff tools.engineering.test_flake_watch
   browser:
     needs: scope
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

@@ -1,0 +1,41 @@
+name: Voice probe fast
+# U07 lane lightweight gate (#508 lease, #560): Node unit tests + PS1 BOM check only.
+# Heavy compiled gates are skipped on the dedicated voice branch (job guards in
+# core-candidate.yml / desktop-candidate.yml); CPU/model runs stay owner-authorized.
+on:
+  push:
+    branches:
+      - vibe/u07-voice-probe-766af6
+    paths:
+      - 'tools/voice-probe/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tools/voice-probe/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: voice-probe-fast-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  node-tests:
+    name: Voice probe Node tests + PS1 BOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Node unit tests (fixtures only, no ASR/TTS binaries)
+        run: node --test tools/voice-probe/*.test.mjs
+      - name: PowerShell fixtures must be UTF-8 with BOM
+        shell: bash
+        run: |
+          fail=0
+          for f in tools/voice-probe/*.ps1; do
+            [ -e "$f" ] || continue
+            sig=$(head -c 3 "$f" | od -An -tx1 | tr -d ' \n')
+            if [ "$sig" != "efbbbf" ]; then echo "missing UTF-8 BOM: $f ($sig)"; fail=1; fi
+          done
+          exit $fail
