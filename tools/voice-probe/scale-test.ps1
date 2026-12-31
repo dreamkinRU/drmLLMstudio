@@ -345,7 +345,7 @@ function Add-Sample([string]$Lang, [string]$Text) {
     $raw = Join-Path $Samples ($id + '.22k.wav')
     $wav = Join-Path $Samples ($id + '.wav')
     Write-Log ("synth " + $id + ' ' + $Text)
-    Invoke-SapiWav $Text $raw ($ruVoice, $enVoice)[($Lang -eq 'en') ? 1 : 0]
+    Invoke-SapiWav $Text $raw ($ruVoice, $enVoice)[[int]($Lang -eq 'en')]
     Convert-WavTo16k $raw $wav
     Remove-Item -LiteralPath $raw -Force
     $script:refs += [ordered]@{ id = $id; lang = $Lang; wav = $wav; reference = $Text }
