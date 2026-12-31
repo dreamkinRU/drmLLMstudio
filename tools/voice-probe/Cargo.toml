@@ -1,0 +1,12 @@
+[package]
+name = "drm-voice-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Isolated from Studio workspace; prepare-upstream.ps1 checks the exact commit.
+[workspace]
+exclude = ["upstream"]
+
+[dependencies]
+tinyasr = { path = "upstream" }

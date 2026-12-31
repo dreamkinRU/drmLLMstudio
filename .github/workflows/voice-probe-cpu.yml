@@ -1,0 +1,62 @@
+name: Voice probe / isolated Windows CPU
+# New VOICE-04/05 CPU protocol increment; path-gated dedicated run only.
+on:
+  push:
+    branches:
+      - vibe/u07-voice-probe-766af6
+    paths:
+      - .github/workflows/voice-probe-cpu.yml
+permissions:
+  contents: read
+concurrency:
+  group: voice-probe-cpu-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  tinyasr-cpu:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set isolated Cargo locations
+        run: |
+          "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'voice-probe-cargo')" >> $env:GITHUB_ENV
+          "CARGO_TARGET_DIR=$(Join-Path $env:RUNNER_TEMP 'voice-probe-target')" >> $env:GITHUB_ENV
+      - name: Verify checkout and prepare pinned source only
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'checkout SHA mismatch' }
+          ./tools/voice-probe/prepare-upstream.ps1
+      - name: Install isolated Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust install failed' }
+          rustc +1.100.1 --version
+          cargo +1.100.1 --version
+      - name: Test session supervisor and loopback PTT
+        run: |
+          node --test tools/voice-probe/benchmark.test.mjs tools/voice-probe/session.test.mjs tools/voice-probe/ptt.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Voice session tests failed' }
+      - name: Test and build CPU probe with locked dependency graph
+        run: |
+          $manifest = 'tools/voice-probe/Cargo.toml'
+          cargo +1.100.1 test --release --locked --offline --manifest-path $manifest
+          if ($LASTEXITCODE -ne 0) { throw 'Voice CPU tests failed' }
+          cargo +1.100.1 build --release --locked --offline --manifest-path $manifest
+          if ($LASTEXITCODE -ne 0) { throw 'Voice CPU build failed' }
+          git diff --exit-code -- tools/voice-probe/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Probe lockfile changed' }
+      - name: Recognize public speech with real pinned models
+        run: |
+          $exe = Join-Path $env:CARGO_TARGET_DIR 'release/drm-voice-probe.exe'
+          ./tools/voice-probe/smoke-cpu.ps1 -Exe $exe -FixtureDir (Join-Path $env:RUNNER_TEMP 'voice-fixtures')
+      - name: Retain isolated executable for physical testing
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: voice-probe-cpu-${{ github.sha }}
+          path: ${{ runner.temp }}\voice-probe-target\release\drm-voice-probe.exe
+          if-no-files-found: error
+          retention-days: 7

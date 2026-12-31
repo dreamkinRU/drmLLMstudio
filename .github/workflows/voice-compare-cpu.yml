@@ -1,0 +1,50 @@
+name: Voice comparison / isolated Windows CPU
+# One owner-authorized push run; no existing CI or caches modified.
+on:
+  push:
+    branches:
+      - vibe/u07-voice-probe-766af6
+    paths:
+      - .github/workflows/voice-compare-cpu.yml
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: voice-compare-cpu-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compare-cpu:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Confirm exact checkout and run comparison unit tests
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'checkout SHA mismatch' }
+          node --test tools/voice-probe/benchmark.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Benchmark unit tests failed' }
+      - name: Reuse prior verified tinyasr CPU executable
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: '18336474043'
+          merge-multiple: true
+          run-id: '52984282024'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}\voice-prior
+      - name: Build whisper CPU and compare identical EN RU DE WAVs
+        run: |
+          ./tools/voice-probe/compare-cpu.ps1 -TinyExe (Join-Path $env:RUNNER_TEMP 'voice-prior/drm-voice-probe.exe') -WorkDir (Join-Path $env:RUNNER_TEMP 'voice-compare')
+      - name: Retain comparison report and CPU-only Whisper candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: voice-comparison-cpu-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}\voice-compare\comparison.json
+            ${{ runner.temp }}\voice-compare\whisper-cli.exe
+          if-no-files-found: error
+          retention-days: 7
