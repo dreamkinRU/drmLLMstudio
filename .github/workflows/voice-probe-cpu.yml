@@ -1,5 +1,5 @@
 name: Voice probe / isolated Windows CPU
-# One owner-authorized run: adding this file on the dedicated candidate branch.
+# New VOICE-04/05 CPU protocol increment; path-gated dedicated run only.
 on:
   push:
     branches:
@@ -36,6 +36,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Rust install failed' }
           rustc +1.100.1 --version
           cargo +1.100.1 --version
+      - name: Test session supervisor and loopback PTT
+        run: |
+          node --test tools/voice-probe/benchmark.test.mjs tools/voice-probe/session.test.mjs tools/voice-probe/ptt.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Voice session tests failed' }
       - name: Test and build CPU probe with locked dependency graph
         run: |
           $manifest = 'tools/voice-probe/Cargo.toml'

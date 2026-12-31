@@ -1,4 +1,5 @@
 mod wav;
+mod stream;
 
 use std::path::Path;
 use std::time::Instant;
@@ -44,7 +45,7 @@ impl Transcript {
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() != 5 {
-        return Err("usage: drm-voice-probe <model.tzf> <silero_vad.onnx> <lang> <input.wav> <threads 1..8>".into());
+        return Err("usage: drm-voice-probe <model.tzf> <silero_vad.onnx> <lang> <input.wav|--stream> <threads 1..8>".into());
     }
     let lang = args[2].to_str().ok_or("language must be UTF-8")?;
     let threads: usize = args[4]
@@ -54,6 +55,12 @@ fn run() -> Result<(), String> {
         .map_err(|_| "invalid thread count")?;
     if !(1..=8).contains(&threads) {
         return Err("thread count must be 1..8".into());
+    }
+    if !matches!(lang, "ru" | "en") {
+        return Err("only ru/en are supported by this probe".into());
+    }
+    if args[3].to_str() == Some("--stream") {
+        return stream::run(Path::new(&args[0]), Path::new(&args[1]), lang, threads);
     }
     let pcm = wav::read(Path::new(&args[3]))?;
     let load_start = Instant::now();

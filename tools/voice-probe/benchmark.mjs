@@ -119,7 +119,7 @@ export async function compare(manifestPath) {
   try {
     for (const sample of m.samples) {
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(sample.id) || ids.has(sample.id) ||
-          !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,12})?$/.test(sample.lang) ||
+          !['ru', 'en'].includes(sample.lang) ||
           !((typeof sample.reference === 'string') !== (typeof sample.referencePrefix === 'string'))) throw new Error('Invalid/duplicate sample');
       evaluateReference(sample, '');
       ids.add(sample.id);

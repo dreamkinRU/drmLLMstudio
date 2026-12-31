@@ -58,21 +58,18 @@ $whisperExe = Join-Path $build 'bin/Release/whisper-cli.exe'
 if (!(Test-Path -LiteralPath $whisperExe -PathType Leaf)) { throw 'Whisper executable missing' }
 # Public test-only weights. Git blob or SHA-256 verified before use.
 $enru = Expand-Gzip (Get-PinnedFile "https://raw.githubusercontent.com/dkaraush/tinyasr/$pin/models/en-ru-uk.tzf.gz" 'en-ru-uk.tzf.gz' 'b3c9fc7d8f0270eaeae847dfb85d43e81450308f') 'en-ru-uk.tzf'
-$de = Expand-Gzip (Get-PinnedFile "https://raw.githubusercontent.com/dkaraush/tinyasr/$pin/models/fr-de.tzf.gz" 'fr-de.tzf.gz' '12ade73014b8d33d2b7b12fa23b8e8fd5e9180e0') 'fr-de.tzf'
 $vad = Expand-Gzip (Get-PinnedFile "https://raw.githubusercontent.com/dkaraush/tinyasr/$pin/models/silero_vad.onnx.gz" 'vad.onnx.gz' 'a7c248644718ed29544de783889463a292995045') 'vad.onnx'
 $base = Join-Path $WorkDir 'ggml-base.bin'
 Invoke-WebRequest -Uri "https://huggingface.co/ggerganov/whisper.cpp/resolve/$hfPin/ggml-base.bin" -OutFile $base -UseBasicParsing -TimeoutSec 180
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $base).Hash -ne $baseHash) { throw 'Whisper model SHA256 mismatch' }
 $enWav = Get-PinnedFile "https://raw.githubusercontent.com/ggml-org/whisper.cpp/$whisper/samples/jfk.wav" 'en.wav' '3184d372cd2f8b804d3a540c70ec50d927b335d2'
 $ruWav = Get-PinnedFile "https://raw.githubusercontent.com/wudale/whisper-asr-server/$samplePin/samples/ru.wav" 'ru.wav' 'fbd554f6bbfd015510eb1275fd707d7475008e6a'
-$deWav = Get-PinnedFile "https://raw.githubusercontent.com/wudale/whisper-asr-server/$samplePin/samples/de.wav" 'de.wav' '13addc2cd885b8eb70b86e951807f15720651f6d'
 $manifest = @{
     tinyExe=$TinyExe; vad=$vad; whisperExe=$whisperExe; whisperModel=$base
     whisperMode='cpu'; threads=2
     samples=@(
         @{id='en-jfk';lang='en';wav=$enWav;tinyModel=$enru;reference='And so my fellow Americans ask not what your country can do for you ask what you can do for your country'}
         @{id='ru-example';lang='ru';wav=$ruWav;tinyModel=$enru;referencePrefix='Здравствуйте это тест системы распознавания речи'}
-        @{id='de-example';lang='de';wav=$deWav;tinyModel=$de;referencePrefix='Hallo dies ist ein Test des Spracherkennungssystems'}
     )
 }
 $manifestPath = Join-Path $WorkDir 'manifest.json'
@@ -81,7 +78,7 @@ $report = Join-Path $WorkDir 'comparison.json'
 node "$PSScriptRoot/benchmark.mjs" $manifestPath | Set-Content -Encoding utf8 $report
 Assert-Native 'ASR comparison'
 $result = Get-Content -Raw -Encoding utf8 $report | ConvertFrom-Json
-if ($result.rows.Count -ne 3) { throw 'Missing comparison rows' }
+if ($result.rows.Count -ne 2) { throw 'Missing comparison rows' }
 foreach ($row in $result.rows) {
     if ($row.tinyasr.hypothesisWords -eq 0 -or $row.whisper.hypothesisWords -eq 0 -or $null -eq $row.tinyasr.compute) { throw "No speech or compute metrics: $($row.id)" }
 }
@@ -89,4 +86,4 @@ foreach ($row in $result.rows) {
 Get-Content -Raw -Encoding utf8 $report | Out-Host
 Get-FileHash -Algorithm SHA256 -LiteralPath $whisperExe | Out-Host
 Copy-Item -LiteralPath $whisperExe -Destination (Join-Path $WorkDir 'whisper-cli.exe')
-Write-Host 'Both CPU engines returned speech for three public fixtures; prefix metrics are not full WER or physical acceptance.'
+Write-Host 'Both CPU engines returned speech for two public fixtures; prefix metrics are not full WER or physical acceptance.'

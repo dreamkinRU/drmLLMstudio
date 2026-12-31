@@ -43,3 +43,8 @@ if ($joined -notmatch '\bask\b' -or $joined -notmatch '\bcountry\b') {
     throw 'Speech smoke failed: expected key words absent'
 }
 Write-Host 'Real tinyasr CPU speech smoke PASS (English fixture only)'
+# Verify real streaming through the Node supervisor with only RU and EN.
+$samplePin = 'f86a51a04e5c9e6b82dc9f22c01ada4cb8c40c5f'
+$ruWav = Get-PinnedFile "https://raw.githubusercontent.com/wudale/whisper-asr-server/$samplePin/samples/ru.wav" 'ru.wav' 'fbd554f6bbfd015510eb1275fd707d7475008e6a'
+node "$PSScriptRoot/stream-smoke.mjs" $Exe $model $vad $wav $ruWav
+if ($LASTEXITCODE -ne 0) { throw 'Real streaming smoke failed' }

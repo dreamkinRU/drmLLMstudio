@@ -34,3 +34,11 @@ The owner-authorized isolated Windows CPU workflow runs only on the dedicated br
 - Rust toolchain and model execution: UNAVAILABLE in author environment; local Rust build/tests NOT RUN.
 - Windows 10 microphone/file recognition, physical RX 7800 XT and comparative WER/latency: NOT RUN.
 - Whisper adapter and production routing remain planned. No claim of functional Windows support or PASS until measured.
+
+## VOICE-04/05 — development-only push-to-talk lab
+
+RU/EN only. The new `--stream` mode accepts raw 16 kHz PCM16LE mono in 20 ms frames, up to 60 seconds. Stdout carries `ready`, ordered `ack`, full snapshot `partial` and terminal `final` with UTF-8 encoded as hex; EOF finalizes, process cancellation discards text. No raw audio stored. File-mode CLI remains available for benchmarks.
+
+Build the **new** probe executable (the previous artifact does not support stream mode). A developer can run `node ptt.mjs local-config.json`, then open the exact localhost URL printed by the server. Node 20+ is a development tool, not a Studio runtime dependency. Create a local JSON manifest with `exe`, `model`, `vad` objects each containing `path` and `sha256`, plus `threads` (1–8). Use manually acquired trusted files; hash verification at startup is not protected launch provenance or mutation protection. Browser asks for microphone permission only after a click. Start / stop / cancel; the user can edit the final draft, never auto-send. Close the lab after testing. No network listener beyond 127.0.0.1, no private audio in CI or logs. Microphone and WebView2 physical tests still required. Whisper adapter and production Core/Policy/Visual integration remain pending; this is not an implemented Studio button.
+
+Local tests: `node --test benchmark.test.mjs session.test.mjs ptt.test.mjs`. Real streaming smoke: public RU/EN WAVs only in dedicated isolated CPU CI; no claim of live microphone acceptance. Historical prior DE results unchanged, not future scope.
