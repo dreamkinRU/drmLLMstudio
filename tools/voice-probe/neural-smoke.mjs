@@ -13,10 +13,16 @@ export const phrases=Object.freeze({ru:'Проверка локального о
 // phrase arrives as mojibake bytes and sherpa-onnx warns "Non UTF8 encoded string is
 // received", producing unintelligible speech from a healthy WAV. Decoding the UTF-8 bytes
 // through the ANSI code page makes the CRT round-trip them back to the identical bytes.
+// The console code page (chcp.com) can differ from the system ANSI code page that the
+// child CRT uses for argv conversion (e.g. console 65001 with ACP 1251), so prefer the
+// registry ACP value and keep chcp.com only as a fallback.
 function detectAnsiCodePage(){
+  const reg=spawnSync('reg.exe',['query','HKLM\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage','/v','ACP'],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','ignore']});
+  const m=/\bACP\s+REG_SZ\s+(\d+)/i.exec(String(reg.stdout??''));
+  if(m)return Number(m[1]);
   const r=spawnSync('chcp.com',[],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','ignore']});
-  const m=/Active code page:\s*(\d+)/i.exec(String(r.stdout??''));
-  const cp=m?Number(m[1]):NaN;
+  const c=/Active code page:\s*(\d+)/i.exec(String(r.stdout??''));
+  const cp=c?Number(c[1]):NaN;
   if(!Number.isInteger(cp)||cp<1||cp>99999)throw Error('ANSI code page detection failed');
   return cp;
 }

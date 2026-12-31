@@ -21,7 +21,7 @@ Reviewed API: [GetInstalledVoices](https://learn.microsoft.com/en-us/dotnet/api/
 
 Owner physical test on Windows 10 (console CP 65001, ANSI CP 1251) showed the sherpa-onnx CLI receiving mojibake: the child CRT re-encodes the wide command line with the system ANSI code page, so a Cyrillic UTF-8 phrase arrives as CP1251 bytes, sherpa-onnx logs `Non UTF8 encoded string is received`, and the synthesized Russian is unintelligible even though the WAV itself is healthy (PCM16 mono 22050 Hz, no clipping). ASCII English passes in any code page, which is why EN Amy was unaffected; `chcp 65001` does not change the child process ACP. Evidence: [issue #560 comment 8262017061](https://github.com/dreamkinRU/drmLLMstudio/issues/560#issuecomment-8262017061) (schema 4 compare of fixed phrase, `argv-default` vs `argv-doubleenc`).
 
-`neural-smoke.mjs` now passes the phrase through `encodeArgvText`: on win32 with a detected ANSI code page other than 65001 it decodes the UTF-8 bytes through that code page (`new TextDecoder('windows-1251').decode(Buffer.from(text,'utf8'))`), so the child CRT round-trips them back to the identical UTF-8 bytes (lossless on Windows; covered by unit test, and the owner confirmed intelligible playback of the fixed phrase with `utf8Warning=false`). ACP 65001 and non-Windows pass text through unchanged. For production integration prefer calling sherpa-onnx natively with a UTF-8 string instead of argv; this encoding is a CLI-harness workaround only.
+`neural-smoke.mjs` now passes the phrase through `encodeArgvText`: on win32 with a detected system ANSI code page other than 65001 (registry `HKLM\SYSTEM\CurrentControlSet\Control\Nls\CodePage` value `ACP`, not the console code page reported by `chcp.com`) it decodes the UTF-8 bytes through that code page (`new TextDecoder('windows-1251').decode(Buffer.from(text,'utf8'))`), so the child CRT round-trips them back to the identical UTF-8 bytes (lossless on Windows; covered by unit test, and the owner confirmed intelligible playback of the fixed phrase with `utf8Warning=false`). ACP 65001 and non-Windows pass text through unchanged. For production integration prefer calling sherpa-onnx natively with a UTF-8 string instead of argv; this encoding is a CLI-harness workaround only.
 
 ## Neural audition CLI (neural-smoke.mjs)
 
@@ -39,7 +39,7 @@ node tools/voice-probe/neural-smoke.mjs $exe "$mdir\ru_RU-irina-medium.onnx" "$m
 (New-Object System.Media.SoundPlayer "$outDir\out-ru.wav").PlaySync()
 ```
 
-The argv encoding fix above applies automatically (ANSI code page auto-detected via `chcp.com`, override with `DRM_TTS_ANSI_CP`). PASS means a healthy WAV was produced; the owner must still listen and confirm intelligibility.
+The argv encoding fix above applies automatically (system ANSI code page auto-detected from the registry value `ACP`, `chcp.com` console page as fallback, explicit override with `DRM_TTS_ANSI_CP`). PASS means a healthy WAV was produced; the owner must still listen and confirm intelligibility.
 
 ## Prototype boundary
 
