@@ -6,6 +6,8 @@ import { createReadStream } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startTiny, languages, FRAME_BYTES } from './session.mjs';
+import { loadVoiceProfile } from './voice-profile.mjs';
+import { startProfile } from './precision.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
 const assets = { '/': ['ptt.html','text/html'], '/ptt-client.mjs':['ptt-client.mjs','text/javascript'], '/pcm-worklet.mjs':['pcm-worklet.mjs','text/javascript'] };
 async function sha256(path) {
@@ -14,7 +16,10 @@ async function sha256(path) {
   return h.digest('hex');
 }
 async function configFrom(path) {
+  const info = await stat(path);
+  if (!info.isFile() || info.size > 64*1024) throw Error('invalid profile size');
   const m = JSON.parse(await readFile(path,'utf8'));
+  if (m.schema !== undefined) return loadVoiceProfile(path);
   const config = {};
   for (const key of ['exe','model','vad']) {
     const f = m[key];
@@ -85,6 +90,7 @@ export function createLab(start, token = randomBytes(32).toString('hex')) {
         if (active !== session) return send(409,{error:'session cancelled'});
         renew();return send(200,result);
       }
+      clear(); // finalization has its own engine deadlines; do not expire an active precision pass
       const result = await active.finish();
       if (active !== session) return send(409,{error:'session cancelled'});
       clear();session=null;lease=null;
@@ -99,7 +105,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     if (process.argv.length !== 3) throw Error('usage: node ptt.mjs local-config.json');
     const config = await configFrom(resolve(process.argv[2]));
-    const server = createLab(lang => startTiny(config,lang));
+    const server = createLab(lang => config.mode ? startProfile(config,lang) : startTiny(config,lang));
     server.listen(0,'127.0.0.1',()=>console.log('Open http://127.0.0.1:'+server.address().port+' (local development harness only)'));
     process.once('SIGINT',()=>{server.close();server.closeAllConnections();});
   } catch (e) { console.error(e.message);process.exitCode=1; }

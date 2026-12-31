@@ -42,3 +42,43 @@ RU/EN only. The new `--stream` mode accepts raw 16 kHz PCM16LE mono in 20 ms fra
 Build the **new** probe executable (the previous artifact does not support stream mode). A developer can run `node ptt.mjs local-config.json`, then open the exact localhost URL printed by the server. Node 20+ is a development tool, not a Studio runtime dependency. Create a local JSON manifest with `exe`, `model`, `vad` objects each containing `path` and `sha256`, plus `threads` (1–8). Use manually acquired trusted files; hash verification at startup is not protected launch provenance or mutation protection. Browser asks for microphone permission only after a click. Start / stop / cancel; the user can edit the final draft, never auto-send. Close the lab after testing. No network listener beyond 127.0.0.1, no private audio in CI or logs. Microphone and WebView2 physical tests still required. Whisper adapter and production Core/Policy/Visual integration remain pending; this is not an implemented Studio button.
 
 Local tests: `node --test benchmark.test.mjs session.test.mjs ptt.test.mjs`. Real streaming smoke: public RU/EN WAVs only in dedicated isolated CPU CI; no claim of live microphone acceptance. Historical prior DE results unchanged, not future scope.
+
+## VOICE-06 — manually imported profile and optional final precision pass
+
+The existing unversioned three-file manifest still starts the same fast tinyasr lab (legacy development/physical-check compatibility). A new **schema 1** profile opts into stricter manual import and, optionally, a sequential Whisper CPU final pass. This does not change the browser assets, production Studio, or the default recognition engine. Example (replace every placeholder with the locally verified file and its actual metadata):
+
+```json
+{
+  "schema": 1,
+  "mode": "precision",
+  "languages": ["ru", "en"],
+  "threads": 2,
+  "maxSeconds": 30,
+  "modelBudgetMiB": 512,
+  "tiny": {
+    "exe": {"path":"tiny.exe","sha256":"<64 hex>","source":"<source>","revision":"<commit>","license":"<license>"},
+    "model": {"path":"tiny.tzf","sha256":"<64 hex>","source":"<source>","revision":"<revision>","license":"<license>"},
+    "vad": {"path":"vad.onnx","sha256":"<64 hex>","source":"<source>","revision":"<revision>","license":"<license>"}
+  },
+  "whisper": {
+    "exe": {"path":"whisper-cli.exe","sha256":"<64 hex>","source":"<source>","revision":"<commit>","license":"<license>"},
+    "model": {"path":"ggml-base.bin","sha256":"<64 hex>","source":"<source>","revision":"<revision>","license":"<license>"},
+    "timeoutMs": 30000
+  }
+}
+```
+
+For fast mode set `mode` to `fast` and remove `whisper`. No auto-download, model conversion, cloud calls, arbitrary flags, language auto-detection or GPU activation. The schema requires explicit source/revision/license declarations and matching SHA-256, rejects non-RU/EN scopes, UNC paths and over-budget files. The model byte budget is **on-disk file size**, not a RAM ceiling; actual memory/CPU/LLM contention remains unmeasured. Use only a trusted local fixed drive and manually audited licenses/binaries/models: declarations are not legal validation, hash checks cannot guarantee model contents, prevent later mutation or sandbox the executable; mapped network drives are not detected. Product model importer and protected process ownership remain pending. Device selection remains the OS/browser default in this harness; explicit device selection belongs to the coordinated capture/Visual integration, not this profile.
+
+When precision mode is explicitly selected, tinyasr emits all live partials, exits after EOF, and only then Whisper receives the bounded PCM as a WAV via stdin (`-f -`). Pinned whisper.cpp v1.9.6 supports `-otxt -of -` for stdout (no file creation). `-ng` forces CPU, language fixed to session RU or EN. No temporary audio/text files, no concurrent ASR processes by design; retained PCM is bounded to 60 seconds and cleared on completion/cancellation (best-effort buffer clearing, not secure OS memory erasure). If Whisper fails, times out or returns empty text, the original tinyasr draft is returned with `engine: tinyasr, precision: unavailable`; if tiny final is empty, the pass is skipped. The result is a draft only, never automatic chat send or command execution. A successful secondary result is not a measured accuracy improvement. HTTP terminal metadata is available to future integration; the existing lab UI still displays only draft text.
+
+`node --test *.test.mjs` exercises verified import and profile policy, real **fixture** subprocess stdin/stdout, timeout, cancellation, fallback, resource bounds, and the original protocol tests. It does not execute Whisper or tinyasr binaries. Pinned upstream CLI support was inspected; actual Whisper stdin/stdout recognition and combined physical PTT remain NOT_RUN until tested with the previously built exact CPU artifact. No rebuild or dedicated CPU CI is required to exercise the JavaScript-only adapter manually with existing artifacts.
+
+Headless recognition smoke (consented, non-silent PCM16 mono 16 kHz WAV, previously built binaries, no build):
+
+```powershell
+node tools/voice-probe/profile-smoke.mjs C:\asr\profile.json ru C:\asr\sample-ru.wav
+node tools/voice-probe/profile-smoke.mjs C:\asr\profile.json en C:\asr\sample-en.wav
+```
+
+Reports mode, engine, fallback status, frames, nonempty final and offline wall/partial time only; no transcripts. A fallback is FAIL for the precision smoke, although the lab still preserves the tiny draft. This is a pipeline smoke, not WER or live latency.
