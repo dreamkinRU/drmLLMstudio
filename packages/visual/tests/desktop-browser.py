@@ -517,7 +517,7 @@ try:
         expect(page.get_by_role("button", name="Сброс", exact=True)).to_be_visible()
         # Pro editor: автоупорядочить + align/distribute (disabled без multi-select)
         expect(page.get_by_role("button", name="Авто", exact=True)).to_be_visible()
-        align_btns = page.locator(".edit-bar button[title^='Выровнять'], .edit-bar button[title^='По центру'], .edit-bar button[title^='По левому'], .edit-bar button[title^='По правому'], .edit-bar button[title^='По верхнему'], .edit-bar button[title^='По нижнему']")
+        align_btns = page.locator(".edit-bar button.al")
         assert align_btns.count() == 6
         assert align_btns.first.is_disabled()
         assert page.get_by_role("button", name="⇆", exact=True).is_disabled()
