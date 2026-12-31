@@ -524,7 +524,7 @@ try:
         assert align_btns.first.is_disabled()
         assert page.locator(".edit-bar").get_by_role("button", name="⇆", exact=True).is_disabled()
         # on overview in edit mode resize handles are visible
-        page.get_by_role("button", name="Обзор", exact=True).click()
+        page.get_by_role("button", name="◈ Обзор", exact=True).click()
         assert page.locator(".panel-grid .resize-handle").count() > 0
         page.get_by_role("button", name="⚙ Настройки", exact=True).click()
         page.get_by_role("button", name="⊞ Компоновка", exact=True).click()
