@@ -516,11 +516,11 @@ try:
         expect(redo_btn).to_be_disabled()
         expect(page.get_by_role("button", name="Сброс", exact=True)).to_be_visible()
         # Pro editor: автоупорядочить + align/distribute (disabled без multi-select)
-        expect(page.get_by_role("button", name="Авто", exact=True)).to_be_visible()
+        expect(page.locator(".edit-bar").get_by_role("button", name="Авто", exact=True)).to_be_visible()
         align_btns = page.locator(".edit-bar button.al")
         assert align_btns.count() == 6
         assert align_btns.first.is_disabled()
-        assert page.get_by_role("button", name="⇆", exact=True).is_disabled()
+        assert page.locator(".edit-bar").get_by_role("button", name="⇆", exact=True).is_disabled()
         page.get_by_role("button", name="⚙ Настройки", exact=True).click()
         page.get_by_role("button", name="⊞ Компоновка", exact=True).click()
         expect(page.get_by_role("button", name="🔓 Заблокировать раскладку", exact=True)).to_be_visible()
