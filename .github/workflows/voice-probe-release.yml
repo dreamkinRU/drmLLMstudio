@@ -1,0 +1,73 @@
+name: Voice probe release (U07 one-click asset)
+# Builds drm-voice-probe.exe from the pinned upstream source and publishes it as a
+# prerelease asset (tag u07-voice-probe) so the one-click scale test
+# (tools/voice-probe/scale-test.ps1) can download it without authentication.
+# Runs when this workflow file changes on the voice branch, or via workflow_dispatch.
+on:
+  push:
+    branches:
+      - vibe/u07-voice-probe-766af6
+    paths:
+      - '.github/workflows/voice-probe-release.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: voice-probe-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build-and-publish:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set isolated Cargo locations
+        run: |
+          "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'voice-probe-cargo')" >> $env:GITHUB_ENV
+          "CARGO_TARGET_DIR=$(Join-Path $env:RUNNER_TEMP 'voice-probe-target')" >> $env:GITHUB_ENV
+      - name: Verify checkout and prepare pinned source only
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'checkout SHA mismatch' }
+          ./tools/voice-probe/prepare-upstream.ps1
+      - name: Install isolated Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust install failed' }
+          rustc +1.100.1 --version
+          cargo +1.100.1 --version
+      - name: Test and build CPU probe with locked dependency graph
+        run: |
+          $manifest = 'tools/voice-probe/Cargo.toml'
+          cargo +1.100.1 test --release --locked --offline --manifest-path $manifest
+          if ($LASTEXITCODE -ne 0) { throw 'Voice CPU tests failed' }
+          cargo +1.100.1 build --release --locked --offline --manifest-path $manifest
+          if ($LASTEXITCODE -ne 0) { throw 'Voice CPU build failed' }
+          git diff --exit-code -- tools/voice-probe/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Probe lockfile changed' }
+      - name: Publish prerelease asset u07-voice-probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = Join-Path $env:CARGO_TARGET_DIR 'release/drm-voice-probe.exe'
+          if (-not (Test-Path $exe)) { throw 'drm-voice-probe.exe not built' }
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $shaFile = Join-Path $env:RUNNER_TEMP 'drm-voice-probe.exe.sha256'
+          "$sha  drm-voice-probe.exe" | Out-File -FilePath $shaFile -Encoding ascii
+          $body = "drm-voice-probe.exe built from commit $env:GITHUB_SHA by voice-probe-release.yml (rust 1.100.1, cargo --release --locked --offline).`nSHA256: $sha"
+          gh release view u07-voice-probe --repo dreamkinRU/drmLLMstudio > $null 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            gh release create u07-voice-probe --repo dreamkinRU/drmLLMstudio --prerelease --title 'U07 voice probe runner (drm-voice-probe.exe)' --notes $body
+          } else {
+            gh release edit u07-voice-probe --repo dreamkinRU/drmLLMstudio --notes $body
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create/edit failed' }
+          gh release upload u07-voice-probe $exe --repo dreamkinRU/drmLLMstudio --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'gh release upload exe failed' }
+          gh release upload u07-voice-probe $shaFile --repo dreamkinRU/drmLLMstudio --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'gh release upload sha256 failed' }
+          Write-Host "published drm-voice-probe.exe sha256=$sha"
