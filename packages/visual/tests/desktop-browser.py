@@ -504,8 +504,11 @@ try:
         expect(page.get_by_text("Панель наблюдаемости открыта", exact=False)).to_be_visible()
         lock = page.get_by_role("button", name="Редактировать блоки", exact=True)
         expect(lock).to_be_visible()
+        # locked: no resize handles visible
+        expect(page.locator(".resize-handle")).to_have_count(0)
         lock.click()
         expect(page.get_by_role("button", name="Заблокировать раскладку", exact=True)).to_be_visible()
+        assert page.locator(".resize-handle").count() > 0
         expect(page.get_by_role("button", name="Закрепить", exact=True)).to_be_visible()
         # WP edit mode: undo/redo/sброс доступны, изначально undo/redo disabled
         undo_btn = page.get_by_role("button", name="↶ Назад", exact=True)

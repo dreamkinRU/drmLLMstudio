@@ -63,8 +63,17 @@ def has_release_path(path: str) -> bool:
     return normalized.startswith(RELEASE_PREFIXES) or normalized in RELEASE_FILES
 
 
+UI_ONLY_PREFIXES = ("apps/desktop/src/", "packages/visual/")
+UI_ONLY_FILES = {"docs/block-editor-demo.html"}
+
+
 def is_theme_path(path: str) -> bool:
     return PurePosixPath(normalize_path(path)).name == "style.css"
+
+
+def is_ui_only_path(path: str) -> bool:
+    normalized = normalize_path(path)
+    return normalized.startswith(UI_ONLY_PREFIXES) or normalized in UI_ONLY_FILES
 
 
 def route(
@@ -108,6 +117,14 @@ def classify_paths(paths: list[str] | None, labels: set[str], event_name: str) -
     )
     if theme_only:
         return route(True, "full", "standard", False, False, "theme-browser-only", native=False)
+    ui_only = (
+        any(is_ui_only_path(path) for path in paths)
+        and all(is_documentation(path) or is_ui_only_path(path) for path in paths)
+        and not sensitive
+        and not strict
+    )
+    if ui_only:
+        return route(True, "full", "standard", False, False, "ui-only-browser-no-native", native=False)
     if "small" in labels and not sensitive and not strict:
         return route(False, "small", "lite", False, False, "small-label", native=False)
     return route(True, "full", "strict" if strict else "standard", security, release, "full-ci")
