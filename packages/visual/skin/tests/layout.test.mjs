@@ -4,7 +4,7 @@ import {
   freshLayout, validateLayout, moveBlock, resizeBlock, toggleLock,
   setDensity, setEffects, applyLayoutProfile, layoutProfileIds,
   exportLayout, importLayout, findCollisions, rectsOverlap, placeBlockAt,
-  moveSelection, alignSelection, distributeSelection, autoArrange, ALIGN_MODES,
+  moveSelection, alignSelection, distributeSelection, autoArrange, ALIGN_MODES, reorderMetric, metricOrder, METRIC_NAMES,
   LAYOUT_FORMAT, LAYOUT_MAX_BYTES
 } from "../layout.mjs";
 
@@ -167,6 +167,19 @@ test("distributeSelection spreads >=3 blocks with equal gaps", () => {
   assert.equal(findCollisions(dist).length, 0);
   assert.throws(() => distributeSelection(layout, ["hardware", "status"], "x"), /минимум 3/);
   assert.throws(() => distributeSelection(layout, ids, "z"), /ось/);
+});
+
+test("reorderMetric reorders metric cards and validates metricsOrder", () => {
+  const layout = freshLayout();
+  assert.deepEqual(metricOrder(layout), [...METRIC_NAMES]);
+  const r = reorderMetric(layout, "RAM", 0);
+  assert.equal(metricOrder(r)[0], "RAM");
+  assert.throws(() => reorderMetric(toggleLock(layout), "RAM", 0), /заблокирована/);
+  assert.throws(() => reorderMetric(layout, "Nope", 0), /метрика/);
+  const bad = { ...layout, metricsOrder: ["RAM", "RAM"] };
+  assert.throws(() => validateLayout(bad), /метрик/);
+  const ok = { ...layout, metricsOrder: ["LLM", "CPU"] };
+  assert.deepEqual(metricOrder(ok), ["LLM", "CPU"]);
 });
 
 test("autoArrange shelf-packs without overlaps and keeps validity", () => {

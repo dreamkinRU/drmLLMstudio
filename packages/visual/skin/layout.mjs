@@ -14,6 +14,7 @@ export const LAYOUT_MAX_ROWS = 48;
 export const DEFAULT_COLS = 12;
 // Псевдо-блоки редактора рабочего пространства (сверх panelIds): метрики и блоки страницы чата.
 export const EXTRA_BLOCKS = Object.freeze(["metrics", "chatMain", "chatResources"]);
+export const METRIC_NAMES = Object.freeze(["Runtime", "CPU", "RAM", "GPU", "VRAM", "Таймеры", "LLM"]);
 const isKnownBlock=(id)=>panelIds.includes(id)||EXTRA_BLOCKS.includes(id);
 export const HISTORY_LIMIT = 50;
 
@@ -47,10 +48,16 @@ export function findCollisions(layout, exceptId = null) {
 
 export function validateLayout(value) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
+      !exactKeys(value, ["version", "locked", "density", "effects", "grid", "blocks", "metricsOrder"]) &&
       !exactKeys(value, ["version", "locked", "density", "effects", "grid", "blocks"]) ||
       value.version !== LAYOUT_VERSION || typeof value.locked !== "boolean" ||
       !densities.includes(value.density) || !effects.includes(value.effects)) {
     throw Error("Некорректная раскладка");
+  }
+  if (value.metricsOrder !== undefined &&
+      (!Array.isArray(value.metricsOrder) || value.metricsOrder.some(m => typeof m !== "string") ||
+       new Set(value.metricsOrder).size !== value.metricsOrder.length)) {
+    throw Error("Некорректный порядок метрик");
   }
   const grid = value.grid;
   if (!grid || typeof grid !== "object" || !exactKeys(grid, ["cols"]) ||
@@ -144,6 +151,22 @@ export function resizeBlock(layout, id, w, h) {
   }
   const r = current.blocks[id];
   return placeBlock(current, id, { x: r.x, y: r.y, w, h });
+}
+
+export function metricOrder(layout) {
+  const current = validateLayout(layout);
+  const order = current.metricsOrder ?? METRIC_NAMES;
+  return order.filter(m => METRIC_NAMES.includes(m));
+}
+
+export function reorderMetric(layout, name, toIndex) {
+  const current = validateLayout(layout);
+  assertUnlocked(current);
+  if (!METRIC_NAMES.includes(name)) throw Error("Неизвестная метрика");
+  const order = metricOrder(current).filter(m => m !== name);
+  const idx = Math.max(0, Math.min(toIndex, order.length));
+  order.splice(idx, 0, name);
+  return { ...current, metricsOrder: order };
 }
 
 export function toggleLock(layout) {

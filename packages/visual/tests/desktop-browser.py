@@ -502,6 +502,8 @@ try:
         expect(page.get_by_role("region", name="Метрики наблюдаемости")).to_be_visible()
         expect(page.get_by_text("obs.test.events", exact=False)).to_be_visible()
         expect(page.get_by_text("Панель наблюдаемости открыта", exact=False)).to_be_visible()
+        # locked chat renders as unified grid with two slots (no jump vs edit mode)
+        assert page.locator(".chat-workspace .panel-slot").count() == 2
         lock = page.get_by_role("button", name="Редактировать блоки", exact=True)
         expect(lock).to_be_visible()
         # locked: no resize handles visible
@@ -523,9 +525,11 @@ try:
         assert align_btns.count() == 6
         assert align_btns.first.is_disabled()
         assert page.locator(".edit-bar").get_by_role("button", name="⇆", exact=True).is_disabled()
-        # on overview in edit mode resize handles are visible
+        # on overview in edit mode: resize handles + drag grips + metric cells visible
         page.get_by_role("button", name="◈ Обзор", exact=True).click()
         assert page.locator(".panel-grid .resize-handle").count() > 0
+        assert page.locator(".panel-grid .drag-handle").count() > 0
+        assert page.locator(".metrics .metric-cell").count() == 7
         page.get_by_role("button", name="⚙ Настройки", exact=True).click()
         page.get_by_role("button", name="⊞ Компоновка", exact=True).click()
         expect(page.get_by_role("button", name="🔓 Заблокировать раскладку", exact=True)).to_be_visible()
