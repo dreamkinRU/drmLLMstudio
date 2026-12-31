@@ -82,3 +82,7 @@ node tools/voice-probe/profile-smoke.mjs C:\asr\profile.json en C:\asr\sample-en
 ```
 
 Reports mode, engine, fallback status, frames, nonempty final and offline wall/partial time only; no transcripts. A fallback is FAIL for the precision smoke, although the lab still preserves the tiny draft. This is a pipeline smoke, not WER or live latency.
+
+## VOICE-08 — local speech output candidate
+
+See [TTS.md](TTS.md) for the standalone Windows voice inventory, synthesis and explicit playback probe, and the unselected neural TTS comparison candidates. No UI, automatic playback or product engine selection.
