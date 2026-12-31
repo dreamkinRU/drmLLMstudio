@@ -216,6 +216,8 @@ try:
         assert composer_bounds['top'] >= composer_bounds['workspaceTop'] - 2, composer_bounds
         assert composer_bounds['bottom'] <= composer_bounds['workspaceBottom'] + 2, composer_bounds
         page.screenshot(path=str(OUT/"s08-12-chat-glass.png"),full_page=True,animations="disabled")
+        # locked chat renders as unified grid with two slots (no jump vs edit mode)
+        assert page.locator(".chat-workspace .panel-slot").count() == 2
         page.screenshot(path=str(OUT/"chat-workspace-fixture.png"),full_page=True,animations="disabled")
         page.get_by_role("button",name="◈ Обзор",exact=True).click()
         expect(page.get_by_role("heading",name="Центр управления")).to_be_visible()
@@ -502,8 +504,6 @@ try:
         expect(page.get_by_role("region", name="Метрики наблюдаемости")).to_be_visible()
         expect(page.get_by_text("obs.test.events", exact=False)).to_be_visible()
         expect(page.get_by_text("Панель наблюдаемости открыта", exact=False)).to_be_visible()
-        # locked chat renders as unified grid with two slots (no jump vs edit mode)
-        assert page.locator(".chat-workspace .panel-slot").count() == 2
         lock = page.get_by_role("button", name="Редактировать блоки", exact=True)
         expect(lock).to_be_visible()
         # locked: no resize handles visible
