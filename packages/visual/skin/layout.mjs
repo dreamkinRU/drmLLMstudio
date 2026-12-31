@@ -151,6 +151,123 @@ export function toggleLock(layout) {
   return { ...current, locked: !current.locked };
 }
 
+// --- Multi-block editor operations (Pro editor v1) ---
+// All ops treat every block (including EXTRA_BLOCKS) as collidable, move the
+// whole selection uniformly and never produce an invalid layout.
+
+function collidesWithAny(rect, blocks, exclude) {
+  return Object.keys(blocks).some(id => !exclude.has(id) && rectsOverlap(rect, blocks[id]));
+}
+
+function checkSelection(current, ids) {
+  if (!Array.isArray(ids) || ids.length === 0) throw Error("Пустое выделение");
+  const sel = new Set(ids);
+  if (sel.size !== ids.length) throw Error("Дубли в выделении");
+  for (const id of ids) if (!isKnownBlock(id)) throw Error("Unknown panel");
+  return sel;
+}
+
+export function moveSelection(layout, ids, dx, dy) {
+  const current = validateLayout(layout);
+  assertUnlocked(current);
+  const sel = checkSelection(current, ids);
+  if (!Number.isInteger(dx) || !Number.isInteger(dy) || (dx === 0 && dy === 0)) throw Error("Некорректное смещение");
+  const cols = current.grid.cols;
+  const blocks = { ...current.blocks };
+  for (const id of ids) {
+    const r = current.blocks[id];
+    blocks[id] = { x: clampInt(r.x + dx, 0, cols - r.w), y: clampInt(r.y + dy, 0, LAYOUT_MAX_ROWS - r.h), w: r.w, h: r.h };
+  }
+  for (const id of ids) {
+    if (collidesWithAny(blocks[id], blocks, sel)) throw Error("Блоки перекрываются");
+  }
+  return validateLayout({ ...current, blocks });
+}
+
+export const ALIGN_MODES = Object.freeze(["left", "centerX", "right", "top", "centerY", "bottom"]);
+
+export function alignSelection(layout, ids, mode) {
+  const current = validateLayout(layout);
+  assertUnlocked(current);
+  const sel = checkSelection(current, ids);
+  if (!ALIGN_MODES.includes(mode)) throw Error("Неизвестный режим выравнивания");
+  const cols = current.grid.cols;
+  const rects = ids.map(id => current.blocks[id]);
+  let target;
+  if (mode === "left") target = Math.min(...rects.map(r => r.x));
+  else if (mode === "right") target = Math.max(...rects.map(r => r.x + r.w));
+  else if (mode === "centerX") target = Math.round(rects.reduce((s, r) => s + r.x + r.w / 2, 0) / rects.length);
+  else if (mode === "top") target = Math.min(...rects.map(r => r.y));
+  else if (mode === "bottom") target = Math.max(...rects.map(r => r.y + r.h));
+  else target = Math.round(rects.reduce((s, r) => s + r.y + r.h / 2, 0) / rects.length);
+  const blocks = { ...current.blocks };
+  for (const id of ids) {
+    const r = current.blocks[id];
+    if (mode.endsWith("X") || mode === "left" || mode === "right") {
+      const x = mode === "right" ? target - r.w : mode === "centerX" ? Math.round(target - r.w / 2) : target;
+      blocks[id] = { ...r, x: clampInt(x, 0, cols - r.w) };
+    } else {
+      const y = mode === "bottom" ? target - r.h : mode === "centerY" ? Math.round(target - r.h / 2) : target;
+      blocks[id] = { ...r, y: clampInt(y, 0, LAYOUT_MAX_ROWS - r.h) };
+    }
+  }
+  for (const id of ids) {
+    if (collidesWithAny(blocks[id], blocks, sel)) throw Error("Блоки перекрываются");
+  }
+  return validateLayout({ ...current, blocks });
+}
+
+export function distributeSelection(layout, ids, axis) {
+  const current = validateLayout(layout);
+  assertUnlocked(current);
+  const sel = checkSelection(current, ids);
+  if (ids.length < 3) throw Error("Нужно минимум 3 блока");
+  if (axis !== "x" && axis !== "y") throw Error("Неизвестная ось");
+  const sorted = [...ids].sort((a, b) => current.blocks[a][axis] - current.blocks[b][axis]);
+  const first = current.blocks[sorted[0]], last = current.blocks[sorted[sorted.length - 1]];
+  const span = (axis === "x" ? last.x + last.w : last.y + last.h) - first[axis];
+  const total = sorted.reduce((s, id) => s + current.blocks[id][axis === "x" ? "w" : "h"], 0);
+  const gap = (span - total) / (sorted.length - 1);
+  if (gap < 0) throw Error("Блоки перекрываются при распределении");
+  const blocks = { ...current.blocks };
+  let cursor = first[axis];
+  for (const id of sorted) {
+    const r = current.blocks[id];
+    const size = axis === "x" ? r.w : r.h;
+    const v = axis === "x" ? { ...r, x: Math.round(cursor) } : { ...r, y: Math.round(cursor) };
+    blocks[id] = axis === "x" ? { ...v, x: clampInt(v.x, 0, current.grid.cols - r.w) } : { ...v, y: clampInt(v.y, 0, LAYOUT_MAX_ROWS - r.h) };
+    cursor += size + gap;
+  }
+  for (const id of ids) {
+    if (collidesWithAny(blocks[id], blocks, sel)) throw Error("Блоки перекрываются");
+  }
+  return validateLayout({ ...current, blocks });
+}
+
+// Shelf-pack all blocks into the grid without overlaps; metrics (if present)
+// keeps the full-width lead row.
+export function autoArrange(layout) {
+  const current = validateLayout(layout);
+  assertUnlocked(current);
+  const cols = current.grid.cols;
+  const ids = Object.keys(current.blocks).sort((a, b) =>
+    (b === "metrics" ? 1 : 0) - (a === "metrics" ? 1 : 0) ||
+    current.blocks[a].y - current.blocks[b].y || current.blocks[a].x - current.blocks[b].x);
+  const blocks = {};
+  let cursorX = 0, cursorY = 0, rowH = 0;
+  for (const id of ids) {
+    const r = current.blocks[id];
+    const w = Math.min(r.w, cols);
+    const h = Math.max(LAYOUT_MIN_BLOCK, Math.min(r.h, LAYOUT_MAX_ROWS));
+    if (cursorX + w > cols) { cursorX = 0; cursorY += rowH; rowH = 0; }
+    if (cursorY + h > LAYOUT_MAX_ROWS) throw Error("Не влезает в сетку: " + id);
+    blocks[id] = { x: cursorX, y: cursorY, w, h };
+    cursorX += w;
+    rowH = Math.max(rowH, h);
+  }
+  return validateLayout({ ...current, blocks });
+}
+
 export function setDensity(layout, density) {
   const current = validateLayout(layout);
   if (!densities.includes(density)) throw Error("Неизвестный режим плотности");
