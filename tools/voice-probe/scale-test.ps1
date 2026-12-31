@@ -1,50 +1,51 @@
 ﻿<#
 .SYNOPSIS
-    drm-voice-scale-test.ps1 — масштабный сравнительный тест STT-кандидатов
-    (tinyasr vs whisper.cpp) на фиксированных синтезированных сэмплах, Windows PowerShell 5.1.
+    drm-voice-scale-test.ps1 — one-click scale-тест STT (tinyasr vs whisper.cpp) на Windows 10, PowerShell 5.1.
 
 .DESCRIPTION
-    1. Находит под -VoiceRoot: sherpa-onnx-offline-tts.exe + piper-модель (для синтеза сэмплов),
-       tinyasr exe + *.tzf модель + silero VAD, whisper-cli.exe + ggml-*.bin (не .en).
-    2. Синтезирует RuCount RU и EnCount EN фиксированных неп приватных фраз через sherpa-onnx
-       в режиме argv-doubleenc (UTF-8 через ANSI CP roundtrip), пересэмплирует WAV 22050 -> 16000 Гц
-       моно PCM16 (benchmark.mjs требует 16 кГц), пишет samples\*.wav и references.
-    3. Собирает manifest.json и запускает node tools/voice-probe/benchmark.mjs из -RepoRoot.
-    4. Считает mean WER / wall / RTF по каждому движку и языку, пишет verdict KEEP/REJECT
-       и scale-report.json в -OutDir. Пишет только внутри -OutDir.
+    НИЧЕГО скачивать вручную не надо. Скрипт сам поднимает все зависимости в
+    %USERPROFILE%\Downloads\drm-voice-ru-50353f7f (сверяет SHA-256 / git blob SHA-1),
+    синтезирует 24 RU + 16 EN фиксированных фраз ВСТРОЕННЫМ SAPI-голосом Windows
+    (SpVoice + SpFileStream, 22 кГц моно PCM16), пересэмплирует в 16 кГц,
+    скачивает benchmark.mjs из репозитория и гоняет node benchmark.mjs manifest.json.
+    Печатает VERDICT KEEP: <tinyasr|whisper.cpp> и пишет scale-report.json + scale-test.log
+    в %USERPROFILE%\Downloads\drm-voice-scale. Пишет только внутри Downloads.
 
-    ВАЖНО: сохраняйте файл в UTF-8 С BOM, иначе PS 5.1 неверно прочитает русские литералы.
+    Запуск: двойной клик по scale-test.cmd рядом с этим файлом
+    (или: powershell -NoProfile -ExecutionPolicy Bypass -File scale-test.ps1).
 
-.PARAMETER VoiceRoot   Корень автопоиска движков и моделей (по умолчанию Downloads\drm-voice-ru-50353f7f).
-.PARAMETER RepoRoot    Корень checkout ветки с tools/voice-probe (по умолчанию G:\Mega\git\drmLLMstudio).
-.PARAMETER OutDir      Куда складывать сэмплы, manifest, отчёты (по умолчанию Downloads\drm-voice-scale).
-.PARAMETER Threads     Потоки CPU для tinyasr/whisper/TTS (1..8, по умолчанию 4).
+    ВАЖНО: файл должен остаться в UTF-8 С BOM (в нём русские литералы), иначе PS 5.1
+    неверно прочитает кириллицу.
+
+.PARAMETER Threads       Потоки CPU (1..8, по умолчанию 4).
+.PARAMETER RuCount       Сколько RU фраз (по умолчанию 24).
+.PARAMETER EnCount       Сколько EN фраз (по умолчанию 16).
+.PARAMETER SkipDownload  Не скачивать зависимости заново (использовать то, что уже лежит в Downloads).
 #>
 [CmdletBinding()]
 param(
-    [string]$VoiceRoot = '',
-    [string]$RepoRoot = 'G:\Mega\git\drmLLMstudio',
-    [string]$OutDir = '',
-    [string]$TtsExe = '', [string]$TtsModelDir = '',
-    [string]$TinyExe = '', [string]$TinyModel = '', [string]$Vad = '',
-    [string]$WhisperExe = '', [string]$WhisperModel = '',
     [int]$Threads = 4,
     [int]$RuCount = 24,
-    [int]$EnCount = 16
+    [int]$EnCount = 16,
+    [switch]$SkipDownload
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# PS 5.1 на Windows 10: принудительно TLS 1.2 для скачиваний (GitHub/HF/nodejs требуют)
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
-if ([string]::IsNullOrWhiteSpace($VoiceRoot)) { $VoiceRoot = Join-Path $env:USERPROFILE 'Downloads\drm-voice-ru-50353f7f' }
-if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = Join-Path $env:USERPROFILE 'Downloads\drm-voice-scale' }
-if ($Threads -lt 1 -or $Threads -gt 8) { throw 'Threads должен быть 1..8' }
-$null = New-Item -ItemType Directory -Force -Path $OutDir
-$OutDir = (Resolve-Path -LiteralPath $OutDir).Path
+$VoiceRoot = Join-Path $env:USERPROFILE 'Downloads\drm-voice-ru-50353f7f'
+$OutDir    = Join-Path $env:USERPROFILE 'Downloads\drm-voice-scale'
+$ToolsDir  = Join-Path $OutDir '_tools'
+$Samples   = Join-Path $OutDir 'samples'
+$null = New-Item -ItemType Directory -Force -Path $VoiceRoot, $OutDir, $ToolsDir, $Samples
 $VoiceRoot = (Resolve-Path -LiteralPath $VoiceRoot).Path
-$Samples = Join-Path $OutDir 'samples'
-$null = New-Item -ItemType Directory -Force -Path $Samples
+$OutDir    = (Resolve-Path -LiteralPath $OutDir).Path
+$ToolsDir  = (Resolve-Path -LiteralPath $ToolsDir).Path
+$Samples   = (Resolve-Path -LiteralPath $Samples).Path
 $LogFile = Join-Path $OutDir 'scale-test.log'
+
 function Write-Log([string]$m) {
     $line = (Get-Date -Format 'HH:mm:ss.fff') + ' ' + $m
     try { [IO.File]::AppendAllText($LogFile, $line + [Environment]::NewLine, $Utf8NoBom) } catch {}
@@ -56,51 +57,156 @@ trap {
     Write-Host $fatal
     exit 1
 }
-function First-Of($arr) {
-    $a = @($arr)
-    if ($a.Count -gt 0) { return $a[0] }
-    return $null
-}
-Write-Log ('start ps=' + $PSVersionTable.PSVersion.ToString() + ' voiceRoot=' + $VoiceRoot + ' outDir=' + $OutDir + ' repoRoot=' + $RepoRoot + ' threads=' + $Threads)
 
-# ---------- автопоиск ----------
-$allFiles = Get-ChildItem -LiteralPath $VoiceRoot -Recurse -File -ErrorAction SilentlyContinue
-Write-Log ('files under VoiceRoot: ' + @($allFiles).Count)
-function Find-First([regex]$Rx) {
-    return First-Of ($allFiles | Where-Object { $_.Name -match $Rx } | Sort-Object FullName)
+$acp = [System.Text.Encoding]::Default.CodePage
+Write-Log ('start ps=' + $PSVersionTable.PSVersion.ToString() + ' ansiCP=' + $acp + ' consoleCP=' + (& chcp | Out-String).Trim() + ' threads=' + $Threads + ' skipDownload=' + $SkipDownload.IsPresent)
+
+# ---------- pinned зависимости ----------
+$RepoSha   = '0728c5a133aa2225fab59d7984770109e423fd6d'   # main после merge PR #561
+$Pin = @{
+    BenchUrl      = "https://raw.githubusercontent.com/dreamkinRU/drmLLMstudio/$RepoSha/tools/voice-probe/benchmark.mjs"
+    BenchSha256   = 'd48a05658d62341fc256366f0288076b05c0117c8b151e397429e2d27a7f2486'
+    ProbeUrl      = 'https://github.com/dreamkinRU/drmLLMstudio/releases/download/u07-voice-probe/drm-voice-probe.exe'
+    ProbeShaUrl   = 'https://github.com/dreamkinRU/drmLLMstudio/releases/download/u07-voice-probe/drm-voice-probe.exe.sha256'
+    TinyGzUrl     = 'https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/en-ru-uk.tzf.gz'
+    TinyGzBlobSha1= 'b3c9fc7d8f0270eaeae847dfb85d43e81450308f'
+    VadGzUrl      = 'https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/silero_vad.onnx.gz'
+    VadGzBlobSha1 = 'a7c248644718ed29544de783889463a292995045'
+    WhisperZipUrl = 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip'
+    WhisperModelUrl = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin'
+    WhisperModelSha256 = '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe'
+    NodeVer       = 'v22.24.0'
+    NodeShasumsUrl = 'https://nodejs.org/download/release/v22.24.0/SHASUMS256.txt'
+    NodeZipUrl    = 'https://nodejs.org/download/release/v22.24.0/node-v22.24.0-win-x64.zip'
 }
-if ([string]::IsNullOrWhiteSpace($TtsExe)) {
-    $h = Find-First 'sherpa-onnx-offline-tts\.exe$'
-    if (-not $h) { throw 'Не найден sherpa-onnx-offline-tts.exe под VoiceRoot' }
-    $TtsExe = $h.FullName
+
+function Invoke-Download([string]$Url, [string]$Out) {
+    Write-Log ('download ' + $Url)
+    $wc = New-Object System.Net.WebClient
+    try { $wc.DownloadFile($Url, $Out) } finally { $wc.Dispose() }
+    if (-not (Test-Path -LiteralPath $Out)) { throw "download failed: $Url" }
 }
-if ([string]::IsNullOrWhiteSpace($TtsModelDir)) {
-    $modelDirs = @(Get-ChildItem -LiteralPath (Join-Path $VoiceRoot 'model') -Directory -ErrorAction SilentlyContinue | Where-Object {
-        (Get-ChildItem -LiteralPath $_.FullName -Filter *.onnx -ErrorAction SilentlyContinue) -and
-        (Test-Path -LiteralPath (Join-Path $_.FullName 'tokens.txt')) -and
-        (Test-Path -LiteralPath (Join-Path $_.FullName 'espeak-ng-data'))
-    })
-    $pref = First-Of ($modelDirs | Where-Object { $_.Name -match 'irina-medium-int8' })
-    if (-not $pref) { $pref = First-Of ($modelDirs | Where-Object { $_.Name -match 'irina-medium' }) }
-    if (-not $pref) { $pref = First-Of $modelDirs }
-    if (-not $pref) { throw 'Не найдена piper модель (каталог с *.onnx + tokens.txt + espeak-ng-data) под VoiceRoot\model' }
-    $TtsModelDir = $pref.FullName
+function Get-Sha256([string]$Path) {
+    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
-if ([string]::IsNullOrWhiteSpace($TinyExe)) { $h = Find-First '^(tinyasr|drm-voice-probe).*\.exe$'; if (-not $h) { throw 'Не найден STT-раннер (tinyasr*.exe или drm-voice-probe.exe, напр. CI-артефакт voice-probe-cpu-<sha> из voice-probe-cpu.yml) под VoiceRoot. Или укажите -TinyExe' }; $TinyExe = $h.FullName }
-if ([string]::IsNullOrWhiteSpace($TinyModel)) { $h = Find-First '\.tzf$'; if (-not $h) { throw 'Не найдена модель tinyasr (*.tzf) под VoiceRoot. Ожидается en-ru-uk.tzf (скачайте и распакуйте из релиза dkaraush/tinyasr)' }; $TinyModel = $h.FullName }
-if ([string]::IsNullOrWhiteSpace($Vad)) { $h = Find-First 'vad.*\.onnx$'; if (-not $h) { throw 'Не найден VAD (silero_vad.onnx) под VoiceRoot' }; $Vad = $h.FullName }
-if ([string]::IsNullOrWhiteSpace($WhisperExe)) { $h = Find-First '^whisper-cli\.exe$'; if (-not $h) { throw 'Не найден whisper-cli.exe под VoiceRoot. Prebuilt: https://github.com/ggml-org/whisper.cpp/releases (v1.9.6, asset whisper-bin-win-cpu-x64.zip)' }; $WhisperExe = $h.FullName }
-if ([string]::IsNullOrWhiteSpace($WhisperModel)) {
-    $cands = @($allFiles | Where-Object { $_.Name -match '^ggml-.*\.bin$' -and $_.Name -notmatch '\.en\.bin$' } | Sort-Object Length -Descending)
-    $h = First-Of ($cands | Where-Object { $_.Name -match 'base' })
-    if (-not $h) { $h = First-Of $cands }
-    if (-not $h) { throw 'Не найден ggml-*.bin под VoiceRoot. Скачайте ggml-base.bin: https://huggingface.co/ggerganov/whisper.cpp/resolve/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin (ожидаемый SHA256 60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe)' }
-    $WhisperModel = $h.FullName
+function Get-GitBlobSha1([byte[]]$b) {
+    $sha1 = [Security.Cryptography.SHA1]::Create()
+    try {
+        $hdr = [Text.Encoding]::ASCII.GetBytes(('blob ' + $b.Length + [char]0))
+        $all = New-Object byte[] ($hdr.Length + $b.Length)
+        [Array]::Copy($hdr, $all, $hdr.Length)
+        [Array]::Copy($b, 0, $all, $hdr.Length, $b.Length)
+        ([BitConverter]::ToString($sha1.ComputeHash($all))).Replace('-', '').ToLowerInvariant()
+    } finally { $sha1.Dispose() }
 }
-Write-Log ("ttsExe=" + $TtsExe)
-Write-Log ("ttsModelDir=" + $TtsModelDir)
-Write-Log ("tinyExe=" + $TinyExe + " model=" + $TinyModel + " vad=" + $Vad)
-Write-Log ("whisperExe=" + $WhisperExe + " model=" + $WhisperModel)
+function Expand-Gz([string]$In, [string]$Out) {
+    $fs = [IO.File]::OpenRead($In)
+    try {
+        $gz = [IO.Compression.GZipStream]::new($fs, [IO.Compression.CompressionMode]::Decompress)
+        try {
+            $os = [IO.File]::Create($Out)
+            try { $gz.CopyTo($os) } finally { $os.Dispose() }
+        } finally { $gz.Dispose() }
+    } finally { $fs.Dispose() }
+}
+# скачать и проверить (sha256 или git blob sha1), если файла нет или он не совпал
+function Ensure-File([string]$Path, [string]$Url, [string]$Sha256, [string]$BlobSha1) {
+    if (Test-Path -LiteralPath $Path) {
+        $ok = $true
+        if ($Sha256) { $ok = (Get-Sha256 $Path) -eq $Sha256 }
+        elseif ($BlobSha1) { $ok = (Get-GitBlobSha1 ([IO.File]::ReadAllBytes($Path))) -eq $BlobSha1 }
+        if ($ok) { Write-Log ('have ok: ' + $Path); return }
+        Write-Log ('pin mismatch, re-download: ' + $Path)
+        Remove-Item -LiteralPath $Path -Force
+    }
+    if ($SkipDownload) { throw "нет проверенного файла и скачивание выключено: $Path" }
+    Invoke-Download $Url $Path
+    if ($Sha256 -and (Get-Sha256 $Path) -ne $Sha256) { throw "SHA256 mismatch для $Path (ожидался $Sha256)" }
+    if ($BlobSha1 -and (Get-GitBlobSha1 ([IO.File]::ReadAllBytes($Path))) -ne $BlobSha1) { throw "git blob SHA-1 mismatch для $Path (ожидался $BlobSha1)" }
+    Write-Log ('downloaded+verified: ' + $Path + ' sha256=' + (Get-Sha256 $Path))
+}
+
+# ---------- bootstrap зависимостей ----------
+# 1. STT-раннер drm-voice-probe.exe (prerelease-ассет репозитория, sha256 рядом)
+$ProbeExe = Join-Path $VoiceRoot 'drm-voice-probe.exe'
+if (-not $SkipDownload -or -not (Test-Path -LiteralPath $ProbeExe)) {
+    $shaPath = Join-Path $ToolsDir 'drm-voice-probe.exe.sha256'
+    Ensure-File $ProbeExe $Pin.ProbeUrl $null $null
+    Invoke-Download $Pin.ProbeShaUrl $shaPath
+    $expected = ((Get-Content -LiteralPath $shaPath -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+    if ((Get-Sha256 $ProbeExe) -ne $expected) { throw "SHA256 mismatch для drm-voice-probe.exe (ожидался $expected)" }
+    Write-Log ('probe verified sha256=' + $expected)
+} else { Write-Log ('have ok: ' + $ProbeExe) }
+
+# 2. tinyasr модель + VAD (gz, пин по git blob sha1, распаковка через GZipStream)
+$TinyModel = Join-Path $VoiceRoot 'en-ru-uk.tzf'
+$Vad       = Join-Path $VoiceRoot 'silero_vad.onnx'
+if (-not (Test-Path -LiteralPath $TinyModel)) {
+    if ($SkipDownload) { throw 'нет модели tinyasr и скачивание выключено' }
+    $gz = Join-Path $ToolsDir 'en-ru-uk.tzf.gz'
+    Ensure-File $gz $Pin.TinyGzUrl $null $Pin.TinyGzBlobSha1
+    Expand-Gz $gz $TinyModel
+    Write-Log ('gunzip ok: ' + $TinyModel)
+} else { Write-Log ('have ok: ' + $TinyModel) }
+if (-not (Test-Path -LiteralPath $Vad)) {
+    if ($SkipDownload) { throw 'нет VAD и скачивание выключено' }
+    $gz = Join-Path $ToolsDir 'silero_vad.onnx.gz'
+    Ensure-File $gz $Pin.VadGzUrl $null $Pin.VadGzBlobSha1
+    Expand-Gz $gz $Vad
+    Write-Log ('gunzip ok: ' + $Vad)
+} else { Write-Log ('have ok: ' + $Vad) }
+
+# 3. whisper-cli.exe + DLL (zip из nightly b5907, распаковка через Expand-Archive)
+$WhisperExe = $null
+foreach ($c in (Get-ChildItem -LiteralPath $VoiceRoot -Recurse -Filter 'whisper-cli.exe' -ErrorAction SilentlyContinue)) {
+    if ($c.FullName -match '\\Release\\whisper-cli\.exe$') { $WhisperExe = $c.FullName; break }
+    if (-not $WhisperExe) { $WhisperExe = $c.FullName }
+}
+if (-not $WhisperExe) {
+    if ($SkipDownload) { throw 'нет whisper-cli.exe и скачивание выключено' }
+    $zip = Join-Path $ToolsDir 'whisper-bin-x64.zip'
+    Ensure-File $zip $Pin.WhisperZipUrl $null $null
+    $dest = Join-Path $VoiceRoot 'whisper-bin'
+    if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+    Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+    foreach ($c in (Get-ChildItem -LiteralPath $dest -Recurse -Filter 'whisper-cli.exe')) {
+        if ($c.FullName -match '\\Release\\whisper-cli\.exe$') { $WhisperExe = $c.FullName; break }
+        if (-not $WhisperExe) { $WhisperExe = $c.FullName }
+    }
+    if (-not $WhisperExe) { throw 'whisper-cli.exe не найден в zip' }
+    Write-Log ('whisper-cli.exe: ' + $WhisperExe)
+} else { Write-Log ('have ok: ' + $WhisperExe) }
+
+# 4. ggml-base.bin (sha256 пин)
+$WhisperModel = Join-Path $VoiceRoot 'ggml-base.bin'
+Ensure-File $WhisperModel $Pin.WhisperModelUrl $Pin.WhisperModelSha256 $null
+
+# 5. node (системный или скачанный из nodejs.org с проверкой по SHASUMS256.txt)
+$NodeExe = $null
+$cmd = Get-Command node -ErrorAction SilentlyContinue
+if ($cmd) { $NodeExe = $cmd.Source; Write-Log ('node from PATH: ' + $NodeExe) }
+else {
+    if ($SkipDownload) { throw 'node не найден в PATH и скачивание выключено' }
+    $shasums = Join-Path $ToolsDir 'SHASUMS256.txt'
+    $zip = Join-Path $ToolsDir ('node-' + $Pin.NodeVer + '-win-x64.zip')
+    Invoke-Download $Pin.NodeShasumsUrl $shasums
+    $line = Select-String -LiteralPath $shasums -Pattern ('node-' + $Pin.NodeVer + '-win-x64\.zip') | Select-Object -First 1
+    if (-not $line) { throw 'win-x64 zip не найден в SHASUMS256.txt' }
+    $expected = ($line.Line -split '\s+')[0].ToLowerInvariant()
+    Ensure-File $zip $Pin.NodeZipUrl $expected $null
+    $dest = Join-Path $ToolsDir 'node'
+    if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+    Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+    $NodeExe = Join-Path $dest ('node-' + $Pin.NodeVer + '-win-x64') 'node.exe'
+    if (-not (Test-Path -LiteralPath $NodeExe)) { throw 'node.exe не найден после распаковки' }
+    Write-Log ('node downloaded: ' + $NodeExe)
+}
+
+# 6. benchmark.mjs из репозитория (sha256 пин)
+$BenchJs = Join-Path $ToolsDir 'benchmark.mjs'
+Ensure-File $BenchJs $Pin.BenchUrl $Pin.BenchSha256 $null
+
+Write-Log ('bootstrap done: probe=' + $ProbeExe + ' tinyModel=' + $TinyModel + ' vad=' + $Vad + ' whisperExe=' + $WhisperExe + ' whisperModel=' + $WhisperModel + ' node=' + $NodeExe + ' bench=' + $BenchJs)
 
 # ---------- фиксированные фразы (неприватные) ----------
 $ruPhrases = @(
@@ -148,26 +254,32 @@ $enPhrases = @(
     'Great, the test is finished, thank you.'
 )
 
-# ---------- синтез сэмплов через sherpa-onnx (argv-doubleenc) ----------
-$acp = [System.Text.Encoding]::Default.CodePage
-$enc = [System.Text.Encoding]::GetEncoding($acp)
-$ttsOnnx = First-Of (Get-ChildItem -LiteralPath $TtsModelDir -Filter *.onnx -ErrorAction SilentlyContinue)
-if (-not $ttsOnnx) { throw "В каталоге piper-модели нет *.onnx: $TtsModelDir" }
-function Invoke-TtsText([string]$Text, [string]$OutWav) {
+# ---------- синтез сэмплов встроенным SAPI (никаких внешних TTS-зависимостей) ----------
+$sapi = New-Object -ComObject SAPI.SpVoice
+function Select-SapiVoice([string]$lang) {
+    $lcid = @{ ru = '419'; en = '409' }[$lang]
+    $v = $sapi.GetVoices(('Language=' + $lcid))
+    if ($v.Count -gt 0) { return $v.Item(0) }
+    return $null
+}
+$ruVoice = Select-SapiVoice 'ru'
+$enVoice = Select-SapiVoice 'en'
+if (-not $ruVoice) { throw 'Не найден русский SAPI-голос (Language=419). Установите голос: Параметры > Время и язык > Речь > Русский.' }
+if (-not $enVoice) { throw 'Не найден английский SAPI-голос (Language=409).' }
+Write-Log ('SAPI voices: ru=' + $ruVoice.GetDescription() + ' | en=' + $enVoice.GetDescription())
+function Invoke-SapiWav([string]$Text, [string]$OutWav, $Voice) {
     if (Test-Path -LiteralPath $OutWav) { Remove-Item -LiteralPath $OutWav -Force }
-    $utf8 = [System.Text.Encoding]::UTF8.GetBytes($Text)
-    $encText = $enc.GetString($utf8)
-    $argList = @(
-        '--vits-model=' + $ttsOnnx.FullName,
-        '--vits-tokens=' + (Join-Path $TtsModelDir 'tokens.txt'),
-        '--vits-data-dir=' + (Join-Path $TtsModelDir 'espeak-ng-data'),
-        '--provider=cpu', '--num-threads=' + $Threads,
-        '--output-filename=' + $OutWav,
-        $encText
-    )
-    & $TtsExe @argList | Out-Null
-    if ($null -eq $LASTEXITCODE -or $LASTEXITCODE -ne 0) { throw "TTS exit ${LASTEXITCODE}: $OutWav" }
-    if (-not (Test-Path -LiteralPath $OutWav)) { throw "TTS не создал файл: $OutWav" }
+    $sapi.Voice = $Voice
+    $stream = New-Object -ComObject SAPI.SpFileStream
+    $stream.Open($OutWav, 3, $false)   # SSFMCreateForWrite; формат по умолчанию SAFT22kHz16BitMono
+    $sapi.AudioOutputStream = $stream
+    $null = $sapi.Speak($Text, 0)      # синхронно
+    $sapi.AudioOutputStream = $null
+    $stream.Close()
+    [Runtime.Interopservices.Marshal]::ReleaseComObject($stream) | Out-Null
+    if (-not (Test-Path -LiteralPath $OutWav)) { throw "SAPI не создал WAV: $OutWav" }
+    $sz = (Get-Item -LiteralPath $OutWav).Length
+    if ($sz -le 44) { throw "SAPI WAV пустой ($sz байт): $OutWav" }
 }
 
 # ---------- пересэмплирование WAV в 16000 Гц моно PCM16 (линейная интерполяция) ----------
@@ -197,7 +309,6 @@ function Convert-WavTo16k([string]$In, [string]$Out) {
     $ratio = 16000.0 / $sr
     $nOut = [int]($nIn * $ratio)
     $outBytes = New-Object byte[] (44 + $nOut * 2)
-    # RIFF header
     $ascii = [Text.Encoding]::ASCII
     $ascii.GetBytes('RIFF').CopyTo($outBytes,0)
     [BitConverter]::GetBytes(36 + $nOut*2).CopyTo($outBytes,4)
@@ -234,7 +345,7 @@ function Add-Sample([string]$Lang, [string]$Text) {
     $raw = Join-Path $Samples ($id + '.22k.wav')
     $wav = Join-Path $Samples ($id + '.wav')
     Write-Log ("synth " + $id + ' ' + $Text)
-    Invoke-TtsText $Text $raw
+    Invoke-SapiWav $Text $raw ($ruVoice, $enVoice)[($Lang -eq 'en') ? 1 : 0]
     Convert-WavTo16k $raw $wav
     Remove-Item -LiteralPath $raw -Force
     $script:refs += [ordered]@{ id = $id; lang = $Lang; wav = $wav; reference = $Text }
@@ -245,17 +356,15 @@ Write-Log ('samples=' + $refs.Count)
 
 # ---------- manifest + benchmark ----------
 $manifest = [ordered]@{
-    tinyExe = $TinyExe; vad = $Vad; whisperExe = $WhisperExe; whisperModel = $WhisperModel
+    tinyExe = $ProbeExe; vad = $Vad; whisperExe = $WhisperExe; whisperModel = $WhisperModel
     whisperMode = 'cpu'; threads = $Threads
     samples = @($refs | ForEach-Object { [ordered]@{ id = $_.id; lang = $_.lang; wav = $_.wav; tinyModel = $TinyModel; reference = $_.reference } })
 }
 $manifestPath = Join-Path $OutDir 'manifest.json'
 [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 6), $Utf8NoBom)
 $cmpPath = Join-Path $OutDir 'comparison.json'
-Write-Log ('run benchmark: node ' + (Join-Path $RepoRoot 'tools/voice-probe/benchmark.mjs') + ' ' + $manifestPath)
-$benchJs = Join-Path $RepoRoot 'tools\voice-probe\benchmark.mjs'
-if (-not (Test-Path -LiteralPath $benchJs)) { throw "Не найден benchmark.mjs: $benchJs (укажите -RepoRoot checkout ветки)" }
-node $benchJs $manifestPath | Set-Content -LiteralPath $cmpPath -Encoding utf8
+Write-Log ('run benchmark: ' + $NodeExe + ' ' + $BenchJs + ' ' + $manifestPath)
+& $NodeExe $BenchJs $manifestPath | Set-Content -LiteralPath $cmpPath -Encoding utf8
 if ($null -eq $LASTEXITCODE -or $LASTEXITCODE -ne 0) { throw "benchmark.mjs exit ${LASTEXITCODE}" }
 
 # ---------- агрегация и вердикт ----------
@@ -312,9 +421,9 @@ $verdict = [ordered]@{
     samples = $rows.Count
 }
 $report = [ordered]@{
-    schema = 1; tool = 'drm-voice-scale-test.ps1'; finishedUtc = (Get-Date).ToUniversalTime().ToString('o')
-    host = [ordered]@{ consoleCodePage = (& chcp | Out-String); ansiCodePage = $acp; psVersion = $PSVersionTable.PSVersion.ToString(); threads = $Threads }
-    engines = [ordered]@{ tinyasr = [ordered]@{ exe = $TinyExe; model = $TinyModel; vad = $Vad }; whisper = [ordered]@{ exe = $WhisperExe; model = $WhisperModel } }
+    schema = 2; tool = 'drm-voice-scale-test.ps1 (one-click)'; finishedUtc = (Get-Date).ToUniversalTime().ToString('o')
+    host = [ordered]@{ consoleCodePage = (& chcp | Out-String).Trim(); ansiCodePage = $acp; psVersion = $PSVersionTable.PSVersion.ToString(); threads = $Threads }
+    engines = [ordered]@{ tinyasr = [ordered]@{ exe = $ProbeExe; model = $TinyModel; vad = $Vad }; whisper = [ordered]@{ exe = $WhisperExe; model = $WhisperModel } }
     fingerprints = $cmp.fingerprints
     verdict = $verdict
 }
