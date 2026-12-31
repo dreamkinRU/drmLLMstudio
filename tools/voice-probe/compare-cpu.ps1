@@ -1,4 +1,4 @@
-# CI-only test assets. No product model download, shared cache or GPU runtime.
+﻿# CI-only test assets. No product model download, shared cache or GPU runtime.
 param(
     [Parameter(Mandatory=$true)][string]$TinyExe,
     [Parameter(Mandatory=$true)][string]$WorkDir
