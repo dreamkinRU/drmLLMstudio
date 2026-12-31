@@ -1,0 +1,57 @@
+name: Voice probe / isolated Windows CPU
+# One owner-authorized run: adding this file on the dedicated candidate branch.
+on:
+  push:
+    branches:
+      - vibe/u07-voice-probe-766af6
+    paths:
+      - .github/workflows/voice-probe-cpu.yml
+permissions:
+  contents: read
+concurrency:
+  group: voice-probe-cpu-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  tinyasr-cpu:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_HOME: ${{ runner.temp }}\voice-probe-cargo
+      CARGO_TARGET_DIR: ${{ runner.temp }}\voice-probe-target
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify checkout and prepare pinned source only
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'checkout SHA mismatch' }
+          ./tools/voice-probe/prepare-upstream.ps1
+      - name: Install isolated Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust install failed' }
+          rustc +1.100.1 --version
+          cargo +1.100.1 --version
+      - name: Test and build CPU probe with locked dependency graph
+        run: |
+          $manifest = 'tools/voice-probe/Cargo.toml'
+          cargo +1.100.1 test --release --locked --offline --manifest-path $manifest
+          if ($LASTEXITCODE -ne 0) { throw 'Voice CPU tests failed' }
+          cargo +1.100.1 build --release --locked --offline --manifest-path $manifest
+          if ($LASTEXITCODE -ne 0) { throw 'Voice CPU build failed' }
+          git diff --exit-code -- tools/voice-probe/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Probe lockfile changed' }
+      - name: Recognize public speech with real pinned models
+        run: |
+          $exe = Join-Path $env:CARGO_TARGET_DIR 'release/drm-voice-probe.exe'
+          ./tools/voice-probe/smoke-cpu.ps1 -Exe $exe -FixtureDir (Join-Path $env:RUNNER_TEMP 'voice-fixtures')
+      - name: Retain isolated executable for physical testing
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: voice-probe-cpu-${{ github.sha }}
+          path: ${{ runner.temp }}\voice-probe-target\release\drm-voice-probe.exe
+          if-no-files-found: error
+          retention-days: 7
