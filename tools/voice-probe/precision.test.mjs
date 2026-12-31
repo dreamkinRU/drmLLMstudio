@@ -84,3 +84,12 @@ test('headless smoke reports timing/status only, precision fallback is not PASS'
   assert.equal(JSON.stringify(report).includes('private'),false);assert.equal(cancelled,1);
   await assert.rejects(runProfileWav({...p,maxFrames:1},'ru',pcmWav(pcm),start),/frame budget/);
 });
+
+test('public fixture keywords must be present in precision final; no text in report',async()=>{
+  const {runProfileWav}=await import('./profile-smoke.mjs');
+  const start=()=>({ready:async()=>{},push:async()=>({text:'partial'}),
+    finish:async()=>({state:'completed',text:'wrong final',frames:2,precision:'completed',engine:'whisper.cpp'}),
+    cancel:()=>{}});
+  const r=await runProfileWav({mode:'precision',maxFrames:2},'en',pcmWav(pcm),start,['country']);
+  assert.equal(r.result,'FAIL');assert.equal(r.keywordsMatch,false);assert.equal(JSON.stringify(r).includes('wrong final'),false);
+});

@@ -86,3 +86,5 @@ Reports mode, engine, fallback status, frames, nonempty final and offline wall/p
 ## VOICE-08 — local speech output candidate
 
 See [TTS.md](TTS.md) for the standalone Windows voice inventory, synthesis and explicit playback probe, and the unselected neural TTS comparison candidates. No UI, automatic playback or product engine selection.
+
+See [INTEGRATION.md](INTEGRATION.md) for the Visual/Core handoff and bounded voice-command proposal adapter.
