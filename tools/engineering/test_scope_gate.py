@@ -13,9 +13,11 @@ class ScopeGateTests(unittest.TestCase):
         self.assertEqual(result["dod"], "lite")
 
     def test_small_label_is_lightweight_for_ordinary_frontend(self):
+        # UI-only change routes as ui-only even with small label: browser yes, native no
         result = classify_paths(["apps/desktop/src/hook.ts"], {"small"}, "pull_request")
-        self.assertFalse(result["full"])
-        self.assertEqual(result["class"], "small")
+        self.assertEqual(result["reason"], "ui-only-browser-no-native")
+        self.assertFalse(result["native"])
+        self.assertTrue(result["full"])
 
     def test_small_label_cannot_bypass_sensitive_paths(self):
         for path in ("crates/drm-runtime/src/lib.rs", ".github/workflows/core-candidate.yml", "tools/engineering/scope_gate.py", "apps/desktop/src-tauri/tauri.conf.json"):
@@ -55,9 +57,24 @@ class ScopeGateTests(unittest.TestCase):
                 result = classify_paths(paths, {"small"}, "pull_request")
                 self.assertTrue(result["full"])
                 self.assertTrue(result["native"])
-        mixed = classify_paths(["apps/desktop/src/style.css", "apps/desktop/src/hook.ts"], set(), "pull_request")
+        mixed = classify_paths(["apps/desktop/src/style.css", "crates/drm-router/src/lib.rs"], set(), "pull_request")
         self.assertTrue(mixed["full"])
         self.assertTrue(mixed["native"])
+
+    def test_ui_only_skips_native_but_keeps_browser_route(self):
+        result = classify_paths(["apps/desktop/src/StudioApp.tsx", "packages/visual/skin/layout.mjs"], set(), "pull_request")
+        self.assertEqual(result["reason"], "ui-only-browser-no-native")
+        self.assertFalse(result["native"])
+        self.assertTrue(result["full"])
+        result = classify_paths(["docs/block-editor-demo.html"], set(), "pull_request")
+        self.assertFalse(result["native"])
+
+    def test_ui_only_fails_closed_on_sensitive_or_mixed(self):
+        mixed = classify_paths(["apps/desktop/src/StudioApp.tsx", "crates/drm-router/src/lib.rs"], set(), "pull_request")
+        self.assertTrue(mixed["native"])
+        tauri = classify_paths(["apps/desktop/src/StudioApp.tsx", "apps/desktop/src-tauri/tauri.conf.json"], set(), "pull_request")
+        self.assertTrue(tauri["native"])
+        self.assertEqual(tauri["dod"], "strict")
 
     def test_unknown_diff_fails_closed(self):
         result = classify_paths(None, {"small"}, "pull_request")

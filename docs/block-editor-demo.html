@@ -22,6 +22,7 @@
   body.editing .slot.dragging{opacity:.45;outline:2px solid #4da3ff;transition:none}
   body.editing .slot.selected{outline:2px solid #4da3ff!important;outline-offset:-2px}
   body.editing .slot.invalid{outline:2px solid #ff5d73!important;outline-offset:-2px}
+  body:not(.editing) .handle{display:none}
   .handle{position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,#4da3ff 50%);border-bottom-right-radius:10px}
   .guide{position:absolute;z-index:5;pointer-events:none;background:#4da3ff;opacity:.85;box-shadow:0 0 6px #4da3ff99}
   .guide.v{width:1px;top:0;bottom:0}
