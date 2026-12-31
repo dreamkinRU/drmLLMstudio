@@ -4,6 +4,7 @@ import {
   freshLayout, validateLayout, moveBlock, resizeBlock, toggleLock,
   setDensity, setEffects, applyLayoutProfile, layoutProfileIds,
   exportLayout, importLayout, findCollisions, rectsOverlap, placeBlockAt,
+  moveSelection, alignSelection, distributeSelection, autoArrange, ALIGN_MODES,
   LAYOUT_FORMAT, LAYOUT_MAX_BYTES
 } from "../layout.mjs";
 
@@ -122,4 +123,60 @@ test("placeBlockAt places absolutely, clamps into the grid and swaps on collisio
   const hitExtra = placeBlockAt(withExtra, "console", { x: 0, y: 0, w: 6, h: 6 });
   assert.deepEqual(hitExtra.blocks.console, { x: 0, y: 0, w: 6, h: 6 });
   assert.deepEqual(hitExtra.blocks.metrics, { x: 0, y: 0, w: 12, h: 6 });
+});
+
+test("moveSelection moves a group uniformly, clamps and rejects collisions", () => {
+  const layout = freshLayout();
+  const moved = moveSelection(layout, ["hardware", "status"], 0, 1);
+  assert.deepEqual(moved.blocks.hardware, { x: 0, y: 7, w: 4, h: 6 });
+  assert.deepEqual(moved.blocks.status, { x: 4, y: 7, w: 4, h: 6 });
+  assert.equal(findCollisions(moved).length, 0);
+  assert.throws(() => moveSelection(layout, ["hardware"], 0, -6), /перекрываются/);
+  assert.throws(() => moveSelection(layout, [], 1, 0), /выделение/);
+  assert.throws(() => moveSelection(layout, ["hardware", "hardware"], 1, 0), /Дубли/);
+  assert.throws(() => moveSelection(layout, ["hardware"], 0, 0), /смещение/);
+  assert.throws(() => moveSelection(toggleLock(layout), ["hardware"], 1, 0), /заблокирована/);
+});
+
+test("alignSelection aligns edges/centers and rejects bad modes", () => {
+  const layout = validateLayout({
+    ...freshLayout(),
+    blocks: {
+      console: { x: 0, y: 0, w: 12, h: 6 }, hardware: { x: 0, y: 6, w: 4, h: 6 },
+      status: { x: 6, y: 6, w: 6, h: 6 }, plugins: { x: 0, y: 12, w: 4, h: 6 }
+    }
+  });
+  assert.deepEqual(ALIGN_MODES, ["left", "centerX", "right", "top", "centerY", "bottom"]);
+  const left = alignSelection(layout, ["hardware", "plugins"], "left");
+  assert.equal(left.blocks.hardware.x, 0);
+  assert.equal(left.blocks.plugins.x, 0);
+  const right = alignSelection(layout, ["hardware", "plugins"], "right");
+  assert.equal(right.blocks.hardware.x + right.blocks.hardware.w, 4);
+  assert.equal(right.blocks.plugins.x + right.blocks.plugins.w, 4);
+  assert.throws(() => alignSelection(layout, ["hardware"], "diagonal"), /выравнивания/);
+});
+
+test("distributeSelection spreads >=3 blocks with equal gaps", () => {
+  const layout = freshLayout();
+  const ids = ["hardware", "status", "plugins"];
+  const dist = distributeSelection(layout, ids, "x");
+  const sorted = [...ids].sort((a, b) => dist.blocks[a].x - dist.blocks[b].x);
+  const gaps = [dist.blocks[sorted[1]].x - (dist.blocks[sorted[0]].x + dist.blocks[sorted[0]].w),
+                dist.blocks[sorted[2]].x - (dist.blocks[sorted[1]].x + dist.blocks[sorted[1]].w)];
+  assert.ok(Math.abs(gaps[0] - gaps[1]) <= 1, gaps);
+  assert.equal(findCollisions(dist).length, 0);
+  assert.throws(() => distributeSelection(layout, ["hardware", "status"], "x"), /минимум 3/);
+  assert.throws(() => distributeSelection(layout, ids, "z"), /ось/);
+});
+
+test("autoArrange shelf-packs without overlaps and keeps validity", () => {
+  const layout = freshLayout();
+  const packed = autoArrange(layout);
+  assert.equal(findCollisions(packed).length, 0);
+  validateLayout(packed);
+  const withMetrics = validateLayout({ ...layout, blocks: { ...layout.blocks, metrics: { x: 0, y: 0, w: 12, h: 2 } } });
+  const packedM = autoArrange(withMetrics);
+  assert.deepEqual(packedM.blocks.metrics, { x: 0, y: 0, w: 12, h: 2 });
+  assert.equal(findCollisions(packedM).length, 0);
+  assert.throws(() => autoArrange(toggleLock(layout)), /заблокирована/);
 });

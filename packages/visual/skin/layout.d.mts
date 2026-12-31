@@ -41,6 +41,11 @@ export function findCollisions(layout: LayoutState, exceptId?: PanelId | null): 
 export function moveBlock(layout: LayoutState, id: PanelId, dx: number, dy: number): LayoutState;
 export function resizeBlock(layout: LayoutState, id: PanelId, w: number, h: number): LayoutState;
 export function placeBlockAt(layout: LayoutState, id: PanelId, rect: LayoutRect): LayoutState;
+export function moveSelection(layout: LayoutState, ids: readonly PanelId[], dx: number, dy: number): LayoutState;
+export const ALIGN_MODES: readonly string[];
+export function alignSelection(layout: LayoutState, ids: readonly PanelId[], mode: string): LayoutState;
+export function distributeSelection(layout: LayoutState, ids: readonly PanelId[], axis: "x" | "y"): LayoutState;
+export function autoArrange(layout: LayoutState): LayoutState;
 export function toggleLock(layout: LayoutState): LayoutState;
 export function setDensity(layout: LayoutState, density: LayoutDensity): LayoutState;
 export function setEffects(layout: LayoutState, effects: LayoutEffects): LayoutState;
