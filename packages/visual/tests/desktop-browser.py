@@ -508,7 +508,6 @@ try:
         expect(page.locator(".resize-handle")).to_have_count(0)
         lock.click()
         expect(page.get_by_role("button", name="Заблокировать раскладку", exact=True)).to_be_visible()
-        assert page.locator(".resize-handle").count() > 0
         expect(page.get_by_role("button", name="Закрепить", exact=True)).to_be_visible()
         # WP edit mode: undo/redo/sброс доступны, изначально undo/redo disabled
         undo_btn = page.get_by_role("button", name="↶ Назад", exact=True)
@@ -524,6 +523,9 @@ try:
         assert align_btns.count() == 6
         assert align_btns.first.is_disabled()
         assert page.locator(".edit-bar").get_by_role("button", name="⇆", exact=True).is_disabled()
+        # on overview in edit mode resize handles are visible
+        page.get_by_role("button", name="Обзор", exact=True).click()
+        assert page.locator(".panel-grid .resize-handle").count() > 0
         page.get_by_role("button", name="⚙ Настройки", exact=True).click()
         page.get_by_role("button", name="⊞ Компоновка", exact=True).click()
         expect(page.get_by_role("button", name="🔓 Заблокировать раскладку", exact=True)).to_be_visible()
