@@ -26,6 +26,26 @@ export function score(reference, hypothesis) {
   const edits = row[b.length];
   return { referenceWords: a.length, hypothesisWords: b.length, edits, wer: a.length ? edits / a.length : null };
 }
+// Prefix-only fixtures do not have a complete reference. Never report WER for them.
+export function evaluateReference(sample, hypothesis) {
+  if (typeof sample.reference === 'string' && sample.referencePrefix === undefined) {
+    return { referenceKind: 'full', ...score(sample.reference, hypothesis) };
+  }
+  if (sample.reference === undefined && typeof sample.referencePrefix === 'string') {
+    const expected = words(sample.referencePrefix), actual = words(hypothesis);
+    if (!expected.length) throw new Error('Empty reference prefix');
+    const prefix = score(expected.join(' '), actual.slice(0, expected.length).join(' '));
+    return { referenceKind: 'prefix-only', referenceWords: null, hypothesisWords: actual.length,
+      edits: null, wer: null, prefixWords: expected.length, prefixEdits: prefix.edits,
+      prefixExact: prefix.edits === 0 };
+  }
+  throw new Error('Specify exactly one full reference or referencePrefix');
+}
+export function tinyTiming(stderr) {
+  const match = stderr.match(/^engine=tinyasr .*?model_load_ms=(\d+) first_partial_compute_ms=(none|\d+) finish_compute_ms=(\d+) compute_s=([\d.]+) rtf=([\d.]+)$/m);
+  return match ? { modelLoadMs: Number(match[1]), firstPartialComputeMs: match[2] === 'none' ? null : Number(match[2]),
+    finishComputeMs: Number(match[3]), computeSeconds: Number(match[4]), computeRtf: Number(match[5]) } : null;
+}
 export function duration(buffer) {
   if (buffer.length < 12 || buffer.toString('ascii', 0, 4) !== 'RIFF' ||
       buffer.toString('ascii', 8, 12) !== 'WAVE' || buffer.readUInt32LE(4) + 8 !== buffer.length) {
@@ -81,7 +101,7 @@ export function run(exe, args, timeoutMs = 180000) {
     });
   });
 }
-async function compare(manifestPath) {
+export async function compare(manifestPath) {
   const location = resolve(manifestPath);
   const m = JSON.parse(await readFile(location, 'utf8'));
   const base = dirname(location);
@@ -100,7 +120,8 @@ async function compare(manifestPath) {
     for (const sample of m.samples) {
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(sample.id) || ids.has(sample.id) ||
           !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,12})?$/.test(sample.lang) ||
-          typeof sample.reference !== 'string') throw new Error('Invalid/duplicate sample');
+          !((typeof sample.reference === 'string') !== (typeof sample.referencePrefix === 'string'))) throw new Error('Invalid/duplicate sample');
+      evaluateReference(sample, '');
       ids.add(sample.id);
       const wav = path(sample.wav), tinyModel = path(sample.tinyModel);
       if ((await stat(wav)).size > 32 * 1024 * 1024) throw new Error('WAV exceeds probe limit');
@@ -112,13 +133,13 @@ async function compare(manifestPath) {
       if (m.whisperMode === 'cpu') args.push('-ng');
       const whisper = await run(whisperExe, args);
       const transcript = await readFile(output + '.txt', 'utf8');
-      const metrics = (result, text) => ({ ...score(sample.reference, text), wallMs: result.elapsedMs, endToEndRtf: result.elapsedMs / (seconds * 1000) });
+      const metrics = (result, text) => ({ ...evaluateReference(sample, text), wallMs: result.elapsedMs, endToEndRtf: result.elapsedMs / (seconds * 1000) });
       rows.push({ id: sample.id, lang: sample.lang, audioSeconds: seconds,
         wavSha256: await hash(wav), tinyModelSha256: await hash(tinyModel),
-        tinyasr: metrics(tiny, tiny.stdout), whisper: metrics(whisper, transcript) });
+        tinyasr: { ...metrics(tiny, tiny.stdout), compute: tinyTiming(tiny.stderr) }, whisper: metrics(whisper, transcript) });
     }
   } finally { await rm(tmp, { recursive: true, force: true }); }
-  return { schema: 1, threads: m.threads, whisperModeRequested: m.whisperMode,
+  return { schema: 2, threads: m.threads, whisperModeRequested: m.whisperMode,
     whisperBackendVerified: false, timing: 'cold-process wall time incl. model load and output',
     fingerprints, rows };
 }

@@ -49,3 +49,13 @@ node tools/voice-probe/benchmark.mjs C:\asr\manifest.json
 ```
 
 Record Windows version, CPU/GPU model and driver, power profile, concurrent LLM state, model sizes, repeated-run distributions and actual Vulkan backend log/telemetry separately. A failed process is FAIL, no score substituted; silence uses insertion count with WER null. Keep both engine candidates open until same-corpus comparison and owner acceptance.
+
+## Owner-authorized isolated CPU comparison
+
+One push-triggered workflow on the candidate branch, independent of Studio build caches. Reuses the exact previous tinyasr EXE by artifact ID and SHA-256, builds pinned whisper.cpp statically with Vulkan/CUDA off, downloads the pinned multilingual base model (not a product dependency), then processes the same three public WAVs with two threads per engine. No model or audio is uploaded as a workflow artifact.
+
+- EN: public JFK fixture, full reference WER.
+- RU/DE: [upstream MIT repository examples](https://github.com/wudale/whisper-asr-server/tree/f86a51a04e5c9e6b82dc9f22c01ada4cb8c40c5f/samples), pinned Git blobs; upstream provides only the opening phrase, so schema 2 reports prefix edits/exact and **null WER**. Their recording method is not independently verified. These samples are smoke evidence only, not a representative benchmark.
+- Whisper model: [multilingual base pinned revision](https://huggingface.co/ggerganov/whisper.cpp/blob/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin), SHA-256 verified. CPU only; no claim of high accuracy until a full corpus is scored.
+
+The report has no raw transcripts, separates cold process RTF from tinyasr internal compute RTF, and records input hashes. No quantitative quality acceptance threshold is implied by successful process execution. The physical corpus (speech from multiple speakers, full transcriptions, commands, noise/silence/mixed language, LLM contention) remains required.
