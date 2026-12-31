@@ -23,6 +23,24 @@ Owner physical test on Windows 10 (console CP 65001, ANSI CP 1251) showed the sh
 
 `neural-smoke.mjs` now passes the phrase through `encodeArgvText`: on win32 with a detected ANSI code page other than 65001 it decodes the UTF-8 bytes through that code page (`new TextDecoder('windows-1251').decode(Buffer.from(text,'utf8'))`), so the child CRT round-trips them back to the identical UTF-8 bytes (lossless on Windows; covered by unit test, and the owner confirmed intelligible playback of the fixed phrase with `utf8Warning=false`). ACP 65001 and non-Windows pass text through unchanged. For production integration prefer calling sherpa-onnx natively with a UTF-8 string instead of argv; this encoding is a CLI-harness workaround only.
 
+## Neural audition CLI (neural-smoke.mjs)
+
+`neural-smoke.mjs` synthesizes one fixed non-private phrase through a manually verified local sherpa-onnx binary and writes a new WAV. The output path must not exist; delete a stale file first. The CLI prints exactly one JSON result line (`schema`, `lang`, `engine`, `wallMs`, WAV metrics, `result: PASS`, `physicalAudibility: NOT_VERIFIED`) or, on failure, the real error message; it never prints engine stderr, chat or microphone content.
+
+```powershell
+$exe    = "$env:USERPROFILE\Downloads\drm-voice-ru-50353f7f\engine\sherpa-onnx-v1.13.8-win-x64-shared-MT-Release\bin\sherpa-onnx-offline-tts.exe"
+$mdir   = "$env:USERPROFILE\Downloads\drm-voice-ru-50353f7f\model\vits-piper-ru_RU-irina-medium-int8"
+$outDir = "$env:USERPROFILE\Downloads\drm-voice-neural-fix"
+New-Item -ItemType Directory -Force $outDir | Out-Null
+Remove-Item "$outDir\out-ru.wav" -ErrorAction SilentlyContinue
+node tools/voice-probe/neural-smoke.mjs $exe "$mdir\ru_RU-irina-medium.onnx" "$mdir\tokens.txt" "$mdir\espeak-ng-data" "$outDir\out-ru.wav" ru
+# Optional: pin the ANSI code page instead of chcp auto-detect
+# $env:DRM_TTS_ANSI_CP = '1251'
+(New-Object System.Media.SoundPlayer "$outDir\out-ru.wav").PlaySync()
+```
+
+The argv encoding fix above applies automatically (ANSI code page auto-detected via `chcp.com`, override with `DRM_TTS_ANSI_CP`). PASS means a healthy WAV was produced; the owner must still listen and confirm intelligibility.
+
 ## Prototype boundary
 
 `tts.mjs` exposes list, synthesize and explicit playback with a local child process. Requests are typed and bounded: RU/EN, exact installed voice, plain text up to 600 UTF-16 code units, rate -5..5, volume 0..100. No text in arguments, SSML, command execution or automatic playback. Windows PowerShell receives UTF-8 JSON on stdin; synthesis returns voice-native PCM RIFF WAV via stdout, verified by Node (16 MiB output, max 120 seconds accepted); playback is synchronous via default audio device. The PowerShell memory stream is limited after synthesis, not a hard memory cap for the OS engine. Supervisor deadline default 60 seconds and cancellation kill the owned worker and await close; no audio/transcript files by design. Diagnostic stderr discarded. Trusted developer environment and installed voice provider required; protected binary identity, provider network isolation and output-device selection remain product requirements. Buffer clearing is best effort, not OS-level secure erasure.
