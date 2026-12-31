@@ -292,6 +292,7 @@ jobs:
       - run: python tools/engineering/test_desktop_ipc_contract.py
       - run: python -m unittest discover -s tools/engineering -p "test_pe_observation.py"
       - run: python -m unittest discover -s tools/engineering -p "test_runtime_shader_contract.py" -v
+      - run: python -m unittest discover -s tools/engineering -p "test_native_build_request.py" -v
       - run: |
           cd tools/engineering
           python -m unittest test_modular_publish_workflow test_verify_locks test_loopback_monitor test_scope_gate test_skin_latency_gate test_desktop_cache_validation
