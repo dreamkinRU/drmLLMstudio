@@ -216,6 +216,8 @@ try:
         assert composer_bounds['top'] >= composer_bounds['workspaceTop'] - 2, composer_bounds
         assert composer_bounds['bottom'] <= composer_bounds['workspaceBottom'] + 2, composer_bounds
         page.screenshot(path=str(OUT/"s08-12-chat-glass.png"),full_page=True,animations="disabled")
+        # locked chat renders as unified grid with two slots (no jump vs edit mode)
+        assert page.locator(".chat-workspace .panel-slot").count() == 2
         page.screenshot(path=str(OUT/"chat-workspace-fixture.png"),full_page=True,animations="disabled")
         page.get_by_role("button",name="◈ Обзор",exact=True).click()
         expect(page.get_by_role("heading",name="Центр управления")).to_be_visible()
@@ -523,9 +525,11 @@ try:
         assert align_btns.count() == 6
         assert align_btns.first.is_disabled()
         assert page.locator(".edit-bar").get_by_role("button", name="⇆", exact=True).is_disabled()
-        # on overview in edit mode resize handles are visible
+        # on overview in edit mode: resize handles + drag grips + metric cells visible
         page.get_by_role("button", name="◈ Обзор", exact=True).click()
         assert page.locator(".panel-grid .resize-handle").count() > 0
+        assert page.locator(".panel-grid .drag-handle").count() > 0
+        assert page.locator(".metrics .metric-cell").count() == 7
         page.get_by_role("button", name="⚙ Настройки", exact=True).click()
         page.get_by_role("button", name="⊞ Компоновка", exact=True).click()
         expect(page.get_by_role("button", name="🔓 Заблокировать раскладку", exact=True)).to_be_visible()
