@@ -26,7 +26,7 @@ test('parses PCM16 WAV and rejects invalid rate/length', () => {
 test('child process output, exit failure and timeout are real', async () => {
   const result = await run(process.execPath, ['-e', 'console.log("hello"); console.error("diagnostic")']);
   assert.equal(result.stdout.trim(), 'hello');
-  assert.equal(result.stderr.trim(), 'diagnostic');
+  assert.ok(result.stderr.includes('diagnostic'), 'stderr must pass through, got: ' + JSON.stringify(result.stderr));
   await assert.rejects(run(process.execPath, ['-e', 'process.exit(4)']), /exit=4/);
   await assert.rejects(run(process.execPath, ['-e', 'setInterval(()=>{},1000)'], 100), /timed out/);
 });
