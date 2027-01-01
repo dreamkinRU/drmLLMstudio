@@ -13,7 +13,7 @@ import type { Overrides } from "../../../../packages/visual/foundation.mjs";
 import { runRules } from "../../../../packages/visual/rules.mjs";
 import { createRenderScheduler } from "../../../../packages/visual/plugins/drmrender/index.mjs";
 import { readLocalPreference, saveLocalPreference } from "../platform/preferences";
-import { devBoolean, devEnabled, devString, readDevSnapshot, writeDevSnapshot } from "../platform/devState";
+import { devBoolean, devEnabled, devPage, devString, readDevSnapshot, writeDevSnapshot, type StudioPage as Page } from "../platform/devState";
 import { updateLabel, previewPublishedLabel, installedBuildLabel, type UpdateResult, type PreviewRelease } from "../platform/updates";
 import { inferencePlan, isModelMutationError, isModelPath, type LocalModel, type ModelCandidate, type InferenceSettings } from "../models/plan";
 import { readCatalogCache, writeCatalogCache } from "../models/catalogCache";
@@ -28,7 +28,6 @@ type HistoryItem = HistoryEntry;
 type SavedDialogue = HistoryRecord;
 type DialoguePage = HistoryPage;
 type ActiveGeneration = CancelGenerationParams;
-type Page = "chat" | "overview" | "settings" | "obs" | "voice" | "models";
 type CatalogNotice = { kind: "ready" | "cache" | "offline" | "error"; text: string };
 const MODEL_MUTATION_DETAIL = "GGUF изменился после регистрации; старый SHA-256 сброшен. Нажмите «Перерегистрировать GGUF», чтобы проверить файл заново.";
 const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Ресурсы и оборудование",status:"Система и безопасность",plugins:"Плагины Visual"};
@@ -47,7 +46,7 @@ export function useChat(services: ChatServices){
    cancelGeneration, readPerformance, checkPortableUpdate, listPreviewReleases,
    updatePortable: invokePortableUpdate, onUpdateProgress, saveTextFile, connectLocalStream } = services;
  const snapshot=readDevSnapshot();
- const [page,setPage]=useState<Page>(()=>devString(snapshot.page,"chat",["chat","overview","settings","obs"]) as Page),[tab,setTab]=useState(()=>devString(snapshot.tab,"appearance")),[active,setActive]=useState<Config>(()=>restoredConfig(snapshot.active,fresh())),[draft,setDraft]=useState<Config>(()=>restoredConfig(snapshot.draft,fresh())),[previous,setPrevious]=useState<Config|null>(null);
+ const [page,setPage]=useState<Page>(()=>devPage(snapshot.page)),[tab,setTab]=useState(()=>devString(snapshot.tab,"appearance")),[active,setActive]=useState<Config>(()=>restoredConfig(snapshot.active,fresh())),[draft,setDraft]=useState<Config>(()=>restoredConfig(snapshot.draft,fresh())),[previous,setPrevious]=useState<Config|null>(null);
  const [overrides,setOverrides]=useState<Overrides>(()=>restoredOverrides(snapshot.overrides,emptyOverrides())),[draftOverrides,setDraftOverrides]=useState<Overrides>(()=>restoredOverrides(snapshot.draftOverrides,emptyOverrides())),[previousOverrides,setPreviousOverrides]=useState<Overrides>(emptyOverrides);
  const [preview,setPreview]=useState(false),[applying,setApplying]=useState(false),[findings,setFindings]=useState<Finding[]>([]),[message,setMessage]=useState("Настройки действуют в текущем сеансе.");
  const [status,setStatus]=useState<StatusResult|null>(null),[hardware,setHardware]=useState<HardwarePassport|null>(null),[busy,setBusy]=useState(false),[events,setEvents]=useState<Event[]>([]);
