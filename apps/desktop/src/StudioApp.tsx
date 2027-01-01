@@ -154,13 +154,13 @@ return {...d,delta:{dx,dy},guides,invalid};};
     window.addEventListener("pointermove",move);window.addEventListener("pointerup",up,{once:true})};
 
 
- const [copyFeedback,setCopyFeedback]=useState<{kind:"success"|"error";text:string}|null>(null);
- const [notificationFilter,setNotificationFilter]=useState<"all"|Level>("all");
- const [railCollapsed,setRailCollapsed]=useState(true);
  const DEFAULT_HIDDEN_RAIL=["patches","tasks","console"];
  const [hiddenRail,setHiddenRail]=useState<string[]>(()=>{try{const parsed:unknown=JSON.parse(readLocalPreference("hiddenRail",""));if(Array.isArray(parsed))return parsed.filter((x):x is string=>typeof x==="string")}catch{/* ignore */}return [...DEFAULT_HIDDEN_RAIL]});
  const toggleRailItem=(id:string)=>setHiddenRail(prev=>{const next=prev.includes(id)?prev.filter(x=>x!==id):[...prev,id];saveLocalPreference("hiddenRail",JSON.stringify(next));return next});
  const resetRailVisibility=()=>{setHiddenRail([...DEFAULT_HIDDEN_RAIL]);saveLocalPreference("hiddenRail",JSON.stringify(DEFAULT_HIDDEN_RAIL))};
+ const [copyFeedback,setCopyFeedback]=useState<{kind:"success"|"error";text:string}|null>(null);
+ const [notificationFilter,setNotificationFilter]=useState<"all"|Level>("all");
+ const [railCollapsed,setRailCollapsed]=useState(true);
  const runWindowControl=useCallback(async(action:()=>Promise<void>)=>{
   try{await action()}catch(error){
    if(!mounted.current)return;
