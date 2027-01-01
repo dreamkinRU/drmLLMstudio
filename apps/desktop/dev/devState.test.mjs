@@ -44,6 +44,19 @@ function storage() {
   };
 }
 
+test("WebView без глобального process сохраняет DEV и изолирует production", async () => {
+  for (const mode of ["development", "production"]) {
+    const module = await load(mode);
+    const original = globalThis.process;
+    try {
+      globalThis.process = undefined;
+      assert.equal(module.devEnabled(), mode === "development");
+    } finally {
+      globalThis.process = original;
+    }
+  }
+});
+
 test("DEV snapshot round-trip объединяет chat, panels и theme", async () => {
   const module = await load("development");
   const store = storage();
