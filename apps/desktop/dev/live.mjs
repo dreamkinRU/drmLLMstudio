@@ -31,6 +31,42 @@ export function ready(session) {
   return readySession(session);
 }
 
+export function readVersion(sourcePath) {
+  const candidates = [
+    [join(sourcePath, "apps/desktop/src-tauri/tauri.conf.json"), text => {
+      try {
+        const value = JSON.parse(text);
+        return typeof value.version === "string" && value.version.length <= 64 ? value.version : null;
+      } catch {
+        return null;
+      }
+    }],
+    [join(sourcePath, "apps/desktop/package.json"), text => {
+      try {
+        const value = JSON.parse(text);
+        return typeof value.version === "string" && value.version.length <= 64 ? value.version : null;
+      } catch {
+        return null;
+      }
+    }],
+    [join(sourcePath, "apps/desktop/src-tauri/Cargo.toml"), text => {
+      const match = /\[package\][\s\S]*?^version\s*=\s*"([^"\r\n]{1,64})"/m.exec(text);
+      return match ? match[1] : null;
+    }],
+  ];
+  for (const [path, parse] of candidates) {
+    try {
+      const metadata = lstatSync(path);
+      if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > 65536) continue;
+      const version = parse(readFileSync(path, "utf8"));
+      if (version) return version;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
 function inside(base, path) {
   const part = relative(base, path);
   return part !== ".." && !part.startsWith(".." + sep) && !isAbsolute(part);
@@ -96,7 +132,14 @@ export function store() {
     metrics: () => measurements.map(item => ({ ...item })),
     get: path => generations[0]?.get(path) ?? generations[1]?.get(path),
     fail() { status = { ...status, error: true }; },
-    publish(files, source, timing = {}) {
+    mismatch(info) { status = { ...status, mismatch: info }; },
+    clearMismatch() {
+      if (!status.mismatch) return;
+      const next = { ...status };
+      delete next.mismatch;
+      status = next;
+    },
+    publish(files, source, timing = {}, identity = {}) {
       const { "app.js": app, "app.css": style, "render-worker.js": worker } =
         Object.fromEntries(files.map(file => [basename(file.path), file.contents]));
       if (!app || !style || !worker) throw new Error("Неполный DEV bundle");
@@ -110,7 +153,16 @@ export function store() {
       const now = Date.now();
       const sourceAt = Number.isFinite(timing.sourceAt) ? timing.sourceAt : now;
       const buildMs = Number.isFinite(timing.buildMs) ? Math.max(0, Math.round(timing.buildMs)) : 0;
-      status = { code, css, source, sourceAt, buildMs };
+      status = {
+        code,
+        css,
+        source,
+        sourceAt,
+        buildMs,
+        branch: typeof identity.branch === "string" ? identity.branch : "",
+        sha: typeof identity.sha === "string" && /^[a-f0-9]{40}$/.test(identity.sha) ? identity.sha : "",
+        version: typeof identity.version === "string" ? identity.version : "",
+      };
       console.log(`DEV ${source} build=${buildMs}ms`);
     },
     metric(entry) {
@@ -139,10 +191,24 @@ export function follow(session, bundles, compile, mode = "browser", onReady = ()
       if (marker === lastMarker) return;
     } catch { return; }
     const before = ready(session);
-    if (!before || before.sha === last) return;
+    if (!before) return;
     pinned ??= before;
-    if (pinned.branch !== before.branch || pinned.config !== before.config) return;
-    if (pinned.contract !== before.contract) return;
+    if (pinned.branch !== before.branch || pinned.config !== before.config || pinned.contract !== before.contract) {
+      bundles.mismatch?.({
+        branch: before.branch,
+        pinnedBranch: pinned.branch,
+        configChanged: pinned.config !== before.config,
+        contract: before.contract ?? null,
+        pinnedContract: pinned.contract ?? null,
+      });
+      lastMarker = marker;
+      return;
+    }
+    bundles.clearMismatch?.();
+    if (before.sha === last) {
+      lastMarker = marker;
+      return;
+    }
     onReady();
     const stale = () => {
       const after = ready(session);
@@ -170,6 +236,10 @@ export function follow(session, bundles, compile, mode = "browser", onReady = ()
       bundles.publish(result.outputFiles, before.branch + " · " + before.sha.slice(0, 8), {
         sourceAt,
         buildMs: performance.now() - started,
+      }, {
+        branch: before.branch,
+        sha: before.sha,
+        version: readVersion(before.sourcePath),
       });
     } catch (error) {
       if (stale()) return;
@@ -195,7 +265,7 @@ function page({ code = "", css = "" }, native) {
       font:12px system-ui;padding:2px 8px;pointer-events:none}
     ${hidden} {display:none}
   </style></head>
-  <body><div id="root"></div><span id="dev" role="status">DEV · тестовые данные</span>
+  <body><div id="root"></div><span id="dev" role="status">DEV · подключение…</span>
   <script type="module" src="./client.js"></script>
   </body></html>`;
 }
@@ -352,12 +422,13 @@ async function start(args) {
     void tick();
   } else {
     const config = options(root, "browser");
+    const localVersion = readVersion(root) ?? "";
     let sourceAt = Date.now(), started = performance.now();
     config.plugins.push({ name: "dev-publish", setup(api) {
       api.onStart(() => { sourceAt = Date.now(); started = performance.now(); });
       api.onEnd(result => {
         if (result.errors.length) bundles.fail();
-        else bundles.publish(result.outputFiles, "локальная копия", { sourceAt, buildMs: performance.now() - started });
+        else bundles.publish(result.outputFiles, "локальная копия", { sourceAt, buildMs: performance.now() - started }, { version: localVersion });
       });
     } });
     ctx = await context(config);

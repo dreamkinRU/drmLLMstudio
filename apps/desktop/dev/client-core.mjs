@@ -9,11 +9,14 @@ export function createClient(env) {
   let lastLatencyMs = null;
   let swapping = false;
   const drafts = new Set();
+  const meta = { branch: "", sha: "", version: "" };
 
   const report = message => {
     const mode = native ? "изолированные данные" : "тестовые данные";
+    const identity = [meta.branch, meta.sha ? meta.sha.slice(0, 8) : "", meta.version].filter(Boolean).join(" · ");
     const latency = lastLatencyMs === null ? "" : ` · UI ${lastLatencyMs} мс`;
-    badge.textContent = `DEV · ${mode} · ${message}${latency}`;
+    badge.textContent = `DEV · ${mode}${identity ? " · " + identity : ""} · ${message}${latency}`;
+    badge.title = meta.sha ? `DEV ${meta.branch} · ${meta.sha}${meta.version ? " · " + meta.version : ""}` : "";
     document.title = "drmLLMstudio · " + badge.textContent;
   };
 
@@ -152,7 +155,16 @@ export function createClient(env) {
       const response = await fetch("./status", { cache: "no-store" });
       if (!response.ok) throw new Error("status");
       const next = await response.json();
+      meta.branch = typeof next.branch === "string" ? next.branch : "";
+      meta.sha = typeof next.sha === "string" && /^[a-f0-9]{40}$/.test(next.sha) ? next.sha : "";
+      meta.version = typeof next.version === "string" ? next.version : "";
       await post("lifecycle", lifecycle());
+      if (next.mismatch && typeof next.mismatch === "object") {
+        const actual = typeof next.mismatch.branch === "string" ? next.mismatch.branch : "другая ветка";
+        const pinned = typeof next.mismatch.pinnedBranch === "string" ? next.mismatch.pinnedBranch : "";
+        report(`источник сменился на ${actual}; сессия привязана к ${pinned} — запустите отдельную DEV-сессию Builder для смены ветки`);
+        return;
+      }
       if (next.restartRequested) {
         await restart();
         return;

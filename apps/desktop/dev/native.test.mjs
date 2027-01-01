@@ -473,3 +473,28 @@ test("native build использует sourcePath новой ready generation",
   assert.ok(f.builds[0].args[2].startsWith(source));
   assert.equal(f.supervisor.lastGoodExecutable(), f.executable);
 });
+
+test("stale pending и running status отклоняются, последняя generation сохраняется", t => {
+  const f = contractFixture(t);
+  const running = writeDevStatus(f.session, {
+    state: "running", kind: "frontend", sourceSha: f.sha, generation: 7,
+    bundleSha256: "a".repeat(64), cssSha256: "b".repeat(64),
+  });
+  assert.equal(running.generation, 7);
+  const newer = "e".repeat(40);
+  mkdirSync(join(f.session, "worktrees", newer), { recursive: true });
+  writeFileSync(join(f.session, "ready.json"), JSON.stringify({
+    ...f.marker, sha: newer, sourcePath: `worktrees/${newer}`,
+  }));
+  assert.equal(writeDevStatus(f.session, {
+    state: "pending", kind: "native", sourceSha: f.sha, generation: 8, error: "stale",
+  }), null);
+  assert.equal(writeDevStatus(f.session, {
+    state: "running", kind: "frontend", sourceSha: f.sha, generation: 8,
+    bundleSha256: "a".repeat(64), cssSha256: "b".repeat(64),
+  }), null);
+  const record = JSON.parse(readFileSync(join(f.session, "running.json"), "utf8"));
+  assert.equal(record.generation, 7);
+  assert.equal(record.state, "running");
+  assert.equal(record.sourceSha, f.sha);
+});

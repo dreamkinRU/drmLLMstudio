@@ -124,3 +124,31 @@ test("после перезапуска DEV восстанавливает Го�
     for (const unknown of [null, {}, "removed"]) assert.equal(module.devPage(unknown), "chat");
   });
 });
+
+test("DEV snapshot сохраняет параметры генерации и прокрутку с валидацией", async () => {
+  const module = await load("development");
+  const fallback = { backend: "auto", context: 8192, maxNewTokens: 2048, threads: 8, gpuLayers: 1024, responseMode: "fast" };
+  withStorage(storage(), () => {
+    module.writeDevSnapshot({
+      inferenceSettings: { backend: "vulkan", context: 16384, maxNewTokens: 4096, threads: 12, gpuLayers: 48, responseMode: "model_default" },
+      threadScroll: 342,
+    });
+    const value = module.readDevSnapshot();
+    assert.deepEqual(module.devInference(value.inferenceSettings, fallback), {
+      backend: "vulkan", context: 16384, maxNewTokens: 4096, threads: 12, gpuLayers: 48, responseMode: "model_default",
+    });
+    assert.equal(module.devScroll(value.threadScroll), 342);
+  });
+  assert.deepEqual(module.devInference({ backend: "tpuv", context: -5, maxNewTokens: 99999999, threads: 0, gpuLayers: -1, responseMode: "turbo" }, fallback), fallback);
+  assert.deepEqual(module.devInference(null, fallback), fallback);
+  assert.deepEqual(module.devInference("bad", fallback), fallback);
+  assert.deepEqual(module.devInference([1], fallback), fallback);
+  assert.deepEqual(module.devInference({ context: 2048, maxNewTokens: 4096 }, fallback), { ...fallback, context: 2048, maxNewTokens: 2048 });
+  assert.equal(module.devScroll(-1), null);
+  assert.equal(module.devScroll("100"), null);
+  assert.equal(module.devScroll(null), null);
+  assert.equal(module.devScroll(12.6), 13);
+  assert.equal(module.devNumber(5, 1, 0, 10), 5);
+  assert.equal(module.devNumber(11, 1, 0, 10), 1);
+  assert.equal(module.devNumber(NaN, 1, 0, 10), 1);
+});

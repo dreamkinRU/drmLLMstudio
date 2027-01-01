@@ -299,7 +299,7 @@ export function writeDevStatus(session, value) {
     const ready = readySession(canonical);
     if (!ready || ready.contract !== DEV_CONTRACT_V2 || !value || !["running", "pending"].includes(value.state) ||
         !["frontend", "native"].includes(value.kind) || typeof value.sourceSha !== "string" ||
-        !/^[a-f0-9]{40}$/.test(value.sourceSha) || value.state === "running" && ready.sha !== value.sourceSha ||
+        !/^[a-f0-9]{40}$/.test(value.sourceSha) || ready.sha !== value.sourceSha ||
         value.revision !== undefined && (!Number.isInteger(value.revision) || value.revision < 0)) return null;
     const path = join(canonical, "running.json");
     rejectSymlinkAncestors(path);
