@@ -134,7 +134,8 @@ export function createClient(env) {
     await new Promise(resolve => requestAnimationFrame(resolve));
     const accepted = await post("restart/accept");
     if (!accepted.ok) {
-      report("restart ещё не подтверждён");
+      await post("restart/block", { reason: "Restart не подтверждён свежим idle lifecycle" });
+      report("restart не подтверждён; повторите после проверки состояния");
       return;
     }
     try {
@@ -152,9 +153,16 @@ export function createClient(env) {
       if (!response.ok) throw new Error("status");
       const next = await response.json();
       await post("lifecycle", lifecycle());
-      if (next.restartRequested) await restart();
+      if (next.restartRequested) {
+        await restart();
+        return;
+      }
       if (next.restartBlocked) {
         report(next.restartBlocked);
+        return;
+      }
+      if (next.buildError) {
+        report(`ошибка ${next.restartRequired || "native"} сборки; предыдущая версия сохранена`);
         return;
       }
       if (next.error) {
@@ -178,7 +186,9 @@ export function createClient(env) {
       if (component === "deferred") return;
       if (next.lastLatencyMs !== null && lastLatencyMs === null) lastLatencyMs = next.lastLatencyMs;
       if (next.restartRequired) {
-        report(`требуется ${next.restartRequired} restart · нажмите r в терминале`);
+        if (next.buildInProgress) report(`${next.restartRequired} сборка выполняется; текущая версия сохранена`);
+        else if (next.restartPrepared) report(`проверенная ${next.restartRequired} сборка ждёт безопасный restart`);
+        else report(`требуется ${next.restartRequired} restart · нажмите r в терминале`);
         return;
       }
       report(next.source);

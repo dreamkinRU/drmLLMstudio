@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -11,6 +11,9 @@ import {
   createNativeSupervisor,
   disconnectLifecycle,
   lifecycleState,
+  readySession,
+  rejectSymlinkAncestors,
+  secureSession,
   updateLifecycle,
 } from "./native.mjs";
 
@@ -22,22 +25,7 @@ const clientCore = readFileSync(join(dev, "client-core.mjs"));
 const hash = (...files) => files.reduce((h, file) => h.update(file), createHash("sha256")).digest("hex");
 
 export function ready(session) {
-  try {
-    const file = join(session, "ready.json"), source = join(session, "source");
-    if (!lstatSync(file).isFile() || !lstatSync(source).isDirectory() ||
-        realpathSync(source) !== join(realpathSync(session), "source")) return null;
-    const marker = JSON.parse(readFileSync(file, "utf8"));
-    if (marker.project !== "drmLLMstudio" || marker.state !== "ready" ||
-        typeof marker.sha !== "string" || !/^[a-f0-9]{40}$/.test(marker.sha) ||
-        marker.origin !== "https://github.com/dreamkinRU/drmLLMstudio.git" ||
-        typeof marker.configSha256 !== "string" || !/^[a-f0-9]{64}$/.test(marker.configSha256) ||
-        typeof marker.branch !== "string" || !/^(develop|feature\/[A-Za-z0-9][A-Za-z0-9_./-]*)$/.test(marker.branch) ||
-        marker.branch.includes("..") || marker.branch.split("/").some(part =>
-          !part || part.startsWith(".") || part.endsWith(".") || part.endsWith(".lock"))) return null;
-    return { sha: marker.sha, branch: marker.branch, config: marker.configSha256 };
-  } catch {
-    return null;
-  }
+  return readySession(session);
 }
 
 function inside(base, path) {
@@ -94,8 +82,12 @@ export function store() {
     status: () => ({
       ...status,
       restartRequired: lifecycle.restartRequired,
+      restartPrepared: lifecycle.restartPrepared,
       restartRequested: lifecycle.restartRequested,
       restartBlocked: lifecycle.restartBlocked,
+      buildInProgress: lifecycle.buildInProgress,
+      buildError: lifecycle.buildError,
+      revision: lifecycle.revision,
       lastLatencyMs: measurements.at(-1)?.latencyMs ?? null,
     }),
     metrics: () => measurements.map(item => ({ ...item })),
@@ -269,8 +261,14 @@ export function serve(bundles, options = {}) {
 
 export function readEndpoint(session) {
   try {
-    const value = JSON.parse(readFileSync(join(session, "endpoint.json"), "utf8"));
-    if (!Number.isInteger(value.port) || value.port < 1 || value.port > 65535 ||
+    const canonical = secureSession(session);
+    const path = join(canonical, "endpoint.json");
+    rejectSymlinkAncestors(path);
+    const metadata = lstatSync(path);
+    if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > 256) return null;
+    const value = JSON.parse(readFileSync(path, "utf8"));
+    if (Object.keys(value).sort().join(",") !== "port,prefix" ||
+        !Number.isInteger(value.port) || value.port < 1 || value.port > 65535 ||
         typeof value.prefix !== "string" || !/^\/[a-f0-9]{32}\/$/.test(value.prefix)) return null;
     return { port: value.port, prefix: value.prefix };
   } catch {
@@ -288,10 +286,11 @@ function endpoint(session) {
 
 function saveEndpoint(session, port, prefix) {
   if (!session) return;
-  mkdirSync(session, { recursive: true });
-  const target = join(session, "endpoint.json");
-  const temporary = join(session, `endpoint.${process.pid}.tmp`);
-  writeFileSync(temporary, JSON.stringify({ port, prefix }), { mode: 0o600 });
+  const canonical = secureSession(session);
+  const target = join(canonical, "endpoint.json");
+  rejectSymlinkAncestors(target);
+  const temporary = join(canonical, `endpoint.${process.pid}.tmp`);
+  writeFileSync(temporary, JSON.stringify({ port, prefix }), { mode: 0o600, flag: "wx" });
   renameSync(temporary, target);
 }
 

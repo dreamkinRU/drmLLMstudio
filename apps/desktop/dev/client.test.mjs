@@ -174,6 +174,26 @@ test("restartRequired показывается в DEV badge", async () => {
   assert.match(f.badge.textContent, /нажмите r/);
 });
 
+test("native build error и verified pending разделяются в DEV badge", async () => {
+  const failed = fixture({
+    status: () => ({
+      ok: true,
+      json: async () => ({ ...next("ready"), restartRequired: "shell", buildError: "compile failed", lastLatencyMs: null }),
+    }),
+  });
+  await failed.client.update();
+  assert.match(failed.badge.textContent, /ошибка shell сборки/);
+  assert.match(failed.badge.textContent, /предыдущая версия сохранена/);
+  const ready = fixture({
+    status: () => ({
+      ok: true,
+      json: async () => ({ ...next("ready"), restartRequired: "core", restartPrepared: true, lastLatencyMs: null }),
+    }),
+  });
+  await ready.client.update();
+  assert.match(ready.badge.textContent, /проверенная core сборка ждёт безопасный restart/);
+});
+
 test("polling восстанавливает соединение после недоступности status", async () => {
   let online = false;
   const f = fixture({

@@ -1,31 +1,113 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import {
   acceptRestart,
   blockRestart,
   classifyChange,
+  completeLaunch,
   createNativeSupervisor,
   finishLifecycle,
   lifecycleState,
+  markBuildFailed,
+  markBuildStarted,
+  markBuildVerified,
   markChanged,
   requestRestart,
   updateLifecycle,
+  validateNativeEndpoint,
   validateNativeUrl,
 } from "./native.mjs";
 
 const url = "http://127.0.0.1:4321/" + "a".repeat(32) + "/";
 
-test("изменения разделяются на frontend, shell и Core", () => {
+function fixture(t, behavior = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "studio-native-"));
+  const session = join(directory, "session");
+  const root = join(session, "source");
+  const trusted = join(directory, "trusted");
+  const stableRoaming = join(directory, "stable-roaming");
+  const stableLocal = join(directory, "stable-local");
+  mkdirSync(root, { recursive: true });
+  mkdirSync(trusted, { recursive: true });
+  mkdirSync(stableRoaming, { recursive: true });
+  mkdirSync(stableLocal, { recursive: true });
+  const executable = join(trusted, "studio.exe");
+  writeFileSync(executable, "old-exe");
+  writeFileSync(join(trusted, "drm-stdio-local-worker.exe"), "old-worker");
+  writeFileSync(join(session, "endpoint.json"), JSON.stringify({ port: 4321, prefix: "/" + "a".repeat(32) + "/" }));
+  writeFileSync(join(session, "ready.json"), JSON.stringify({
+    project: "drmLLMstudio",
+    state: "ready",
+    sha: "a".repeat(40),
+    origin: "https://github.com/dreamkinRU/drmLLMstudio.git",
+    configSha256: "b".repeat(64),
+    branch: "develop",
+  }));
+  const state = lifecycleState();
+  const spawns = [];
+  const builds = [];
+  const input = new PassThrough();
+  const errors = [];
+  const output = { log() {}, error(message) { errors.push(message); } };
+  const supervisor = createNativeSupervisor({
+    root,
+    executable,
+    session,
+    url,
+    state,
+    input,
+    output,
+    environment: { APPDATA: stableRoaming, LOCALAPPDATA: stableLocal },
+    spawnProcess: (executable, args, options) => {
+      const child = new EventEmitter();
+      child.kill = () => { child.killed = true; };
+      spawns.push({ child, executable, args, options });
+      if (behavior.autoSpawn !== false) queueMicrotask(() => child.emit("spawn"));
+      return child;
+    },
+    buildProcess: (executable, args, options) => {
+      const child = new EventEmitter();
+      child.kill = () => { child.killed = true; };
+      const attempt = builds.length;
+      builds.push({ child, executable, args, options, attempt });
+      queueMicrotask(() => {
+        behavior.onBuild?.({ attempt, state, options });
+        const code = typeof behavior.buildCode === "function" ? behavior.buildCode(attempt) : behavior.buildCode ?? 0;
+        if (code === 0 && behavior.writeOutput !== false) {
+          const output = join(options.env.CARGO_TARGET_DIR, "debug", process.platform === "win32" ? "drmLLMstudio.exe" : "drmLLMstudio");
+          mkdirSync(dirname(output), { recursive: true });
+          writeFileSync(output, `new-exe-${attempt}`);
+        }
+        child.emit("exit", code, null);
+      });
+      return child;
+    },
+    watchPath: () => { throw new Error("watch unavailable"); },
+  });
+  t.after(() => {
+    supervisor.close();
+    input.destroy();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  return { directory, session, root, trusted, stableRoaming, stableLocal, executable, state, spawns, builds, errors, supervisor };
+}
+
+const idle = (state, now = Date.now()) => updateLifecycle(state, { busy: false, generating: false, native: true }, now);
+
+test("изменения разделяются на frontend, shell, Core и Runtime", () => {
   assert.equal(classifyChange("apps/desktop/src/StudioApp.tsx"), "frontend");
   assert.equal(classifyChange("packages/visual/skin/SkinStudio.tsx"), "frontend");
   assert.equal(classifyChange("apps/desktop/src-tauri/src/main.rs"), "shell");
   assert.equal(classifyChange("apps/desktop/src-tauri/Cargo.lock"), "shell");
+  assert.equal(classifyChange("apps/desktop/launch-trust/Cargo.lock"), "shell");
   assert.equal(classifyChange("crates/drm-composition/src/lib.rs"), "core");
+  assert.equal(classifyChange("crates/drm-llm/src/lib.rs"), "runtime");
+  assert.equal(classifyChange("tools/llama-native/src/bin/drm-stdio-local-worker.rs"), "runtime");
   assert.equal(classifyChange("Cargo.lock"), "core");
   assert.equal(classifyChange("docs/DEV_LIVE.md"), "none");
   const state = lifecycleState();
@@ -33,82 +115,234 @@ test("изменения разделяются на frontend, shell и Core", (
   state.restartAccepted = true;
   assert.equal(markChanged(state, "crates/drm-composition/src/lib.rs"), "core");
   assert.equal(state.restartRequired, "core");
+  assert.equal(state.revision, 1);
   assert.equal(state.restartRequested, false);
   assert.equal(state.restartAccepted, false);
+  assert.equal(markChanged(state, "apps/desktop/src/StudioApp.tsx"), "frontend");
+  assert.equal(state.revision, 1);
 });
 
-test("restart требует свежего idle native lifecycle", () => {
+test("restart требует свежего idle native lifecycle и проверенной revision", () => {
   const state = lifecycleState();
   assert.equal(requestRestart(state, 1000).ok, false);
   assert.equal(updateLifecycle(state, { busy: true, generating: true, native: true }, 1000), true);
   assert.equal(requestRestart(state, 1000).ok, false);
-  updateLifecycle(state, { busy: false, generating: false, native: true }, 1000);
+  idle(state, 1000);
   assert.equal(requestRestart(state, 6001).ok, false);
-  assert.deepEqual(requestRestart(state, 1001), { ok: true });
-  assert.equal(acceptRestart(state), true);
+  markChanged(state, "crates/drm-composition/src/lib.rs");
+  assert.equal(requestRestart(state, 1001).ok, false);
+  markBuildStarted(state, state.revision);
+  markBuildVerified(state, state.revision);
+  idle(state, 1002);
+  assert.equal(state.restartRequested, true);
+  assert.equal(acceptRestart(state, 1003), true);
   assert.equal(finishLifecycle(state, 0, null), true);
+  assert.equal(state.restartRequired, "core");
+  assert.equal(completeLaunch(state, state.revision), true);
   assert.equal(state.restartRequired, null);
   assert.equal(state.connected, false);
-  assert.equal(acceptRestart(state), false);
+  assert.equal(acceptRestart(state, 1004), false);
 });
 
-test("blockRestart сохраняет причину и снимает подтверждение", () => {
+test("unexpected exit сохраняет pending revision и не подтверждает relaunch", () => {
   const state = lifecycleState();
-  updateLifecycle(state, { busy: false, generating: false, native: true }, 1000);
-  requestRestart(state, 1000);
+  markChanged(state, "apps/desktop/src-tauri/src/main.rs");
+  markBuildStarted(state, state.revision);
+  markBuildFailed(state, state.revision, "compile failed");
+  assert.equal(finishLifecycle(state, 1, null), false);
+  assert.equal(state.restartRequired, "shell");
+  assert.equal(state.restartPrepared, false);
+  assert.equal(state.buildError, "compile failed");
+  assert.equal(acceptRestart(state, Date.now()), false);
+});
+
+test("blockRestart не создаёт close loop и снимается только ручным request", () => {
+  const state = lifecycleState();
+  markChanged(state, "crates/drm-composition/src/lib.rs");
+  markBuildVerified(state, state.revision);
+  idle(state, 1000);
+  assert.equal(state.restartRequested, true);
   blockRestart(state, "draft");
   assert.equal(state.restartRequested, false);
   assert.equal(state.restartAccepted, false);
   assert.equal(state.restartBlocked, "draft");
-  updateLifecycle(state, { busy: false, generating: false, native: true }, 1001);
+  idle(state, 1001);
+  assert.equal(state.restartRequested, false);
+  assert.equal(state.restartBlocked, "draft");
+  assert.equal(requestRestart(state, 1002, true).ok, false);
+  assert.equal(requestRestart(state, 1002).ok, true);
   assert.equal(state.restartBlocked, null);
   assert.equal(updateLifecycle(state, { busy: "no", generating: false, native: true }), false);
 });
 
-test("native URL принимает только loopback и lowercase random prefix", () => {
+test("native URL и endpoint привязаны к canonical loopback origin", t => {
+  const f = fixture(t);
   assert.equal(validateNativeUrl(url), url);
+  assert.equal(validateNativeEndpoint(f.session, url), true);
   for (const value of [
     url.replace("127.0.0.1", "localhost"),
     url.replace("http:", "https:"),
     url.replace("a".repeat(32), "A".repeat(32)),
     url.replace("a".repeat(32), "short"),
+    url.replace(":4321", ":04321"),
     url + "?x=1",
   ]) assert.equal(validateNativeUrl(value), null);
+  assert.equal(validateNativeEndpoint(f.session, url.replace(":4321", ":4322")), false);
+  writeFileSync(join(f.session, "endpoint.json"), JSON.stringify({ port: 4321, prefix: "/" + "b".repeat(32) + "/" }));
+  assert.equal(validateNativeEndpoint(f.session, url), false);
 });
 
-test("supervisor передаёт изолированные DEV data и не дублирует восстановленное окно", t => {
-  const directory = mkdtempSync(join(tmpdir(), "studio-native-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const state = lifecycleState();
-  const spawns = [];
-  const child = new EventEmitter();
-  child.kill = () => { child.killed = true; };
-  const input = new PassThrough();
-  const supervisor = createNativeSupervisor({
-    root: directory,
-    executable: join(directory, "studio.exe"),
-    session: directory,
-    url,
-    state,
-    input,
-    output: { log() {}, error() {} },
-    spawnProcess: (executable, args, options) => {
-      spawns.push({ executable, args, options });
-      return child;
-    },
-    watchPath: () => { throw new Error("watch unavailable"); },
+test("supervisor передаёт изолированные DEV data и не создаёт их до Rust guard", async t => {
+  const f = fixture(t);
+  f.supervisor.launch();
+  await Promise.resolve();
+  assert.equal(f.spawns.length, 1);
+  assert.deepEqual(f.spawns[0].args, ["--dev-url", url, "--dev-session", f.session]);
+  assert.equal(f.spawns[0].options.env.APPDATA, join(f.session, "appdata"));
+  assert.equal(f.spawns[0].options.env.LOCALAPPDATA, join(f.session, "local"));
+  assert.equal(f.spawns[0].options.env.DRM_LLMSTUDIO_DEV_SESSION, f.session);
+  assert.equal(f.spawns[0].options.env.DRM_LLMSTUDIO_STABLE_APPDATA, f.stableRoaming);
+  assert.equal(f.spawns[0].options.env.DRM_LLMSTUDIO_STABLE_LOCALAPPDATA, f.stableLocal);
+  assert.equal(existsSync(join(f.session, "appdata")), false);
+  assert.equal(existsSync(join(f.session, "local")), false);
+  f.supervisor.launch();
+  assert.equal(f.spawns.length, 1);
+  f.state.connected = true;
+  f.state.native = true;
+  f.supervisor.launch();
+  assert.equal(f.spawns.length, 1);
+  f.spawns[0].child.emit("error", new Error("missing executable"));
+  assert.equal(f.state.lastExit.signal, "spawn");
+  assert.equal(f.supervisor.child(), null);
+});
+
+test("targeted build проверяет artifact и запускает только его после cooperative close", async t => {
+  const f = fixture(t);
+  f.supervisor.launch();
+  await Promise.resolve();
+  idle(f.state);
+  markChanged(f.state, "crates/drm-composition/src/lib.rs");
+  assert.equal(await f.supervisor.buildNow(), true, f.state.buildError || f.errors.join("\n"));
+  assert.equal(f.builds.length, 1);
+  assert.deepEqual(f.builds[0].args.slice(0, 2), ["build", "--manifest-path"]);
+  assert.ok(f.builds[0].args.includes("--locked"));
+  assert.deepEqual(f.builds[0].args.slice(-2), ["--bin", "drmLLMstudio"]);
+  assert.ok(!f.builds[0].args.some(value => value.includes("llama-native")));
+  assert.equal(f.state.restartPrepared, true);
+  assert.equal(f.state.restartRequested, true);
+  const verified = f.supervisor.verifiedExecutable();
+  assert.ok(verified.includes("revisions"));
+  assert.notEqual(verified, f.executable);
+  assert.equal(readFileSync(join(dirname(verified), "drm-stdio-local-worker.exe"), "utf8"), "old-worker");
+  const artifact = JSON.parse(readFileSync(join(dirname(verified), "artifact.json"), "utf8"));
+  assert.equal(artifact.revision, f.state.revision);
+  assert.equal(artifact.sourceSha, "a".repeat(40));
+  assert.equal(acceptRestart(f.state), true);
+  f.spawns[0].child.emit("exit", 0, null);
+  assert.equal(f.state.restartRequired, "core");
+  assert.equal(f.supervisor.launch(), true);
+  await Promise.resolve();
+  assert.equal(f.spawns.length, 2);
+  assert.equal(f.spawns[1].executable, verified);
+  assert.equal(f.state.restartRequired, "core");
+  assert.equal(f.supervisor.lastGoodExecutable(), f.executable);
+  assert.equal(f.supervisor.verifiedExecutable(), verified);
+  idle(f.state);
+  assert.equal(f.state.restartRequired, null);
+  assert.equal(f.supervisor.lastGoodExecutable(), verified);
+  assert.equal(f.supervisor.verifiedExecutable(), null);
+  assert.equal(readFileSync(f.executable, "utf8"), "old-exe");
+});
+
+test("spawn без native lifecycle не очищает revision и не меняет last-good", async t => {
+  const f = fixture(t);
+  f.supervisor.launch();
+  await Promise.resolve();
+  idle(f.state);
+  markChanged(f.state, "crates/drm-composition/src/lib.rs");
+  assert.equal(await f.supervisor.buildNow(), true);
+  const verified = f.supervisor.verifiedExecutable();
+  assert.equal(acceptRestart(f.state), true);
+  f.spawns[0].child.emit("exit", 0, null);
+  assert.equal(f.supervisor.launch(), true);
+  await Promise.resolve();
+  f.spawns[1].child.emit("exit", 2, null);
+  assert.equal(f.state.restartRequired, "core");
+  assert.equal(f.state.restartPrepared, true);
+  assert.equal(f.supervisor.lastGoodExecutable(), f.executable);
+  assert.equal(f.supervisor.verifiedExecutable(), verified);
+  assert.equal(f.spawns.length, 2);
+});
+
+test("ошибка сборки и unexpected exit не перезапускают устаревший EXE", async t => {
+  const f = fixture(t, { buildCode: 1 });
+  f.supervisor.launch();
+  await Promise.resolve();
+  idle(f.state);
+  markChanged(f.state, "apps/desktop/src-tauri/src/main.rs");
+  assert.equal(await f.supervisor.buildNow(), false);
+  assert.match(f.state.buildError, /code=1/);
+  assert.equal(f.state.restartPrepared, false);
+  f.spawns[0].child.emit("exit", 1, null);
+  assert.equal(f.state.restartRequired, "shell");
+  assert.equal(f.supervisor.launch(), false);
+  assert.equal(f.spawns.length, 1);
+  assert.equal(f.supervisor.lastGoodExecutable(), f.executable);
+  assert.equal(f.supervisor.verifiedExecutable(), null);
+  assert.equal(readFileSync(f.executable, "utf8"), "old-exe");
+});
+
+test("изменение source во время build инвалидирует artifact", async t => {
+  const f = fixture(t, {
+    onBuild: ({ state }) => markChanged(state, "apps/desktop/src-tauri/src/main.rs"),
   });
-  t.after(() => { supervisor.close(); input.destroy(); });
-  supervisor.launch();
-  assert.equal(spawns.length, 1);
-  assert.deepEqual(spawns[0].args, ["--dev-url", url, "--dev-session", directory]);
-  assert.equal(spawns[0].options.env.APPDATA, join(directory, "appdata"));
-  assert.equal(spawns[0].options.env.DRM_LLMSTUDIO_DEV_SESSION, directory);
-  state.connected = true;
-  state.native = true;
-  supervisor.launch();
-  assert.equal(spawns.length, 1);
-  child.emit("error", new Error("missing executable"));
-  assert.equal(state.lastExit.signal, "spawn");
-  assert.equal(supervisor.child(), null);
+  f.supervisor.launch();
+  await Promise.resolve();
+  idle(f.state);
+  markChanged(f.state, "crates/drm-composition/src/lib.rs");
+  const revision = f.state.revision;
+  assert.equal(await f.supervisor.buildNow(), false);
+  assert.equal(f.state.revision, revision + 1);
+  assert.equal(f.state.restartPrepared, false);
+  assert.equal(f.supervisor.verifiedExecutable(), null);
+  assert.equal(f.supervisor.lastGoodExecutable(), f.executable);
+  f.supervisor.close();
+});
+
+test("native build ждёт ready и отклоняет смену trusted SHA во время сборки", async t => {
+  let f;
+  f = fixture(t, {
+    onBuild: () => {
+      const path = join(f.session, "ready.json");
+      const marker = JSON.parse(readFileSync(path, "utf8"));
+      marker.sha = "c".repeat(40);
+      writeFileSync(path, JSON.stringify(marker));
+    },
+  });
+  const readyPath = join(f.session, "ready.json");
+  const saved = readFileSync(readyPath, "utf8");
+  markChanged(f.state, "crates/drm-composition/src/lib.rs");
+  rmSync(readyPath);
+  assert.equal(await f.supervisor.buildNow(), false);
+  assert.equal(f.builds.length, 0);
+  writeFileSync(readyPath, saved);
+  assert.equal(await f.supervisor.buildNow(), false);
+  assert.equal(f.builds.length, 1);
+  assert.match(f.state.buildError, /ready SHA changed/);
+  assert.equal(f.state.restartPrepared, false);
+  assert.equal(f.supervisor.verifiedExecutable(), null);
+  assert.equal(f.supervisor.lastGoodExecutable(), f.executable);
+});
+
+test("Runtime profile и frontend не запускают неадресную native пересборку", async t => {
+  const f = fixture(t);
+  markChanged(f.state, "apps/desktop/src/StudioApp.tsx");
+  assert.equal(await f.supervisor.buildNow(), false);
+  assert.equal(f.builds.length, 0);
+  markChanged(f.state, "tools/llama-native/src/bin/drm-stdio-local-worker.rs");
+  assert.equal(await f.supervisor.buildNow(), false);
+  assert.equal(f.builds.length, 0);
+  assert.equal(f.state.restartRequired, "runtime");
+  assert.match(f.state.buildError, /Runtime\/Shader/);
+  assert.equal(f.state.restartPrepared, false);
 });

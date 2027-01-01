@@ -31,6 +31,31 @@ mod portable_update;
 
 const CALLER: &str = "desktop-diagnostics";
 
+#[cfg(debug_assertions)]
+const DEV_IPC_PERMISSIONS: &[&str] = &[
+    "allow-read-status",
+    "allow-read-hardware",
+    "allow-list-sessions",
+    "allow-create-session",
+    "allow-read-history",
+    "allow-read-generation",
+    "allow-read-dialogue-page",
+    "allow-cancel-generation",
+    "allow-list-local-models",
+    "allow-select-local-model",
+    "allow-configure-local-inference",
+    "allow-generate-local",
+    "allow-read-performance",
+    "allow-read-obs-snapshot",
+    "allow-emit-obs-event",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-start-dragging",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+];
+
 impl Host {
     pub(crate) fn new() -> Result<Self, String> {
         // Deny resource admission until the later measured planner is available.
@@ -97,12 +122,17 @@ fn main() {
         }
     };
     #[cfg(debug_assertions)]
-    if let Some(options) = dev_options.as_ref() {
-        if let Err(error) = options.isolate() {
-            eprintln!("DEV isolation: {error}");
-            std::process::exit(2);
+    let dev_isolation = if let Some(options) = dev_options.as_ref() {
+        match options.isolate() {
+            Ok(isolation) => Some(isolation),
+            Err(error) => {
+                eprintln!("DEV isolation: {error}");
+                std::process::exit(2);
+            }
         }
-    }
+    } else {
+        None
+    };
     #[cfg(not(debug_assertions))]
     let dev_options: Option<String> = None;
     #[cfg(not(debug_assertions))]
@@ -128,10 +158,26 @@ fn main() {
         .manage(std::sync::Arc::new(obs::ObsState::default()))
         .setup(move |app| {
             #[cfg(debug_assertions)]
-            if let Some(options) = dev_options.as_ref() {
-                let window = app.get_webview_window("main").ok_or("DEV main window is missing")?;
-                let url = options.url.parse().map_err(|_| "Invalid DEV URL".to_string())?;
-                window.navigate(url).map_err(|error| error.to_string())?;
+            if let (Some(options), Some(isolation)) = (dev_options.as_ref(), dev_isolation.as_ref()) {
+                let current = options.isolate().map_err(|error| format!("DEV isolation: {error}"))?;
+                if &current != isolation {
+                    return Err("DEV isolation changed during startup".into());
+                }
+                let mut capability = tauri::ipc::CapabilityBuilder::new("dev-loopback")
+                    .local(false)
+                    .window("main")
+                    .remote(options.ipc_origin().map_err(|error| format!("DEV origin: {error}"))?);
+                for permission in DEV_IPC_PERMISSIONS {
+                    capability = capability.permission(*permission);
+                }
+                app.add_capability(capability).map_err(|error| error.to_string())?;
+                let mut config = app.config().app.windows.first().cloned().ok_or("DEV window config is missing")?;
+                config.url = tauri::WebviewUrl::External(options.url.parse().map_err(|_| "Invalid DEV URL".to_string())?);
+                let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)
+                    .map_err(|error| error.to_string())?
+                    .data_directory(isolation.webview.clone())
+                    .build()
+                    .map_err(|error| error.to_string())?;
                 window.set_title("drmLLMstudio — DEV").map_err(|error| error.to_string())?;
             }
             #[cfg(not(debug_assertions))]
@@ -143,8 +189,19 @@ fn main() {
     } else {
         builder.invoke_handler(tauri::generate_handler![save_text_file, list_preview_releases, read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, read_performance, check_portable_update, update_portable, start_model_download, cancel_model_download, read_obs_snapshot, emit_obs_event])
     };
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    #[cfg(debug_assertions)]
+    if native_dev {
+        let windows = &mut context.config_mut().app.windows;
+        if windows.len() != 1 {
+            eprintln!("DEV requires exactly one main window config");
+            std::process::exit(2);
+        }
+        windows[0].create = false;
+    }
     builder
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("desktop initialization")
         .run(move |app, event| {
             if matches!(event, tauri::RunEvent::Exit) {

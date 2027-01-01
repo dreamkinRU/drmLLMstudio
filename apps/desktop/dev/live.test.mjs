@@ -56,6 +56,17 @@ test("принимаются только маркеры готовой Studio �
   assert.equal(ready(dir), null);
 });
 
+test("ready и endpoint отклоняют junction session и endpoint", t => {
+  const { dir } = session(t);
+  const linked = join(dir, "linked-session");
+  symlinkSync(dir, linked, "junction");
+  assert.equal(ready(linked), null);
+  const target = join(dir, "endpoint-target");
+  mkdirSync(target);
+  symlinkSync(target, join(dir, "endpoint.json"), "junction");
+  assert.equal(readEndpoint(dir), null);
+});
+
 test("замена исходников во время сборки и смена источника отклоняются", async t => {
   const { dir, write } = session(t);
   const bundles = store();
