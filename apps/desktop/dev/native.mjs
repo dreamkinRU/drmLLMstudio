@@ -10,6 +10,8 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
+  unlinkSync,
   watch,
   writeFileSync,
 } from "node:fs";
@@ -18,6 +20,8 @@ import { createInterface } from "node:readline";
 
 const nativeKinds = new Set(["core", "shell", "runtime"]);
 const workerNames = ["drm-stdio-local-worker.exe", "drm-worker-cpu.exe"];
+export const DEV_CONTRACT_V2 = "dbm-dev-contract-v2";
+export const DEV_RUNNING_SCHEMA = "dbm-dev-running-v1";
 
 export function lifecycleState() {
   return {
@@ -36,8 +40,13 @@ export function lifecycleState() {
     buildError: null,
     launchRevision: null,
     launchExecutable: null,
+    launchSourceSha: null,
+    launchArtifactSha256: null,
     runningRevision: null,
     runningExecutable: null,
+    runningSourceSha: null,
+    runningArtifactSha256: null,
+    publishRunning: null,
     lastExit: null,
   };
 }
@@ -52,8 +61,7 @@ export function classifyChange(path) {
   return "none";
 }
 
-export function markChanged(state, path) {
-  const kind = classifyChange(path);
+export function markNativeKind(state, kind) {
   if (nativeKinds.has(kind)) {
     state.revision += 1;
     state.restartRequired = kind;
@@ -64,6 +72,10 @@ export function markChanged(state, path) {
     state.buildError = null;
   }
   return kind;
+}
+
+export function markChanged(state, path) {
+  return markNativeKind(state, classifyChange(path));
 }
 
 export function markBuildStarted(state, revision) {
@@ -107,11 +119,26 @@ export function updateLifecycle(state, patch, now = Date.now()) {
   state.connected = true;
   state.lastLifecycleAt = now;
   if (state.native && state.launchRevision !== null && state.launchRevision === state.revision && state.restartPrepared) {
+    if (state.publishRunning) {
+      const confirmed = state.publishRunning({
+        state: "running",
+        kind: "native",
+        sourceSha: state.launchSourceSha,
+        generation: now,
+        revision: state.launchRevision,
+        artifactSha256: state.launchArtifactSha256,
+      });
+      if (!confirmed) return false;
+    }
     state.runningRevision = state.launchRevision;
     state.runningExecutable = state.launchExecutable;
+    state.runningSourceSha = state.launchSourceSha;
+    state.runningArtifactSha256 = state.launchArtifactSha256;
     completeLaunch(state, state.launchRevision);
     state.launchRevision = null;
     state.launchExecutable = null;
+    state.launchSourceSha = null;
+    state.launchArtifactSha256 = null;
   }
   if (state.restartPrepared && state.restartRequired && !state.restartRequested && !state.restartBlocked) {
     requestRestart(state, now, true);
@@ -162,6 +189,8 @@ export function finishLifecycle(state, code, signal) {
   state.restartBlocked = null;
   state.launchRevision = null;
   state.launchExecutable = null;
+  state.launchSourceSha = null;
+  state.launchArtifactSha256 = null;
   return relaunch;
 }
 
@@ -224,13 +253,10 @@ export function secureSession(value) {
 export function readySession(session) {
   try {
     const canonical = secureSession(session);
-    const file = join(canonical, "ready.json"), source = join(canonical, "source");
+    const file = join(canonical, "ready.json");
     rejectSymlinkAncestors(file);
-    rejectSymlinkAncestors(source);
-    const fileMetadata = lstatSync(file), sourceMetadata = lstatSync(source);
-    if (!fileMetadata.isFile() || fileMetadata.isSymbolicLink() || fileMetadata.size > 16384 ||
-        !sourceMetadata.isDirectory() || sourceMetadata.isSymbolicLink() ||
-        realpathSync(source) !== join(canonical, "source")) return null;
+    const fileMetadata = lstatSync(file);
+    if (!fileMetadata.isFile() || fileMetadata.isSymbolicLink() || fileMetadata.size > 16384) return null;
     const marker = JSON.parse(readFileSync(file, "utf8"));
     if (marker.project !== "drmLLMstudio" || marker.state !== "ready" ||
         typeof marker.sha !== "string" || !/^[a-f0-9]{40}$/.test(marker.sha) ||
@@ -239,8 +265,92 @@ export function readySession(session) {
         typeof marker.branch !== "string" || !/^(develop|feature\/[A-Za-z0-9][A-Za-z0-9_./-]*)$/.test(marker.branch) ||
         marker.branch.includes("..") || marker.branch.split("/").some(part =>
           !part || part.startsWith(".") || part.endsWith(".") || part.endsWith(".lock"))) return null;
-    return { sha: marker.sha, branch: marker.branch, config: marker.configSha256 };
+    const contract = marker.contract ?? null;
+    if (contract !== null && contract !== DEV_CONTRACT_V2) return null;
+    let source = join(canonical, "source"), kind = "frontend", changedPaths = [];
+    if (contract === DEV_CONTRACT_V2) {
+      if (marker.sourcePath !== `worktrees/${marker.sha}` || !["frontend", "native", "runtime", "metadata"].includes(marker.kind) ||
+          !Array.isArray(marker.changedPaths) || marker.changedPaths.length > 50) return null;
+      for (const path of marker.changedPaths) {
+        if (typeof path !== "string" || !path || path.length > 240 || isAbsolute(path) || path.includes("\\") ||
+            path.split("/").some(part => !part || part === "." || part === "..")) return null;
+      }
+      source = join(canonical, marker.sourcePath);
+      kind = marker.kind;
+      changedPaths = [...marker.changedPaths];
+    }
+    rejectSymlinkAncestors(source);
+    const sourceMetadata = lstatSync(source);
+    const canonicalSource = realpathSync(source);
+    const expected = contract === DEV_CONTRACT_V2 ? join(canonical, "worktrees", marker.sha) : join(canonical, "source");
+    if (!sourceMetadata.isDirectory() || sourceMetadata.isSymbolicLink() || canonicalSource !== expected ||
+        contract === DEV_CONTRACT_V2 && dirname(canonicalSource) !== join(canonical, "worktrees")) return null;
+    return { sha: marker.sha, branch: marker.branch, config: marker.configSha256, contract, sourcePath: canonicalSource, kind, changedPaths };
   } catch {
+    return null;
+  }
+}
+
+export function writeDevStatus(session, value) {
+  let temporary = null;
+  try {
+    const canonical = secureSession(session);
+    const ready = readySession(canonical);
+    if (!ready || ready.contract !== DEV_CONTRACT_V2 || !value || !["running", "pending"].includes(value.state) ||
+        !["frontend", "native"].includes(value.kind) || typeof value.sourceSha !== "string" ||
+        !/^[a-f0-9]{40}$/.test(value.sourceSha) || value.state === "running" && ready.sha !== value.sourceSha ||
+        value.revision !== undefined && (!Number.isInteger(value.revision) || value.revision < 0)) return null;
+    const path = join(canonical, "running.json");
+    rejectSymlinkAncestors(path);
+    let previousGeneration = 0;
+    if (existsSync(path)) {
+      const metadata = lstatSync(path);
+      if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > 16384) return null;
+      const previous = JSON.parse(readFileSync(path, "utf8"));
+      if (!Number.isInteger(previous.generation) || previous.generation < 0) return null;
+      previousGeneration = previous.generation;
+    }
+    const requested = Number.isInteger(value.generation) && value.generation > 0 ? value.generation : Date.now();
+    const generation = Math.max(requested, previousGeneration + 1, 1);
+    const record = {
+      schema: DEV_RUNNING_SCHEMA,
+      contract: DEV_CONTRACT_V2,
+      project: "drmLLMstudio",
+      state: value.state,
+      kind: value.kind,
+      sourceSha: value.sourceSha,
+      readySha: ready.sha,
+      generation,
+      revision: value.revision ?? 0,
+    };
+    if (value.state === "running" && value.kind === "frontend") {
+      if (typeof value.bundleSha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.bundleSha256) ||
+          typeof value.cssSha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.cssSha256)) return null;
+      record.bundleSha256 = value.bundleSha256;
+      record.cssSha256 = value.cssSha256;
+    }
+    if (value.state === "running" && value.kind === "native") {
+      if (typeof value.artifactPath !== "string" || !value.artifactPath || isAbsolute(value.artifactPath) ||
+          value.artifactPath.split(/[\\/]/).some(part => !part || part === "." || part === "..") ||
+          typeof value.artifactSha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.artifactSha256)) return null;
+      const artifact = join(canonical, value.artifactPath);
+      rejectSymlinkAncestors(artifact);
+      if (!inside(canonical, artifact) || artifact === canonical || realpathSync(artifact) !== artifact ||
+          !lstatSync(artifact).isFile() || lstatSync(artifact).isSymbolicLink() ||
+          createHash("sha256").update(readFileSync(artifact)).digest("hex") !== value.artifactSha256) return null;
+      record.artifactPath = value.artifactPath;
+      record.artifactSha256 = value.artifactSha256;
+    }
+    if (value.state === "pending") record.error = String(value.error || "DEV revision pending").slice(0, 240);
+    temporary = join(canonical, `running.${process.pid}.${generation}.tmp`);
+    writeFileSync(temporary, JSON.stringify(record), { mode: 0o600, flag: "wx" });
+    renameSync(temporary, path);
+    temporary = null;
+    return record;
+  } catch {
+    if (temporary) {
+      try { unlinkSync(temporary); } catch {}
+    }
     return null;
   }
 }
@@ -374,12 +484,21 @@ export function createNativeSupervisor(options) {
   const root = realpathSync(resolve(options.root));
   rejectSymlinkAncestors(root);
   if (!inside(session, root)) throw new Error("DEV source escapes the session");
+  const initialReady = readySession(session);
+  if (initialReady?.contract === DEV_CONTRACT_V2) {
+    state.publishRunning = value => writeDevStatus(session, {
+      ...value,
+      artifactPath: value.state === "running" && value.kind === "native" ? relative(session, state.launchExecutable) : value.artifactPath,
+    }) !== null;
+  }
   const url = validateNativeUrl(options.url);
   if (!url || !validateNativeEndpoint(session, url)) throw new Error("DEV endpoint.json does not bind the exact URL");
   let lastGoodExecutable = realpathSync(resolve(options.executable));
   if (!lstatSync(lastGoodExecutable).isFile()) throw new Error("DEV executable is not a file");
   let verifiedExecutable = null;
   let verifiedRevision = null;
+  let verifiedSourceSha = null;
+  let verifiedArtifactSha256 = null;
   let child = null;
   let buildChild = null;
   let closed = false;
@@ -395,9 +514,13 @@ export function createNativeSupervisor(options) {
     if (verifiedExecutable === state.runningExecutable && verifiedRevision === state.runningRevision) {
       verifiedExecutable = null;
       verifiedRevision = null;
+      verifiedSourceSha = null;
+      verifiedArtifactSha256 = null;
     }
     state.runningRevision = null;
     state.runningExecutable = null;
+    state.runningSourceSha = null;
+    state.runningArtifactSha256 = null;
   };
 
   const launch = () => {
@@ -428,6 +551,8 @@ export function createNativeSupervisor(options) {
     state.lastExit = null;
     state.launchRevision = revision;
     state.launchExecutable = revision === null ? null : executable;
+    state.launchSourceSha = revision === null ? null : verifiedSourceSha;
+    state.launchArtifactSha256 = revision === null ? null : verifiedArtifactSha256;
     let processChild;
     try {
       processChild = spawnProcess(executable, ["--dev-url", url, "--dev-session", session], {
@@ -506,22 +631,27 @@ export function createNativeSupervisor(options) {
     buildAgain = false;
     let restartReady = false;
     markBuildStarted(state, revision);
+    if (initialReady?.contract === DEV_CONTRACT_V2) {
+      writeDevStatus(session, { state: "pending", kind: "native", sourceSha: readyBefore.sha, revision, error: "Native build started" });
+    }
     try {
-      const before = fingerprintNative(root);
+      const buildRoot = readyBefore.sourcePath;
+      const before = fingerprintNative(buildRoot);
       const target = sessionDirectory(session, ["cache", "cargo-target"]);
-      const manifest = join(root, "apps/desktop/src-tauri/Cargo.toml");
+      const manifest = join(buildRoot, "apps/desktop/src-tauri/Cargo.toml");
       await runProcess(buildProcess, options.cargo ?? "cargo", [
         "build", "--manifest-path", manifest, "--locked", "--bin", "drmLLMstudio",
       ], {
-        cwd: root,
+        cwd: buildRoot,
         env: { ...environment, CARGO_TARGET_DIR: target },
         stdio: "inherit",
         windowsHide: true,
       }, value => { buildChild = value; });
-      const after = fingerprintNative(root);
+      const after = fingerprintNative(buildRoot);
       const readyAfter = readySession(session);
       if (before !== after || revision !== state.revision || !readyAfter ||
-          readyAfter.sha !== readyBefore.sha || readyAfter.branch !== readyBefore.branch || readyAfter.config !== readyBefore.config) {
+          readyAfter.sha !== readyBefore.sha || readyAfter.branch !== readyBefore.branch || readyAfter.config !== readyBefore.config ||
+          readyAfter.sourcePath !== readyBefore.sourcePath) {
         throw new Error("Native sources or ready SHA changed during build; artifact rejected");
       }
       const executable = join(target, "debug", process.platform === "win32" ? "drmLLMstudio.exe" : "drmLLMstudio");
@@ -530,12 +660,17 @@ export function createNativeSupervisor(options) {
       if (revision !== state.revision) throw new Error("Native revision changed during staging; artifact rejected");
       verifiedExecutable = artifact.path;
       verifiedRevision = revision;
+      verifiedSourceSha = readyBefore.sha;
+      verifiedArtifactSha256 = artifact.sha256;
       if (!markBuildVerified(state, revision)) throw new Error("Native revision is no longer current");
       output.log(`DEV: native artifact verified sha256=${artifact.sha256.slice(0, 16)}; waiting for safe restart`);
       restartReady = true;
       return true;
     } catch (error) {
       markBuildFailed(state, revision, error.message);
+      if (initialReady?.contract === DEV_CONTRACT_V2) {
+        writeDevStatus(session, { state: "pending", kind: "native", sourceSha: readyBefore.sha, revision, error: error.message });
+      }
       output.error(`DEV: native build failed; last good EXE retained: ${error.message}`);
       return false;
     } finally {
@@ -587,15 +722,30 @@ export function createNativeSupervisor(options) {
   }
 
   const readyPath = join(session, "ready.json");
+  let observedReady = initialReady;
+  const acceptReady = () => {
+    const next = readySession(session);
+    if (!next || next.sha === observedReady?.sha) return;
+    observedReady = next;
+    if (next.contract === DEV_CONTRACT_V2) {
+      let marked = false;
+      for (const path of next.changedPaths) marked = nativeKinds.has(markChanged(state, path)) || marked;
+      if (!marked && next.kind === "native") markNativeKind(state, "core");
+      if (!marked && next.kind === "runtime") markNativeKind(state, "runtime");
+    }
+    if (state.restartRequired) scheduleBuild();
+  };
   if (existsSync(readyPath)) {
     try {
-      const watcher = watchPath(readyPath, { recursive: false }, () => {
-        if (state.restartRequired) scheduleBuild();
-      });
+      const watcher = watchPath(readyPath, { recursive: false }, acceptReady);
       watchers.push(watcher);
     } catch (error) {
       output.error(`DEV: наблюдение ready.json недоступно: ${error.message}`);
     }
+  }
+  if (observedReady?.contract === DEV_CONTRACT_V2 && ["native", "runtime"].includes(observedReady.kind)) {
+    markNativeKind(state, observedReady.kind === "runtime" ? "runtime" : "core");
+    scheduleBuild();
   }
 
   const input = options.input ?? process.stdin;
@@ -623,6 +773,7 @@ export function createNativeSupervisor(options) {
     scheduleLaunch,
     request,
     buildNow,
+    acceptReady,
     close,
     child: () => child,
     verifiedExecutable: () => { reconcileLaunch(); return verifiedExecutable; },

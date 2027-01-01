@@ -6,6 +6,7 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, context } from "esbuild";
 import {
+  DEV_CONTRACT_V2,
   acceptRestart,
   blockRestart,
   createNativeSupervisor,
@@ -15,8 +16,10 @@ import {
   rejectSymlinkAncestors,
   secureSession,
   updateLifecycle,
+  writeDevStatus,
 } from "./native.mjs";
 
+export const DBM_DEV_CONTRACT = "dbm-dev-contract-v2";
 const dev = dirname(fileURLToPath(import.meta.url));
 const root = resolve(dev, "../../..");
 const dependencies = join(root, "apps/desktop/node_modules");
@@ -126,7 +129,6 @@ export function store() {
 }
 
 export function follow(session, bundles, compile, mode = "browser") {
-  compile ??= () => build(options(join(session, "source"), mode));
   let last, pinned;
   return async function check() {
     const before = ready(session);
@@ -135,19 +137,36 @@ export function follow(session, bundles, compile, mode = "browser") {
     if (pinned.branch !== before.branch || pinned.config !== before.config) return;
     const stale = () => {
       const after = ready(session);
-      return !after || after.branch !== pinned.branch || after.config !== pinned.config || after.sha !== before.sha;
+      return !after || after.branch !== pinned.branch || after.config !== pinned.config || after.sha !== before.sha || after.sourcePath !== before.sourcePath;
     };
     const sourceAt = Date.now();
     const started = performance.now();
     try {
-      const result = await compile();
+      const result = await (compile ? compile() : build(options(before.sourcePath, mode)));
       if (stale()) return;
+      if (before.contract === DEV_CONTRACT_V2) {
+        const { "app.js": app, "app.css": style, "render-worker.js": worker } =
+          Object.fromEntries(result.outputFiles.map(file => [basename(file.path), file.contents]));
+        if (!app || !style || !worker) throw new Error("Неполный DEV bundle");
+        const confirmed = writeDevStatus(session, {
+          state: "running",
+          kind: "frontend",
+          sourceSha: before.sha,
+          generation: Date.now(),
+          bundleSha256: hash(app, worker),
+          cssSha256: hash(style),
+        });
+        if (!confirmed) throw new Error("DEV frontend running status rejected");
+      }
       bundles.publish(result.outputFiles, before.branch + " · " + before.sha.slice(0, 8), {
         sourceAt,
         buildMs: performance.now() - started,
       });
     } catch (error) {
       if (stale()) return;
+      if (before.contract === DEV_CONTRACT_V2) {
+        writeDevStatus(session, { state: "pending", kind: "frontend", sourceSha: before.sha, generation: Date.now(), error: error.message });
+      }
       console.error(error.message);
       bundles.fail();
     }
@@ -342,7 +361,8 @@ async function start(args) {
     const url = `http://127.0.0.1:${port}${prefix}`;
     console.log(url);
     if (native) {
-      supervisor = createNativeSupervisor({ root: resolve(session, "source"), executable: native, session: resolve(session), url, state: bundles.lifecycle });
+      const initial = readySession(resolve(session));
+      supervisor = createNativeSupervisor({ root: initial?.sourcePath ?? resolve(session, "source"), executable: native, session: resolve(session), url, state: bundles.lifecycle });
       supervisor.scheduleLaunch();
       console.log("DEV: r — безопасный restart, q — остановить сервер и окно");
     }

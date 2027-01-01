@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -17,9 +18,11 @@ import {
   markBuildStarted,
   markBuildVerified,
   markChanged,
+  readySession,
   requestRestart,
   updateLifecycle,
   validateNativeEndpoint,
+  writeDevStatus,
   validateNativeUrl,
 } from "./native.mjs";
 
@@ -345,4 +348,118 @@ test("Runtime profile и frontend не запускают неадресную n
   assert.equal(f.state.restartRequired, "runtime");
   assert.match(f.state.buildError, /Runtime\/Shader/);
   assert.equal(f.state.restartPrepared, false);
+});
+
+function contractFixture(t) {
+  const directory = mkdtempSync(join(tmpdir(), "studio-contract-"));
+  const session = join(directory, "session");
+  const sha = "d".repeat(40);
+  const source = join(session, "worktrees", sha);
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, "fixture.txt"), "fixture");
+  const marker = {
+    project: "drmLLMstudio",
+    state: "ready",
+    sha,
+    origin: "https://github.com/dreamkinRU/drmLLMstudio.git",
+    configSha256: "b".repeat(64),
+    branch: "develop",
+    contract: "dbm-dev-contract-v2",
+    sourcePath: `worktrees/${sha}`,
+    kind: "frontend",
+    changedPaths: ["apps/desktop/src/StudioApp.tsx"],
+  };
+  writeFileSync(join(session, "ready.json"), JSON.stringify(marker));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  return { directory, session, sha, source, marker };
+}
+
+test("contract v2 принимает только canonical worktrees SHA и validates changedPaths", t => {
+  const f = contractFixture(t);
+  assert.equal(readySession(f.session)?.sourcePath, f.source);
+  const path = join(f.session, "ready.json");
+  for (const patch of [
+    { sourcePath: "source" },
+    { sourcePath: `worktrees/${"e".repeat(40)}` },
+    { changedPaths: ["../outside"] },
+    { changedPaths: ["/absolute"] },
+    { kind: "unknown" },
+  ]) {
+    writeFileSync(path, JSON.stringify({ ...f.marker, ...patch }));
+    assert.equal(readySession(f.session), null);
+  }
+  writeFileSync(path, JSON.stringify(f.marker));
+  rmSync(f.source, { recursive: true });
+  symlinkSync(f.directory, f.source, "junction");
+  assert.equal(readySession(f.session), null);
+});
+
+test("running status проверяет digests, containment, atomic readback и monotonic generation", t => {
+  const f = contractFixture(t);
+  const running = writeDevStatus(f.session, {
+    state: "running", kind: "frontend", sourceSha: f.sha, generation: 7,
+    bundleSha256: "a".repeat(64), cssSha256: "b".repeat(64),
+  });
+  assert.equal(running.generation, 7);
+  assert.equal(running.readySha, f.sha);
+  const pending = writeDevStatus(f.session, {
+    state: "pending", kind: "frontend", sourceSha: f.sha, generation: 3, error: "waiting",
+  });
+  assert.equal(pending.generation, 8);
+  assert.equal(JSON.parse(readFileSync(join(f.session, "running.json"), "utf8")).generation, 8);
+  const revisions = join(f.session, "revisions");
+  mkdirSync(revisions);
+  const artifact = join(revisions, "studio.exe");
+  writeFileSync(artifact, "verified-exe");
+  const artifactSha256 = createHash("sha256").update("verified-exe").digest("hex");
+  const native = writeDevStatus(f.session, {
+    state: "running", kind: "native", sourceSha: f.sha, generation: 9, revision: 2,
+    artifactPath: "revisions/studio.exe", artifactSha256,
+  });
+  assert.equal(native.artifactSha256, artifactSha256);
+  assert.equal(writeDevStatus(f.session, {
+    state: "running", kind: "native", sourceSha: f.sha, generation: 10,
+    artifactPath: "../outside.exe", artifactSha256,
+  }), null);
+  assert.equal(writeDevStatus(f.session, {
+    state: "running", kind: "native", sourceSha: f.sha, generation: 10,
+    artifactPath: "revisions/studio.exe", artifactSha256: "0".repeat(64),
+  }), null);
+  assert.equal(JSON.parse(readFileSync(join(f.session, "running.json"), "utf8")).generation, 9);
+});
+
+test("ошибка running status не очищает native pending и last-good", () => {
+  const state = lifecycleState();
+  state.revision = 4;
+  state.restartRequired = "core";
+  state.restartPrepared = true;
+  state.launchRevision = 4;
+  state.launchExecutable = "/session/revisions/studio.exe";
+  state.launchSourceSha = "d".repeat(40);
+  state.launchArtifactSha256 = "a".repeat(64);
+  state.runningExecutable = "/trusted/studio.exe";
+  state.publishRunning = () => false;
+  assert.equal(updateLifecycle(state, { busy: false, generating: false, native: true }, 1000), false);
+  assert.equal(state.restartRequired, "core");
+  assert.equal(state.restartPrepared, true);
+  assert.equal(state.runningExecutable, "/trusted/studio.exe");
+  assert.equal(state.launchRevision, 4);
+});
+
+test("native build использует sourcePath новой ready generation", async t => {
+  const f = fixture(t);
+  const sha = "e".repeat(40);
+  const source = join(f.session, "worktrees", sha);
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, "fixture.txt"), "new-source");
+  const marker = JSON.parse(readFileSync(join(f.session, "ready.json"), "utf8"));
+  writeFileSync(join(f.session, "ready.json"), JSON.stringify({
+    ...marker, sha, contract: "dbm-dev-contract-v2", sourcePath: `worktrees/${sha}`,
+    kind: "native", changedPaths: ["crates/drm-composition/src/lib.rs"],
+  }));
+  markChanged(f.state, "crates/drm-composition/src/lib.rs");
+  assert.equal(await f.supervisor.buildNow(), true, f.state.buildError || f.errors.join("\n"));
+  assert.equal(f.builds[0].options.cwd, source);
+  assert.ok(f.builds[0].args[2].startsWith(source));
+  assert.equal(f.supervisor.lastGoodExecutable(), f.executable);
 });

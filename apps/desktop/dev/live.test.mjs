@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -163,4 +163,56 @@ test("endpoint readback сохраняет origin и отклоняет повр
   assert.deepEqual(readEndpoint(dir), value);
   writeFileSync(join(dir, "endpoint.json"), JSON.stringify({ port: 0, prefix: "bad" }));
   assert.equal(readEndpoint(dir), null);
+});
+
+test("contract v2 frontend публикует running только после digest и сохраняет pending при ошибке", async t => {
+  const { dir, write } = session(t);
+  const sha = "a".repeat(40);
+  const source = join(dir, "worktrees", sha);
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, "fixture.txt"), "source");
+  write({
+    contract: "dbm-dev-contract-v2", sourcePath: `worktrees/${sha}`,
+    kind: "frontend", changedPaths: ["apps/desktop/src/StudioApp.tsx"],
+  });
+  const bundles = store();
+  const tick = follow(dir, bundles, async () => ({ outputFiles: files() }));
+  await tick();
+  const running = JSON.parse(readFileSync(join(dir, "running.json"), "utf8"));
+  assert.equal(running.schema, "dbm-dev-running-v1");
+  assert.equal(running.contract, "dbm-dev-contract-v2");
+  assert.equal(running.state, "running");
+  assert.equal(running.kind, "frontend");
+  assert.equal(running.sourceSha, sha);
+  assert.match(running.bundleSha256, /^[a-f0-9]{64}$/);
+  assert.match(running.cssSha256, /^[a-f0-9]{64}$/);
+  assert.equal(bundles.status().error, undefined);
+
+  const failing = follow(dir, bundles, async () => { throw new Error("synthetic esbuild failure"); });
+  await failing();
+  const pending = JSON.parse(readFileSync(join(dir, "running.json"), "utf8"));
+  assert.equal(pending.state, "pending");
+  assert.ok(pending.generation > running.generation);
+  assert.equal(pending.error, "synthetic esbuild failure");
+  assert.equal(bundles.status().error, true);
+});
+
+test("contract v2 stale frontend result не публикует running status", async t => {
+  const { dir, write } = session(t);
+  const sha = "a".repeat(40);
+  const source = join(dir, "worktrees", sha);
+  mkdirSync(source, { recursive: true });
+  write({
+    contract: "dbm-dev-contract-v2", sourcePath: `worktrees/${sha}`,
+    kind: "frontend", changedPaths: [],
+  });
+  const bundles = store();
+  let calls = 0;
+  const tick = follow(dir, bundles, async () => {
+    if (!calls++) write({ state: "updating" });
+    return { outputFiles: files() };
+  });
+  await tick();
+  assert.equal(bundles.status().code, undefined);
+  assert.equal(existsSync(join(dir, "running.json")), false);
 });
