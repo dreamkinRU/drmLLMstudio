@@ -20,6 +20,7 @@ import type { Overrides } from "../../../packages/visual/foundation.mjs";
 import { runRules } from "../../../packages/visual/rules.mjs";
 import { createRenderScheduler } from "../../../packages/visual/plugins/drmrender/index.mjs";
 import { readLocalPreference, saveLocalPreference } from "./platform/preferences";
+import { devBoolean, devEnabled, readDevSnapshot, writeDevSnapshot } from "./platform/devState";
 import { updateLabel, previewPublishedLabel, installedBuildLabel, type UpdateResult, type PreviewRelease } from "./platform/updates";
 import { inferencePlan, isModelPath, type LocalModel, type ModelCandidate, type InferenceSettings } from "./models/plan";
 import { continuationPrompt } from "./chat/continuation";
@@ -103,6 +104,7 @@ function ChatEditGrid(props: {
 }
 
 export function StudioApp({services}:{services:ChatServices}){
+ const devSnapshot=readDevSnapshot();
  const {page,setPage,tab,setTab,active,setActive,draft,setDraft,previous,setPrevious,overrides,setOverrides,draftOverrides,setDraftOverrides,previousOverrides,setPreviousOverrides,preview,setPreview,applying,setApplying,findings,setFindings,message,setMessage,status,setStatus,hardware,setHardware,busy,setBusy,events,setEvents,drawer,setDrawer,consoleOpen,setConsoleOpen,paletteOpen,setPaletteOpen,query,setQuery,measuring,setMeasuring,benchmark,setBenchmark,sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,historyRequest,sessionRequest,nextHistory,setNextHistory,selectedSessionRef,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,activeGeneration,setActiveGeneration,stopBusy,setStopBusy,modelPath,setModelPath,selectedModelPath,setSelectedModelPath,localModel,setLocalModel,modelBusy,setModelBusy,modelDirectory,setModelDirectory,modelCandidates,setModelCandidates,modelScanBusy,setModelScanBusy,catalogNotice,modelMutationMessage,setModelMutationMessage,promptText,setPromptText,liveText,setLiveText,generating,setGenerating,nativeMetrics,setNativeMetrics,performanceSnapshot,liveTerminal,setLiveTerminal,updateBusy,setUpdateBusy,updateBusyRef,updateMessage,setUpdateMessage,availableUpdate,setAvailableUpdate,previews,setPreviews,previewsOpen,setPreviewsOpen,previewsBusy,setPreviewsBusy,generationError,setGenerationError,modelSettingsOpen,setModelSettingsOpen,livePrompt,setLivePrompt,liveGenerationId,setLiveGenerationId,telemetryOpen,setTelemetryOpen,threadRef,followThread,lastDeltaSeq,inferenceSettings,setInferenceSettings,activeLocalRef,startingLocalRef,generationStartingRef,streamReadyRef,streamConnectRef,streamWaiting,setStreamWaiting,pendingLocalRef,shell,seq,inflight,mounted,paletteDialog,effective,effectiveOverrides,notify,refreshStatus,createSession,refreshSessions,openDialogue,loadDialoguePage,scanLocalModels,connectModel,startGeneration,deliverDelta,deliverMetrics,deliverTerminal,selectSession,loadHistory,stopGeneration,loadPreviews,togglePreviews,updatePortable,refresh,openSettings,saveFile,inspect,apply,restore,reset,measure}=useChat(services);
   const withMetricsBlock=(l:LayoutState):LayoutState=>{const b={...l.blocks};delete (b as Record<string,unknown>)["metrics"];delete (b as Record<string,unknown>)["chatMain"];delete (b as Record<string,unknown>)["chatResources"];const blocks:Record<string,LayoutRect>={metrics:{x:0,y:0,w:l.grid.cols,h:2}};for(const [k,v] of Object.entries(b)){blocks[k]={...v,y:v.y+2}}const maxY=Math.max(2,...Object.values(blocks).map(v=>v.y+v.h));blocks["chatMain"]={x:0,y:0,w:8,h:7};blocks["chatResources"]={x:8,y:0,w:4,h:7};return {...l,blocks:blocks as LayoutState["blocks"]} as LayoutState};
   const [layout,setLayout]=useState<LayoutState>(()=>{try{const raw=localStorage.getItem("drmstudio-layout");if(raw)return withMetricsBlock(importLayout(raw))}catch{/* ignore */}return withMetricsBlock({...freshLayout(effective.workspace.order),locked:true})});
@@ -155,7 +157,14 @@ return {...d,delta:{dx,dy},guides,invalid};};
 
  const [copyFeedback,setCopyFeedback]=useState<{kind:"success"|"error";text:string}|null>(null);
  const [notificationFilter,setNotificationFilter]=useState<"all"|Level>("all");
- const [railCollapsed,setRailCollapsed]=useState(true);
+ const [railCollapsed,setRailCollapsed]=useState(()=>devBoolean(devSnapshot.railCollapsed,true));
+ useEffect(()=>{if(devEnabled())writeDevSnapshot({railCollapsed})},[railCollapsed]);
+ useEffect(()=>{
+  if(!devEnabled())return;
+  const flush=()=>writeDevSnapshot({railCollapsed});
+  window.addEventListener("drm-dev-flush",flush);
+  return()=>window.removeEventListener("drm-dev-flush",flush);
+ },[railCollapsed]);
  const runWindowControl=useCallback(async(action:()=>Promise<void>)=>{
   try{await action()}catch(error){
    if(!mounted.current)return;
@@ -176,7 +185,7 @@ return {...d,delta:{dx,dy},guides,invalid};};
   {category:"Интерфейс",name:"Производительность",run:()=>openSettings("performance")}
  ];
  const commandCategories=["Навигация","Система","Интерфейс","Обновление"] as const;
- const filteredCommands=commands.filter(command=>`${command.category} ${command.name}`.toLowerCase().includes(query.trim().toLowerCase()));
+ const filteredCommands=commands.filter(command=>(!devEnabled()||command.category!=="Обновление")&&`${command.category} ${command.name}`.toLowerCase().includes(query.trim().toLowerCase()));
  const policyEvents=filterEvents(events,active.notifications);
  const visibleEvents=filterEventsByLevel(policyEvents,notificationFilter);
  const ram=usage(hardware);

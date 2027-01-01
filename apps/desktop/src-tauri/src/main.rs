@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 mod commands;
+#[cfg(debug_assertions)]
+mod dev_window;
 mod download;
 mod diagnostics;
 mod host;
@@ -86,19 +88,62 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--self-check") {
         std::process::exit(if self_check().is_ok() { 0 } else { 1 });
     }
+    #[cfg(debug_assertions)]
+    let dev_options = match dev_window::from_args(&args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("DEV arguments: {error}");
+            std::process::exit(2);
+        }
+    };
+    #[cfg(debug_assertions)]
+    if let Some(options) = dev_options.as_ref() {
+        if let Err(error) = options.isolate() {
+            eprintln!("DEV isolation: {error}");
+            std::process::exit(2);
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    let dev_options: Option<String> = None;
+    #[cfg(not(debug_assertions))]
+    if args.iter().any(|arg| {
+        let value = arg.to_string_lossy();
+        value.starts_with("--dev-url") || value.starts_with("--dev-session")
+    }) {
+        eprintln!("DEV arguments require a debug build");
+        std::process::exit(2);
+    }
+    let native_dev = dev_options.is_some();
     let host = Host::new().expect("core initialization");
-    let mut monitor = Some(monitor::start(host.clone()).expect("monitor channel"));
+    let mut monitor = if native_dev { None } else { Some(monitor::start(host.clone()).expect("monitor channel")) };
     if let Some(m) = monitor.as_ref() {
         eprintln!(
             "loopback monitor: http://{} (the served page carries the session token)",
             m.addr()
         );
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(host)
         .manage(download::DownloadJobs::default())
         .manage(std::sync::Arc::new(obs::ObsState::default()))
-        .invoke_handler(tauri::generate_handler![save_text_file, list_preview_releases, read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, read_performance, check_portable_update, update_portable, start_model_download, cancel_model_download, read_obs_snapshot, emit_obs_event])
+        .setup(move |app| {
+            #[cfg(debug_assertions)]
+            if let Some(options) = dev_options.as_ref() {
+                let window = app.get_webview_window("main").ok_or("DEV main window is missing")?;
+                let url = options.url.parse().map_err(|_| "Invalid DEV URL".to_string())?;
+                window.navigate(url).map_err(|error| error.to_string())?;
+                window.set_title("drmLLMstudio — DEV").map_err(|error| error.to_string())?;
+            }
+            #[cfg(not(debug_assertions))]
+            let _ = &dev_options;
+            Ok(())
+        });
+    let builder = if native_dev {
+        builder.invoke_handler(tauri::generate_handler![read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, read_performance, read_obs_snapshot, emit_obs_event])
+    } else {
+        builder.invoke_handler(tauri::generate_handler![save_text_file, list_preview_releases, read_status, read_hardware, list_sessions, create_session, read_history, read_generation, read_dialogue_page, cancel_generation, list_local_models, select_local_model, configure_local_inference, generate_local, read_performance, check_portable_update, update_portable, start_model_download, cancel_model_download, read_obs_snapshot, emit_obs_event])
+    };
+    builder
         .build(tauri::generate_context!())
         .expect("desktop initialization")
         .run(move |app, event| {

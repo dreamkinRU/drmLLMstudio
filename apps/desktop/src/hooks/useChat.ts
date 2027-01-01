@@ -8,11 +8,12 @@ import type { Config, Finding, Level, PanelId } from "../../../../packages/visua
 import { skinVariables } from "../../../../packages/visual/skin-view.mjs";
 import { Settings } from "../visual/Settings";
 import { RenderMonitor } from "../visual/RenderMonitor";
-import { emptyOverrides, resolveComponent, safeSnapshot } from "../../../../packages/visual/foundation.mjs";
+import { emptyOverrides, resolveComponent, safeSnapshot, validateOverrides } from "../../../../packages/visual/foundation.mjs";
 import type { Overrides } from "../../../../packages/visual/foundation.mjs";
 import { runRules } from "../../../../packages/visual/rules.mjs";
 import { createRenderScheduler } from "../../../../packages/visual/plugins/drmrender/index.mjs";
 import { readLocalPreference, saveLocalPreference } from "../platform/preferences";
+import { devBoolean, devEnabled, devString, readDevSnapshot, writeDevSnapshot } from "../platform/devState";
 import { updateLabel, previewPublishedLabel, installedBuildLabel, type UpdateResult, type PreviewRelease } from "../platform/updates";
 import { inferencePlan, isModelMutationError, isModelPath, type LocalModel, type ModelCandidate, type InferenceSettings } from "../models/plan";
 import { readCatalogCache, writeCatalogCache } from "../models/catalogCache";
@@ -32,16 +33,25 @@ type CatalogNotice = { kind: "ready" | "cache" | "offline" | "error"; text: stri
 const MODEL_MUTATION_DETAIL = "GGUF изменился после регистрации; старый SHA-256 сброшен. Нажмите «Перерегистрировать GGUF», чтобы проверить файл заново.";
 const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
 const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
+function restoredConfig(value:unknown,fallback:Config):Config{
+ if(!devEnabled()||!value)return fallback;
+ try{return validateConfig(value)}catch{return fallback}
+}
+function restoredOverrides(value:unknown,fallback:Overrides):Overrides{
+ if(!devEnabled()||!value)return fallback;
+ try{return validateOverrides(value)}catch{return fallback}
+}
 export function useChat(services: ChatServices){
  const { core: coreAdapter, isNativeHost, createSession: createNativeSession,
    selectLocalModel, listLocalModels, configureLocalInference, generateLocal,
    cancelGeneration, readPerformance, checkPortableUpdate, listPreviewReleases,
    updatePortable: invokePortableUpdate, onUpdateProgress, saveTextFile, connectLocalStream } = services;
- const [page,setPage]=useState<Page>("chat"),[tab,setTab]=useState("appearance"),[active,setActive]=useState<Config>(fresh),[draft,setDraft]=useState<Config>(fresh),[previous,setPrevious]=useState<Config|null>(null);
- const [overrides,setOverrides]=useState<Overrides>(emptyOverrides),[draftOverrides,setDraftOverrides]=useState<Overrides>(emptyOverrides),[previousOverrides,setPreviousOverrides]=useState<Overrides>(emptyOverrides);
+ const snapshot=readDevSnapshot();
+ const [page,setPage]=useState<Page>(()=>devString(snapshot.page,"chat",["chat","overview","settings","obs"]) as Page),[tab,setTab]=useState(()=>devString(snapshot.tab,"appearance")),[active,setActive]=useState<Config>(()=>restoredConfig(snapshot.active,fresh())),[draft,setDraft]=useState<Config>(()=>restoredConfig(snapshot.draft,fresh())),[previous,setPrevious]=useState<Config|null>(null);
+ const [overrides,setOverrides]=useState<Overrides>(()=>restoredOverrides(snapshot.overrides,emptyOverrides())),[draftOverrides,setDraftOverrides]=useState<Overrides>(()=>restoredOverrides(snapshot.draftOverrides,emptyOverrides())),[previousOverrides,setPreviousOverrides]=useState<Overrides>(emptyOverrides);
  const [preview,setPreview]=useState(false),[applying,setApplying]=useState(false),[findings,setFindings]=useState<Finding[]>([]),[message,setMessage]=useState("Настройки действуют в текущем сеансе.");
  const [status,setStatus]=useState<StatusResult|null>(null),[hardware,setHardware]=useState<HardwarePassport|null>(null),[busy,setBusy]=useState(false),[events,setEvents]=useState<Event[]>([]);
- const [drawer,setDrawer]=useState(false),[consoleOpen,setConsoleOpen]=useState(false),[paletteOpen,setPaletteOpen]=useState(false),[query,setQuery]=useState("");
+ const [drawer,setDrawer]=useState(()=>devBoolean(snapshot.drawer,false)),[consoleOpen,setConsoleOpen]=useState(()=>devBoolean(snapshot.consoleOpen,false)),[paletteOpen,setPaletteOpen]=useState(false),[query,setQuery]=useState("");
  const [measuring,setMeasuring]=useState(false),[benchmark,setBenchmark]=useState<{direct:number|null;batched:number|null;gain:number;wins:number;accepted:boolean}|null>(null);
  // Stop is enabled only for the identity admitted by the native host.
  const [activeGeneration,setActiveGeneration]=useState<ActiveGeneration|null>(null),[stopBusy,setStopBusy]=useState(false);
@@ -50,7 +60,7 @@ export function useChat(services: ChatServices){
  const [catalogNotice,setCatalogNotice]=useState<CatalogNotice|null>(null);
  const [modelMutationMessage,setModelMutationMessage]=useState<string|null>(null);
  const catalogRequest=useRef(0);
- const [promptText,setPromptText]=useState(""),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
+ const [promptText,setPromptText]=useState(()=>devString(snapshot.promptText,"")),[liveText,setLiveText]=useState(""),[generating,setGenerating]=useState(false);
  const [nativeMetrics,setNativeMetrics]=useState<string|null>(null);
  const [performanceSnapshot,setPerformanceSnapshot]=useState<PerformanceSnapshot|null>(null);
  const performanceRequest=useRef(false);
@@ -68,6 +78,7 @@ export function useChat(services: ChatServices){
      checking=true;
      try{
        const result=await checkPortableUpdate();
+       if(alive&&result.status==="disabled")setUpdateMessage(result.message);
        if(alive)setAvailableUpdate(result.status==="available"?result:null);
      }catch{/* Offline checks must not interrupt chat. */}
      finally{checking=false;}
@@ -76,10 +87,18 @@ export function useChat(services: ChatServices){
    return()=>{alive=false;};
  },[]);
  const [generationError,setGenerationError]=useState<string|null>(null);
- const [modelSettingsOpen,setModelSettingsOpen]=useState(true);
+ const [modelSettingsOpen,setModelSettingsOpen]=useState(()=>devBoolean(snapshot.modelSettingsOpen,true));
  const [livePrompt,setLivePrompt]=useState("");
  const [liveGenerationId,setLiveGenerationId]=useState("");
- const [telemetryOpen,setTelemetryOpen]=useState(false);
+ const [telemetryOpen,setTelemetryOpen]=useState(()=>devBoolean(snapshot.telemetryOpen,false));
+ useEffect(()=>{if(devEnabled())writeDevSnapshot({active,draft,overrides,draftOverrides})},[active,draft,overrides,draftOverrides]);
+ useEffect(()=>{if(devEnabled())writeDevSnapshot({page,tab,promptText,drawer,consoleOpen,modelSettingsOpen,telemetryOpen})},[page,tab,promptText,drawer,consoleOpen,modelSettingsOpen,telemetryOpen]);
+ useEffect(()=>{
+   if(!devEnabled())return;
+   const flush=()=>writeDevSnapshot({page,tab,promptText,drawer,consoleOpen,modelSettingsOpen,telemetryOpen,active,draft,overrides,draftOverrides});
+   window.addEventListener("drm-dev-flush",flush);
+   return()=>window.removeEventListener("drm-dev-flush",flush);
+ },[page,tab,promptText,drawer,consoleOpen,modelSettingsOpen,telemetryOpen,active,draft,overrides,draftOverrides]);
  const threadRef=useRef<HTMLDivElement>(null);
  const followThread=useRef(true);
  const lastDeltaSeq=useRef<bigint>(0n);
@@ -441,6 +460,7 @@ const pendingDeltaRef=useRef<Map<bigint,string>>(new Map());
    }
  }
  async function loadPreviews(){
+   if(devEnabled()){setPreviews([]);return;}
    if(previewsBusy)return;
    setPreviewsBusy(true);
    try{
@@ -451,11 +471,13 @@ const pendingDeltaRef=useRef<Map<bigint,string>>(new Map());
    }finally{if(mounted.current)setPreviewsBusy(false);}
  }
  async function togglePreviews(){
+   if(devEnabled()){setPreviewsOpen(false);setUpdateMessage("DEV · Preview и Stable updater отключены");return;}
    const next=!previewsOpen;
    setPreviewsOpen(next);
    if(next)void loadPreviews();
  }
  async function updatePortable(tag?:string){
+   if(devEnabled()){setUpdateMessage("DEV · Preview и Stable updater отключены");return;}
    if(updateBusyRef.current||generationStartingRef.current||generating)return;
    updateBusyRef.current=true;
    const planned=availableUpdate?.downloadBytes;
