@@ -28,7 +28,7 @@ type Params = {
  setLiveTerminal: Dispatch<SetStateAction<string | null>>;
  setNativeMetrics: Dispatch<SetStateAction<string | null>>;
  liveText: string; livePrompt: string; liveGenerationId: string; liveTerminal: string | null;
- page: "chat" | "overview" | "settings" | "obs"; generating: boolean;
+ page: "chat" | "overview" | "settings" | "obs" | "voice" | "models"; generating: boolean;
 };
 export function useSessions({adapter,services,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,setNativeMetrics,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating}: Params) {
  const coreAdapter=adapter;
