@@ -1,6 +1,6 @@
 # Живое обновление интерфейса Studio
 
-DEV открывает React-интерфейс Studio в браузере или в изолированном нативном окне Tauri. База пакета — `develop` `0f99534a5e77c7503f289bf5e40d4527a93292b3`; итоговый HEAD и diff публикуются в Draft PR. Статус — **REVIEW**, без самоприёмки и публикации.
+DEV открывает React-интерфейс Studio в браузере или в изолированном нативном окне Tauri. База пакета — `develop` `0f99534a5e77c7503f289bf5e40d4527a93292b3`; итоговый HEAD и diff публикуются в PR. Статус — **REVIEW**, без самоприёмки и публикации.
 
 ## Границы режима
 
@@ -25,7 +25,7 @@ npm ci --prefix apps/desktop --ignore-scripts --no-audit --no-fund
 python -B ..\drmBuildManager\tools\dev\live.py --studio . --session "$env:LOCALAPPDATA\drm-dev\studio"
 ```
 
-После появления в сессии `ready.json` и каталога `source` запустите сервер и нативное окно:
+После появления в сессии `ready.json` contract v2 и чистого каталога `worktrees/<sha>` запустите сервер и нативное окно:
 
 ```powershell
 node apps/desktop/dev/live.mjs --session "$env:LOCALAPPDATA\drm-dev\studio" --native "C:\trusted\dev\drmLLMstudio.exe"
@@ -40,14 +40,22 @@ node apps/desktop/dev/live.mjs
 node apps/desktop/dev/live.mjs --session "$env:LOCALAPPDATA\drm-dev\studio"
 ```
 
+### Builder ↔ Studio contract v2
+
+Builder публикует существующий clean worktree и атомарно пишет `ready.json` с `contract: "dbm-dev-contract-v2"`, `sourcePath: "worktrees/<40-lowercase-sha>"`, `kind` и не более чем 50 `changedPaths`. Публикация меняет только `published_sha` и `publication_count`; она не подтверждает запущенный frontend или EXE. Metadata/docs не создают новую generation. Runtime/Shader остаются pending.
+
+A1 использует `readyBefore.sourcePath` для fingerprint, manifest и `cwd` до и после build. `sourcePath` обязан быть direct child сессионного `worktrees`; symlink/reparse ancestors, escape и несовпадение SHA отклоняются. Frontend running статус записывается только после успешного esbuild digest, native — только после verified artifact и fresh native lifecycle.
+
+Атомарный `running.json` mode `0600` имеет `schema: "dbm-dev-running-v1"`, тот же contract, `sourceSha`, `readySha`, monotonic `generation`, `revision`, `state` и `kind`. Frontend добавляет `bundleSha256`/`cssSha256`; native — contained `artifactPath` и `artifactSha256`. Builder проверяет stale SHA, generation, digests, containment и input digest. Invalid/pending status не меняет `running_sha` и `last_good_sha`; ошибка записи status не очищает `restartRequired`.
+
 ### Предпосылки targeted native build
 
-Первичный EXE остаётся последним доверенным working artifact. Для последующей native пересборки в синхронизированном `source` должны быть locked desktop Cargo manifest/lockfile и все Tauri build inputs: `frontendDist`, icons и внешние binary, required by `tauri.conf.json`. Used Rust toolchain и native prerequisites соответствуют `apps/desktop/README.md`.
+Первичный EXE остаётся последним доверенным working artifact. Для последующей native пересборки в `readyBefore.sourcePath` должны быть locked desktop Cargo manifest/lockfile и все Tauri build inputs: `frontendDist`, icons и внешние binary, required by `tauri.conf.json`. Used Rust toolchain и native prerequisites соответствуют `apps/desktop/README.md`.
 
 Супервизор не выполняет `npm ci`, не меняет lockfiles и не собирает Runtime worker. Команда ограничена следующим адресным вызовом:
 
 ```text
-cargo build --manifest-path <session>/source/apps/desktop/src-tauri/Cargo.toml --locked --bin drmLLMstudio
+cargo build --manifest-path <session>/worktrees/<sha>/apps/desktop/src-tauri/Cargo.toml --locked --bin drmLLMstudio
 ```
 
 `CARGO_TARGET_DIR=<session>/cache/cargo-target` сохраняется между запусками и не очищается. При отсутствующих build inputs или ошибке компиляции текущая старая working version остаётся запущенной, но не помечается обновлённой: revision остаётся pending, а повторный launch старого EXE после exit блокируется.
@@ -62,7 +70,7 @@ cargo build --manifest-path <session>/source/apps/desktop/src-tauri/Cargo.toml -
 - `DRM_LLMSTUDIO_STABLE_APPDATA=<исходный APPDATA>`;
 - `DRM_LLMSTUDIO_STABLE_LOCALAPPDATA=<исходный LOCALAPPDATA>`.
 
-Node проверяет `ready.json`, `endpoint.json`, session/source и их существующих предков через `lstat` до чтения или записи; на Windows дополнительно читает `FileAttributes.ReparsePoint` через встроенный PowerShell. Rust до `create_dir_all` и `Host::new` повторно проверяет все предки через `symlink_metadata`; на Windows отклоняется `FILE_ATTRIBUTE_REPARSE_POINT`, поэтому symlink, junction и другие reparse points не проходят даже если canonical target совпадает.
+Node проверяет `ready.json`, `running.json`, `endpoint.json`, session/`readyBefore.sourcePath` и их существующих предков через `lstat` до чтения или записи; на Windows дополнительно читает `FileAttributes.ReparsePoint` через встроенный PowerShell. Rust до `create_dir_all` и `Host::new` повторно проверяет все предки через `symlink_metadata`; на Windows отклоняется `FILE_ATTRIBUTE_REPARSE_POINT`, поэтому symlink, junction и другие reparse points не проходят даже если canonical target совпадает.
 
 После проверки создаются только прямые дочерние каталоги `<session>\appdata`, `<session>\local` и `<session>\webview`. Canonical containment и непересечение в обе стороны проверяются повторно после создания. Protected Stable roots: `drmLLMstudio` и `local.drm.llmstudio` под исходными `APPDATA`/`LOCALAPPDATA`. При overlap процесс завершается с кодом 2. История DEV хранится в `<session>\appdata\drmLLMstudio\history.sqlite3`; Stable SQLite не копируется и не открывается.
 
@@ -111,6 +119,7 @@ Native pipeline:
 5. EXE копируется в уникальный `<session>\revisions\build-*`; SHA-256 source/copy сравниваются. В `artifact.json` записываются revision, source SHA, fingerprint и hash. Существующий worker копируется byte-for-byte рядом с EXE и не пересобирается.
 6. Только после этого revision становится `restartPrepared`. При свежем idle native lifecycle клиент вызывает `drm-dev-flush`, ждёт animation frame, повторно проверяет generating/drafts/dialog/focus и подтверждает request. Только затем окно вызывает `plugin:window|close`.
 7. Supervisor запускает именно verified artifact. Сам по себе `spawn` не очищает revision: она завершается только после первого свежего native lifecycle нового EXE. До handshake last-good не меняется; endpoint и isolated data directories сохраняются для восстановления состояния.
+8. Только после успешного handshake A1 публикует native `running.json` с artifact SHA-256. Builder независимо проверяет status и только затем меняет `running_sha`/`last_good_sha`; publication готового worktree сама по себе таким доказательством не является.
 
 При build error предыдущая working version сохраняется. Unexpected exit не очищает pending revision и не вызывает restart loop. Новая правка во время build или close инвалидирует старый artifact. Explicit `restart/block` не приводит к повторному close loop; повтор возможен через `r` после устранения причины. Команда `r` также повторяет failed build или запускает verified artifact после уже завершившегося окна.
 
@@ -149,7 +158,7 @@ DEV_LATENCY kind=css latency=...ms build=...ms source=...
 Из корня репозитория:
 
 ```powershell
-node --test apps/desktop/dev/client.test.mjs apps/desktop/dev/devState.test.mjs apps/desktop/dev/live.test.mjs apps/desktop/dev/native.test.mjs apps/desktop/dev/native-services.test.mjs
+node --test apps/desktop/dev/*.test.mjs
 node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop/tsconfig.json --noEmit
 node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop/dev/tsconfig.json --noEmit
 rustc --edition 2021 --test apps/desktop/src-tauri/src/dev_window.rs -o "$env:TEMP\drm-dev-window-tests.exe"
