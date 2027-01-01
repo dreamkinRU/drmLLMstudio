@@ -89,8 +89,10 @@ class RouteAndProvenanceTests(unittest.TestCase):
         self.assertEqual(rc.classify_paths([".github/workflows/rc-candidate.yml", "tools/engineering/rc_release.py"])["route"], "ci")
         self.assertEqual(rc.classify_paths(["crates/drm-llm/src/lib.rs"])["route"], "product")
         self.assertEqual(rc.classify_paths(["docs/DEV_RC_STABLE.md", "crates/drm-llm/src/lib.rs"])["route"], "mixed")
-        rc.authorize(OWNER, OWNER, "refs/heads/feature/dev-rc", rc.RELEASE_COMMAND, "rc")
+        rc.authorize(OWNER, OWNER, "refs/heads/develop", rc.RELEASE_COMMAND, "rc")
         rc.authorize(OWNER, OWNER, "refs/heads/develop", rc.RELEASE_COMMAND, "stable")
+        with self.assertRaises(rc.ReleaseError):
+            rc.authorize(OWNER, OWNER, "refs/heads/feature/dev-rc", rc.RELEASE_COMMAND, "rc")
         with self.assertRaises(rc.ReleaseError):
             rc.authorize(OWNER, OWNER, "refs/heads/main", rc.RELEASE_COMMAND, "stable")
         with self.assertRaises(rc.ReleaseError):
@@ -157,9 +159,11 @@ class ManifestTests(unittest.TestCase):
         sums(payload, ["drmLLMstudio.exe", "README.md"])
         fast = root / "fast.json"
         production = root / "production.json"
+        review = root / "review.json"
         write_json(fast, proof(SOURCE, ["fast", "native"]))
         write_json(production, proof(SOURCE, ["production", "profile"]))
-        result = rc.create_manifest(manifest_args(payload, [fast, production], version))
+        write_json(review, proof(SOURCE, ["review"]))
+        result = rc.create_manifest(manifest_args(payload, [fast, production, review], version))
         return result["manifest_sha256"]
 
     def make_baseline(self, root: Path, version: str) -> tuple[Path, str, Path, Path]:
@@ -249,6 +253,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("artifact-id:", candidate)
         self.assertEqual(candidate.count("run-id: ${{ inputs.production_run_id }}"), 2)
         self.assertIn("Create immutable RC manifest", candidate)
+        self.assertIn("--proof review-proof.json", candidate)
+        self.assertIn("--dispatch-sha", candidate)
+        self.assertIn("pull-requests: read", candidate)
+        self.assertIn("ref: ${{ inputs.source_sha }}", candidate)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$DRM_SOURCE_SHA"', candidate)
+        self.assertNotIn("git fetch --no-tags origin", candidate)
         for gate in ("fast", "native", "production", "profile"):
             self.assertIn(f"--gate {gate}", candidate)
         for text in (candidate, stable):
@@ -257,6 +267,7 @@ class WorkflowTests(unittest.TestCase):
             for forbidden in ("cargo build", "cargo test", "npm ci", "gh release create", "gh release edit", "gh release upload", "contents: write"):
                 self.assertNotIn(forbidden, text)
         self.assertIn("--expected-artifact-digest", stable)
+        self.assertIn("--step 'Verify independent integrated develop review'", stable)
         self.assertIn("artifact-ids:", stable)
         self.assertNotIn("artifact-id:", stable)
         self.assertIn("rc_release.py plan", stable)
@@ -267,10 +278,19 @@ class WorkflowTests(unittest.TestCase):
         desktop = (ROOT / ".github" / "workflows" / "desktop-candidate.yml").read_text(encoding="utf-8")
         self.assertIn("group: stable-publication-global", actual)
         self.assertIn("DRM_PUBLICATION_LOCK: stable-publication-global", actual)
-        self.assertIn("physical_evidence_json:", actual)
+        self.assertIn("physical_comment_id:", actual)
         self.assertIn("physical_evidence_sha256:", actual)
+        self.assertIn("physical_acceptor:", actual)
+        self.assertNotIn("physical_evidence_json:", actual)
+        self.assertNotIn("rc_dispatch_sha:", actual)
+        self.assertIn("issues: read", actual)
+        self.assertIn("pull-requests: read", actual)
         self.assertIn("review_pr:", actual)
+        self.assertIn("review_reviewer:", actual)
         self.assertIn("verify-review", actual)
+        self.assertIn("--physical-comment-id", actual)
+        self.assertIn("--physical-proof-output physical-proof.json", actual)
+        self.assertIn("--review-proof-output review-proof.json", actual)
         self.assertIn("rc_release.py publish", actual)
         self.assertEqual(actual.count("tools/engineering/rc_release.py"), 4)
         self.assertNotIn("tools/release/rc_release.py", actual)
