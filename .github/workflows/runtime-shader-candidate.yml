@@ -1,6 +1,7 @@
 name: Isolated Runtime and Shader source candidate
 on:
   pull_request:
+    branches-ignore: [develop, 'feature/**']
     types: [opened]
     paths:
       - '.github/workflows/runtime-shader-candidate.yml'

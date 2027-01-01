@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: core-candidate-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   scope:
@@ -109,7 +109,7 @@ jobs:
   core:
     name: Core / Windows
     needs: scope
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false'
     runs-on: windows-2025-vs2026
     timeout-minutes: 20
     steps:
@@ -211,8 +211,6 @@ jobs:
         with:
           path: target
           key: drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/**', '.cargo/**', 'rust-toolchain*', '.github/ci/core-source-times.py', '.github/workflows/core-candidate.yml', '.github/ci/environment.json') }}
-          restore-keys: |
-            drm-private-v1-core-1.85.0-${{ steps.runner_image.outputs.image }}-${{ github.ref }}-
       - name: Restore exact verified main compiled core outputs
         id: core_main_target
         if: github.event_name == 'pull_request' && steps.runner_image.outputs.image != '' && steps.core_target.outputs.cache-hit != 'true' && steps.core_target.outputs.cache-matched-key == ''
@@ -246,8 +244,35 @@ jobs:
         env:
           SCCACHE_GHA_ENABLED: "true"
         run: cargo check --workspace --all-targets --locked
-      - name: Install cargo-nextest
-        run: cargo install cargo-nextest --locked --quiet --version 0.9.100
+      - name: Restore pinned prebuilt cargo-nextest archive
+        id: nextest
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/cargo-nextest-0.9.100-x86_64-pc-windows-msvc.zip
+          key: cargo-nextest-0.9.100-windows-x64-zip-a201ee283a67c80cd879679947f4dde706a023e504677b5e8ee1f77b129a0ced
+      - name: Install pinned prebuilt cargo-nextest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'cargo-nextest-0.9.100-x86_64-pc-windows-msvc.zip'
+          $uri = 'https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.100/cargo-nextest-0.9.100-x86_64-pc-windows-msvc.zip'
+          if (!(Test-Path -LiteralPath $archive)) { Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $archive }
+          if ((Get-Item -LiteralPath $archive).Length -ne 5570575 -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'a201ee283a67c80cd879679947f4dde706a023e504677b5e8ee1f77b129a0ced') { throw 'Pinned cargo-nextest archive mismatch' }
+          $destination = Join-Path $env:RUNNER_TEMP 'cargo-nextest-0.9.100'
+          if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+          $binaries = @(Get-ChildItem -LiteralPath $destination -Recurse -File -Filter 'cargo-nextest.exe')
+          if ($binaries.Count -ne 1) { throw 'Pinned cargo-nextest binary missing or ambiguous' }
+          $binary = $binaries[0]
+          & $binary.FullName --version
+          if ($LASTEXITCODE) { throw 'Pinned cargo-nextest version check failed' }
+          $binary.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Save pinned prebuilt cargo-nextest archive
+        if: steps.nextest.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/cargo-nextest-0.9.100-x86_64-pc-windows-msvc.zip
+          key: cargo-nextest-0.9.100-windows-x64-zip-a201ee283a67c80cd879679947f4dde706a023e504677b5e8ee1f77b129a0ced
       - name: Workspace tests
         env:
           CARGO_LOG: cargo::core::compiler::fingerprint=info
@@ -285,7 +310,7 @@ jobs:
 
   engineering:
     needs: scope
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6'
+    if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -300,7 +325,7 @@ jobs:
           python -m unittest tools.engineering.test_check_release_ready tools.engineering.test_semgrep_diff tools.engineering.test_cache_report tools.engineering.test_hermetic_evidence tools.engineering.test_release_diff tools.engineering.test_flake_watch
   browser:
     needs: scope
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6'
+    if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

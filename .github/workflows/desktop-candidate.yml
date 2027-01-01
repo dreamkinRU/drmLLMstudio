@@ -18,7 +18,7 @@ env:
   SCCACHE_GHA_ENABLED: ${{ github.event_name != 'workflow_dispatch' || !inputs.disable_cache }}
 concurrency:
   group: desktop-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 jobs:
   scope:
     name: Scope / Production route
@@ -52,7 +52,7 @@ jobs:
             echo 'Trusted classifier unavailable; full CI required'
           fi
   zero_rebuild:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.head_ref == 'engineering/cache-isolation-20261224' && github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.head_ref == 'engineering/cache-isolation-20261224' && github.event.pull_request.head.repo.full_name == github.repository
     needs: scope
     runs-on: ubuntu-latest
     permissions:
@@ -93,7 +93,7 @@ jobs:
           if-no-files-found: error
   desktop:
     needs: scope
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false'
     runs-on: windows-2025-vs2026
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.disable_cache && 60 || 30 }}
     steps:
@@ -312,8 +312,6 @@ jobs:
             C:/drm-vk-target/release/build
             C:/drm-vk-target/release/.fingerprint
           key: drm-native-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-${{ hashFiles('tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'crates/drm-llm/src/**', 'crates/drm-llm/Cargo.toml', 'crates/drm-llm/Cargo.lock') }}
-          restore-keys: |
-            drm-native-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-
       - name: Restore incremental modular native target
         id: modular_native_target
         if: env.DRM_CACHE_ENABLED == 'true' && (steps.worker_cache.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
@@ -324,8 +322,6 @@ jobs:
             C:/drm-vk-modular-target/release/build
             C:/drm-vk-modular-target/release/.fingerprint
           key: drm-native-modular-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-${{ hashFiles('tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'crates/drm-llm/src/**', 'crates/drm-llm/Cargo.toml', 'crates/drm-llm/Cargo.lock') }}
-          restore-keys: |
-            drm-native-modular-target-v1-${{ steps.runner_image.outputs.image }}-1.100.1-${{ hashFiles('tools/llama-native/Cargo.lock', 'tools/llama-native/Cargo.toml', '.github/ci/compact-*.ps1', '.github/ci/environment.json') }}-
       - name: Build native CPU/Vulkan GGUF worker for Portable
         if: steps.worker_cache.outputs.cache-hit != 'true'
         shell: bash
@@ -427,13 +423,6 @@ jobs:
         with:
           path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
           key: drm-desktop-exe-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.desktop_config.outputs.desktop }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/binaries/*.exe', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'packages/visual/**', 'crates/*/src/**', 'crates/*/Cargo.toml', 'crates/*/Cargo.lock', 'tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'tools/llama-native/build.rs', 'Cargo.toml', 'Cargo.lock', '.github/ci/environment.json', 'apps/desktop/scripts/make_icon.py', 'apps/desktop/launch-trust/**', 'apps/desktop/public/**', 'apps/desktop/src-tauri/icons/**', '.cargo/**', 'rust-toolchain*') }}-${{ steps.release_identity.outputs.tag }}
-      - name: Restore exact v2 executable for migration
-        id: desktop_v2
-        if: env.DRM_CACHE_ENABLED == 'true' && (steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != '')
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
-          key: drm-desktop-exe-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.desktop_config.outputs.desktop }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/binaries/*.exe', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'apps/desktop/scripts/**', 'packages/visual/**', 'crates/*/src/**', 'crates/*/Cargo.toml', 'crates/*/Cargo.lock', 'tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'tools/llama-native/build.rs', 'Cargo.toml', 'Cargo.lock', '.github/ci/**', 'apps/desktop/launch-trust/**', 'apps/desktop/public/**', 'apps/desktop/src-tauri/icons/**', '.cargo/**', 'rust-toolchain*') }}-${{ steps.release_identity.outputs.tag }}
       - name: Fetch locked Windows dependencies
         working-directory: apps/desktop/src-tauri
         shell: bash
@@ -448,16 +437,12 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
-      - name: Cache compiled desktop outputs with compatible revision fallback
+      - name: Cache compiled desktop outputs for exact inputs
         if: env.DRM_CACHE_ENABLED == 'true' && (steps.runner_image.outputs.image != '')
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: apps/desktop/src-tauri/target
           key: drm-desktop-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'packages/visual/src/**', 'packages/visual/package.json', 'crates/*/src/**', 'crates/*/Cargo.toml', 'crates/*/Cargo.lock', 'tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'tools/llama-native/build.rs', 'Cargo.toml', 'Cargo.lock', '.github/ci/**') }}
-          restore-keys: |
-            drm-desktop-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-
-            drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-
-            drm-desktop-v2-1.100.1-${{ steps.runner_image.outputs.image }}-
       - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Native integration tests
         env:
@@ -467,7 +452,7 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 test --release --locked
       - name: Build executable
-        if: steps.desktop_exe.outputs.cache-hit != 'true' && steps.desktop_v2.outputs.cache-hit != 'true'
+        if: steps.desktop_exe.outputs.cache-hit != 'true'
         env:
           SCCACHE_GHA_ENABLED: ${{ env.DRM_CACHE_ENABLED }}
           RUSTC_WRAPPER: ${{ env.DRM_CACHE_ENABLED == 'true' && 'sccache' || '' }}
@@ -601,7 +586,7 @@ jobs:
       - name: Report Desktop binary reuse
         shell: pwsh
         run: |
-          "Desktop exact cache hit=${{ steps.desktop_exe.outputs.cache-hit }} v2 migration=${{ steps.desktop_v2.outputs.cache-hit }} SHA256=$((Get-FileHash apps/desktop/src-tauri/target/release/drmLLMstudio.exe).Hash)" >> $env:GITHUB_STEP_SUMMARY
+          "Desktop exact cache hit=${{ steps.desktop_exe.outputs.cache-hit }} SHA256=$((Get-FileHash apps/desktop/src-tauri/target/release/drmLLMstudio.exe).Hash)" >> $env:GITHUB_STEP_SUMMARY
       - name: Observe executable PE metadata
         shell: pwsh
         run: |
@@ -658,8 +643,11 @@ jobs:
           retention-days: 14
 
   publish:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [scope, desktop]
+    concurrency:
+      group: stable-publication-global
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -692,7 +680,7 @@ jobs:
 
 
   modular_package:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'preview/modular-delivery-20261224' || github.head_ref == 'vibe/modular-preview-924f2c' || github.head_ref == 'vibe/modular-channel-skin-4b21c1')
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'preview/modular-delivery-20261224' || github.head_ref == 'vibe/modular-preview-924f2c' || github.head_ref == 'vibe/modular-channel-skin-4b21c1')
     needs: [scope, desktop]
     runs-on: ubuntu-latest
     permissions:
@@ -731,7 +719,7 @@ jobs:
           retention-days: 14
 
   publish_preview:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
     needs: [scope, desktop]
     runs-on: ubuntu-latest
     permissions:
@@ -761,7 +749,7 @@ jobs:
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
   accept_preview_update:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
     needs: [scope, publish_preview]
     runs-on: windows-2025-vs2026
     timeout-minutes: 10
@@ -846,7 +834,7 @@ jobs:
           Get-Process drmLLMstudio -ErrorAction SilentlyContinue | Stop-Process -Force
 
   publish_modular_preview:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
     needs: [scope, modular_package]
     runs-on: ubuntu-latest
     permissions:
@@ -877,7 +865,7 @@ jobs:
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
   accept_modular_preview_update:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
     needs: [scope, publish_modular_preview]
     runs-on: windows-2025-vs2026
     timeout-minutes: 10
@@ -897,7 +885,7 @@ jobs:
           ./apps/desktop/scripts/accept_modular_release.ps1 -BaselineTag 'preview-v0.1.17-716' -TargetTag $tag -CurrentVersion '0.1.17'
 
   modular_publish_verify:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'vibe/modular-publish-4b21c1'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'vibe/modular-publish-4b21c1'
     needs: [scope]
     runs-on: windows-2025-vs2026
     timeout-minutes: 20

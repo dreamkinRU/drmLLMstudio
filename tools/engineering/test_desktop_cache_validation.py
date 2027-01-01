@@ -40,7 +40,31 @@ class DesktopCacheValidationTests(unittest.TestCase):
 
     def test_every_desktop_cache_action_has_cold_guard(self):
         steps = self.cache_steps()
-        self.assertEqual(len(steps), 22)
+        expected = (
+            "Restore shared npm download archives",
+            "Restore Rust 1.100.1 toolchain",
+            "Save Rust toolchain",
+            "Save shared npm download archives",
+            "Restore shared Cargo download archives",
+            "Restore exact native worker binary",
+            "Restore independent worker test evidence",
+            "Restore compact compiler tools",
+            "Save compact compiler tools",
+            "Restore incremental native target",
+            "Restore incremental modular native target",
+            "Save independent worker test evidence",
+            "Restore exact accepted Desktop executable",
+            "Save shared Cargo download archives",
+            "Cache compiled desktop outputs for exact inputs",
+            "Restore pinned acceptance GGUF",
+            "Save pinned acceptance GGUF",
+            "Save accepted incremental native target",
+            "Save accepted incremental modular native target",
+            "Save accepted native worker",
+            "Save exact accepted Desktop executable",
+        )
+        self.assertCountEqual([step.splitlines()[0].removeprefix("      - name: ") for step in steps], expected)
+        self.assertNotIn("desktop_v2", self.desktop)
         for step in steps:
             self.assertIn("if: " + CACHE_CONDITION, step)
 

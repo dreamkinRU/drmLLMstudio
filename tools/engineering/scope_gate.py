@@ -20,7 +20,13 @@ SECURITY_PREFIXES = (
     "docs/engineering/R1",
 )
 RELEASE_PREFIXES = ("docs/releases/",)
-RELEASE_FILES = {"apps/desktop/src-tauri/tauri.conf.json"}
+RELEASE_FILES = {
+    "apps/desktop/src-tauri/tauri.conf.json",
+    ".github/workflows/rc-candidate.yml",
+    ".github/workflows/stable-rc-dry-run.yml",
+    ".github/workflows/stable-rc-publish.yml",
+    "tools/engineering/rc_release.py",
+}
 SENSITIVE_PREFIXES = SECURITY_PREFIXES + RELEASE_PREFIXES + (
     ".github/ci/",
     ".github/workflows/",

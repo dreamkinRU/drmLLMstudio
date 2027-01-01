@@ -4,6 +4,7 @@ import type { CoreAdapter } from "../../../../packages/visual/adapter";
 import type { CancelGenerationParams, HistoryEntry, HistoryPage, HistoryRecord } from "../../../../packages/contracts/enums.generated";
 import type { Level } from "../../../../packages/visual/runtime.mjs";
 import { readLocalPreference, saveLocalPreference } from "../platform/preferences";
+import { devEnabled } from "../platform/devState";
 import { mergeDialoguePage, sessionErrorMessage } from "../chatPresentation";
 import type { ChatServices } from "../services";
 type HistoryItem = HistoryEntry;
@@ -133,9 +134,8 @@ export function useSessions({adapter,services,notify,mounted,generationStartingR
      if(current())setHistoryBusy(false);
    }
  }
- // Restore only an existing, owned session returned by native storage.
  useEffect(()=>{
-   if(!isNativeHost())return;
+   if(!isNativeHost()&&!devEnabled())return;
    let open=true;const request=++sessionRequest.current;
    void listNativeSessions().then(result=>{
      if(!open||!mounted.current||sessionRequest.current!==request)return;
