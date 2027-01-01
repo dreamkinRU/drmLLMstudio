@@ -56,9 +56,29 @@ class IsolatedCandidateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unexpected changes"):
                 build.patch_verified_vendor(self.crate)
 
+    def test_native_msvc_scratch_paths(self):
+        from pathlib import PureWindowsPath
+        root = PureWindowsPath(r"D:\a\_temp\rs-52737413193")
+        scratch = PureWindowsPath(r"release\build\llama-cpp-sys-2\ee3649376845bdef\out\build\ggml\src\ggml-vulkan\vulkan-shaders-gen-prefix\src\vulkan-shaders-gen-build\CMakeFiles\CMakeScratch\TryCompile-pwg6g4\CMakeFiles\cmTC_e6a6f.dir")
+        old = root / "target" / build.TARGET / scratch / "vc140.pdb"
+        self.assertEqual(len(str(old)), 266)
+        with patch.dict(build.os.environ, {"CARGO_BUILD_TARGET": "wrong-target"}):
+            env = build.cargo_env(root, "rustc")
+        self.assertNotIn("CARGO_BUILD_TARGET", env)
+        directory = PureWindowsPath(env["CARGO_TARGET_DIR"]) / scratch
+        for name in ("vc140.pdb", "testCCompiler.c.obj", "testCXXCompiler.cxx.obj"):
+            self.assertLess(len(str(directory / name)), 260)
+        self.assertNotIn("--target", build.native_args("cargo"))
+
+    def test_native_host_must_be_x64_msvc(self):
+        build.require_host("rustc 1.100.1\r\nhost: x86_64-pc-windows-msvc\r\n")
+        for host in ("", "host: aarch64-pc-windows-msvc", "host: x86_64-pc-windows-gnu"):
+            with self.assertRaises(ValueError):
+                build.require_host(host)
+
     def test_stage_rejects_mismatched_duplicate_dll(self):
         target = self.root / "target"
-        release = target / build.TARGET / "release"
+        release = target / "release"
         dlls = release / "build" / "first"
         dlls.mkdir(parents=True)
         (release / "drm-stdio-local-worker.exe").write_bytes(b"worker")
@@ -72,7 +92,7 @@ class IsolatedCandidateTests(unittest.TestCase):
 
     def test_stage_exact_runtime_inventory(self):
         target = self.root / "target"
-        release = target / build.TARGET / "release"
+        release = target / "release"
         dlls = release / "build" / "first"
         dlls.mkdir(parents=True)
         (release / "drm-stdio-local-worker.exe").write_bytes(b"worker")

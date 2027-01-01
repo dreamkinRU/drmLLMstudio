@@ -23,7 +23,7 @@ import shader_pack
 import verify_locks
 import verify_shader_artifact
 
-BRANCH = "engineering/runtime-shader-candidate-354-retry1"
+BRANCH = "engineering/runtime-shader-candidate-354-owner-retry3"
 RUST = "1.100.1"
 TARGET = "x86_64-pc-windows-msvc"
 SDK_VERSION = "1.4.363.1"
@@ -81,7 +81,9 @@ def guard(source, root, expected, phase):
             and os.environ.get("GITHUB_REPOSITORY") == "dreamkinRU/drmLLMstudio"
             and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
             and os.environ.get("GITHUB_HEAD_REF") == BRANCH
-            and os.environ.get("GITHUB_RUN_ATTEMPT") == "1",
+            and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"
+            and os.environ.get("GITHUB_ACTOR", "").lower() == "dreamkinru"
+            and os.environ.get("GITHUB_TRIGGERING_ACTOR", "").lower() == "dreamkinru",
             "Only the owner-approved first hosted Windows candidate on the dedicated branch")
     require(re.fullmatch(r"[a-f0-9]{40}", expected), "Expected full source SHA")
     require(not linked(source) and not linked(root), "Linked source/output directory")
@@ -144,6 +146,18 @@ def patch_verified_vendor(crate):
             "headerDirectory": header.parent.relative_to(crate).as_posix()}
 
 
+def require_host(verbose):
+    hosts = [line.strip() for line in verbose.splitlines() if line.startswith("host:")]
+    require(hosts == [f"host: {TARGET}"], f"Expected native Rust host {TARGET}, got {hosts}")
+
+
+def native_args(cargo):
+    # The host is checked by actual_rust. An explicit identical --target adds
+    # 23 characters to every nested CMake scratch path (C1041, run 52737413193).
+    return [cargo, "build", "--manifest-path", MANIFEST, "--release", "--locked", "--offline",
+            "--features", "local-worker,vulkan", "--bin", "drm-stdio-local-worker"]
+
+
 def actual_rust(source):
     rustup = shutil.which("rustup")
     require(rustup, "Pinned rustup toolchain unavailable")
@@ -153,6 +167,7 @@ def actual_rust(source):
     require(command([cargo, "--version"], cwd=source, capture=True).split()[1] == RUST
             and command([rustc, "--version"], cwd=source, capture=True).split()[1] == RUST,
             "Rust version does not match pin")
+    require_host(command([rustc, "-vV"], cwd=source, capture=True))
     return cargo, rustc
 
 
@@ -174,7 +189,7 @@ def cargo_env(root, rustc):
     for key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
                 "CARGO_BUILD_TARGET", "CMAKE_TOOLCHAIN_FILE", "CMAKE_PREFIX_PATH", "CC", "CXX", "CFLAGS", "CXXFLAGS"):
         env.pop(key, None)
-    env.update(CARGO_HOME=str(root / "cargo"), CARGO_TARGET_DIR=str(root / "target"), RUSTC=str(rustc),
+    env.update(CARGO_HOME=str(root / "cargo"), CARGO_TARGET_DIR=str(root / "t"), RUSTC=str(rustc),
                CARGO_NET_OFFLINE="false", PYTHONDONTWRITEBYTECODE="1")
     return env
 
@@ -307,7 +322,7 @@ def offline_firewall(root, tools, env):
 
 
 def stage_assets(target, assets):
-    release = target / TARGET / "release"
+    release = target / "release"
     assets.mkdir()
     worker = release / "drm-stdio-local-worker.exe"
     require(worker.is_file() and not linked(worker), "Fresh worker output missing")
@@ -334,7 +349,7 @@ def compile_candidate(source, root, expected):
             and prepared["vendorTreeSha256"] == json_digest(tree_records(vendor))
             and prepared["cargoConfigSha256"] == digest(root / "cargo" / "config.toml"),
             "Prepared inputs changed before compile")
-    require(not (root / "target").exists() and not (root / "assets").exists(), "Not a fresh compilation")
+    require(not (root / "t").exists() and not (root / "assets").exists(), "Not a fresh compilation")
     cargo, rustc = actual_rust(source)
     env = cargo_env(root, rustc)
     crate = vendor / f"{contract.UPSTREAM_CRATE}-{contract.UPSTREAM_VERSION}"
@@ -352,8 +367,7 @@ def compile_candidate(source, root, expected):
     tools = record_tools(source, root, env)
     write_json(evidence / "tool-lock.json", tools)
     verify_tools(tools)
-    args = [cargo, "build", "--manifest-path", MANIFEST, "--release", "--locked", "--offline",
-            "--target", TARGET, "--features", "local-worker,vulkan", "--bin", "drm-stdio-local-worker"]
+    args = native_args(cargo)
     start = time.monotonic()
     with offline_firewall(root, tools, env):
         command(args, cwd=isolated, env=env)
@@ -362,8 +376,16 @@ def compile_candidate(source, root, expected):
     require(prepared["sourceTreeSha256"] == json_digest(tree_records(isolated))
             and prepared["vendorTreeSha256"] == json_digest(tree_records(vendor)), "Compile changed source/vendor inputs")
     assets = root / "assets"
-    stage_assets(root / "target", assets)
+    stage_assets(root / "t", assets)
     shader_pack.pack(raw, assets / "drm-shaders.pack")
+    # Keep a cheap, quarantined post-compile checkpoint even if PE/pack verification fails.
+    # This is never a candidate receipt and cannot authorize execution or publication.
+    staged = {p.name: {"bytes": p.stat().st_size, "sha256": digest(p)}
+              for p in sorted(assets.iterdir()) if p.is_file() and not linked(p)}
+    write_json(evidence / "compile-only-quarantined.json", {
+        "sourceSha": expected, "compileMs": compile_ms, "status": "COMPILED_AND_STAGED_NOT_VERIFIED",
+        "assets": staged, "rawShaders": {p.name: digest(p) for p in sorted(raw.glob("*.spv"))},
+        "launchAuthorized": False, "publicationAuthorized": False})
     receipt = contract.make_candidate(source, expected, assets)
     contract.verify_candidate(receipt, assets, source)
     inspection = contract.inspect_candidate(source, expected, assets, raw)
