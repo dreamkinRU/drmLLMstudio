@@ -4,13 +4,13 @@
 
 .DESCRIPTION
     Для каждого сэмпла строит варианты (этапы) и даёт кнопки:
-      orig22  — оригинальный WAV 22 кГц (как синтезировал SAPI/piper)
+      orig  — оригинальный WAV (как синтезировал TTS)
       r16     — ресемпл в 16 кГц (то, что реально ест STT)
-      norm22  — нормализация gain до peak 31000 (сжатие по уровню), 22 кГц
-      r16norm — norm22, ресемплённый в 16 кГц
+      norm  — нормализация gain до peak 31000 (сжатие по уровню, исходная частота)
+      r16norm — norm, ресемплённый в 16 кГц
       low8    — узкополосный 8 кГц (проверка живучести)
     Кнопки: [1..5] проиграть вариант, [p] проиграть все, [a] прогнать STT по всем
-    вариантам (плюс whisper на "сыром" orig22 — диагностика mismatch 22050 vs 16000),
+    вариантам (плюс whisper на "сыром" orig — диагностика mismatch частоты vs 16000),
     [n]/[b] next/back, [q] выход. После каждого шага пишется listen-report.json.
     Присылаете этот JSON — я решаю, какой этап виноват.
 
@@ -43,7 +43,8 @@ param(
     [int]$EnCount = 2,
     [switch]$SkipDownload,
     [switch]$NoPlay,
-    [switch]$AutoAll
+    [switch]$AutoAll,
+    [string]$TtsEngine = 'auto'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -297,22 +298,128 @@ function New-GainWav([string]$Src, [string]$Dst, [int]$TargetPeak, [double]$MaxG
     return $gain
 }
 
-# ---------- SAPI-синтез (если своих сэмплов нет) ----------
+# ---------- TTS-движок: SAPI (встроенный) с fallback на piper/sherpa-onnx из VoiceRoot ----------
+# (на машине может не быть SAPI-голоса Language=419 — тогда piper; см. playback-диагностику)
 $sapi = $null
-$ruVoice = $null; $enVoice = $null
-function Init-Sapi {
-    if ($script:sapi) { return }
-    $script:sapi = New-Object -ComObject SAPI.SpVoice
-    $rv = $script:sapi.GetVoices('Language=419')
-    $ev = $script:sapi.GetVoices('Language=409')
-    if ($rv.Count -gt 0) { $script:ruVoice = $rv.Item(0) }
-    if ($ev.Count -gt 0) { $script:enVoice = $ev.Item(0) }
-    if (-not $script:ruVoice) { throw 'Не найден русский SAPI-голос (Language=419).' }
-    if (-not $script:enVoice) { throw 'Не найден английский SAPI-голос (Language=409).' }
-    Write-Log ('SAPI voices: ru=' + $script:ruVoice.GetDescription() + ' | en=' + $script:enVoice.GetDescription())
+function Get-SapiVoice([string]$lang) {
+    if (-not $script:sapi) { $script:sapi = New-Object -ComObject SAPI.SpVoice }
+    $lcid = '409'
+    if ($lang -eq 'ru') { $lcid = '419' }
+    $v = $sapi.GetVoices(('Language=' + $lcid))
+    if ($v.Count -gt 0) { return $v.Item(0) }
+    return $null
+}
+function Find-TtsExe {
+    $found = @()
+    try { $found = Get-ChildItem -LiteralPath $VoiceRoot -Recurse -Depth 6 -Filter 'sherpa-onnx-offline-tts.exe' -File -ErrorAction SilentlyContinue } catch {}
+    if ($found.Count -eq 0) { return $null }
+    return ($found | Sort-Object { $_.FullName.Length } | Select-Object -First 1).FullName
+}
+function New-PiperModelEntry([string]$Dir) {
+    $dir = (Resolve-Path -LiteralPath $Dir).Path
+    $tokens = Join-Path $dir 'tokens.txt'
+    if (-not (Test-Path -LiteralPath $tokens -PathType Leaf)) { return $null }
+    $onnx = $null
+    foreach ($name in @('model.onnx', 'model.int8.onnx')) {
+        $c = Join-Path $dir $name
+        if (Test-Path -LiteralPath $c -PathType Leaf) { $onnx = $c; break }
+    }
+    if (-not $onnx) {
+        $c = Get-ChildItem -LiteralPath $dir -Filter '*.onnx' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($c) { $onnx = $c.FullName }
+    }
+    if (-not $onnx) { return $null }
+    $dataDir = Join-Path $dir 'espeak-ng-data'
+    if (-not (Test-Path -LiteralPath $dataDir -PathType Container)) { $dataDir = $null }
+    if (-not $dataDir) { return $null }
+    $lang = 'auto'
+    $dn = (Split-Path -Leaf $dir).ToLowerInvariant()
+    if ($dn -match 'ru|irina|dmitri|denis|ruslan') { $lang = 'ru' }
+    elseif ($dn -match 'en|amy|lessac|ryan|english') { $lang = 'en' }
+    return [ordered]@{ Name = (Split-Path -Leaf $dir); Lang = $lang; Dir = $dir; ModelFile = $onnx; TokensFile = $tokens; DataDir = $dataDir }
+}
+function Find-PiperModels {
+    $tokens = @()
+    try { $tokens = Get-ChildItem -LiteralPath $VoiceRoot -Recurse -Depth 6 -Filter 'tokens.txt' -File -ErrorAction SilentlyContinue } catch {}
+    $models = @(); $seen = @{}
+    foreach ($t in $tokens) {
+        $dir = $t.DirectoryName
+        if ($seen.ContainsKey($dir)) { continue }
+        $seen[$dir] = $true
+        $m = New-PiperModelEntry $dir
+        if ($m) { $models += $m }
+    }
+    return $models
+}
+function ConvertTo-AcpArg([string]$Text) {
+    # argv-doubleenc: UTF-8 байты фразы как строка ACP; CRT дочернего процесса вернёт ровно те же байты (валидный UTF-8 для sherpa-onnx)
+    $enc = [Text.Encoding]::GetEncoding($acp)
+    return $enc.GetString([Text.Encoding]::UTF8.GetBytes($Text))
+}
+function Quote-Arg([string]$S) { return '"' + ($S -replace '"', '""') + '"' }
+function Invoke-Native([string]$FileName, [string]$Arguments, [int]$TimeoutSeconds, [string]$WorkDir) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $FileName
+    $psi.Arguments = $Arguments
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    if ($WorkDir) { $psi.WorkingDirectory = $WorkDir }
+    $p = New-Object System.Diagnostics.Process
+    $p.StartInfo = $psi
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $null = $p.Start()
+    $timedOut = $false
+    $finished = $p.WaitForExit([int]($TimeoutSeconds * 1000))
+    if (-not $finished) {
+        $timedOut = $true
+        try { $p.Kill() } catch {}
+        try { $null = $p.WaitForExit(5000) } catch {}
+    }
+    $stdout = ''
+    $stderr = ''
+    try { $stdout = $p.StandardOutput.ReadToEnd() } catch {}
+    try { $stderr = $p.StandardError.ReadToEnd() } catch {}
+    $sw.Stop()
+    $exitCode = $null
+    if (-not $timedOut) { try { $exitCode = $p.ExitCode } catch {} }
+    try { $p.Dispose() } catch {}
+    return [ordered]@{ exitCode = $exitCode; timedOut = $timedOut; wallMs = [int]$sw.ElapsedMilliseconds; stdout = $stdout; stderr = $stderr }
+}
+$TtsExe = $null
+$piperModels = @()
+if ($TtsEngine -ne 'sapi') {
+    $TtsExe = Find-TtsExe
+    if ($TtsExe) {
+        $piperModels = @(Find-PiperModels)
+        Write-Log ('piper: exe=' + $TtsExe + ' models=' + $piperModels.Count + ' [' + (($piperModels | ForEach-Object { $_.Name + ':' + $_.Lang }) -join ', ') + ']')
+    } else { Write-Log 'piper: sherpa-onnx-offline-tts.exe не найден в VoiceRoot — будет только SAPI' }
+} else { Write-Log 'TtsEngine=sapi: piper не ищем' }
+function Invoke-PiperWav($Model, [string]$Text, [string]$OutWav) {
+    if (Test-Path -LiteralPath $OutWav) { Remove-Item -LiteralPath $OutWav -Force }
+    $a = @(
+        ('--vits-model=' + $Model.ModelFile),
+        ('--vits-tokens=' + $Model.TokensFile),
+        ('--vits-data-dir=' + $Model.DataDir),
+        '--provider=cpu',
+        '--num-threads=2',
+        ('--output-filename=' + $OutWav),
+        (ConvertTo-AcpArg $Text)
+    )
+    $argStr = (@($a | ForEach-Object { Quote-Arg $_ })) -join ' '
+    $r = Invoke-Native $TtsExe $argStr 180 $Model.Dir
+    if ($r.timedOut) { throw "piper timeout: $OutWav" }
+    if ($r.exitCode -ne 0) {
+        $tail = ($r.stderr -replace "`r?`n", ' ').Trim()
+        if ($tail.Length -gt 300) { $tail = $tail.Substring(0, 300) }
+        throw ('piper exit=' + $r.exitCode + ' :: ' + $tail)
+    }
+    if (-not (Test-Path -LiteralPath $OutWav)) { throw "piper не создал WAV: $OutWav" }
+    $sz = (Get-Item -LiteralPath $OutWav).Length
+    if ($sz -le 44) { throw "piper WAV пустой ($sz байт): $OutWav" }
 }
 function Invoke-SapiWav([string]$Text, [string]$OutWav, $Voice) {
-    Init-Sapi
     if (Test-Path -LiteralPath $OutWav) { Remove-Item -LiteralPath $OutWav -Force }
     $script:sapi.Voice = $Voice
     $stream = New-Object -ComObject SAPI.SpFileStream
@@ -323,6 +430,27 @@ function Invoke-SapiWav([string]$Text, [string]$OutWav, $Voice) {
     $stream.Close()
     [Runtime.Interopservices.Marshal]::ReleaseComObject($stream) | Out-Null
     if (-not (Test-Path -LiteralPath $OutWav)) { throw "SAPI не создал WAV: $OutWav" }
+}
+function Resolve-Synth([string]$Lang) {
+    if ($TtsEngine -ne 'sapi' -and $piperModels.Count -gt 0) {
+        $m = @($piperModels | Where-Object { $_.Lang -eq $Lang }) | Select-Object -First 1
+        if (-not $m) { $m = $piperModels | Select-Object -First 1 }
+        if ($m) { return [ordered]@{ engine = 'piper'; model = $m } }
+    }
+    $v = Get-SapiVoice $Lang
+    if ($v) { return [ordered]@{ engine = 'sapi'; voice = $v } }
+    return $null
+}
+function Invoke-SampleWav([string]$Lang, [string]$Text, [string]$OutWav) {
+    $s = Resolve-Synth $Lang
+    if (-not $s) {
+        $lcid = '409'
+        if ($Lang -eq 'ru') { $lcid = '419' }
+        throw ('нет TTS для языка ' + $Lang + ': ни SAPI-голоса (Language=' + $lcid + '), ни piper-модели в ' + $VoiceRoot)
+    }
+    if ($s.engine -eq 'piper') { Invoke-PiperWav $s.model $Text $OutWav; return ('piper:' + $s.model.Name) }
+    Invoke-SapiWav $Text $OutWav $s.voice
+    return ('sapi:' + $s.voice.GetDescription())
 }
 $ruPhrases = @(
     'Привет, студия, проверяю распознавание речи на русском языке.',
@@ -352,22 +480,23 @@ if ($existing.Count -gt 0 -and $manifestPath) {
     Write-Log ('samples from manifest: ' + $refs.Count + ' (' + $manifestPath + ')')
 }
 if ($refs.Count -eq 0) {
-    Write-Log ('synthesizing samples into ' + $SamplesDir)
-    Init-Sapi
+    Write-Log ('synthesizing samples into ' + $SamplesDir + ' (TtsEngine=' + $TtsEngine + ')')
     $idx = 0
     for ($i = 0; $i -lt [Math]::Min($RuCount, $ruPhrases.Count); $i++) {
         $idx++
         $id = ('s{0:d3}-ru' -f $idx)
         $wav = Join-Path $SamplesDir ($id + '.wav')
-        Invoke-SapiWav $ruPhrases[$i] $wav $script:ruVoice
-        $refs += [ordered]@{ id = $id; lang = 'ru'; wav = $wav; reference = $ruPhrases[$i] }
+        $tts = Invoke-SampleWav 'ru' $ruPhrases[$i] $wav
+        Write-Log ('synth ' + $id + ' via ' + $tts)
+        $refs += [ordered]@{ id = $id; lang = 'ru'; wav = $wav; reference = $ruPhrases[$i]; tts = $tts }
     }
     for ($i = 0; $i -lt [Math]::Min($EnCount, $enPhrases.Count); $i++) {
         $idx++
         $id = ('s{0:d3}-en' -f $idx)
         $wav = Join-Path $SamplesDir ($id + '.wav')
-        Invoke-SapiWav $enPhrases[$i] $wav $script:enVoice
-        $refs += [ordered]@{ id = $id; lang = 'en'; wav = $wav; reference = $enPhrases[$i] }
+        $tts = Invoke-SampleWav 'en' $enPhrases[$i] $wav
+        Write-Log ('synth ' + $id + ' via ' + $tts)
+        $refs += [ordered]@{ id = $id; lang = 'en'; wav = $wav; reference = $enPhrases[$i]; tts = $tts }
     }
     # manifest совместимый со scale-test, чтобы можно было слушать его сэмплы
     $man = [ordered]@{ tinyExe = $ProbeExe; vad = $Vad; whisperExe = $WhisperExe; whisperModel = $WhisperModel; whisperMode = 'cpu'; threads = $Threads
@@ -426,7 +555,7 @@ function Play-Wav([string]$Path) {
 }
 
 # ---------- построение вариантов ----------
-$VariantNames = @('orig22', 'r16', 'norm22', 'r16norm', 'low8')
+$VariantNames = @('orig', 'r16', 'norm', 'r16norm', 'low8')
 $script:report = [ordered]@{
     schema = 1; tool = 'drm-voice-listen.ps1'; startedUtc = (Get-Date).ToUniversalTime().ToString('o')
     host = [ordered]@{ consoleCodePage = (& chcp | Out-String).Trim(); ansiCodePage = $acp; psVersion = $PSVersionTable.PSVersion.ToString(); threads = $Threads }
@@ -435,7 +564,7 @@ $script:report = [ordered]@{
 function Save-Report {
     $sum = [ordered]@{}
     foreach ($v in $VariantNames) { $sum[$v] = [ordered]@{ tinyasrRecall = @(); whisperRecall = @() } }
-    $sum['orig22_raw_whisper'] = [ordered]@{ whisperRecall = @() }
+    $sum['orig_raw_whisper'] = [ordered]@{ whisperRecall = @() }
     foreach ($s in $script:report.samples) {
         if ($s.stt) {
             foreach ($v in $VariantNames) {
@@ -445,7 +574,7 @@ function Save-Report {
                     if ($e.whisper) { $sum[$v].whisperRecall += $e.whisper.recall }
                 }
             }
-            if ($s.stt.orig22_raw_whisper -and $s.stt.orig22_raw_whisper.whisper) { $sum['orig22_raw_whisper'].whisperRecall += $s.stt.orig22_raw_whisper.whisper.recall }
+            if ($s.stt.orig_raw_whisper -and $s.stt.orig_raw_whisper.whisper) { $sum['orig_raw_whisper'].whisperRecall += $s.stt.orig_raw_whisper.whisper.recall }
         }
     }
     $mean = [ordered]@{}
@@ -467,15 +596,15 @@ function Build-Variants([int]$SampleIdx) {
     # если готовый сэмпл уже 16 кГц — orig считаем r16
     $m0 = Get-AudioMetrics $orig
     $files = [ordered]@{}
-    $files['orig22'] = [ordered]@{ path = $orig; metrics = $m0 }
+    $files['orig'] = [ordered]@{ path = $orig; metrics = $m0 }
     $r16 = $base + '.r16.wav'
     if ($m0.sampleRate -eq 16000) { $r16 = $orig } else { Convert-WavToRate $orig $r16 16000 }
     $files['r16'] = [ordered]@{ path = $r16; metrics = (Get-AudioMetrics $r16) }
-    $norm22 = $base + '.norm22.wav'
-    $gain = New-GainWav $orig $norm22 31000 10.0
-    $files['norm22'] = [ordered]@{ path = $norm22; gain = [math]::Round($gain, 4); metrics = (Get-AudioMetrics $norm22) }
+    $norm = $base + '.norm.wav'
+    $gain = New-GainWav $orig $norm 31000 10.0
+    $files['norm'] = [ordered]@{ path = $norm; gain = [math]::Round($gain, 4); metrics = (Get-AudioMetrics $norm) }
     $r16norm = $base + '.r16norm.wav'
-    if ($m0.sampleRate -eq 16000) { $r16norm = $norm22 } else { Convert-WavToRate $norm22 $r16norm 16000 }
+    if ($m0.sampleRate -eq 16000) { $r16norm = $norm } else { Convert-WavToRate $norm $r16norm 16000 }
     $files['r16norm'] = [ordered]@{ path = $r16norm; metrics = (Get-AudioMetrics $r16norm) }
     $low8 = $base + '.low8.wav'
     if ($m0.sampleRate -eq 8000) { $low8 = $orig } else { Convert-WavToRate $orig $low8 8000 }
@@ -506,9 +635,9 @@ function Run-SttAll([int]$SampleIdx, $files) {
         whisper = (Merge-Kv $whLow (Get-WordOverlap $r.reference $whLow.text))
     }
     # диагностика "сырого" 22 кГц в whisper (ожидаем garbage при mismatch)
-    if ($files['orig22'].metrics.sampleRate -ne 16000) {
-        try { $whRaw = Invoke-WhisperStt $files['orig22'].path $r.lang } catch { $whRaw = [ordered]@{ text = ('ERROR: ' + $_.Exception.Message); wallMs = 0 } }
-        $stt['orig22_raw_whisper'] = [ordered]@{ whisper = (Merge-Kv $whRaw (Get-WordOverlap $r.reference $whRaw.text)) }
+    if ($files['orig'].metrics.sampleRate -ne 16000) {
+        try { $whRaw = Invoke-WhisperStt $files['orig'].path $r.lang } catch { $whRaw = [ordered]@{ text = ('ERROR: ' + $_.Exception.Message); wallMs = 0 } }
+        $stt['orig_raw_whisper'] = [ordered]@{ whisper = (Merge-Kv $whRaw (Get-WordOverlap $r.reference $whRaw.text)) }
     }
     return $stt
 }
@@ -522,7 +651,7 @@ while ($true) {
     if ($idx -lt 0) { $idx = 0 }
     $r = $refs[$idx]
     $files = Build-Variants $idx
-    $entry = [ordered]@{ id = $r.id; lang = $r.lang; reference = $r.reference; variants = $files; stt = $null }
+    $entry = [ordered]@{ id = $r.id; lang = $r.lang; reference = $r.reference; tts = $r.tts; variants = $files; stt = $null }
     # перезаписываем entry в report
     $newSamples = @()
     foreach ($s in $script:report.samples) { if ($s.id -ne $r.id) { $newSamples += $s } }
@@ -554,7 +683,7 @@ while ($true) {
         if ($idx -ge $refs.Count) { break }
         continue
     }
-    Write-Host 'Кнопки: [1]orig22 [2]r16 [3]norm22 [4]r16norm [5]low8 | [p]play all | [a]STT all | [n]next [b]back [q]quit'
+    Write-Host 'Кнопки: [1]orig [2]r16 [3]norm [4]r16norm [5]low8 | [p]play all | [a]STT all | [n]next [b]back [q]quit'
     $key = (Read-Host 'выбор').Trim().ToLowerInvariant()
     if ($key -eq 'q') { break }
     elseif ($key -eq 'n') { $idx++ }

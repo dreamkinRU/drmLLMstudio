@@ -21,13 +21,15 @@
 .PARAMETER RuCount       Сколько RU фраз (по умолчанию 24).
 .PARAMETER EnCount       Сколько EN фраз (по умолчанию 16).
 .PARAMETER SkipDownload  Не скачивать зависимости заново (использовать то, что уже лежит в Downloads).
+.PARAMETER TtsEngine     auto (default): SAPI-голос языка, иначе piper/sherpa-onnx модель из VoiceRoot; sapi — только SAPI; piper — только piper.
 #>
 [CmdletBinding()]
 param(
     [int]$Threads = 4,
     [int]$RuCount = 24,
     [int]$EnCount = 16,
-    [switch]$SkipDownload
+    [switch]$SkipDownload,
+    [string]$TtsEngine = 'auto'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -264,9 +266,8 @@ function Select-SapiVoice([string]$lang) {
 }
 $ruVoice = Select-SapiVoice 'ru'
 $enVoice = Select-SapiVoice 'en'
-if (-not $ruVoice) { throw 'Не найден русский SAPI-голос (Language=419). Установите голос: Параметры > Время и язык > Речь > Русский.' }
-if (-not $enVoice) { throw 'Не найден английский SAPI-голос (Language=409).' }
-Write-Log ('SAPI voices: ru=' + $ruVoice.GetDescription() + ' | en=' + $enVoice.GetDescription())
+if ($ruVoice) { Write-Log ('SAPI voice ru=' + $ruVoice.GetDescription()) } else { Write-Log 'SAPI: русский голос (Language=419) не найден — попробуем piper' }
+if ($enVoice) { Write-Log ('SAPI voice en=' + $enVoice.GetDescription()) } else { Write-Log 'SAPI: английский голос (Language=409) не найден — попробуем piper' }
 function Invoke-SapiWav([string]$Text, [string]$OutWav, $Voice) {
     if (Test-Path -LiteralPath $OutWav) { Remove-Item -LiteralPath $OutWav -Force }
     $sapi.Voice = $Voice
@@ -280,6 +281,115 @@ function Invoke-SapiWav([string]$Text, [string]$OutWav, $Voice) {
     if (-not (Test-Path -LiteralPath $OutWav)) { throw "SAPI не создал WAV: $OutWav" }
     $sz = (Get-Item -LiteralPath $OutWav).Length
     if ($sz -le 44) { throw "SAPI WAV пустой ($sz байт): $OutWav" }
+}
+
+# ---------- fallback TTS: piper/sherpa-onnx из VoiceRoot (если SAPI-голоса нет) ----------
+function Find-TtsExe {
+    $found = @()
+    try { $found = Get-ChildItem -LiteralPath $VoiceRoot -Recurse -Depth 6 -Filter 'sherpa-onnx-offline-tts.exe' -File -ErrorAction SilentlyContinue } catch {}
+    if ($found.Count -eq 0) { return $null }
+    return ($found | Sort-Object { $_.FullName.Length } | Select-Object -First 1).FullName
+}
+function New-PiperModelEntry([string]$Dir) {
+    $dir = (Resolve-Path -LiteralPath $Dir).Path
+    $tokens = Join-Path $dir 'tokens.txt'
+    if (-not (Test-Path -LiteralPath $tokens -PathType Leaf)) { return $null }
+    $onnx = $null
+    foreach ($name in @('model.onnx', 'model.int8.onnx')) {
+        $c = Join-Path $dir $name
+        if (Test-Path -LiteralPath $c -PathType Leaf) { $onnx = $c; break }
+    }
+    if (-not $onnx) {
+        $c = Get-ChildItem -LiteralPath $dir -Filter '*.onnx' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($c) { $onnx = $c.FullName }
+    }
+    if (-not $onnx) { return $null }
+    $dataDir = Join-Path $dir 'espeak-ng-data'
+    if (-not (Test-Path -LiteralPath $dataDir -PathType Container)) { $dataDir = $null }
+    if (-not $dataDir) { return $null }
+    $lang = 'auto'
+    $dn = (Split-Path -Leaf $dir).ToLowerInvariant()
+    if ($dn -match 'ru|irina|dmitri|denis|ruslan') { $lang = 'ru' }
+    elseif ($dn -match 'en|amy|lessac|ryan|english') { $lang = 'en' }
+    return [ordered]@{ Name = (Split-Path -Leaf $dir); Lang = $lang; Dir = $dir; ModelFile = $onnx; TokensFile = $tokens; DataDir = $dataDir }
+}
+function Find-PiperModels {
+    $tokens = @()
+    try { $tokens = Get-ChildItem -LiteralPath $VoiceRoot -Recurse -Depth 6 -Filter 'tokens.txt' -File -ErrorAction SilentlyContinue } catch {}
+    $models = @(); $seen = @{}
+    foreach ($t in $tokens) {
+        $dir = $t.DirectoryName
+        if ($seen.ContainsKey($dir)) { continue }
+        $seen[$dir] = $true
+        $m = New-PiperModelEntry $dir
+        if ($m) { $models += $m }
+    }
+    return $models
+}
+function ConvertTo-AcpArg([string]$Text) {
+    # argv-doubleenc: UTF-8 байты фразы как строка ACP; CRT дочернего процесса вернёт ровно те же байты (валидный UTF-8 для sherpa-onnx)
+    $enc = [Text.Encoding]::GetEncoding($acp)
+    return $enc.GetString([Text.Encoding]::UTF8.GetBytes($Text))
+}
+function Quote-Arg([string]$S) { return '"' + ($S -replace '"', '""') + '"' }
+function Invoke-Native([string]$FileName, [string]$Arguments, [int]$TimeoutSeconds, [string]$WorkDir) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $FileName
+    $psi.Arguments = $Arguments
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    if ($WorkDir) { $psi.WorkingDirectory = $WorkDir }
+    $p = New-Object System.Diagnostics.Process
+    $p.StartInfo = $psi
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $null = $p.Start()
+    $timedOut = $false
+    $finished = $p.WaitForExit([int]($TimeoutSeconds * 1000))
+    if (-not $finished) {
+        $timedOut = $true
+        try { $p.Kill() } catch {}
+        try { $null = $p.WaitForExit(5000) } catch {}
+    }
+    $stdout = ''
+    $stderr = ''
+    try { $stdout = $p.StandardOutput.ReadToEnd() } catch {}
+    try { $stderr = $p.StandardError.ReadToEnd() } catch {}
+    $sw.Stop()
+    $exitCode = $null
+    if (-not $timedOut) { try { $exitCode = $p.ExitCode } catch {} }
+    try { $p.Dispose() } catch {}
+    return [ordered]@{ exitCode = $exitCode; timedOut = $timedOut; wallMs = [int]$sw.ElapsedMilliseconds; stdout = $stdout; stderr = $stderr }
+}
+$TtsExe = $null
+$piperModels = @()
+if ($TtsEngine -ne 'sapi') {
+    $TtsExe = Find-TtsExe
+    if ($TtsExe) {
+        $piperModels = @(Find-PiperModels)
+        Write-Log ('piper: exe=' + $TtsExe + ' models=' + $piperModels.Count + ' [' + (($piperModels | ForEach-Object { $_.Name + ':' + $_.Lang }) -join ', ') + ']')
+    } else { Write-Log 'piper: sherpa-onnx-offline-tts.exe не найден в VoiceRoot' }
+}
+$script:ttsUsed = @{}
+function Invoke-SampleWav([string]$Lang, [string]$Text, [string]$OutWav) {
+    $v = $null
+    if ($Lang -eq 'ru') { $v = $ruVoice } else { $v = $enVoice }
+    if ($v) {
+        Invoke-SapiWav $Text $OutWav $v
+        $script:ttsUsed[$Lang] = 'sapi:' + $v.GetDescription()
+        return
+    }
+    if ($TtsEngine -ne 'sapi' -and $piperModels.Count -gt 0) {
+        $m = @($piperModels | Where-Object { $_.Lang -eq $Lang }) | Select-Object -First 1
+        if (-not $m) { $m = $piperModels | Select-Object -First 1 }
+        Invoke-PiperWav $m $Text $OutWav
+        $script:ttsUsed[$Lang] = 'piper:' + $m.Name
+        return
+    }
+    $lcid = '409'
+    if ($Lang -eq 'ru') { $lcid = '419' }
+    throw ('нет TTS для языка ' + $Lang + ': ни SAPI-голоса (Language=' + $lcid + '), ни piper-модели в ' + $VoiceRoot + '. Установите RU-голос SAPI или положите модель piper (tokens.txt+*.onnx+espeak-ng-data) в VoiceRoot.')
 }
 
 # ---------- пересэмплирование WAV в 16000 Гц моно PCM16 (линейная интерполяция) ----------
@@ -345,7 +455,7 @@ function Add-Sample([string]$Lang, [string]$Text) {
     $raw = Join-Path $Samples ($id + '.22k.wav')
     $wav = Join-Path $Samples ($id + '.wav')
     Write-Log ("synth " + $id + ' ' + $Text)
-    Invoke-SapiWav $Text $raw ($ruVoice, $enVoice)[[int]($Lang -eq 'en')]
+    Invoke-SampleWav $Lang $Text $raw
     Convert-WavTo16k $raw $wav
     Remove-Item -LiteralPath $raw -Force
     $script:refs += [ordered]@{ id = $id; lang = $Lang; wav = $wav; reference = $Text }
@@ -423,6 +533,7 @@ $verdict = [ordered]@{
 $report = [ordered]@{
     schema = 2; tool = 'drm-voice-scale-test.ps1 (one-click)'; finishedUtc = (Get-Date).ToUniversalTime().ToString('o')
     host = [ordered]@{ consoleCodePage = (& chcp | Out-String).Trim(); ansiCodePage = $acp; psVersion = $PSVersionTable.PSVersion.ToString(); threads = $Threads }
+    tts = $script:ttsUsed
     engines = [ordered]@{ tinyasr = [ordered]@{ exe = $ProbeExe; model = $TinyModel; vad = $Vad }; whisper = [ordered]@{ exe = $WhisperExe; model = $WhisperModel } }
     fingerprints = $cmp.fingerprints
     verdict = $verdict
