@@ -27,10 +27,10 @@ type HistoryItem = HistoryEntry;
 type SavedDialogue = HistoryRecord;
 type DialoguePage = HistoryPage;
 type ActiveGeneration = CancelGenerationParams;
-type Page = "chat" | "overview" | "settings" | "obs";
+type Page = "chat" | "overview" | "settings" | "obs" | "voice" | "models";
 type CatalogNotice = { kind: "ready" | "cache" | "offline" | "error"; text: string };
 const MODEL_MUTATION_DETAIL = "GGUF изменился после регистрации; старый SHA-256 сброшен. Нажмите «Перерегистрировать GGUF», чтобы проверить файл заново.";
-const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Модели и ресурсы",status:"Система и безопасность",plugins:"Плагины Visual"};
+const names: Record<PanelId,string> = {console:"Рабочая консоль",hardware:"Ресурсы и оборудование",status:"Система и безопасность",plugins:"Плагины Visual"};
 const turnStateLabel:Record<string,string>={completed:"Завершено",cancelled:"Остановлено",failed:"Ошибка",interrupted:"Прервано",finished:"Завершено",streaming:"Генерация",created:"Подготовка",stopping:"Остановка"};
 export function useChat(services: ChatServices){
  const { core: coreAdapter, isNativeHost, createSession: createNativeSession,
