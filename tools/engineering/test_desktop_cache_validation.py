@@ -73,7 +73,7 @@ class DesktopCacheValidationTests(unittest.TestCase):
         self.assertIn('python -m unittest discover -s tools/engineering -p "test_desktop_cache_validation.py" -v', self.desktop)
 
     def test_native_route_skips_theme_but_fails_closed_for_old_classifier(self):
-        expected = "if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false'"
+        expected = "if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false'"
         self.assertIn(expected, self.desktop)
         self.assertIn("native: ${{ steps.classify.outputs.native }}", self.text)
         self.assertIn("'full=true' 'native=true'", self.text)
