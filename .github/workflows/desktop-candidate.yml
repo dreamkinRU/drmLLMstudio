@@ -52,7 +52,7 @@ jobs:
             echo 'Trusted classifier unavailable; full CI required'
           fi
   zero_rebuild:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.head_ref == 'engineering/cache-isolation-20261224' && github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.head_ref == 'engineering/cache-isolation-20261224' && github.event.pull_request.head.repo.full_name == github.repository
     needs: scope
     runs-on: ubuntu-latest
     permissions:
@@ -93,7 +93,7 @@ jobs:
           if-no-files-found: error
   desktop:
     needs: scope
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false'
     runs-on: windows-2025-vs2026
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.disable_cache && 60 || 30 }}
     steps:
@@ -658,7 +658,7 @@ jobs:
           retention-days: 14
 
   publish:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [scope, desktop]
     runs-on: ubuntu-latest
     permissions:
@@ -692,7 +692,7 @@ jobs:
 
 
   modular_package:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'preview/modular-delivery-20261224' || github.head_ref == 'vibe/modular-preview-924f2c' || github.head_ref == 'vibe/modular-channel-skin-4b21c1')
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'preview/modular-delivery-20261224' || github.head_ref == 'vibe/modular-preview-924f2c' || github.head_ref == 'vibe/modular-channel-skin-4b21c1')
     needs: [scope, desktop]
     runs-on: ubuntu-latest
     permissions:
@@ -731,7 +731,7 @@ jobs:
           retention-days: 14
 
   publish_preview:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
     needs: [scope, desktop]
     runs-on: ubuntu-latest
     permissions:
@@ -761,7 +761,7 @@ jobs:
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
   accept_preview_update:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/')
     needs: [scope, publish_preview]
     runs-on: windows-2025-vs2026
     timeout-minutes: 10
@@ -846,7 +846,7 @@ jobs:
           Get-Process drmLLMstudio -ErrorAction SilentlyContinue | Stop-Process -Force
 
   publish_modular_preview:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
     needs: [scope, modular_package]
     runs-on: ubuntu-latest
     permissions:
@@ -877,7 +877,7 @@ jobs:
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
   accept_modular_preview_update:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'preview/modular-delivery-20261224'
     needs: [scope, publish_modular_preview]
     runs-on: windows-2025-vs2026
     timeout-minutes: 10
@@ -897,7 +897,7 @@ jobs:
           ./apps/desktop/scripts/accept_modular_release.ps1 -BaselineTag 'preview-v0.1.17-716' -TargetTag $tag -CurrentVersion '0.1.17'
 
   modular_publish_verify:
-    if: needs.scope.outputs.full == 'true' && github.head_ref != 'vibe/u07-voice-probe-766af6' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'vibe/modular-publish-4b21c1'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.native != 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'vibe/modular-publish-4b21c1'
     needs: [scope]
     runs-on: windows-2025-vs2026
     timeout-minutes: 20

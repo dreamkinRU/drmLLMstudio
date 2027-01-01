@@ -1,7 +1,6 @@
 name: Voice probe fast
 # U07 lane lightweight gate (#508 lease, #560): Node unit tests + PS1 BOM check only.
-# Heavy compiled gates are skipped on the dedicated voice branch (job guards in
-# core-candidate.yml / desktop-candidate.yml); CPU/model runs stay owner-authorized.
+# Ускоренный тест голоса не заменяет проверки при интеграции в main.
 on:
   push:
     branches:
