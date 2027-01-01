@@ -210,3 +210,34 @@ test("polling восстанавливает соединение после н�
   assert.deepEqual(f.calls.mount, ["./ready/app.js"]);
   assert.match(f.badge.textContent, /ready/);
 });
+
+test("DEV индикатор показывает ветку, SHA и версию из status", async () => {
+  const sha = "a".repeat(40);
+  const f = fixture({
+    status: () => ({
+      ok: true,
+      json: async () => ({ ...next("ready"), branch: "develop", sha, version: "0.1.51", lastLatencyMs: null }),
+    }),
+  });
+  await f.client.update();
+  assert.match(f.badge.textContent, /develop/);
+  assert.match(f.badge.textContent, /aaaaaaaa/);
+  assert.match(f.badge.textContent, /0\.1\.51/);
+  assert.equal(f.badge.title, `DEV develop · ${sha} · 0.1.51`);
+});
+
+test("смена ветки источника показывается без применения чужого bundle", async () => {
+  const f = fixture({
+    status: () => ({
+      ok: true,
+      json: async () => ({
+        ...next("ready"), branch: "develop", sha: "a".repeat(40), lastLatencyMs: null,
+        mismatch: { branch: "feature/other", pinnedBranch: "develop", configChanged: false, contract: null, pinnedContract: null },
+      }),
+    }),
+  });
+  await f.client.update();
+  assert.match(f.badge.textContent, /feature\/other/);
+  assert.match(f.badge.textContent, /отдельную DEV-сессию/);
+  assert.deepEqual(f.calls.mount, []);
+});

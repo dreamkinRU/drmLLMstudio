@@ -13,7 +13,7 @@ import type { Overrides } from "../../../../packages/visual/foundation.mjs";
 import { runRules } from "../../../../packages/visual/rules.mjs";
 import { createRenderScheduler } from "../../../../packages/visual/plugins/drmrender/index.mjs";
 import { readLocalPreference, saveLocalPreference } from "../platform/preferences";
-import { devBoolean, devEnabled, devPage, devString, readDevSnapshot, writeDevSnapshot, type StudioPage as Page } from "../platform/devState";
+import { devBoolean, devEnabled, devInference, devPage, devString, devScroll, readDevSnapshot, writeDevSnapshot, type StudioPage as Page } from "../platform/devState";
 import { updateLabel, previewPublishedLabel, installedBuildLabel, type UpdateResult, type PreviewRelease } from "../platform/updates";
 import { inferencePlan, isModelMutationError, isModelPath, type LocalModel, type ModelCandidate, type InferenceSettings } from "../models/plan";
 import { readCatalogCache, writeCatalogCache } from "../models/catalogCache";
@@ -90,21 +90,23 @@ export function useChat(services: ChatServices){
  const [livePrompt,setLivePrompt]=useState("");
  const [liveGenerationId,setLiveGenerationId]=useState("");
  const [telemetryOpen,setTelemetryOpen]=useState(()=>devBoolean(snapshot.telemetryOpen,false));
+ const defaultInference: InferenceSettings={backend:"auto",context:8192,maxNewTokens:2048,threads:8,gpuLayers:1024,responseMode:"fast"};
+ const [inferenceSettings,setInferenceSettings]=useState<InferenceSettings>(()=>devEnabled()?devInference(snapshot.inferenceSettings,defaultInference):defaultInference);
  useEffect(()=>{if(devEnabled())writeDevSnapshot({active,draft,overrides,draftOverrides})},[active,draft,overrides,draftOverrides]);
- useEffect(()=>{if(devEnabled())writeDevSnapshot({page,tab,promptText,drawer,consoleOpen,modelSettingsOpen,telemetryOpen})},[page,tab,promptText,drawer,consoleOpen,modelSettingsOpen,telemetryOpen]);
+ useEffect(()=>{if(devEnabled())writeDevSnapshot({page,tab,promptText,drawer,consoleOpen,modelSettingsOpen,telemetryOpen,inferenceSettings})},[page,tab,promptText,drawer,consoleOpen,modelSettingsOpen,telemetryOpen,inferenceSettings]);
  useEffect(()=>{
    if(!devEnabled())return;
-   const flush=()=>writeDevSnapshot({page,tab,promptText,drawer,consoleOpen,modelSettingsOpen,telemetryOpen,active,draft,overrides,draftOverrides});
+   const flush=()=>{
+     const scroll=threadRef.current?.scrollTop;
+     writeDevSnapshot({page,tab,promptText,drawer,consoleOpen,modelSettingsOpen,telemetryOpen,active,draft,overrides,draftOverrides,inferenceSettings,...(typeof scroll==="number"?{threadScroll:scroll}:{})});
+   };
    window.addEventListener("drm-dev-flush",flush);
    return()=>window.removeEventListener("drm-dev-flush",flush);
- },[page,tab,promptText,drawer,consoleOpen,modelSettingsOpen,telemetryOpen,active,draft,overrides,draftOverrides]);
+ },[page,tab,promptText,drawer,consoleOpen,modelSettingsOpen,telemetryOpen,active,draft,overrides,draftOverrides,inferenceSettings]);
  const threadRef=useRef<HTMLDivElement>(null);
  const followThread=useRef(true);
  const lastDeltaSeq=useRef<bigint>(0n);
 const pendingDeltaRef=useRef<Map<bigint,string>>(new Map());
- const [inferenceSettings,setInferenceSettings]=useState<InferenceSettings>({
-   backend:"auto",context:8192,maxNewTokens:2048,threads:8,gpuLayers:1024,responseMode:"fast"
- });
  const activeLocalRef=useRef<ActiveGeneration|null>(null);
  const startingLocalRef=useRef(false);
  const generationStartingRef=useRef(false);
@@ -167,6 +169,17 @@ const pendingDeltaRef=useRef<Map<bigint,string>>(new Map());
  },[isNativeHost,readPerformance]);
  const {sessionId,setSessionId,sessions,setSessions,sessionsBusy,history,setHistory,historyBusy,nextHistory,setNextHistory,selectedSessionRef,historyRequest,sessionRequest,dialoguePage,setDialoguePage,historyError,setHistoryError,recentTurns,setRecentTurns,pageBusy,setPageBusy,dialogue,setDialogue,createSession,refreshSessions,openDialogue,loadDialoguePage,selectSession,loadHistory}=useSessions({adapter:coreAdapter,services,notify,mounted,generationStartingRef,activeLocalRef,followThread,threadRef,setGenerationError,setLivePrompt,setLiveText,setLiveGenerationId,setLiveTerminal,setNativeMetrics,liveText,livePrompt,liveGenerationId,liveTerminal,page,generating});
  useEffect(()=>{mounted.current=true;void refreshStatus();return()=>{mounted.current=false;sessionRequest.current++;historyRequest.current++}},[refreshStatus]);
+ const devScrollRestore=useRef<number|null>(devEnabled()?devScroll(snapshot.threadScroll):null);
+ useEffect(()=>{
+   if(!devEnabled())return;
+   const pending=devScrollRestore.current;
+   if(pending===null)return;
+   const element=threadRef.current;
+   if(!element||!dialoguePage)return;
+   element.scrollTop=pending;
+   followThread.current=element.scrollHeight-element.scrollTop-element.clientHeight<64;
+   devScrollRestore.current=null;
+ },[dialoguePage]);
  async function scanLocalModels(known=false){
    if(modelScanBusy||generating||(!known&&!modelDirectory.trim()))return;
    const scope=known?"":modelDirectory.trim();

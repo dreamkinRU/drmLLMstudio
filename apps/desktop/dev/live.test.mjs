@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { follow, options, readEndpoint, ready, serve, store } from "./live.mjs";
+import { follow, options, readEndpoint, readVersion, ready, serve, store } from "./live.mjs";
 import { requestRestart } from "./native.mjs";
 
 function session(t) {
@@ -234,4 +234,71 @@ test("contract v2 stale frontend result не публикует running status",
   await tick();
   assert.equal(bundles.status().code, undefined);
   assert.equal(existsSync(join(dir, "running.json")), false);
+});
+
+test("readVersion читает версию из tauri.conf.json, package.json и Cargo.toml", t => {
+  const dir = mkdtempSync(join(tmpdir(), "studio-version-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(readVersion(dir), null);
+  const tauri = join(dir, "apps/desktop/src-tauri");
+  mkdirSync(tauri, { recursive: true });
+  writeFileSync(join(tauri, "Cargo.toml"), "[package]\nname = \"drm\"\nversion = \"0.2.0\"\n");
+  assert.equal(readVersion(dir), "0.2.0");
+  writeFileSync(join(dir, "apps/desktop/package.json"), JSON.stringify({ version: "0.3.0" }));
+  assert.equal(readVersion(dir), "0.3.0");
+  writeFileSync(join(tauri, "tauri.conf.json"), JSON.stringify({ version: "0.1.51" }));
+  assert.equal(readVersion(dir), "0.1.51");
+  writeFileSync(join(tauri, "tauri.conf.json"), "{bad");
+  assert.equal(readVersion(dir), "0.3.0");
+  writeFileSync(join(dir, "apps/desktop/package.json"), JSON.stringify({ version: 42 }));
+  assert.equal(readVersion(dir), "0.2.0");
+});
+
+test("DEV status публикует ветку, SHA и версию для индикатора", async t => {
+  const { dir, write } = session(t);
+  const sha = "a".repeat(40);
+  const source = join(dir, "worktrees", sha);
+  mkdirSync(join(source, "apps/desktop/src-tauri"), { recursive: true });
+  writeFileSync(join(source, "apps/desktop/src-tauri/tauri.conf.json"), JSON.stringify({ version: "0.1.51" }));
+  write({
+    contract: "dbm-dev-contract-v2", sourcePath: `worktrees/${sha}`,
+    kind: "frontend", changedPaths: ["apps/desktop/src/StudioApp.tsx"],
+  });
+  const bundles = store();
+  const tick = follow(dir, bundles, async () => ({ outputFiles: files() }));
+  await tick();
+  const status = bundles.status();
+  assert.equal(status.branch, "develop");
+  assert.equal(status.sha, sha);
+  assert.equal(status.version, "0.1.51");
+  assert.equal(status.mismatch, undefined);
+  assert.equal(status.source, "develop · aaaaaaaa");
+});
+
+test("смена ветки или конфигурации видна как mismatch без пересборки и смешивания", async t => {
+  const { dir, write } = session(t);
+  const bundles = store();
+  let calls = 0;
+  const tick = follow(dir, bundles, async () => {
+    calls++;
+    return { outputFiles: files() };
+  });
+  await tick();
+  assert.equal(calls, 1);
+  assert.equal(bundles.status().mismatch, undefined);
+  write({ branch: "feature/other" });
+  await tick();
+  assert.equal(calls, 1);
+  assert.equal(bundles.status().mismatch.branch, "feature/other");
+  assert.equal(bundles.status().mismatch.pinnedBranch, "develop");
+  assert.equal(bundles.status().mismatch.configChanged, false);
+  write({ configSha256: "e".repeat(64) });
+  await tick();
+  assert.equal(calls, 1);
+  assert.equal(bundles.status().mismatch.configChanged, true);
+  write({ sha: "c".repeat(40) });
+  await tick();
+  assert.equal(calls, 2);
+  assert.equal(bundles.status().mismatch, undefined);
+  assert.equal(bundles.status().sha, "c".repeat(40));
 });
