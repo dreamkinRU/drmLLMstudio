@@ -33,6 +33,19 @@ class ScopeGateTests(unittest.TestCase):
                 self.assertFalse(result["full"])
                 self.assertEqual(result["dod"], "strict")
 
+    def test_rc_release_files_keep_strict_dod(self):
+        for path in (
+            ".github/workflows/rc-candidate.yml",
+            ".github/workflows/stable-rc-dry-run.yml",
+            ".github/workflows/stable-rc-publish.yml",
+            "tools/engineering/rc_release.py",
+        ):
+            with self.subTest(path=path):
+                result = classify_paths([path], {"small"}, "pull_request")
+                self.assertTrue(result["full"])
+                self.assertTrue(result["release"])
+                self.assertEqual(result["dod"], "strict")
+
     def test_mixed_docs_and_code_requires_full_without_label(self):
         result = classify_paths(["README.md", "apps/desktop/src/hook.ts"], set(), "pull_request")
         self.assertTrue(result["full"])
