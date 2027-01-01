@@ -27,8 +27,10 @@ EXPECTED = {
     ("chat", "."), ("chat", "models"),
     ("components", "."), ("components", "chat"), ("components", "hooks"),
     ("components", "models"), ("components", "adapters"),
+    ("components", "visual"),  # #573: VoicePanel reuses visual blocks
     ("hooks", "."), ("hooks", "chat"), ("hooks", "models"),
     ("hooks", "platform"), ("hooks", "visual"),
+    ("models", "platform"),  # #573: voiceSettings persists via platform/preferences
 }
 
 IMPORT_RE = re.compile(r"""(?:from\s*|import\s*\(\s*|import\s+)["']([^"']+)["']""")
