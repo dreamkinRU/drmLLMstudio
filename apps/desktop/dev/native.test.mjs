@@ -102,6 +102,16 @@ function fixture(t, behavior = {}) {
 
 const idle = (state, now = Date.now()) => updateLifecycle(state, { busy: false, generating: false, native: true }, now);
 
+test("Runtime нельзя снять последующим изменением Core или shell", async t => {
+  const f = fixture(t);
+  for (const path of ["tools/llama-native/worker.rs", "crates/core/lib.rs", "apps/desktop/src-tauri/src/main.rs"]) {
+    markChanged(f.state, path);
+  }
+  assert.equal(f.state.restartRequired, "runtime");
+  assert.equal(await f.supervisor.buildNow(), false);
+  assert.equal(f.builds.length, 0);
+});
+
 test("изменения разделяются на frontend, shell, Core и Runtime", () => {
   assert.equal(classifyChange("apps/desktop/src/StudioApp.tsx"), "frontend");
   assert.equal(classifyChange("packages/visual/skin/SkinStudio.tsx"), "frontend");

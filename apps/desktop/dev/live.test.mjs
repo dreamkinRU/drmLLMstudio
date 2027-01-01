@@ -89,6 +89,25 @@ test("замена исходников во время сборки и смен
   assert.equal(calls, 2);
 });
 
+test("повторные атомарные замены ready передаются supervisor даже без fs.watch", async t => {
+  const { renameSync } = await import("node:fs");
+  const { dir, write } = session(t);
+  let changes = 0;
+  const tick = follow(dir, store(), async () => ({ outputFiles: files() }), "native", () => changes++);
+  for (const letter of ["a", "b", "c"]) {
+    const sha = letter.repeat(40);
+    mkdirSync(join(dir, "worktrees", sha), { recursive: true });
+    write({ sha, kind: "native", contract: "dbm-dev-contract-v2", sourcePath: "worktrees/" + sha, changedPaths: [] });
+    const path = join(dir, "ready.json");
+    writeFileSync(path + ".tmp", readFileSync(path));
+    renameSync(path + ".tmp", path);
+    await tick();
+    await tick();
+    assert.equal(JSON.parse(readFileSync(join(dir, "running.json"))).readySha, sha);
+  }
+  assert.equal(changes, 3);
+});
+
 test("CSS обновляется отдельно, ошибка сохраняет сборку, worker меняет код", () => {
   const bundles = store();
   bundles.publish(files(), "1");

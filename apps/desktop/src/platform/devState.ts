@@ -19,7 +19,7 @@ declare const process: { env: { NODE_ENV?: string } };
 const storageKey = "drmLLMstudio.dev.snapshot";
 
 export function devEnabled(): boolean {
-  return typeof process !== "undefined" && process.env.NODE_ENV === "development";
+  return process.env.NODE_ENV === "development";
 }
 
 export function readDevSnapshot(): DevSnapshot {

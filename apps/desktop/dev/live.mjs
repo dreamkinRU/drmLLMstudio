@@ -128,16 +128,25 @@ export function store() {
   };
 }
 
-export function follow(session, bundles, compile, mode = "browser") {
-  let last, pinned;
+export function follow(session, bundles, compile, mode = "browser", onReady = () => {}) {
+  let last, pinned, lastMarker;
   return async function check() {
+    // Дешёвая проверка в простое. Чтение новой ревизии по-прежнему требует всех reparse guards.
+    let marker;
+    try {
+      const stat = lstatSync(join(session, "ready.json"), { bigint: true });
+      marker = [stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size].join(":");
+      if (marker === lastMarker) return;
+    } catch { return; }
     const before = ready(session);
     if (!before || before.sha === last) return;
     pinned ??= before;
     if (pinned.branch !== before.branch || pinned.config !== before.config) return;
+    if (pinned.contract !== before.contract) return;
+    onReady();
     const stale = () => {
       const after = ready(session);
-      return !after || after.branch !== pinned.branch || after.config !== pinned.config || after.sha !== before.sha || after.sourcePath !== before.sourcePath;
+      return !after || after.branch !== pinned.branch || after.config !== pinned.config || after.contract !== pinned.contract || after.sha !== before.sha || after.sourcePath !== before.sourcePath;
     };
     const sourceAt = Date.now();
     const started = performance.now();
@@ -171,6 +180,7 @@ export function follow(session, bundles, compile, mode = "browser") {
       bundles.fail();
     }
     last = before.sha;
+    lastMarker = marker;
   };
 }
 
@@ -332,8 +342,9 @@ async function start(args) {
   const bundles = store();
   let ctx = null;
   let timer = null;
+  let supervisor = null;
   if (session) {
-    const check = follow(resolve(session), bundles, undefined, native ? "native" : "browser");
+    const check = follow(resolve(session), bundles, undefined, native ? "native" : "browser", () => supervisor?.acceptReady());
     const tick = async () => {
       await check();
       timer = setTimeout(tick, 500);
@@ -354,7 +365,6 @@ async function start(args) {
   }
   const address = endpoint(session ? resolve(session) : null);
   const { server, prefix } = serve(bundles, { prefix: address.prefix, native: Boolean(native) });
-  let supervisor = null;
   server.listen(address.port, "127.0.0.1", () => {
     const port = server.address().port;
     saveEndpoint(session ? resolve(session) : null, port, prefix);

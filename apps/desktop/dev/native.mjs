@@ -64,7 +64,8 @@ export function classifyChange(path) {
 export function markNativeKind(state, kind) {
   if (nativeKinds.has(kind)) {
     state.revision += 1;
-    state.restartRequired = kind;
+    // Runtime/Shader требует отдельного подтверждения даже в смешанной ревизии.
+    if (state.restartRequired !== "runtime") state.restartRequired = kind;
     state.restartPrepared = false;
     state.restartRequested = false;
     state.restartAccepted = false;
@@ -702,7 +703,7 @@ export function createNativeSupervisor(options) {
     return true;
   };
 
-  for (const target of nativeTargets(root)) {
+  for (const target of initialReady?.contract === DEV_CONTRACT_V2 ? [] : nativeTargets(root)) {
     if (!existsSync(target)) continue;
     try {
       const directory = lstatSync(target).isDirectory();
@@ -724,20 +725,26 @@ export function createNativeSupervisor(options) {
   const readyPath = join(session, "ready.json");
   let observedReady = initialReady;
   const acceptReady = () => {
+    if (closed) return;
     const next = readySession(session);
     if (!next || next.sha === observedReady?.sha) return;
+    if (initialReady && (next.branch !== initialReady.branch || next.config !== initialReady.config ||
+        next.contract !== initialReady.contract)) return;
     observedReady = next;
     if (next.contract === DEV_CONTRACT_V2) {
       let marked = false;
       for (const path of next.changedPaths) marked = nativeKinds.has(markChanged(state, path)) || marked;
       if (!marked && next.kind === "native") markNativeKind(state, "core");
-      if (!marked && next.kind === "runtime") markNativeKind(state, "runtime");
+      if (next.kind === "runtime") markNativeKind(state, "runtime");
     }
     if (state.restartRequired) scheduleBuild();
   };
   if (existsSync(readyPath)) {
     try {
-      const watcher = watchPath(readyPath, { recursive: false }, acceptReady);
+      // Замена ready.json через rename меняет inode. Наблюдаем каталог.
+      const watcher = watchPath(session, { recursive: false }, (_event, file) => {
+        if (!file || String(file) === "ready.json") acceptReady();
+      });
       watchers.push(watcher);
     } catch (error) {
       output.error(`DEV: наблюдение ready.json недоступно: ${error.message}`);
