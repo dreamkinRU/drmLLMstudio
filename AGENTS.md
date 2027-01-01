@@ -17,6 +17,8 @@ Visual: [packages/visual/AGENTS.md](packages/visual/AGENTS.md). Другие о�
 
 [Регламент разработки drmLLMstudio](docs/engineering/DEVELOPMENT_REGULATION.md) определяет обязательный инженерный цикл и заменяет прежние предложения о координации внешних исполнителей через MASTER/WORKER. Продуктовые полномочия, профильные ограничения и независимые acceptance gates сохраняются. Не делегировать работу внешним агентам или ПК без отдельного разрешения владельца.
 
+Для совместных пакетов A1–A4 обязательны [TEAM_PROTOCOL](TEAM_PROTOCOL.md): интерфейс Live DEV contract v2, complete frozen aggregate review, CAS/подписи, классы доказательств и порядок независимой интеграции обоих репозиториев.
+
 ## R1 / First Console — обязательная передача знаний
 
 Перед изменением trust, native runtime, AppContainer, Windows ACL, sandbox-compat, DRM/DRMF, inference либо release readiness обязательно прочитать [R1 agent handoff](docs/engineering/R1_AGENT_HANDOFF.md), [R1 evidence ledger](docs/engineering/R1_EVIDENCE_LEDGER.md) и [R1 native acceptance plan](docs/engineering/R1_NATIVE_ACCEPTANCE_PLAN.md). R1 остаётся **BLOCKED** до фактической независимой Windows-приёмки. Не считать локальные Python/source-invariant PASS доказательством SEC-01/TRUST-01. После каждого фактического изменения обновлять документы, ссылки на commit/run/job/log и не закрывать незавершённые gates. Эти документы — доказательства R1, а не текущая очередь; актуальное состояние запрашивается через [STATE_SOURCE](docs/engineering/STATE_SOURCE.md). Они не предоставляют новых прав на merge, изменения защищённых веток или выпуск.
