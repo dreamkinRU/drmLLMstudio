@@ -113,3 +113,14 @@ test("примитивы snapshot проверяют тип и allowed values", 
   assert.equal(module.devBoolean(false, true), false);
   assert.equal(module.devBoolean("false", true), true);
 });
+
+test("после перезапуска DEV восстанавливает Голос и Модели", async () => {
+  const module = await load("development");
+  withStorage(storage(), () => {
+    for (const page of ["chat", "overview", "settings", "obs", "voice", "models"]) {
+      module.writeDevSnapshot({ page });
+      assert.equal(module.devPage(module.readDevSnapshot().page), page);
+    }
+    for (const unknown of [null, {}, "removed"]) assert.equal(module.devPage(unknown), "chat");
+  });
+});

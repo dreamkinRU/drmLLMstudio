@@ -50,3 +50,10 @@ export function devString(value: unknown, fallback: string, allowed?: readonly s
 export function devBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
+
+const pages = ["chat", "overview", "settings", "obs", "voice", "models"] as const;
+export type StudioPage = typeof pages[number];
+
+export function devPage(value: unknown): StudioPage {
+  return pages.find(page => page === value) ?? "chat";
+}
