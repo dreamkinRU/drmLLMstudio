@@ -61,3 +61,7 @@ One push-triggered workflow on the candidate branch, independent of Studio build
 The report has no raw transcripts, separates cold process RTF from tinyasr internal compute RTF, and records input hashes. No quantitative quality acceptance threshold is implied by successful process execution. The physical corpus (speech from multiple speakers, full transcriptions, commands, noise/silence/mixed language, LLM contention) remains required.
 
 Owner clarification: product RU/EN only. Historical DE observations remain evidence, never a current fixture or extra model requirement. Automatic language detection and RU/EN code-switching remain unverified.
+
+## Stream latency probe (VOICE-03, dev harness)
+
+`latency-probe.mjs` измеряет first nonempty partial и final latency поверх stream-протокола (`session.mjs`) без реальной модели: mock worker эмитит ready/ack/partial/final с настраиваемыми задержками, метрики считаются по таймстампам событий. Запуск: `node latency-probe.mjs <frames>` → JSON; тесты: `node --test latency-probe.test.mjs`. Это синтетический замер — не доказательство live microphone latency; физический замер на Win10 остаётся NOT_RUN.
