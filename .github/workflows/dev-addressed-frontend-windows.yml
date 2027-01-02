@@ -1,0 +1,40 @@
+name: DEV addressed frontend Windows regression
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'apps/desktop/dev/live.mjs'
+      - 'apps/desktop/dev/live.test.mjs'
+      - '.github/workflows/dev-addressed-frontend-windows.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-addressed-frontend-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Windows / trusted addressed worktree frontend
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .github/ci/node-version
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install trusted frontend packages only
+        working-directory: apps/desktop
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Syntax check and real addressed browser/native bundles
+        working-directory: apps/desktop
+        run: |
+          node --check dev/live.mjs
+          node --test dev/live.test.mjs
