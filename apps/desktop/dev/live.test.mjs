@@ -323,7 +323,7 @@ test("addressed worktree builds real frontend with trusted dependencies", async 
   }
   for (const mode of ["browser", "native"]) {
     let profile = null;
-    const result = await buildAddressed(source, mode, value => { profile = value; });
+    const result = await buildAddressed(source, mode, value => { profile = value; }, true);
     assert.equal(profile.mode, mode);
     assert.equal(profile.success, true);
     assert.ok(profile.fileChecks > 0);
