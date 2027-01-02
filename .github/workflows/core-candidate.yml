@@ -226,7 +226,7 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          "CACHE_METRIC runner_image=${{ steps.runner_image.outputs.image }} sha=${{ github.sha }} ref=${{ github.ref }} event=${{ github.event_name }}" >> $env:GITHUB_STEP_SUMMARY
+          "CACHE_METRIC runner_image image=${{ steps.runner_image.outputs.image }} sha=${{ github.sha }} ref=${{ github.ref }} event=${{ github.event_name }}" >> $env:GITHUB_STEP_SUMMARY
           "CACHE_METRIC npm_download hit=${{ steps.npm_cache.outputs.cache-hit }} matched_key=${{ steps.npm_cache.outputs.cache-matched-key != '' }}" >> $env:GITHUB_STEP_SUMMARY
           "CACHE_METRIC cargo_download hit=${{ steps.cargo_cache.outputs.cache-hit }} matched_key=${{ steps.cargo_cache.outputs.cache-matched-key != '' }}" >> $env:GITHUB_STEP_SUMMARY
           "CACHE_METRIC core_target hit=${{ steps.core_target.outputs.cache-hit }} matched_key=${{ steps.core_target.outputs.cache-matched-key }}" >> $env:GITHUB_STEP_SUMMARY
