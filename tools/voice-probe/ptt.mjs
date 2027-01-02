@@ -9,7 +9,7 @@ import { startTiny, languages, FRAME_BYTES } from './session.mjs';
 import { loadVoiceProfile } from './voice-profile.mjs';
 import { startProfile } from './precision.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
-const assets = { '/': ['ptt.html','text/html'], '/ptt-client.mjs':['ptt-client.mjs','text/javascript'], '/pcm-worklet.mjs':['pcm-worklet.mjs','text/javascript'] };
+const assets = { '/': ['ptt.html','text/html'], '/ptt-client.mjs':['ptt-client.mjs','text/javascript'], '/ptt-diagnostics.mjs':['ptt-diagnostics.mjs','text/javascript'], '/pcm-worklet.mjs':['pcm-worklet.mjs','text/javascript'] };
 async function sha256(path) {
   const h = createHash('sha256');
   for await (const chunk of createReadStream(path)) h.update(chunk);
