@@ -95,13 +95,27 @@ export function options(source, mode = "browser") {
       name: "dev-browser",
       setup(api) {
         api.onResolve({ filter: /(^|\/)adapters\/native-services$/ }, args => {
-          if (args.importer !== join(devSource, "main.tsx")) return null;
+          if (relative(realpathSync(devSource), realpathSync(args.importer)) !== "main.tsx") return null;
           return { path: join(devSource, native ? "native-services.ts" : "fixture.ts") };
         });
         if (!native) {
           api.onResolve({ filter: /^@tauri-apps\/api\/(core|window)$/ }, () => ({ path: join(devSource, "fixture.ts") }));
           api.onResolve({ filter: /^@tauri-apps\// }, () => ({ errors: [{ text: "IPC отключён в браузерном DEV" }] }));
         }
+        // Resolve package imports from the trusted installation, not worktree ancestors.
+        api.onResolve({ filter: /^(react|react-dom|scheduler|@tauri-apps\/api)(\/|$)/ }, async args => {
+          if (args.pluginData?.trustedDevResolution) return null;
+          const result = await api.resolve(args.path, {
+            kind: args.kind,
+            resolveDir: dirname(dependencies),
+            pluginData: { trustedDevResolution: true },
+          });
+          if (result.errors.length) return { errors: result.errors };
+          if (result.external || !result.path || !inside(realpathSync(dependencies), realpathSync(result.path))) {
+            return { errors: [{ text: "Импорт вне доверенных зависимостей DEV: " + args.path }] };
+          }
+          return { path: result.path, namespace: result.namespace, warnings: result.warnings };
+        });
         api.onLoad({ filter: /.*/, namespace: "file" }, ({ path }) => {
           const actual = realpathSync(path);
           if (!allowed.some(base => inside(base, actual))) throw new Error("Импорт вне источников DEV");
