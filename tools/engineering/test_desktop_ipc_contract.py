@@ -15,10 +15,13 @@ FRONTEND = (ROOT / "apps" / "desktop" / "src" / "hooks" / "useChat.ts").read_tex
 INFERENCE = (ROOT / "apps" / "desktop" / "src" / "adapters" / "local-inference.ts").read_text(encoding="utf-8")
 
 def command_names(source: str, pattern: str) -> list[str]:
-    match = re.search(pattern, source, re.DOTALL)
-    if not match:
+    matches = re.findall(pattern, source, re.DOTALL)
+    if not matches:
         raise AssertionError(f"Unable to parse command list: {pattern}")
-    return re.findall(r"[a-z][a-z0-9_]*", match.group(1))
+    names: list[str] = []
+    for match in matches:
+        names.extend(re.findall(r"[a-z][a-z0-9_]*", match))
+    return list(dict.fromkeys(names))
 
 handlers = command_names(SOURCE, r"tauri::generate_handler!\[(.*?)\]")
 manifest = re.search(r"AppManifest::new\(\)\.commands\(&\[(.*?)\]\)", BUILD, re.DOTALL)
