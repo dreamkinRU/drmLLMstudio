@@ -1,0 +1,42 @@
+name: DEV voice microphone diagnostics Windows
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'tools/voice-probe/ptt-client.mjs'
+      - 'tools/voice-probe/ptt-diagnostics.mjs'
+      - 'tools/voice-probe/ptt-diagnostics.test.mjs'
+      - 'tools/voice-probe/ptt.mjs'
+      - 'tools/voice-probe/ptt.test.mjs'
+      - '.github/workflows/dev-voice-ptt-diagnostics-windows.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-voice-ptt-diagnostics-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  diagnostics:
+    name: Windows / PTT microphone failure categories and loopback policy
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .github/ci/node-version
+      - name: Parse PTT assets and run offline diagnostic/loopback tests
+        shell: pwsh
+        run: |
+          node --check tools/voice-probe/ptt-client.mjs
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          node --check tools/voice-probe/ptt-diagnostics.mjs
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          node --test tools/voice-probe/ptt-diagnostics.test.mjs tools/voice-probe/ptt.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit 1 }
