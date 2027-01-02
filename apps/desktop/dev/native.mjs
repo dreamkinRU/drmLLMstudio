@@ -211,6 +211,17 @@ function inside(base, path) {
   return part === "" || part !== ".." && !part.startsWith(".." + sep) && !isAbsolute(part);
 }
 
+
+// Fail closed without confusing an actual reparse point with a PowerShell runtime error.
+// Bounded stderr is diagnostic only; it is never used to authorize the session.
+export function checkWindowsReparseProbe(result) {
+  if (!result.error && result.status === 0) return;
+  if (!result.error && result.status === 2) throw new Error("DEV path contains a reparse point");
+  const kind = result.error?.code || (result.signal ? `signal=${result.signal}` : `exit=${result.status ?? "null"}`);
+  const details = String(result.stderr ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 360);
+  throw new Error(`DEV path verification failed (${kind})${details ? ": " + details : ""}`);
+}
+
 export function rejectSymlinkAncestors(path) {
   const absolute = resolve(path);
   const existing = [];
@@ -232,13 +243,16 @@ export function rejectSymlinkAncestors(path) {
     if (parent === current) break;
   }
   if (process.platform === "win32" && existing.length) {
-    const command = "$paths = @(ConvertFrom-Json $env:DRM_DEV_CHECK_PATHS); foreach ($path in $paths) { $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop; if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { exit 2 } }";
+    // Explicit failure codes: 2 means a real reparse point, 3 means the probe failed.
+    // PowerShell must not mistake a failed inspection for a verified regular directory.
+    const command = "$ErrorActionPreference='Stop'; try { $paths = ConvertFrom-Json -InputObject $env:DRM_DEV_CHECK_PATHS; foreach ($path in @($paths)) { $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop; if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { exit 2 } }; exit 0 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 3 }";
     const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], {
       env: { ...process.env, DRM_DEV_CHECK_PATHS: JSON.stringify(existing) },
-      stdio: "ignore",
+      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10000, maxBuffer: 8192,
       windowsHide: true,
     });
-    if (result.error || result.status !== 0) throw new Error("DEV path contains a reparse point or cannot be verified");
+    checkWindowsReparseProbe(result);
+
   }
 }
 
