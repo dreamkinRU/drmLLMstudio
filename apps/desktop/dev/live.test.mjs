@@ -311,10 +311,27 @@ test("addressed worktree builds real frontend with trusted dependencies", async 
     cpSync(join(root, part), join(source, part), { recursive: true,
       filter: path => !path.split(/[\\/]/).includes("node_modules") });
   }
+  // A separate worktree can inherit untrusted dependencies from its session parent.
+  // These packages must never shadow the trusted Studio installation.
+  for (const name of ["react", "react-dom", "scheduler"]) {
+    const shadow = join(dir, "node_modules", name);
+    mkdirSync(shadow, { recursive: true });
+    writeFileSync(join(shadow, "package.json"), JSON.stringify({
+      name, version: "0.0.0", main: "poison.js",
+    }));
+    writeFileSync(join(shadow, "poison.js"), 'throw new Error("untrusted ancestor package");');
+  }
   for (const mode of ["browser", "native"]) {
     const result = await build({ ...options(source, mode), metafile: true });
+    assert.ok(!Object.keys(result.metafile.inputs).some(path => path.includes("poison.js")),
+      "DEV must not bundle ancestor node_modules");
     assert.ok(result.outputFiles.some(file => file.path.endsWith("app.js")));
     assert.ok(Object.keys(result.metafile.inputs).some(path => path.endsWith("StudioApp.tsx")));
     assert.equal(Object.keys(result.metafile.inputs).some(path => path.endsWith("native-services.ts")), mode === "native");
   }
+  // A malicious relative import from the worktree must still be rejected.
+  writeFileSync(join(dir, "outside.js"), 'export const breach = true;');
+  const app = join(source, "apps/desktop/src/StudioApp.tsx");
+  writeFileSync(app, 'import "../../../../../outside.js";\n' + readFileSync(app, "utf8"));
+  await assert.rejects(build(options(source)), /Импорт вне источников DEV/);
 });
