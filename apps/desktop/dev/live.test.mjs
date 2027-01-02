@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { follow, options, readEndpoint, readVersion, ready, serve, store } from "./live.mjs";
+import { buildAddressed, follow, options, readEndpoint, readVersion, ready, serve, store } from "./live.mjs";
 import { requestRestart } from "./native.mjs";
 
 function session(t) {
@@ -322,7 +322,16 @@ test("addressed worktree builds real frontend with trusted dependencies", async 
     writeFileSync(join(shadow, "poison.js"), 'throw new Error("untrusted ancestor package");');
   }
   for (const mode of ["browser", "native"]) {
-    const result = await build({ ...options(source, mode), metafile: true });
+    let profile = null;
+    const result = await buildAddressed(source, mode, value => { profile = value; });
+    assert.equal(profile.mode, mode);
+    assert.equal(profile.success, true);
+    assert.ok(profile.fileChecks > 0);
+    assert.ok(profile.packageResolves > 0);
+    for (const name of ["optionsMs", "esbuildMs", "pathCheckMs", "packageResolveMs"]) {
+      assert.ok(Number.isInteger(profile[name]) && profile[name] >= 0);
+    }
+    assert.ok(!JSON.stringify(profile).includes(dir), "build metrics must not include private session paths");
     assert.ok(!Object.keys(result.metafile.inputs).some(path => path.includes("poison.js")),
       "DEV must not bundle ancestor node_modules");
     assert.ok(result.outputFiles.some(file => file.path.endsWith("app.js")));
