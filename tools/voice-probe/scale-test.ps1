@@ -381,9 +381,15 @@ function Invoke-PiperWav($Model, [string]$Text, [string]$OutWav) {
             ' --sid=0 --length-scale=1.0 --noise-scale=0.667 --noise-w=0.8' +
             ' --output-filename=' + (Quote-Arg $OutWav) +
             ' ' + (Quote-Arg $textArg)
-    $r = Invoke-Native $TtsExe $args 120 (Split-Path -Parent $Model.Dir)
-    if ($r.timedOut) { throw ('piper timeout для модели ' + $Model.Name) }
-    if ($r.exitCode -ne 0) { throw ('piper exit ' + $r.exitCode + ' (' + $Model.Name + '): ' + $r.stderr) }
+    $r = Invoke-Native $TtsExe $args 300 (Split-Path -Parent $Model.Dir)
+    if ($r.timedOut) {
+        Write-Log ('piper TIMEOUT 300s model=' + $Model.Name + ' stderr=' + ($r.stderr -replace "`r`n",' | '))
+        throw ('piper timeout для модели ' + $Model.Name)
+    }
+    if ($r.exitCode -ne 0) {
+        Write-Log ('piper exit=' + $r.exitCode + ' model=' + $Model.Name + ' stderr=' + ($r.stderr -replace "`r`n",' | '))
+        throw ('piper exit ' + $r.exitCode + ' (' + $Model.Name + ')')
+    }
     if (-not (Test-Path -LiteralPath $OutWav -PathType Leaf)) { throw ('piper не создал WAV: ' + $OutWav) }
 }
 function Invoke-SampleWav([string]$Lang, [string]$Text, [string]$OutWav) {
@@ -395,11 +401,17 @@ function Invoke-SampleWav([string]$Lang, [string]$Text, [string]$OutWav) {
         return
     }
     if ($TtsEngine -ne 'sapi' -and $piperModels.Count -gt 0) {
-        $m = @($piperModels | Where-Object { $_.Lang -eq $Lang }) | Select-Object -First 1
-        if (-not $m) { $m = $piperModels | Select-Object -First 1 }
-        Invoke-PiperWav $m $Text $OutWav
-        $script:ttsUsed[$Lang] = 'piper:' + $m.Name
-        return
+        $candidates = @($piperModels | Where-Object { $_.Lang -eq $Lang })
+        if ($candidates.Count -eq 0) { $candidates = @($piperModels) }
+        $lastError = $null
+        foreach ($m in $candidates) {
+            try {
+                Invoke-PiperWav $m $Text $OutWav
+                $script:ttsUsed[$Lang] = 'piper:' + $m.Name
+                return
+            } catch { $lastError = $_; Write-Log ('piper fallback: ' + $m.Name + ' -> ' + $_.Exception.Message) }
+        }
+        throw $lastError
     }
     $lcid = '409'
     if ($Lang -eq 'ru') { $lcid = '419' }
