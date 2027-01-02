@@ -372,6 +372,20 @@ if ($TtsEngine -ne 'sapi') {
     } else { Write-Log 'piper: sherpa-onnx-offline-tts.exe не найден в VoiceRoot' }
 }
 $script:ttsUsed = @{}
+function Invoke-PiperWav($Model, [string]$Text, [string]$OutWav) {
+    # sherpa-onnx-offline-tts (piper VITS): модель + tokens + espeak-ng-data, текст через argv-doubleenc
+    $textArg = ConvertTo-AcpArg $Text
+    $args = '--vits-model=' + (Quote-Arg $Model.ModelFile) +
+            ' --vits-tokens=' + (Quote-Arg $Model.TokensFile) +
+            ' --vits-data-dir=' + (Quote-Arg $Model.DataDir) +
+            ' --sid=0 --length-scale=1.0 --noise-scale=0.667 --noise-w=0.8' +
+            ' --output-filename=' + (Quote-Arg $OutWav) +
+            ' ' + (Quote-Arg $textArg)
+    $r = Invoke-Native $TtsExe $args 120 (Split-Path -Parent $Model.Dir)
+    if ($r.timedOut) { throw ('piper timeout для модели ' + $Model.Name) }
+    if ($r.exitCode -ne 0) { throw ('piper exit ' + $r.exitCode + ' (' + $Model.Name + '): ' + $r.stderr) }
+    if (-not (Test-Path -LiteralPath $OutWav -PathType Leaf)) { throw ('piper не создал WAV: ' + $OutWav) }
+}
 function Invoke-SampleWav([string]$Lang, [string]$Text, [string]$OutWav) {
     $v = $null
     if ($Lang -eq 'ru') { $v = $ruVoice } else { $v = $enVoice }
