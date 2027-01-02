@@ -10,6 +10,13 @@ test('loopback access, per-session lease, RU/EN, cancellation and draft only',as
   const base='http://127.0.0.1:'+server.address().port;
   const post=(path,body,lease,origin=base,t=token)=>fetch(base+path,{method:'POST',headers:{Origin:origin,'X-Voice-Token':t,...(lease?{'X-Voice-Session':lease}:{})},body});
   try{
+    const diagnosticAsset=await fetch(base+'/ptt-diagnostics.mjs');
+    assert.equal(diagnosticAsset.status,200);
+    assert.match(await diagnosticAsset.text(),/MIC_PERMISSION_DENIED/);
+    const clientAsset=await fetch(base+'/ptt-client.mjs');
+    assert.equal(clientAsset.status,200);
+    assert.match(await clientAsset.text(),/classifyVoiceFailure/);
+    assert.equal((await fetch(base+'/secrets.json')).status,403);
     assert.equal((await post('/start','ru',null,'https://other.invalid')).status,403);
     assert.equal((await post('/start','ru',null,base,'b'.repeat(64))).status,403);
     assert.equal((await post('/start','de')).status,400);
