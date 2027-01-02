@@ -1,28 +1,43 @@
 name: Isolated Runtime and Shader source candidate
 on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Полный SHA выбранной ветки Studio'
+        type: string
+        required: true
   pull_request:
-    types: [opened]
+    types: [opened, synchronize, reopened]
     paths:
-      - '.github/workflows/runtime-shader-candidate.yml'
-      - 'tools/engineering/build_runtime_shader_candidate.py'
-      - 'tools/engineering/test_build_runtime_shader_candidate.py'
+      - 'tools/llama-native/**'
+      - 'crates/drm-llm/**'
+      - 'tools/engineering/shader_pack.py'
+      - 'tools/engineering/drm-shader-loader.h'
+      - 'tools/engineering/verify_shader_artifact.py'
 
 permissions:
   contents: read
 
 concurrency:
-  group: runtime-shader-source-candidate-${{ github.head_ref }}
+  group: runtime-shader-source-candidate-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   source-candidate:
-    if: github.head_ref == 'engineering/runtime-shader-candidate-354-retry1' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == '1'
+    if: >-
+      github.repository == 'dreamkinRU/drmLLMstudio' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+       (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.expected_sha == github.sha))
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
-      DBM_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      DBM_EVENT_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+      DBM_REQUESTED_SHA: ${{ inputs.expected_sha || github.event.pull_request.head.sha }}
+      DBM_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Preserve Git blob bytes on Windows
         shell: pwsh
@@ -31,7 +46,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Verify isolation and integrity regressions before expensive work
         shell: pwsh
@@ -102,7 +117,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: runtime-shader-source-evidence-${{ github.event.pull_request.head.sha }}
+          name: runtime-shader-source-evidence-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/rs-${{ github.run_id }}/evidence/
           if-no-files-found: warn
           retention-days: 14
@@ -110,7 +125,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: runtime-shader-source-candidate-unverified-${{ github.event.pull_request.head.sha }}
+          name: runtime-shader-source-candidate-unverified-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/rs-${{ github.run_id }}/assets/
           if-no-files-found: error
           retention-days: 14
