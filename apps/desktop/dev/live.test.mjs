@@ -332,6 +332,7 @@ test("addressed worktree builds real frontend with trusted dependencies", async 
       assert.ok(Number.isInteger(profile[name]) && profile[name] >= 0);
     }
     assert.ok(!JSON.stringify(profile).includes(dir), "build metrics must not include private session paths");
+    t.diagnostic("addressed Windows " + mode + " " + JSON.stringify(profile));
     assert.ok(!Object.keys(result.metafile.inputs).some(path => path.includes("poison.js")),
       "DEV must not bundle ancestor node_modules");
     assert.ok(result.outputFiles.some(file => file.path.endsWith("app.js")));
