@@ -178,6 +178,13 @@ def dev_check(base: str, head: str, root: Path) -> dict[str, object]:
                 text=True,
                 capture_output=True,
             )
+            if result.returncode != 0 and "Ran 0 tests" in result.stdout + result.stderr:
+                result = subprocess.run(
+                    [sys.executable, str(path)],
+                    cwd=root,
+                    text=True,
+                    capture_output=True,
+                )
             require(result.returncode == 0, f"Targeted test failed for {relative}:\n{result.stdout}\n{result.stderr}")
             tested.append(relative)
     report["targeted_tests"] = tested
