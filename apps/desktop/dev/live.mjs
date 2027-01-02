@@ -141,13 +141,14 @@ export function options(source, mode = "browser", trace = null) {
   };
 }
 
-export async function buildAddressed(source, mode = "browser", onTrace = () => {}) {
+export async function buildAddressed(source, mode = "browser", onTrace = () => {}, includeMetafile = false) {
   const started = performance.now();
   const trace = { fileChecks: 0, pathCheckMs: 0, packageResolves: 0, packageResolveMs: 0 };
   let preparedAt = started;
   let success = false;
   try {
     const config = options(source, mode, trace);
+    if (includeMetafile) config.metafile = true;
     preparedAt = performance.now();
     const result = await build(config);
     success = true;
