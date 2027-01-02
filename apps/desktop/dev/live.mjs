@@ -72,7 +72,7 @@ function inside(base, path) {
   return part !== ".." && !part.startsWith(".." + sep) && !isAbsolute(part);
 }
 
-export function options(source, mode = "browser") {
+export function options(source, mode = "browser", trace = null) {
   const native = mode === "native";
   const devSource = join(source, "apps/desktop/dev");
   const allowed = [source, dependencies, devSource, join(source, "packages/visual")].map(path => realpathSync(path));
@@ -105,24 +105,68 @@ export function options(source, mode = "browser") {
         // Resolve package imports from the trusted installation, not worktree ancestors.
         api.onResolve({ filter: /^(react|react-dom|scheduler|@tauri-apps\/api)(\/|$)/ }, async args => {
           if (args.pluginData?.trustedDevResolution) return null;
-          const result = await api.resolve(args.path, {
-            kind: args.kind,
-            resolveDir: dirname(dependencies),
-            pluginData: { trustedDevResolution: true },
-          });
-          if (result.errors.length) return { errors: result.errors };
-          if (result.external || !result.path || !inside(realpathSync(dependencies), realpathSync(result.path))) {
-            return { errors: [{ text: "Импорт вне доверенных зависимостей DEV: " + args.path }] };
+          const tick = trace ? performance.now() : 0;
+          try {
+            const result = await api.resolve(args.path, {
+              kind: args.kind,
+              resolveDir: dirname(dependencies),
+              pluginData: { trustedDevResolution: true },
+            });
+            if (result.errors.length) return { errors: result.errors };
+            if (result.external || !result.path || !inside(realpathSync(dependencies), realpathSync(result.path))) {
+              return { errors: [{ text: "Импорт вне доверенных зависимостей DEV: " + args.path }] };
+            }
+            return { path: result.path, namespace: result.namespace, warnings: result.warnings };
+          } finally {
+            if (trace) {
+              trace.packageResolves++;
+              trace.packageResolveMs += performance.now() - tick;
+            }
           }
-          return { path: result.path, namespace: result.namespace, warnings: result.warnings };
         });
         api.onLoad({ filter: /.*/, namespace: "file" }, ({ path }) => {
-          const actual = realpathSync(path);
-          if (!allowed.some(base => inside(base, actual))) throw new Error("Импорт вне источников DEV");
+          const tick = trace ? performance.now() : 0;
+          try {
+            const actual = realpathSync(path);
+            if (!allowed.some(base => inside(base, actual))) throw new Error("Импорт вне источников DEV");
+          } finally {
+            if (trace) {
+              trace.fileChecks++;
+              trace.pathCheckMs += performance.now() - tick;
+            }
+          }
         });
       },
     }],
   };
+}
+
+export async function buildAddressed(source, mode = "browser", onTrace = () => {}, includeMetafile = false) {
+  const started = performance.now();
+  const trace = { fileChecks: 0, pathCheckMs: 0, packageResolves: 0, packageResolveMs: 0 };
+  let preparedAt = started;
+  let success = false;
+  try {
+    const config = options(source, mode, trace);
+    if (includeMetafile) config.metafile = true;
+    preparedAt = performance.now();
+    const result = await build(config);
+    success = true;
+    return result;
+  } finally {
+    const ended = performance.now();
+    // Counters describe synchronous security checks and package-resolution time
+    // inside esbuildMs; they must never bypass canonical path verification.
+    onTrace({
+      mode, success,
+      optionsMs: Math.round(preparedAt - started),
+      esbuildMs: Math.round(ended - preparedAt),
+      fileChecks: trace.fileChecks,
+      pathCheckMs: Math.round(trace.pathCheckMs),
+      packageResolves: trace.packageResolves,
+      packageResolveMs: Math.round(trace.packageResolveMs),
+    });
+  }
 }
 
 export function store() {
@@ -231,7 +275,7 @@ export function follow(session, bundles, compile, mode = "browser", onReady = ()
     const sourceAt = Date.now();
     const started = performance.now();
     try {
-      const result = await (compile ? compile() : build(options(before.sourcePath, mode)));
+      const result = await (compile ? compile() : buildAddressed(before.sourcePath, mode, stats => console.log("DEV_BUILD_PROFILE " + JSON.stringify(stats))));
       if (stale()) return;
       if (before.contract === DEV_CONTRACT_V2) {
         const { "app.js": app, "app.css": style, "render-worker.js": worker } =
