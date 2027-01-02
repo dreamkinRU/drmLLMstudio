@@ -25,7 +25,9 @@ import {
   writeDevStatus,
   validateNativeUrl,
   checkWindowsReparseProbe,
+  checkWindowsReparsePaths,
   rejectSymlinkAncestors,
+  secureSession,
 } from "./native.mjs";
 
 const url = "http://127.0.0.1:4321/" + "a".repeat(32) + "/";
@@ -517,4 +519,38 @@ test("DEV path guard accepts ordinary ancestors and rejects a junction", t => {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.doesNotThrow(() => rejectSymlinkAncestors(ordinary));
   assert.throws(() => rejectSymlinkAncestors(junction), /symlink or junction|reparse point/);
+});
+
+test("Windows batch checks every ancestor and fails closed for probe results", { skip: process.platform !== "win32" }, t => {
+  const root = mkdtempSync(join(tmpdir(), "studio-batch-"));
+  const clean = join(root, "first", "child");
+  mkdirSync(clean, { recursive: true });
+  const list = [clean, join(root, "first"), root];
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let calls = 0;
+  let received = [];
+  const stub = (_exe, args, options) => {
+    calls++;
+    assert.equal(args[0], "-NoProfile");
+    received = JSON.parse(options.env.DRM_DEV_CHECK_PATHS);
+    return { status: 0 };
+  };
+  assert.doesNotThrow(() => checkWindowsReparsePaths(list, stub));
+  assert.equal(calls, 1, "all requested paths use one PowerShell process");
+  assert.deepEqual(received, list);
+  assert.throws(() => checkWindowsReparsePaths(list, () => ({ status: 2 })), /contains a reparse point/);
+  assert.throws(() => checkWindowsReparsePaths(list, () => ({ status: 3, stderr: "Access denied" })), /verification failed/);
+  assert.throws(() => checkWindowsReparsePaths(list, () => ({ status: null, error: { code: "ENOENT" } })), /verification failed/);
+});
+
+test("secureSession accepts ordinary canonical path, rejects junction and fails closed", t => {
+  const root = mkdtempSync(join(tmpdir(), "studio-batch-session-"));
+  const ordinary = join(root, "safe", "session");
+  mkdirSync(ordinary, { recursive: true });
+  const junction = join(root, "junction");
+  symlinkSync(ordinary, junction, process.platform === "win32" ? "junction" : "dir");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(secureSession(ordinary), ordinary);
+  assert.throws(() => secureSession(junction), /symlink or junction|reparse point/);
+  assert.throws(() => secureSession(join(root, "absent")), /ENOENT|no such file/);
 });
