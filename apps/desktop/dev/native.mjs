@@ -222,8 +222,8 @@ export function checkWindowsReparseProbe(result) {
   throw new Error(`DEV path verification failed (${kind})${details ? ": " + details : ""}`);
 }
 
-// Read-only per-turn batching: all requested paths are checked again by the
-// existing Windows PowerShell probe. This does not cache or skip a path decision.
+// All existing requested paths are checked by a single fail-closed
+// Windows PowerShell probe. This never caches a path decision.
 export function checkWindowsReparsePaths(paths, runProbe = spawnSync) {
   if (process.platform !== "win32" || paths.length === 0) return;
   const command = "$ErrorActionPreference='Stop'; try { $paths = ConvertFrom-Json -InputObject $env:DRM_DEV_CHECK_PATHS; foreach ($path in @($paths)) { $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop; if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { exit 2 } }; exit 0 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 3 }";
@@ -235,7 +235,7 @@ export function checkWindowsReparsePaths(paths, runProbe = spawnSync) {
   checkWindowsReparseProbe(result);
 }
 
-export function rejectSymlinkAncestors(path) {
+function inspectedAncestors(path) {
   const absolute = resolve(path);
   const existing = [];
   for (let current = absolute; ; current = dirname(current)) {
@@ -255,18 +255,24 @@ export function rejectSymlinkAncestors(path) {
     const parent = dirname(current);
     if (parent === current) break;
   }
-  checkWindowsReparsePaths(existing);
+  return existing;
+}
 
+export function rejectSymlinkAncestors(path) {
+  // For a standalone call, retain the original one-process fail-closed check.
+  checkWindowsReparsePaths(inspectedAncestors(path));
 }
 
 export function secureSession(value) {
   if (!isAbsolute(value)) throw new Error("DEV session must be absolute");
-  // One guard traversal is sufficient only when the canonical path equals
-  // the input. If canonicalization changes the path, check it independently.
-  rejectSymlinkAncestors(value);
+  // Both original and canonical ancestors are inspected via lstat, then all
+  // existing paths are sent to a single fail-closed Windows reparse probe.
+  // Never cache approvals across calls; this is a synchronous-only batch.
+  const sourcePaths = inspectedAncestors(value);
   const session = realpathSync(value);
   if (!lstatSync(session).isDirectory()) throw new Error("DEV session is not a directory");
-  if (resolve(value) !== session) rejectSymlinkAncestors(session);
+  const canonicalPaths = inspectedAncestors(session);
+  checkWindowsReparsePaths([...new Set([...sourcePaths, ...canonicalPaths])]);
   return session;
 }
 
