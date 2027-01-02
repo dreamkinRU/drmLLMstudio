@@ -1,5 +1,7 @@
 # VOICE-04 — предлагаемый контракт SpeechRecognizer / session lifecycle (v0.3, proposal to Lead)
 
+`contractVersion: "0.3"` — каждый артефакт контракта (session lifecycle, SpeechRecognizer, capabilities) обязан нести это поле; потребитель обязан отклонять несовпадающую версию (по аналогии с `contractVersion:'0.2'` в voice-command.mjs).
+
 Статус: **proposal**, не принято. Относится к #560 (U07). Ничего из этого не входит в production: контракты должны быть приняты владельцами Core/Policy/Visual до любых shared-изменений. Dev-харнесс в `tools/voice-probe` (session.mjs, ptt.mjs, voice-command.mjs) — только reference implementation.
 
 ## 1. Session lifecycle (state machine)
@@ -36,12 +38,14 @@ interface SpeechRecognizer {
 
 - Новая scoped capability `voice-capture`: только `main` window, только после явного user gesture; wake word / barge-in **выключены по умолчанию** (VOICE-08 — отдельное решение движка).
 - `voice.tts` — отдельная capability: list/synthesize/play/cancel, без автоматического воспроизведения.
-- до захвата audio lease: cancel playback и await worker close (см. INTEGRATION.md); voice не является авторизацией (VOICE-07): command routing только через существующий PolicyEngine с trusted confirmation UI; speech = proposal в draft.
+- до захвата audio lease: cancel playback и await worker close (см. INTEGRATION.md); voice не является авторизацией (VOICE-07): command routing только через существующий PolicyEngine с trusted confirmation UI; speech = proposal в draft. Voice-события (partial/final/submit) — это assertions адаптера, **не trusted input** для Policy: никакой user-provided transcript/JSON не передаётся как доверенный контекст.
 - Микрофонное отключение mid-session → cancelled, черновик очищается, UI честно сообщает.
+- Reconnect после потери сервера пересоздаёт сессию: partial-текст **не** переживает reconnect, восстанавливается только final из изолированного хранилища.
 
 ## 4. Открытые вопросы к Lead
 
 1. Где жить типам: contracts crate vs platform adapter (сейчас dev-харнесс в tools/voice-probe).
 2. Resource reservation: интеграция с существующим Resource Simulator/budget (CORE-07), а не отдельный бюджет.
 3. Аудио turn coordination с TTS: единый audio lease owner.
-4. Физическая приёмка: Win10 микрофон, disconnect, PTT latency — NOT_RUN до замера на оборудовании владельца.
+4. Reconnect: решено — сессия пересоздаётся, partial не переживает (см. §3 capabilities).
+5. Физическая приёмка: Win10 микрофон, disconnect, PTT latency — NOT_RUN до замера на оборудовании владельца.
