@@ -24,6 +24,8 @@ import {
   validateNativeEndpoint,
   writeDevStatus,
   validateNativeUrl,
+  checkWindowsReparseProbe,
+  rejectSymlinkAncestors,
 } from "./native.mjs";
 
 const url = "http://127.0.0.1:4321/" + "a".repeat(32) + "/";
@@ -497,4 +499,22 @@ test("stale pending и running status отклоняются, последняя
   assert.equal(record.generation, 7);
   assert.equal(record.state, "running");
   assert.equal(record.sourceSha, f.sha);
+});
+
+test("Windows DEV reparse probe distinguishes safe paths, real junctions, and execution failures", () => {
+  assert.doesNotThrow(() => checkWindowsReparseProbe({ status: 0 }));
+  assert.throws(() => checkWindowsReparseProbe({ status: 2 }), /contains a reparse point/);
+  assert.throws(() => checkWindowsReparseProbe({ status: 3, stderr: "Access denied" }), /verification failed \(exit=3\): Access denied/);
+  assert.throws(() => checkWindowsReparseProbe({ status: null, error: { code: "ENOENT" } }), /verification failed \(ENOENT\)/);
+  assert.throws(() => checkWindowsReparseProbe({ status: null, signal: "SIGTERM" }), /verification failed \(signal=SIGTERM\)/);
+});
+test("DEV path guard accepts ordinary ancestors and rejects a junction", t => {
+  const root = mkdtempSync(join(tmpdir(), "studio-guard-"));
+  const ordinary = join(root, "regular", "child");
+  mkdirSync(ordinary, { recursive: true });
+  const junction = join(root, "junction");
+  symlinkSync(ordinary, junction, process.platform === "win32" ? "junction" : "dir");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.doesNotThrow(() => rejectSymlinkAncestors(ordinary));
+  assert.throws(() => rejectSymlinkAncestors(junction), /symlink or junction|reparse point/);
 });
