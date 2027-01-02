@@ -378,7 +378,6 @@ function Invoke-PiperWav($Model, [string]$Text, [string]$OutWav) {
     $args = '--vits-model=' + (Quote-Arg $Model.ModelFile) +
             ' --vits-tokens=' + (Quote-Arg $Model.TokensFile) +
             ' --vits-data-dir=' + (Quote-Arg $Model.DataDir) +
-            ' --sid=0 --length-scale=1.0 --noise-scale=0.667 --noise-w=0.8' +
             ' --output-filename=' + (Quote-Arg $OutWav) +
             ' ' + (Quote-Arg $textArg)
     $r = Invoke-Native $TtsExe $args 300 (Split-Path -Parent $Model.Dir)
