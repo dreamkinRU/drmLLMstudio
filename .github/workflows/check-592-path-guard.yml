@@ -1,0 +1,47 @@
+name: P0 Studio #592 Windows DEV path guard targeted
+on:
+  pull_request:
+    branches: ['fix/windows-dev-reparse-diagnostics-20270102']
+    types: [opened]
+    paths: ['.github/workflows/check-592-path-guard.yml']
+permissions:
+  contents: read
+concurrency:
+  group: check-592-guard-once
+  cancel-in-progress: false
+jobs:
+  guard:
+    if: >-
+      github.repository == 'dreamkinRU/drmLLMstudio' &&
+      github.event.pull_request.head.ref == 'test/windows-dev-path-guard-592' &&
+      github.event.pull_request.base.sha == 'd01ed3336f92801044c5f6e60bebac39dc549b67' &&
+      github.event.pull_request.draft &&
+      github.actor == github.repository_owner &&
+      github.run_attempt == 1
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 'd01ed3336f92801044c5f6e60bebac39dc549b67'
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify pinned Studio sources
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne 'd01ed3336f92801044c5f6e60bebac39dc549b67') { throw 'Wrong Studio source' }
+          node --version
+      - name: Addressed Windows guard and contract tests
+        shell: pwsh
+        run: |
+          node --test --test-name-pattern="Windows DEV reparse probe|DEV path guard accepts|contract v2 принимает" apps/desktop/dev/native.test.mjs 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/guard-592.log"
+          if ($LASTEXITCODE -ne 0) { throw 'Studio guard regression failed' }
+          if (-not (Select-String -Path "$env:RUNNER_TEMP/guard-592.log" -Pattern 'fail 0')) { throw 'Missing test success marker' }
+      - name: Preserve addressed evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: studio-592-windows-guard-log
+          path: ${{ runner.temp }}/guard-592.log
+          if-no-files-found: warn
+          retention-days: 7
