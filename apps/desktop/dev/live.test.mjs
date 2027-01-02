@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -301,4 +301,20 @@ test("смена ветки или конфигурации видна как mi
   assert.equal(calls, 2);
   assert.equal(bundles.status().mismatch, undefined);
   assert.equal(bundles.status().sha, "c".repeat(40));
+});
+
+test("addressed worktree builds real frontend with trusted dependencies", async t => {
+  const { dir } = session(t);
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  const source = join(dir, "worktrees", "a".repeat(40));
+  for (const part of ["apps/desktop/dev", "apps/desktop/src", "packages/visual"]) {
+    cpSync(join(root, part), join(source, part), { recursive: true,
+      filter: path => !path.split(/[\\/]/).includes("node_modules") });
+  }
+  for (const mode of ["browser", "native"]) {
+    const result = await build({ ...options(source, mode), metafile: true });
+    assert.ok(result.outputFiles.some(file => file.path.endsWith("app.js")));
+    assert.ok(Object.keys(result.metafile.inputs).some(path => path.endsWith("StudioApp.tsx")));
+    assert.equal(Object.keys(result.metafile.inputs).some(path => path.endsWith("native-services.ts")), mode === "native");
+  }
 });
