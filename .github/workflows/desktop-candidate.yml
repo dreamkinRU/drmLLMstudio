@@ -423,6 +423,34 @@ jobs:
         with:
           path: apps/desktop/src-tauri/target/release/drmLLMstudio.exe
           key: drm-desktop-exe-v3-1.100.1-${{ steps.runner_image.outputs.image }}-${{ steps.desktop_config.outputs.desktop }}-${{ steps.native_config.outputs.worker }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'Cargo.lock', '.github/ci/environment.json') }}-${{ hashFiles('apps/desktop/src/**', 'apps/desktop/src-tauri/binaries/*.exe', 'apps/desktop/src-tauri/src/**', 'apps/desktop/src-tauri/capabilities/**', 'apps/desktop/src-tauri/*.toml', 'apps/desktop/src-tauri/*.json', 'apps/desktop/src-tauri/build.rs', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/*.json', 'apps/desktop/*.ts', 'apps/desktop/*.html', 'packages/visual/**', 'crates/*/src/**', 'crates/*/Cargo.toml', 'crates/*/Cargo.lock', 'tools/llama-native/src/**', 'tools/llama-native/Cargo.toml', 'tools/llama-native/Cargo.lock', 'tools/llama-native/build.rs', 'Cargo.toml', 'Cargo.lock', '.github/ci/environment.json', 'apps/desktop/scripts/make_icon.py', 'apps/desktop/launch-trust/**', 'apps/desktop/public/**', 'apps/desktop/src-tauri/icons/**', '.cargo/**', 'rust-toolchain*') }}-${{ steps.release_identity.outputs.tag }}
+      - name: Import verified EXE from same-SHA successful run (ci-turbo producer import)
+        id: exe_import
+        if: env.DRM_CACHE_ENABLED == 'true' && steps.desktop_exe.outputs.cache-hit != 'true' && steps.runner_image.outputs.image != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="${{ github.event.pull_request.head.sha || github.sha }}"
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop-candidate.yml/runs?head_sha=$sha&per_page=30" --jq '[.workflow_runs[] | select(.conclusion=="success")] | map(.id) | first // empty')
+          if [ -z "$run_id" ]; then
+            echo 'exe_imported=false (no same-SHA successful run)'
+            echo 'exe_imported=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "importing drmLLMstudio-Portable from run $run_id (sha $sha)"
+          gh run download "$run_id" -n drmLLMstudio-Portable -D "$RUNNER_TEMP/portable-import" --repo "$GITHUB_REPOSITORY"
+          exe="$RUNNER_TEMP/portable-import/drmLLMstudio.exe"
+          expected=$(awk '$2=="drmLLMstudio.exe"{print $1}' "$RUNNER_TEMP/portable-import/SHA256SUMS.txt")
+          actual=$(sha256sum "$exe" | awk '{print $1}')
+          if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+            echo "SHA-256 mismatch: expected=$expected actual=$actual"
+            exit 1
+          fi
+          mkdir -p apps/desktop/src-tauri/target/release
+          cp "$exe" apps/desktop/src-tauri/target/release/drmLLMstudio.exe
+          echo "exe_imported=true" >> "$GITHUB_OUTPUT"
+          echo "EXE_IMPORT hit run=$run_id sha=$sha sha256=$actual" >> "$GITHUB_STEP_SUMMARY"
       - name: Fetch locked Windows dependencies
         working-directory: apps/desktop/src-tauri
         shell: bash
@@ -452,7 +480,7 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo +1.100.1 test --release --locked
       - name: Build executable
-        if: steps.desktop_exe.outputs.cache-hit != 'true'
+        if: steps.desktop_exe.outputs.cache-hit != 'true' && steps.exe_import.outputs.exe_imported != 'true'
         env:
           SCCACHE_GHA_ENABLED: ${{ env.DRM_CACHE_ENABLED }}
           RUSTC_WRAPPER: ${{ env.DRM_CACHE_ENABLED == 'true' && 'sccache' || '' }}
@@ -586,7 +614,7 @@ jobs:
       - name: Report Desktop binary reuse
         shell: pwsh
         run: |
-          "Desktop exact cache hit=${{ steps.desktop_exe.outputs.cache-hit }} SHA256=$((Get-FileHash apps/desktop/src-tauri/target/release/drmLLMstudio.exe).Hash)" >> $env:GITHUB_STEP_SUMMARY
+          "Desktop exact cache hit=${{ steps.desktop_exe.outputs.cache-hit }} producer_import=${{ steps.exe_import.outputs.exe_imported }} SHA256=$((Get-FileHash apps/desktop/src-tauri/target/release/drmLLMstudio.exe).Hash)" >> $env:GITHUB_STEP_SUMMARY
       - name: Observe executable PE metadata
         shell: pwsh
         run: |
